@@ -2822,9 +2822,14 @@ BEGIN
   PERFORM tp_expect(format($q$INSERT INTO treasury.petty_cash_claim_line (tenant_id, claim_id, line_no, expense_date, description, amount, vat_amount, posting_key, vat_treatment)
                      VALUES (core.current_tenant_id(), %L, 1, DATE '2026-04-20', 'خرید ملزومات', 1100000, 100000, 'purchase.expense', 'input_credit')$q$, v_claim),
                     'petty_line_vat_credit', 'T37 RV-TP-10 input VAT credit needs the seller tax id and the Moadian invoice taxid');
-  INSERT INTO treasury.petty_cash_claim_line (tenant_id, claim_id, line_no, expense_date, description, amount, vat_amount, posting_key, vat_treatment,
+  PERFORM tp_expect(format($q$INSERT INTO treasury.petty_cash_claim_line (tenant_id, claim_id, line_no, expense_date, description, amount, vat_amount, posting_key, vat_treatment,
                                               seller_taxid, tax_invoice_taxid)
-  VALUES (core.current_tenant_id(), v_claim, 1, DATE '2026-04-20', 'خرید ملزومات', 1100000, 100000, 'purchase.expense', 'input_credit', '14003778990', 'A11223344556677889900B');
+                     VALUES (core.current_tenant_id(), %L, 1, DATE '2026-04-20', 'خرید ملزومات', 1100000, 100000, 'purchase.expense', 'input_credit', '14003778990', 'A11223344556677889900B')$q$, v_claim),
+                    'petty_line_vat_credit', 'T37 CR-CMP-28 input VAT credit needs the vendor party (tax purchase register supplier, art. 169 list)');
+  INSERT INTO treasury.petty_cash_claim_line (tenant_id, claim_id, line_no, expense_date, description, amount, vat_amount, posting_key, vat_treatment,
+                                              seller_taxid, tax_invoice_taxid, vendor_party_id)
+  VALUES (core.current_tenant_id(), v_claim, 1, DATE '2026-04-20', 'خرید ملزومات', 1100000, 100000, 'purchase.expense', 'input_credit', '14003778990', 'A11223344556677889900B',
+          '4a000000-0000-7000-8000-0000000000e1');
   UPDATE treasury.petty_cash_claim SET status = 'submitted', submitted_by = '4a000000-0000-7000-8000-00000000a001', submitted_at = now() WHERE id = v_claim;
   UPDATE treasury.petty_cash_claim SET status = 'approved', approved_by = '4a000000-0000-7000-8000-00000000a002', approved_at = now() WHERE id = v_claim;
   PERFORM tp_expect(format($q$UPDATE treasury.petty_cash_claim SET status = 'posted', journal_id = tp_jr(%L, DATE '2026-04-20'),
@@ -3333,9 +3338,9 @@ DECLARE CA uuid := '4a000000-0000-7000-8000-0000000000c1'; CA3 uuid := '4a000000
         v_ct uuid := uuidv7(); v_ct2 uuid := uuidv7(); v_n int; v_n0 int; v_j uuid; v_inv uuid := uuidv7(); v_err text; v_fy uuid; v_id uuid := uuidv7();
 BEGIN
   PERFORM tp_ctx('A');
-  -- CR-T10: نوع بُعد پایانهٔ کارتخوان از کاتالوگ ledger (card_terminal پس از تغییر نام، تا آن زمان pos_terminal)
+  -- CR-T10/CR-T23: نوع بُعد پایانهٔ کارتخوان از کاتالوگ ledger (پس از تغییر نام در 20: card_terminal)
   PERFORM tp_assert(EXISTS (SELECT 1 FROM ledger.dimension_type_catalog c WHERE c.code = treasury.card_terminal_dim_code() AND c.owner_module = 'treasury')
-                    AND treasury.card_terminal_dim_code() IN ('card_terminal','pos_terminal'),
+                    AND treasury.card_terminal_dim_code() = 'card_terminal',
                     'T39 CR-T10 the card terminal dimension type is resolved from the ledger catalog');
   INSERT INTO treasury.card_terminal (tenant_id, id, company_id, psp_code, terminal_no, name, settlement_bank_account_id, dimension_value_id)
   VALUES (core.current_tenant_id(), v_ct, CA, 'sep', '39390001', 'کارتخوان T39', '4a000000-0000-7000-8000-000000000101',

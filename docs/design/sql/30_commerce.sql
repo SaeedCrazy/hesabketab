@@ -3210,7 +3210,8 @@ LANGUAGE plpgsql STABLE AS $$
 DECLARE k text; v_act numeric; v_bad text;
 BEGIN
   FOR k IN SELECT jsonb_object_keys(p_expected) LOOP
-    SELECT coalesce(sum(l.debit_base - l.credit_base), 0) INTO v_act FROM ledger.journal_line l
+    -- فقط از ویوی منتشرشدهٔ ledger (05:CR-C16 بند ۴؛ ستون posting_key در ledger.v_journal_line)، نه جدول داخلی
+    SELECT coalesce(sum(l.debit_base - l.credit_base), 0) INTO v_act FROM ledger.v_journal_line l
      WHERE l.journal_id = p_journal_id AND l.posting_key = k;
     IF abs(v_act - (p_expected ->> k)::numeric) > p_tolerance THEN
       v_bad := concat_ws(', ', v_bad, format('%s: journal %s expected %s', k, v_act, p_expected ->> k));
@@ -3607,6 +3608,16 @@ BEGIN
   END IF;
 END $$;
 
+-- سهم تخفیف یک برگشت (D-C16؛ 05:CR-C25): f(Qp+q) − f(Qp) با f(x) = D اگر x = Q وگرنه trunc(D·x/Q) در واحد خرد ارز؛ جدا برای
+-- تخفیف سطری و سهم تخفیف فاکتوری. جمع سهم‌های همهٔ برگشت‌های یک سطر دقیقاً D است و هیچ برگشتی بیش از سهمش نمی‌گیرد. همین
+-- فرمول در دستگاه صندوق (frontend/packages/pricing) و پایتون اجرا می‌شود و بردار مشترک آن tests/pricing_returns_v1.json است (T95).
+CREATE OR REPLACE FUNCTION sales.return_discount_share(p_total numeric, p_sold_qty numeric, p_prev_qty numeric, p_ret_qty numeric,
+                                                       p_minor smallint) RETURNS numeric
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+  SELECT CASE WHEN p_prev_qty + p_ret_qty = p_sold_qty THEN p_total ELSE trunc(p_total * (p_prev_qty + p_ret_qty) / p_sold_qty, p_minor) END
+       - CASE WHEN p_prev_qty = p_sold_qty THEN p_total ELSE trunc(p_total * p_prev_qty / p_sold_qty, p_minor) END
+$$;
+
 -- راستی‌آزمایی هنگام ثبت (deferred؛ پس از درج همهٔ سطرها، تخفیف‌ها، حرکت‌ها و سند GL در همان تراکنش)
 CREATE OR REPLACE FUNCTION sales.invoice_verify() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -3761,14 +3772,8 @@ BEGIN
       IF v_prev_q + g.q > cur.qty THEN
         PERFORM core.raise_hk('HK_SALES_RETURN_QTY', format('returned %s exceeds sold %s', v_prev_q + g.q, cur.qty));
       END IF;
-      v_exp_ld := CASE WHEN v_prev_q + g.q = cur.qty THEN cur.line_discount_amount
-                       ELSE trunc(cur.line_discount_amount * (v_prev_q + g.q) / cur.qty, cur.currency_minor) END
-                - CASE WHEN v_prev_q = cur.qty THEN cur.line_discount_amount
-                       ELSE trunc(cur.line_discount_amount * v_prev_q / cur.qty, cur.currency_minor) END;
-      v_exp_ia := CASE WHEN v_prev_q + g.q = cur.qty THEN cur.invoice_discount_alloc
-                       ELSE trunc(cur.invoice_discount_alloc * (v_prev_q + g.q) / cur.qty, cur.currency_minor) END
-                - CASE WHEN v_prev_q = cur.qty THEN cur.invoice_discount_alloc
-                       ELSE trunc(cur.invoice_discount_alloc * v_prev_q / cur.qty, cur.currency_minor) END;
+      v_exp_ld := sales.return_discount_share(cur.line_discount_amount, cur.qty, v_prev_q, g.q, cur.currency_minor);
+      v_exp_ia := sales.return_discount_share(cur.invoice_discount_alloc, cur.qty, v_prev_q, g.q, cur.currency_minor);
       IF g.ld <> v_exp_ld OR g.ia <> v_exp_ia THEN
         PERFORM core.raise_hk('HK_SALES_RETURN_DISCOUNT',
                               format('return discount must be the proportional share of the sold line (line %s/%s, invoice %s/%s)',

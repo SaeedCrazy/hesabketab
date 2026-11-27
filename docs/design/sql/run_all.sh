@@ -23,10 +23,11 @@
 #   - 00_foundation همیشه اول (پایگاه UTF8؛ HK_ENCODING).
 #   - 30_commerce، 40_treasury_pos، 50_compliance پیش‌نیاز 10، 20 و 25 را دارند.
 #   - 60_migration و 80_assistant به 10 (و 60 به 20 و 25) نیاز دارند.
-#   - 20_ledger و 25_masterdata نسبت به هم مستقل‌اند (ترتیب دوم همین را می‌سنجد). 25 پیش‌نیاز 10 را دارد
-#     (R-ORDER، 04:CR-03: ثبت در کاتالوگ‌های core و FKهای کنشگر در خود 25).
+#   - 20_ledger و 25_masterdata نسبت به هم مستقل‌اند (ترتیب دوم همین را می‌سنجد). هر دو پیش‌نیاز 10 را دارند
+#     (R-ORDER؛ HK_PREREQ در خود فایل‌ها): ثبت در کاتالوگ‌های core و FKهای کنشگر/ارجاع به core در خود 20 و 25 است
+#     (04:CR-03 و آشتی نهایی: ۲۰ FK ledger → core از بند ۲ فایل 99 به 20 رفت؛ فقط FK ledger → parties در 99 ماند).
 #   - (بخش ۱۱ گزارش و داشبورد: 55_reports.sql پس از 50 و پیش از 60، با زنجیرهٔ 00 → 10 → 20 → 25 → 30 → 40 → 50 → 55؛ هنوز
-#     فایلی نیست — RV-X3-06، 01 §5-26/D-35. با آمدن فایل، CHAIN[reports] و DATA_PLANE_ORDER* این‌جا افزوده می‌شوند.)
+#     فایلی نیست — RV-X3-06، 01 §5-26/D-35؛ مالک: مالک بخش ۰۳. با آمدن فایل، CHAIN[reports] و DATA_PLANE_ORDER* خودکار افزوده می‌شوند.)
 #   - 30 پیش از 40 و 50 در زنجیرهٔ یکپارچه می‌آید چون 40/50 در غیاب 30 هم اعمال می‌شوند ولی
 #     FKهای مشترک فقط در 99 ساخته می‌شوند؛ ترتیب 30/40/50/60/80 بین خودشان آزموده نمی‌شود.
 #   - 99_cross_fk.sql همیشه آخر و پیش از هر دادهٔ آزمون (FKهای کنشگر به عضویت؛ C-L18).
@@ -71,7 +72,7 @@ PSQL=(psql -X -q -v ON_ERROR_STOP=1)
 # ---------- زنجیره‌ها ----------
 declare -A CHAIN TEST
 CHAIN[core]="00_foundation 10_core";                                   TEST[core]=10_core_test
-CHAIN[ledger]="00_foundation 20_ledger";                               TEST[ledger]=20_ledger_test
+CHAIN[ledger]="00_foundation 10_core 20_ledger";                       TEST[ledger]=20_ledger_test
 CHAIN[masterdata]="00_foundation 10_core 25_masterdata";               TEST[masterdata]=25_masterdata_test
 CHAIN[commerce]="00_foundation 10_core 20_ledger 25_masterdata 30_commerce";         TEST[commerce]=30_commerce_test
 CHAIN[treasury_pos]="00_foundation 10_core 20_ledger 25_masterdata 40_treasury_pos"; TEST[treasury_pos]=40_treasury_pos_test

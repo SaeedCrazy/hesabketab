@@ -1042,7 +1042,7 @@ CREATE TABLE IF NOT EXISTS treasury.petty_cash_claim_line (
   vat_treatment         text NOT NULL DEFAULT 'expense' CHECK (vat_treatment IN ('expense','input_credit')),
   seller_taxid          text CHECK (seller_taxid ~ '^([0-9]{10,12}|[0-9]{14})$'),
   tax_invoice_taxid     text CHECK (tax_invoice_taxid ~ '^[0-9A-Z]{22}$'),
-  tax_purchase_entry_id uuid,     -- tax.purchase_entry (FK دوستونی fk_petty_cash_claim_line__tax_purchase_entry در 99_cross_fk؛ §۱۲)؛ برای input_credit در ثبت اجباری
+  tax_purchase_entry_id uuid,     -- tax.purchase_entry (FK سه‌ستونی fk_petty_cash_claim_line__tax_purchase_entry در 99_cross_fk: فقط ثبتِ ساخته‌شده برای همین سطر، source_line_id = id؛ CR-CMP-28، §۱۲)؛ برای input_credit در ثبت اجباری
   PRIMARY KEY (id),
   UNIQUE (tenant_id, id),
   UNIQUE (tenant_id, claim_id, line_no),
@@ -1055,8 +1055,14 @@ CREATE TABLE IF NOT EXISTS treasury.petty_cash_claim_line (
   CONSTRAINT petty_line_account CHECK (num_nonnulls(posting_key, account_id) = 1),
   CONSTRAINT petty_line_vat CHECK (vat_amount < amount),
   CONSTRAINT petty_line_vat_credit CHECK (vat_treatment = 'expense'
-                                          OR (vat_amount > 0 AND seller_taxid IS NOT NULL AND tax_invoice_taxid IS NOT NULL))
+                                          OR (vat_amount > 0 AND seller_taxid IS NOT NULL AND tax_invoice_taxid IS NOT NULL
+                                              AND vendor_party_id IS NOT NULL))
 );
+-- 07:CR-CMP-28 بند ۲: اعتبار مالیات خرید تأمین‌کنندهٔ شناخته‌شده می‌خواهد (tax.purchase_entry.supplier_party_id NOT NULL و فهرست
+-- مادهٔ ۱۶۹ مشخصات فروشنده را می‌خواهد). اعمال دوباره روی پایگاه پیشین قید را با تعریف تازه جایگزین می‌کند.
+ALTER TABLE treasury.petty_cash_claim_line DROP CONSTRAINT IF EXISTS petty_line_vat_credit;
+ALTER TABLE treasury.petty_cash_claim_line ADD CONSTRAINT petty_line_vat_credit CHECK (vat_treatment = 'expense'
+  OR (vat_amount > 0 AND seller_taxid IS NOT NULL AND tax_invoice_taxid IS NOT NULL AND vendor_party_id IS NOT NULL));
 SELECT core.enable_tenant_rls('treasury.petty_cash_claim_line');
 
 -- =====================================================================

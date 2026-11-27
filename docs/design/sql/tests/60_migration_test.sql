@@ -21,7 +21,8 @@
 --   بخش ۴ (postgres): T29 کاتالوگ پروفایل و مترادف و لایهٔ دوم تریگرها (حتی برای مالک جدول‌ها)، T30 lint امنیتی هسته،
 --          رجیستری صدور و بستار FK آن، تحویل uplink، مجوزها و grantهای فقط‌افزودنی؛ T32 هم‌روندی با دو نشست واقعی
 --          (dblink؛ در نبود افزونه SKIP)؛ T34 قرارداد رویداد با پنل مالک (بازپخش در DDL واقعی 70_platform.sql) و بردارهای
---          taxid بخش ۰۷ (RV-MG-10، RV-IT-12)؛ T35 شرکت آزمایشی: مدت نگهداری و پاک‌سازی خودکار (مستأجر P؛ D3-3)؛
+--          taxid بخش ۰۷ (RV-MG-10، RV-IT-12)؛ T35 شرکت آزمایشی: پرچم rehearsal در جدول پنل مالک (CR-MG31)، مدت نگهداری و
+--          پاک‌سازی خودکار (مستأجر P؛ D3-3)؛
 --          T36 توقف پیشاپیش با کار راه‌اندازی (D3-7)؛ T33 (آخر) موجودی اشیای اسکیما و «زنده بودن» هر CHECK، FK و تریگر touch.
 -- پوشش (RV-MG-11): جهش هر raise_error، هر assert_job_status/assert_human_act، فهرست دستی شرط‌های گیت، و حذف هر CHECK،
 -- UNIQUE و تریگر؛ نتیجه و بازمانده‌های دسترس‌ناپذیر در سند §۹-۷.
@@ -57,6 +58,8 @@
 -- 70_platform.sql (پایگاه کنترل جداست؛ T34 همین متن را در اسکیمای موقت mgplt بازسازی می‌کند و payloadها را در آن بازپخش می‌کند)
 \set moadian_vectors `cat :moadian_vectors_file`
 \set plt_job_stat_ddl `sed -n '/^CREATE TABLE IF NOT EXISTS platform.migration_job_stat (/,/^);/p' :platform_sql_file`
+-- ستون‌هایی که 70 پس از CREATE با ALTER می‌افزاید (مثل rehearsal، D3-3) هم بخشی از همان قرارداد جدول‌اند
+\set plt_job_stat_alter `sed -n '/^ALTER TABLE platform.migration_job_stat ADD COLUMN /p' :platform_sql_file`
 \set plt_dict_kind_fn `sed -n '/^CREATE OR REPLACE FUNCTION platform.migration_dict_kind(/,/^\$\$;/p' :platform_sql_file`
 
 -- =====================================================================
@@ -2573,8 +2576,10 @@ END $$;
 RESET ROLE;
 SELECT set_config('test.plt_ddl', :'plt_job_stat_ddl', false);
 SELECT set_config('test.plt_fn', :'plt_dict_kind_fn', false);
+SELECT set_config('test.plt_alter', :'plt_job_stat_alter', false);
 DO $$
 DECLARE v_ddl text := current_setting('test.plt_ddl'); v_fn text := current_setting('test.plt_fn');
+        v_alter text := current_setting('test.plt_alter'); v_stmt text;
 BEGIN
   PERFORM public.mg_assert(v_ddl LIKE 'CREATE TABLE IF NOT EXISTS platform.migration_job_stat (%' AND v_ddl LIKE '%channel%',
                            'T34 the platform migration_job_stat DDL is read from 70_platform.sql');
@@ -2582,13 +2587,47 @@ BEGIN
   v_ddl := regexp_replace(v_ddl, '\s+REFERENCES\s+platform\.[a-z_]+\s*\([a-z_]+\)', '', 'g');
   v_ddl := replace(v_ddl, 'platform.migration_job_stat', 'mgplt.migration_job_stat');
   v_fn := replace(v_fn, 'platform.migration_dict_kind', 'mgplt.migration_dict_kind');
-  PERFORM public.mg_assert(position('platform.' IN v_ddl) = 0 AND position('platform.' IN v_fn) = 0, 'T34 only control-plane FKs were dropped from the replayed DDL');
+  v_alter := regexp_replace(v_alter, '\s+REFERENCES\s+platform\.[a-z_]+\s*\([a-z_]+\)', '', 'g');
+  v_alter := replace(v_alter, 'platform.migration_job_stat', 'mgplt.migration_job_stat');
+  PERFORM public.mg_assert(position('platform.' IN v_ddl) = 0 AND position('platform.' IN v_fn) = 0 AND position('platform.' IN v_alter) = 0,
+                           'T34 only control-plane FKs were dropped from the replayed DDL');
   DROP SCHEMA IF EXISTS mgplt CASCADE;
   CREATE SCHEMA mgplt;
   EXECUTE v_ddl;
+  FOREACH v_stmt IN ARRAY regexp_split_to_array(v_alter, '\n') LOOP
+    IF btrim(v_stmt) <> '' THEN EXECUTE v_stmt; END IF;
+  END LOOP;
   EXECUTE v_fn;
+  -- D3-3 / CR-MG31: جدول پنل مالک ستون rehearsal را دارد (کار تمرینی بیرون از صورتحساب و آمار پولی)
+  PERFORM public.mg_assert(EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = 'mgplt.migration_job_stat'::regclass
+                                      AND a.attname = 'rehearsal' AND a.atttypid = 'boolean'::regtype AND a.attnotnull AND NOT a.attisdropped),
+                           'T34 D3-3 the platform migration_job_stat has the boolean rehearsal column');
   GRANT USAGE ON SCHEMA mgplt TO hk_app;
   GRANT SELECT, INSERT, UPDATE ON mgplt.migration_job_stat TO hk_app;
+END $$;
+-- گرداننده job_stat پلتفرم (همان نگاشت ۰۸ §۵-۱۶): payload ← ستون‌های جدول؛ rehearsal فقط در درج (پس از آن ثابت، مثل نگهبان 70)
+CREATE OR REPLACE FUNCTION public.mg_replay_job_stat(p_jobs uuid[]) RETURNS integer
+LANGUAGE plpgsql AS $$
+DECLARE e record; n integer := 0;
+BEGIN
+  FOR e IN SELECT o.tenant_id, o.payload, o.occurred_at FROM core.outbox_event o
+            WHERE o.aggregate_id = ANY (p_jobs) AND o.event_type = 'migration.job.status_changed' ORDER BY o.seq LOOP
+    INSERT INTO mgplt.migration_job_stat (tenant_id, job_id, source_system, profile_code, profile_version, channel, assisted, rehearsal,
+                                         batch_id, status, rows_total, rows_failed, issues_by_code, started_at, finished_at, source_event_at)
+    VALUES (e.tenant_id, (e.payload ->> 'job_id')::uuid, e.payload ->> 'source_system', e.payload ->> 'profile_code',
+            (e.payload ->> 'profile_version')::integer, e.payload ->> 'channel', (e.payload ->> 'assisted')::boolean,
+            (e.payload ->> 'rehearsal')::boolean,
+            '60b00000-0000-7000-8000-0000000ba7c1', e.payload ->> 'to', (e.payload #>> '{counts,raw}')::bigint,
+            (e.payload #>> '{counts,blocked}')::bigint, e.payload #> '{counts,issues_by_code}',
+            (e.payload ->> 'started_at')::timestamptz, (e.payload ->> 'finished_at')::timestamptz, e.occurred_at)
+    ON CONFLICT (tenant_id, job_id) DO UPDATE
+       SET status = EXCLUDED.status, profile_code = EXCLUDED.profile_code, profile_version = EXCLUDED.profile_version,
+           assisted = EXCLUDED.assisted, rows_total = EXCLUDED.rows_total, rows_failed = EXCLUDED.rows_failed,
+           issues_by_code = EXCLUDED.issues_by_code, finished_at = EXCLUDED.finished_at, source_event_at = EXCLUDED.source_event_at
+     WHERE mgplt.migration_job_stat.rehearsal = EXCLUDED.rehearsal;     -- پرچم تمرین هرگز در میانهٔ کار عوض نمی‌شود
+    n := n + 1;
+  END LOOP;
+  RETURN n;
 END $$;
 
 SET ROLE hk_app;
@@ -2627,22 +2666,10 @@ BEGIN
                                          AND (o.actor_user_id IS NOT NULL OR o.payload ?| ARRAY['created_by','title','actor','user_id'])),
                            'T34 status_changed carries no person');
   -- بازپخش در جدول پلتفرم (همان نگاشت گرداننده job_stat؛ ۰۸ §۵-۱۶)
-  FOR e IN SELECT o.tenant_id, o.payload, o.occurred_at FROM core.outbox_event o
-            WHERE o.aggregate_id = ANY (v_jobs) AND o.event_type = 'migration.job.status_changed' ORDER BY o.seq LOOP
-    INSERT INTO mgplt.migration_job_stat (tenant_id, job_id, source_system, profile_code, profile_version, channel, assisted, batch_id,
-                                         status, rows_total, rows_failed, issues_by_code, started_at, finished_at, source_event_at)
-    VALUES (e.tenant_id, (e.payload ->> 'job_id')::uuid, e.payload ->> 'source_system', e.payload ->> 'profile_code',
-            (e.payload ->> 'profile_version')::integer, e.payload ->> 'channel', (e.payload ->> 'assisted')::boolean,
-            '60b00000-0000-7000-8000-0000000ba7c1', e.payload ->> 'to', (e.payload #>> '{counts,raw}')::bigint,
-            (e.payload #>> '{counts,blocked}')::bigint, e.payload #> '{counts,issues_by_code}',
-            (e.payload ->> 'started_at')::timestamptz, (e.payload ->> 'finished_at')::timestamptz, e.occurred_at)
-    ON CONFLICT (tenant_id, job_id) DO UPDATE
-       SET status = EXCLUDED.status, profile_code = EXCLUDED.profile_code, profile_version = EXCLUDED.profile_version,
-           assisted = EXCLUDED.assisted, rows_total = EXCLUDED.rows_total, rows_failed = EXCLUDED.rows_failed,
-           issues_by_code = EXCLUDED.issues_by_code, finished_at = EXCLUDED.finished_at, source_event_at = EXCLUDED.source_event_at;
-  END LOOP;
+  PERFORM public.mg_assert(public.mg_replay_job_stat(v_jobs) = 2 * n, 'T34 every status_changed of the sample jobs is replayed');
   SELECT count(*) INTO v_rows FROM mgplt.migration_job_stat s2 JOIN migration.job j3 ON j3.tenant_id = s2.tenant_id AND j3.id = s2.job_id
    WHERE s2.source_system = j3.source_system AND s2.channel = j3.channel AND s2.assisted = j3.assisted AND s2.status = 'cancelled'
+     AND s2.rehearsal = j3.is_rehearsal AND NOT s2.rehearsal
      AND s2.finished_at IS NOT NULL AND s2.profile_code IS NOT DISTINCT FROM j3.profile_code
      AND s2.profile_version IS NOT DISTINCT FROM j3.profile_version;
   PERFORM public.mg_assert(v_rows = current_setting('test.t34_pairs')::int,
@@ -2719,7 +2746,7 @@ SELECT public.mg_assert(bool_and(migration.taxid_is_valid(x.v)), 'T34 RV-IT-12 a
   FROM jsonb_array_elements_text((:'moadian_vectors')::jsonb -> 'accepted') AS x(v);
 SELECT public.mg_assert(NOT bool_or(migration.taxid_is_valid(x.v)), 'T34 RV-IT-12 invalid taxid vectors are invalid')
   FROM jsonb_array_elements_text((:'moadian_vectors')::jsonb -> 'invalid') AS x(v);
-DROP SCHEMA mgplt CASCADE;
+-- (اسکیمای mgplt تا بازپخش کار تمرینی T35 می‌ماند)
 
 -- =====================================================================
 -- T35: شرکت آزمایشی تمرین انتقال داده (تصمیم مالک D3-3؛ INV-MIG-42، INV-MIG-45)
@@ -2791,8 +2818,15 @@ BEGIN
   PERFORM public.mg_assert((SELECT bool_and((payload ->> 'rehearsal')::boolean) FROM core.outbox_event
                              WHERE event_type = 'migration.job.status_changed' AND aggregate_id = jr),
                            'T35 D3-3 the rehearsal flag travels in status_changed (the platform keeps it out of billing)');
+  -- CR-MG31: بازپخش در جدول واقعی پنل مالک (T34): فقط کار شرکت آزمایشی rehearsal = true دارد
+  PERFORM public.mg_assert(public.mg_replay_job_stat(ARRAY[jr, jl]) > 0, 'T35 D3-3 the rehearsal and live job events replay');
+  PERFORM public.mg_assert((SELECT s.rehearsal FROM mgplt.migration_job_stat s WHERE s.tenant_id = t AND s.job_id = jr)
+                           AND NOT (SELECT s.rehearsal FROM mgplt.migration_job_stat s WHERE s.tenant_id = t AND s.job_id = jl),
+                           'T35 D3-3 CR-MG31 the platform job stat marks the rehearsal job (and only it) as rehearsal');
 END $$;
 RESET ROLE;
+DROP FUNCTION public.mg_replay_job_stat(uuid[]);
+DROP SCHEMA mgplt CASCADE;
 
 -- مدت نگهداری از حق استفادهٔ پلتفرم (hkstate/1 ← core.tenant_entitlement)؛ بازهٔ ۱..۳۶۵ روز
 DO $$

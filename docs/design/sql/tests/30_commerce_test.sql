@@ -3099,4 +3099,43 @@ BEGIN
                'T94 the posted batch holds exactly the invoices its journal covers');
 END $$;
 
+-- ---------- T95 (D-C16، 05:CR-C25): فرمول برگشت با بردار مشترک دستگاه صندوق، پایتون و پایگاه داده ----------
+-- sales.return_discount_share همان فرمولی است که sales.invoice_verify برای HK_SALES_RETURN_DISCOUNT به کار می‌برد؛ ناخالص، خالص و
+-- مالیات هر بردار با قیدهای سطر (trunc(q × fee) و trunc(خالص × نرخ / 100)) هم‌خوان است. جمع سهم‌های یک دنبالهٔ کامل = تخفیف کل.
+\if :{?pricing_returns_file}
+\else
+  \set pricing_returns_file docs/design/sql/tests/pricing_returns_v1.json
+\endif
+\set pricing_returns `cat :pricing_returns_file`
+RESET ROLE;
+CREATE TEMP TABLE t95_vec AS
+  SELECT * FROM jsonb_to_recordset((:'pricing_returns')::jsonb -> 'vectors')
+    AS x(id text, discount_total numeric, sold_qty numeric, prev_returned_qty numeric, return_qty numeric, minor_unit smallint,
+         unit_fee numeric, vat_rate numeric, expected_discount_share numeric, expected_gross numeric, expected_net numeric, expected_vat numeric);
+DO $$
+DECLARE r record; v_share numeric; v_gross numeric; v_net numeric; v_vat numeric;
+BEGIN
+  PERFORM c_ok((SELECT count(*) FROM t95_vec) >= 10, 'T95 CR-C25 return vectors loaded');
+  FOR r IN SELECT * FROM t95_vec LOOP
+    v_share := sales.return_discount_share(r.discount_total, r.sold_qty, r.prev_returned_qty, r.return_qty, r.minor_unit);
+    v_gross := trunc(r.return_qty * r.unit_fee, r.minor_unit);
+    v_net := v_gross - v_share;
+    v_vat := trunc(v_net * r.vat_rate / 100, r.minor_unit);
+    PERFORM c_ok(v_share = r.expected_discount_share AND v_gross = r.expected_gross AND v_net = r.expected_net AND v_vat = r.expected_vat,
+                 format('T95 CR-C25 return vector %s (share %s/%s, gross %s/%s, net %s/%s, vat %s/%s)', r.id, v_share, r.expected_discount_share,
+                        v_gross, r.expected_gross, v_net, r.expected_net, v_vat, r.expected_vat));
+  END LOOP;
+  -- دنبالهٔ ۱+۱+۱ از ۳ (تخفیف ۱۰۰۰): ۳۳۳ + ۳۳۳ + ۳۳۴ = ۱۰۰۰؛ آخرین برگشت باقی‌مانده را می‌گیرد
+  PERFORM c_ok(sales.return_discount_share(1000, 3, 0, 1, 0::smallint) + sales.return_discount_share(1000, 3, 1, 1, 0::smallint)
+               + sales.return_discount_share(1000, 3, 2, 1, 0::smallint) = 1000
+               AND sales.return_discount_share(1000, 3, 2, 1, 0::smallint) = 334,
+               'T95 CR-C25 the shares of a complete return sequence add up to the line discount (last return takes the remainder)');
+  PERFORM c_ok(pg_get_functiondef('sales.invoice_verify()'::regprocedure) LIKE '%sales.return_discount_share(%',
+               'T95 CR-C25 sales.invoice_verify checks returns with the shared formula');
+  -- مقایسهٔ مبلغ GL با سند فقط از ویوی منتشرشدهٔ ledger (قرارداد ۰۳؛ RV-IT2-09)
+  PERFORM c_ok(pg_get_functiondef('inventory.assert_gl_amounts(uuid, jsonb, numeric)'::regprocedure) LIKE '%ledger.v_journal_line%'
+               AND pg_get_functiondef('inventory.assert_gl_amounts(uuid, jsonb, numeric)'::regprocedure) NOT LIKE '%ledger.journal_line %',
+               'T95 inventory.assert_gl_amounts reads only the published ledger.v_journal_line');
+END $$;
+
 \echo 'ALL 30_commerce TESTS PASSED'

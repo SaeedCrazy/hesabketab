@@ -21,7 +21,7 @@
 --            پایین‌دست هرگز ماژول بالادست را import نمی‌کند؛ شناسه را از payload فرمان/رویداد می‌گیرد.
 --   R-XFK-6  FKهایی که مقصدشان در فایل‌های پیش‌نیاز همان ماژول است جایشان در فایل خود ماژول است (R-ORDER).
 --            FKهای بخش ۰۴ به core اکنون در 25_masterdata.sql ساخته می‌شوند (زنجیرهٔ 00 → 10 → 25) و بند ۳ این فایل آن‌ها را
---            «هم‌ارز» می‌شناسد (R-XFK-4)؛ FKهای بخش ۰۳ به core تا وقتی 10_core پیش‌نیاز 20_ledger شود این‌جا ساخته می‌شوند.
+--            «هم‌ارز» می‌شناسد (R-XFK-4)؛ FKهای بخش ۰۳ به core هم در 20_ledger.sql ساخته می‌شوند (زنجیرهٔ 00 → 10 → 20).
 -- =====================================================================
 \set ON_ERROR_STOP 1
 SET client_min_messages = warning;
@@ -127,33 +127,13 @@ SELECT fk, pg_temp.hk_add_fk(fk, src::regclass, cols, dst::regclass, refcols, da
 ) AS v(fk, src, cols, dst, refcols, dag);
 
 -- =====================================================================
--- ۲. ledger → core و parties (هم‌جهت DAG). مبدأ: 03-ledger.md:1383-1432 (§۱۲؛ ۲۱ دستور، نام‌ها بی‌تغییر)
---    پس از آن‌که 10_core پیش‌نیاز 20_ledger شود (R-ORDER) جای این‌ها در 20_ledger.sql است (R-XFK-6).
+-- ۲. ledger → parties (هم‌جهت DAG). مبدأ: 03-ledger.md §۱۲ و 04-masterdata.md:1808.
+--    ۲۰ FK بخش ۰۳ به core از وقتی 10_core پیش‌نیاز 20_ledger شد (R-ORDER) در خود 20_ledger.sql (بخش ۲۲) ساخته می‌شوند
+--    (R-XFK-6). این یکی این‌جا می‌ماند، چون 20 و 25 نسبت به هم مستقل‌اند.
 -- =====================================================================
 SELECT fk, pg_temp.hk_add_fk(fk, src::regclass, cols, dst::regclass, refcols) AS status FROM (VALUES
-  ('fk_journal__core_number_issued',             'ledger.journal',             '{tenant_id,number_issued_id}'::text[],    'core.number_issued',     '{tenant_id,id}'::text[]),      -- 03-ledger.md:1385
-  ('fk_journal__core_approval_request',          'ledger.journal',             '{tenant_id,approval_request_id}',         'core.approval_request',  '{tenant_id,id}'),              -- 03-ledger.md:1387
-  ('fk_journal_draft__core_approval_request',    'ledger.journal_draft',       '{tenant_id,approval_request_id}',         'core.approval_request',  '{tenant_id,id}'),              -- 03-ledger.md:1389
-  ('fk_fiscal_period__core_approval_request',    'ledger.fiscal_period',       '{tenant_id,status_approval_ref}',         'core.approval_request',  '{tenant_id,id}'),              -- 03-ledger.md:1391
-  ('fk_period_status_event__core_approval_request', 'ledger.period_status_event', '{tenant_id,approval_ref}',          'core.approval_request',  '{tenant_id,id}'),              -- 03-ledger.md:1393
-  ('fk_eledger_export__core_attachment',         'ledger.eledger_export',      '{tenant_id,file_attachment_id}',          'core.attachment',        '{tenant_id,id}'),              -- 03-ledger.md:1395
-  -- ستون‌های کنشگر → عضویت (C-L08 / R-ACTOR). کنشگر سیستمی = NULL.
-  ('fk_journal__core_tenant_membership_posted',     'ledger.journal',         '{tenant_id,posted_by}',          'core.tenant_membership', '{tenant_id,user_id}'),   -- 03-ledger.md:1399
-  ('fk_journal__core_tenant_membership_reviewed',   'ledger.journal',         '{tenant_id,reviewed_by}',        'core.tenant_membership', '{tenant_id,user_id}'),   -- 03-ledger.md:1401
-  ('fk_journal__core_tenant_membership_finalized',  'ledger.journal',         '{tenant_id,finalized_by}',       'core.tenant_membership', '{tenant_id,user_id}'),   -- 03-ledger.md:1403
-  ('fk_journal_draft__core_tenant_membership',      'ledger.journal_draft',   '{tenant_id,created_by}',         'core.tenant_membership', '{tenant_id,user_id}'),   -- 03-ledger.md:1405
-  ('fk_fiscal_year__core_tenant_membership_closed', 'ledger.fiscal_year',     '{tenant_id,closed_by}',          'core.tenant_membership', '{tenant_id,user_id}'),   -- 03-ledger.md:1407
-  ('fk_fiscal_year__core_tenant_membership_locked', 'ledger.fiscal_year',     '{tenant_id,locked_by}',          'core.tenant_membership', '{tenant_id,user_id}'),   -- 03-ledger.md:1409
-  ('fk_fiscal_period__core_tenant_membership_status','ledger.fiscal_period',  '{tenant_id,status_changed_by}',  'core.tenant_membership', '{tenant_id,user_id}'),   -- 03-ledger.md:1411
-  ('fk_period_status_event__core_tenant_membership','ledger.period_status_event','{tenant_id,actor_user_id}',   'core.tenant_membership', '{tenant_id,user_id}'),   -- 03-ledger.md:1413
-  ('fk_period_module_lock__core_tenant_membership', 'ledger.period_module_lock','{tenant_id,locked_by}',        'core.tenant_membership', '{tenant_id,user_id}'),   -- 03-ledger.md:1415
-  ('fk_exchange_rate__core_tenant_membership',      'ledger.exchange_rate',   '{tenant_id,entered_by}',         'core.tenant_membership', '{tenant_id,user_id}'),   -- 03-ledger.md:1417
-  ('fk_recurring_journal__core_tenant_membership',  'ledger.recurring_journal','{tenant_id,created_by}',        'core.tenant_membership', '{tenant_id,user_id}'),   -- 03-ledger.md:1419
-  ('fk_year_close_run__core_tenant_membership',     'ledger.year_close_run',  '{tenant_id,started_by}',         'core.tenant_membership', '{tenant_id,user_id}'),   -- 03-ledger.md:1421
-  ('fk_fx_revaluation_run__core_tenant_membership', 'ledger.fx_revaluation_run','{tenant_id,created_by}',       'core.tenant_membership', '{tenant_id,user_id}'),   -- 03-ledger.md:1423
-  ('fk_eledger_export__core_tenant_membership',     'ledger.eledger_export',  '{tenant_id,generated_by}',       'core.tenant_membership', '{tenant_id,user_id}'),   -- 03-ledger.md:1425
   -- ledger (L3) → parties (L2)؛ 03-ledger.md:1430 و 04-masterdata.md:1808
-  ('fk_dimension_value__parties_party',             'ledger.dimension_value', '{tenant_id,party_id}',           'parties.party',          '{tenant_id,id}')
+  ('fk_dimension_value__parties_party',             'ledger.dimension_value', '{tenant_id,party_id}'::text[],  'parties.party',          '{tenant_id,id}'::text[])
 ) AS v(fk, src, cols, dst, refcols);
 
 -- =====================================================================
@@ -247,12 +227,15 @@ SELECT fk, pg_temp.hk_add_fk(fk, src::regclass, cols, dst::regclass, refcols, da
 --    سطر صورت‌خرج تنخواه با ارزش افزودهٔ قابل‌کسر (vat_treatment='input_credit') پیش از ثبت در دفتر خرید مالیاتی ثبت می‌شود
 --    (TaxRegisterService.record_purchase؛ 06:925 و HK_TRS_PETTY_VAT_REGISTER). کد treasury همان سرویس tax را صدا می‌زند، پس یال
 --    treasury → tax یک وابستگی واقعی کد است، نه فقط یکپارچگی رکورد؛ برای همین برچسب HK_DAG_EXCEPTION نمی‌گیرد و در depends_on
---    اعلام شده است (چرخه ندارد: tax به treasury وابسته نیست). دوستونی: tax.purchase_entry فقط UNIQUE (tenant_id, id) دارد و سطر
---    صورت‌خرج company_id ندارد؛ هم‌شرکتی را TaxRegisterService با منبع treasury.petty_cash_claim می‌سنجد (06 §۱۲).
+--    اعلام شده است (چرخه ندارد: tax به treasury وابسته نیست). سه‌ستونی «همان سطر» (07:CR-CMP-28): سطر صورت‌خرج company_id ندارد،
+--    ولی ثبت دفتر خرید هر سطر source_line_id = همان سطر دارد (کلید purchase_entry_line_link_key در 50)، پس سطر فقط به ثبتِ
+--    ساخته‌شده برای خودش اشاره می‌کند؛ هم‌شرکتی را TaxRegisterService با منبع treasury.petty_cash_claim می‌سنجد (06 §۱۲).
 -- =====================================================================
 SELECT fk, pg_temp.hk_add_fk(fk, src::regclass, cols, dst::regclass, refcols) AS status FROM (VALUES
-  ('fk_petty_cash_claim_line__tax_purchase_entry', 'treasury.petty_cash_claim_line', '{tenant_id,tax_purchase_entry_id}'::text[],
-   'tax.purchase_entry', '{tenant_id,id}'::text[])                                                  -- 06-treasury-pos.md §۱۲ (CR-T21)
+  -- سه‌ستونی (07:CR-CMP-28 بند ۱): سطر صورت‌خرج فقط به ثبتِ دفتر خرید مالیاتی اشاره می‌کند که برای خود همین سطر ساخته شده
+  -- (purchase_entry.source_line_id = سطر)، روی کلید purchase_entry_line_link_key در 50
+  ('fk_petty_cash_claim_line__tax_purchase_entry', 'treasury.petty_cash_claim_line', '{tenant_id,tax_purchase_entry_id,id}'::text[],
+   'tax.purchase_entry', '{tenant_id,id,source_line_id}'::text[])                                   -- 06-treasury-pos.md §۱۲ (CR-T21، CR-CMP-28)
 ) AS v(fk, src, cols, dst, refcols);
 
 -- ---------- عمداً بیرون از این فایل ----------

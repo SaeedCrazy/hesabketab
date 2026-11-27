@@ -203,6 +203,7 @@ BEGIN
     ('core.export_table_registry', 'کاتالوگ'), ('core.retention_class', 'کاتالوگ'),
     ('core.outbox_claim_cursor', '02 RV-X4-03: مکان‌نمای برداشت outbox، فقط hk_dispatcher؛ بدون دادهٔ مستأجر'),
     ('core.print_model', 'کاتالوگ کدمحور (02 قالب چاپ)'), ('core.print_template_def', 'کاتالوگ کدمحور (02 قالب چاپ)'),
+    ('core.tenant_write_allowlist', 'کاتالوگ سراسری حصار نوشتن مستأجر غیرفعال (01 §4-5-ج، RV-ARCH-07)؛ نقش‌های زمان اجرا فقط SELECT'),
     ('ledger.journal_type', 'کاتالوگ'), ('ledger.posting_key', 'کاتالوگ'), ('ledger.dimension_type_catalog', 'کاتالوگ'),
     ('ledger.coa_template', 'دادهٔ استاندارد R-STDDATA'), ('ledger.coa_template_account', 'R-STDDATA'),
     ('ledger.coa_template_posting_rule', 'R-STDDATA'), ('ledger.subledger_source', 'کاتالوگ'),
@@ -508,11 +509,11 @@ END $$;
 -- ---------- A5: SECURITY DEFINER فقط از فهرست مجاز مستند و با پنج شرط D-32 ----------
 -- شرط ۴ D-32 («tenant_id را خودش با core.current_tenant_id() مقایسه کند») صریح است: تکیه بر RLS جدول‌ها کافی نیست، چون مالک
 -- definer روی جدول‌های دیگر policy «definer_read USING (true)» دارد و هر بازنویسی تابع ممکن است بی‌صدا از آن عبور کند.
--- فهرست مجاز = «فهرست مجاز v1» در 01 D-32 (آینهٔ deploy/ci/secdef-allowlist.toml که هنوز فایلی در مخزن نیست):
+-- فهرست مجاز = «فهرست مجاز v1» در 01 D-32 (آینهٔ deploy/ci/secdef-allowlist.toml؛ برابری فایل با پایگاه داده در A5.secdef_allowlist_file_mirrors):
 --   02 §4-3/D-02 (hk_core_definer): auth_resolve_login/api_key/token، member_invite، device_revoke_sessions، number_next،
 --      number_reserve_range، number_record_external، number_void، number_void_range، number_close_reservation،
---      apply_desired_state، provision_tenant (RV-X4-03)، tenant_write_fence (01 §4-5-ج؛ هنوز ساخته نشده)
---   02 (hk_audit_writer): audit_seal، audit_checkpoint_create؛ 01 §4-5-ج (hk_stats_reader): tenant_write_drain (هنوز ساخته نشده)
+--      apply_desired_state، provision_tenant (RV-X4-03)، tenant_write_fence (01 §4-5-ج)
+--   02 (hk_audit_writer): audit_seal، audit_checkpoint_create؛ 01 §4-5-ج (hk_stats_reader): tenant_write_drain
 --   03 D-L24 (hk_ledger_definer): bucket_from_lines، compact_balance_buckets، rebuild_balance_buckets، fiscal_period_history
 --   05 D-C02/CR-C04: ده تابع inventory (hk_inventory_definer)
 --   06، 07 (D-CMP «هیچ»)، 08، 10 (§4 «هیچ»): هیچ
@@ -575,6 +576,59 @@ BEGIN
     FROM pg_proc p JOIN public.it_dp_schemas() s ON s.oid = p.pronamespace
    WHERE p.prosecdef AND 'p_tenant' = ANY (p.proargnames) AND has_function_privilege('hk_app', p.oid, 'EXECUTE');
   PERFORM it_rec('A', 'A5.secdef_tenant_param_not_callable', v IS NULL, 'definer functions taking p_tenant executable by hk_app: ' || v);
+END $$;
+
+-- A5 (آشتی نهایی): فایل deploy/ci/secdef-allowlist.toml (آینهٔ ۰۱ D-32 که CI از آن می‌خواند) دقیقاً همان توابع definer پایگاه داده با
+-- همان مالک و همان پرچم tenant_free است؛ و deploy/ci/read-only-allowlist.toml دقیقاً همان ردیف‌های core.tenant_write_allowlist (A9)
+\if :{?secdef_toml_file}
+\else
+  \set secdef_toml_file deploy/ci/secdef-allowlist.toml
+\endif
+\if :{?ro_toml_file}
+\else
+  \set ro_toml_file deploy/ci/read-only-allowlist.toml
+\endif
+\set secdef_toml `cat :secdef_toml_file`
+\set ro_toml `cat :ro_toml_file`
+SELECT set_config('it.secdef_toml', :'secdef_toml', false) IS NOT NULL AS loaded \gset
+SELECT set_config('it.ro_toml', :'ro_toml', false) IS NOT NULL AS loaded \gset
+DO $$
+DECLARE v text; v_n int;
+BEGIN
+  WITH f AS (
+    SELECT m[1] AS fn, m[2] AS owner, m[3]::boolean AS tenant_free
+      FROM regexp_matches(current_setting('it.secdef_toml'),
+             '\[\[function\]\]\s*\nname = "([a-z_]+\.[a-z_]+)"\s*\nowner = "([a-z_]+)"\s*\ntenant_free = (true|false)', 'g') m
+  ), d AS (
+    SELECT n.nspname || '.' || p.proname AS fn, r.rolname AS owner
+      FROM pg_proc p JOIN public.it_dp_schemas() s ON s.oid = p.pronamespace JOIN pg_namespace n ON n.oid = p.pronamespace
+      JOIN pg_roles r ON r.oid = p.proowner
+     WHERE p.prosecdef
+  )
+  SELECT count(*) FILTER (WHERE true), string_agg(x, ', ' ORDER BY x) INTO v_n, v FROM (
+    SELECT 'in file only: ' || f.fn AS x FROM f WHERE NOT EXISTS (SELECT 1 FROM d WHERE d.fn = f.fn AND d.owner = f.owner)
+    UNION ALL
+    SELECT 'in database only: ' || d.fn || ' (' || d.owner || ')' FROM d WHERE NOT EXISTS (SELECT 1 FROM f WHERE f.fn = d.fn AND f.owner = d.owner)
+    UNION ALL
+    SELECT 'tenant_free mismatch: ' || f.fn FROM f
+     WHERE f.tenant_free <> (f.fn IN ('core.auth_resolve_login','core.auth_resolve_api_key','core.auth_resolve_token','core.tenant_write_drain'))) q;
+  PERFORM it_rec('A', 'A5.secdef_allowlist_file_mirrors', v IS NULL
+                 AND (SELECT count(*) FROM regexp_matches(current_setting('it.secdef_toml'), '\[\[function\]\]', 'g')) = 31,
+                 'deploy/ci/secdef-allowlist.toml differs from the definer functions of the database: ' || coalesce(v, 'count <> 31'), 'D-32', 'architecture');
+  WITH f AS (
+    SELECT m[1] AS kind, m[2] AS pat, m[3] AS mode, (SELECT array_agg(btrim(x, ' "') ORDER BY btrim(x, ' "')) FROM unnest(string_to_array(m[4], ',')) x) AS sts
+      FROM regexp_matches(current_setting('it.ro_toml'),
+             '\[\[executor\]\]\s*\nkind = "([a-z]+)"\s*\nname_pattern = "([^"]+)"\s*\nmode = "([a-z]+)"\s*\nstatuses = \[([^\]]*)\]', 'g') m
+  ), d AS (
+    SELECT a.executor_kind AS kind, a.name_pattern AS pat, a.mode, (SELECT array_agg(x ORDER BY x) FROM unnest(a.statuses) x) AS sts
+      FROM core.tenant_write_allowlist a
+  )
+  SELECT string_agg(x, ', ' ORDER BY x) INTO v FROM (
+    SELECT 'in file only: ' || f.kind || ':' || f.pat AS x FROM f WHERE NOT EXISTS (SELECT 1 FROM d WHERE (d.kind, d.pat, d.mode, d.sts) = (f.kind, f.pat, f.mode, f.sts))
+    UNION ALL
+    SELECT 'in database only: ' || d.kind || ':' || d.pat FROM d WHERE NOT EXISTS (SELECT 1 FROM f WHERE (d.kind, d.pat, d.mode, d.sts) = (f.kind, f.pat, f.mode, f.sts))) q;
+  PERFORM it_rec('A', 'A9.read_only_allowlist_file_mirrors', v IS NULL AND (SELECT count(*) FROM core.tenant_write_allowlist) = 17,
+                 'deploy/ci/read-only-allowlist.toml differs from core.tenant_write_allowlist: ' || coalesce(v, 'row count <> 17'), 'RV-ARCH-07', 'core');
 END $$;
 
 -- ---------- A6: هر جدول مستأجری در رجیستری صدور (R-EXPORT) و رجیستری بی‌ردیف مرده ----------
@@ -1262,15 +1316,27 @@ BEGIN
   END LOOP;
 END $$;
 
--- RV-IT2-04 شاهد: سند دستی روی دریافتنی تجاری بدون قلم باز؛ check_control_accounts باید اختلاف party را گزارش کند
+-- RV-IT2-04 شاهد (CR-T24): از 06:CR-T18 حساب کنترلی 1201 فقط از sales، purchase، treasury، payroll و migration سند می‌پذیرد،
+-- پس (۱) سند دستی ledger روی آن پیشاپیش با HK_LEDGER_CONTROL_ACCOUNT رد می‌شود (همتای T37/T39 در 40_treasury_pos_test)؛ و (۲) رانش
+-- واقعی فقط از ماژول مجاز بی ثبت قلم باز (OpenItemService.register) ممکن است، و ledger.check_control_accounts باید همان را با
+-- اختلاف party گزارش کند. نگهبان سست نمی‌شود: سند (۲) در زیرتراکنش برگشتی است.
 DO $$
-DECLARE v_n int; v_err text;
+DECLARE v_n int; v_err text; v_manual text;
 BEGIN
   PERFORM it_ctx('A');
   BEGIN
     PERFORM it_jr('A', DATE '2026-05-11', 'ledger', 'ledger.manual', uuidv7(), 'post', jsonb_build_array(
               jsonb_build_object('key', 'sales.receivable', 'dr', 777, 'party', it_k('A.CUST')),
               jsonb_build_object('key', 'sales.revenue', 'cr', 777)), 'manual');
+    v_manual := '<accepted>';
+  EXCEPTION WHEN OTHERS THEN v_manual := SQLERRM;
+  END;
+  PERFORM it_rec('C', 'C2.manual journal on the receivable control account is refused up front', v_manual LIKE 'HK_LEDGER_CONTROL_ACCOUNT:%',
+                 'manual Dr 1201 [customer] 777 / Cr 6101: ' || v_manual, 'CR-T18', 'ledger');
+  BEGIN
+    PERFORM it_jr('A', DATE '2026-05-11', 'sales', 'sales.invoice', uuidv7(), 'post', jsonb_build_array(
+              jsonb_build_object('key', 'sales.receivable', 'dr', 777, 'party', it_k('A.CUST')),
+              jsonb_build_object('key', 'sales.revenue', 'cr', 777)));
     SELECT count(*) INTO v_n FROM ledger.check_control_accounts(it_k('A.CO'), DATE '2026-05-11')
      WHERE subledger_kind = 'party' AND problem = 'difference';
     RAISE EXCEPTION 'IT_ROLLBACK:%', v_n;
@@ -1279,7 +1345,7 @@ BEGIN
     v_n := CASE WHEN SQLERRM LIKE 'IT_ROLLBACK:%' THEN split_part(SQLERRM, ':', 2)::int END;
   END;
   PERFORM it_rec('C', 'C2.receivable drift without an open item is detected by ledger.check_control_accounts', v_n > 0,
-                 coalesce(v_err, 'manual journal Dr 1201 [customer] 777 / Cr 6101 left AR GL <> open items, check_control_accounts returned ' || v_n || ' rows'),
+                 coalesce(v_err, 'sales journal Dr 1201 [customer] 777 / Cr 6101 without an open item left AR GL <> open items, check_control_accounts returned ' || v_n || ' rows'),
                  'RV-IT2-04', 'treasury_pos');
 END $$;
 
@@ -1746,6 +1812,20 @@ BEGIN
   PERFORM it_rec('C', 'C8.petty cash claim line references only an existing tax purchase entry (CR-T21)',
                  v_ok = 'ok' AND v_err LIKE '23503:%fk_petty_cash_claim_line__tax_purchase_entry%', coalesce(v_err, 'accepted'),
                  'RV-TP-10', 'integration');
+END $$;
+-- 07:CR-CMP-28 بند ۱: FK سه‌ستونی «همان سطر» — (tenant_id, tax_purchase_entry_id, id) → (tenant_id, id, source_line_id)؛ پس سطر فقط به
+-- ثبتِ دفتر خرید ساخته‌شده برای خودش اشاره می‌کند (ثبت سطر دیگر با source_line_id دیگر ردیف مقصد منطبق ندارد)
+DO $$
+DECLARE v text;
+BEGIN
+  SELECT (SELECT string_agg(a.attname, ',' ORDER BY k.o) FROM unnest(c.conkey) WITH ORDINALITY k(n, o)
+            JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.n) || ' -> ' ||
+         (SELECT string_agg(a.attname, ',' ORDER BY k.o) FROM unnest(c.confkey) WITH ORDINALITY k(n, o)
+            JOIN pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = k.n)
+    INTO v FROM pg_constraint c
+   WHERE c.conrelid = 'treasury.petty_cash_claim_line'::regclass AND c.conname = 'fk_petty_cash_claim_line__tax_purchase_entry';
+  PERFORM it_rec('C', 'C8.petty cash claim line references only the tax purchase entry recorded for that same line (CR-CMP-28)',
+                 v = 'tenant_id,tax_purchase_entry_id,id -> tenant_id,id,source_line_id', coalesce(v, '<missing>'), 'CR-CMP-28', 'integration');
 END $$;
 
 -- (۲) هر ردیف core.event_subscription به رویدادی گوش می‌دهد که ماژول مالکش منتشر می‌کند (RV-IT2-06 بند ۲، CR-C23). منبع: جدول

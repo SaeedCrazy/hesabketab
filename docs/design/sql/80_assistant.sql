@@ -13,6 +13,7 @@
 --   ۳. مصرف توکن و هزینه مشتق است (جمع llm_call)، نه شمارندهٔ قابل‌انحراف.
 --   ۴. محتوای گفت‌وگو فقط برای صاحبش دیده می‌شود (policy محدودکننده) و حذف رشته همهٔ محتوا را می‌برد،
 --      ولی ردیف‌های سنجش مصرف (run، llm_call) می‌مانند.
+--   ۵. دستیار در شرکت آزمایشی تمرین انتقال داده (core.company.kind = 'rehearsal'؛ تصمیم مالک D3-3) هیچ رشته یا اجرایی ندارد.
 -- =====================================================================
 
 DO $$
@@ -161,6 +162,15 @@ RETURNS boolean LANGUAGE sql STABLE AS $$
                          OR (h.scope = 'company'  AND h.company_id = p_company)
                          OR (h.scope = 'subject'  AND h.subject_type = 'user' AND h.subject_id = p_user)
                          OR (h.scope = 'resource' AND h.resource_type = p_resource_type AND h.resource_id = p_resource_id)))
+$$;
+
+-- شرکت آزمایشی تمرین انتقال داده (تصمیم مالک D3-3؛ C-AS-24): نشانهٔ پایدار پایه core.company.kind = 'rehearsal' (پس از ساخت
+-- تغییرناپذیر، trg_company_kind). دستیار در آن در دسترس نیست: رشته و اجرا (و پس از آن دور، فراخوانی ابزار و پیشنهاد که هم‌شرکت
+-- اجرا و رشته‌اند؛ FK چهارستونی) در چنین شرکتی ساخته نمی‌شوند، پس شرکت رایگان هزینهٔ مدل ندارد و پاک‌سازی خودکار آن به ردیف
+-- سنجش ۴۰۰روزهٔ دستیار برنمی‌خورد.
+CREATE OR REPLACE FUNCTION assistant.is_rehearsal_company(p_tenant uuid, p_company uuid) RETURNS boolean
+LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM core.company c WHERE c.tenant_id = p_tenant AND c.id = p_company AND c.kind = 'rehearsal')
 $$;
 
 -- هدف سیستمی تراکنش بدون کاربر (RV-AST-01، RV-X4-09). «نبودِ app.user_id» دیگر به‌معنای «زمینهٔ سیستمی» نیست: دیدن محتوای
@@ -793,6 +803,9 @@ CREATE OR REPLACE FUNCTION assistant.thread_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
   IF TG_OP = 'INSERT' THEN
+    IF assistant.is_rehearsal_company(NEW.tenant_id, NEW.company_id) THEN
+      PERFORM core.raise_hk('HK_AST_REHEARSAL_COMPANY', 'the assistant is not available in a migration rehearsal company');
+    END IF;
     IF NEW.message_count <> 0 THEN
       PERFORM core.raise_hk('HK_AST_THREAD_IMMUTABLE', 'a new thread has no messages');
     END IF;
@@ -902,6 +915,10 @@ BEGIN
     PERFORM assistant.require_read_committed();
     IF assistant.impersonating() THEN
       PERFORM core.raise_hk('HK_AST_IMPERSONATION', 'the assistant is not available under impersonation');
+    END IF;
+    -- هر هدفی (گفت‌وگو و پیشنهاد نگاشت مهاجرت، که بی رشته هم اجرا می‌شود) در شرکت آزمایشی رد می‌شود (D3-3، C-AS-24)
+    IF assistant.is_rehearsal_company(NEW.tenant_id, NEW.company_id) THEN
+      PERFORM core.raise_hk('HK_AST_REHEARSAL_COMPANY', format('no %s run in a migration rehearsal company', NEW.purpose));
     END IF;
     IF NEW.status <> 'running' OR NEW.finished_at IS NOT NULL OR NEW.cancel_requested_at IS NOT NULL THEN
       PERFORM core.raise_hk('HK_AST_RUN_STATE', 'a run is created running');
@@ -1999,10 +2016,13 @@ INSERT INTO core.setting_def (key, module, value_type, enum_values, min_value, m
   ('assistant.voice_enabled',         'assistant', 'bool', NULL, NULL, NULL, NULL, '{tenant,user}', 'false', NULL, 'assistant.settings.manage', 'setting.assistant.voice_enabled', '1.0')
 ON CONFLICT (key) DO NOTHING;
 
-INSERT INTO core.retention_class (code, basis, default_period, rules_param_key, min_period, action, description_key) VALUES
-  ('assistant_conversation', 'created_at', interval '90 days',  NULL, interval '1 day',    'delete', 'ret.assistant_conversation'),
-  ('assistant_metering',     'closed_at',  interval '400 days', NULL, interval '400 days', 'delete', 'ret.assistant_metering')
-ON CONFLICT DO NOTHING;
+-- سقف نگهداری گفت‌وگو ۳۶۵ روز (RV-AST-22، C-AS-20 بند ۲): ستون max_period هسته؛ override بلندتر را retention_override_guard
+-- با HK_RET_TOO_LONG رد می‌کند و core.retention_period دوره را به آن محدود می‌کند. اعمال دوباره روی پایگاه پیشین سقف را می‌گذارد.
+INSERT INTO core.retention_class (code, basis, default_period, rules_param_key, min_period, max_period, action, description_key) VALUES
+  ('assistant_conversation', 'created_at', interval '90 days',  NULL, interval '1 day',    interval '365 days', 'delete', 'ret.assistant_conversation'),
+  ('assistant_metering',     'closed_at',  interval '400 days', NULL, interval '400 days', NULL,                'delete', 'ret.assistant_metering')
+ON CONFLICT (code) DO UPDATE SET max_period = EXCLUDED.max_period
+  WHERE core.retention_class.max_period IS DISTINCT FROM EXCLUDED.max_period;
 
 INSERT INTO core.notification_category (code, module, is_mandatory, default_channels, description_key) VALUES
   ('assistant.system', 'assistant', false, '{in_app}', 'ntf.assistant.system')

@@ -141,7 +141,7 @@ BEGIN
   PERFORM public.md_assert(ref.sheba_bank_code('IR820540102680020817909002') = '054', 'INV-REF-01 sheba bank code');
 END $$;
 
--- ---------- T02 (INV-MD-05): نرمال‌سازی fa-norm-v1 (shim یا 10_core) = بردارهای هسته ----------
+-- ---------- T02 (INV-MD-05): نرمال‌سازی fa-norm-v1 (تنها مالک: 10_core؛ shim بخش ۰۴ حذف شد، CR-03) = بردارهای هسته ----------
 CREATE TEMP TABLE md_fa AS
   SELECT * FROM jsonb_to_recordset((:'fa_vectors')::jsonb -> 'vectors') AS x(id text, input text, text text, ident text, search text);
 DO $$

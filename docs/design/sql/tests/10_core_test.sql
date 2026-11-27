@@ -584,6 +584,12 @@ BEGIN
   VALUES ('0a000000-0000-7000-8000-000000000001', 'test.thing.created', 'test.thing', agg, '{"n":2}') RETURNING * INTO e2;
   PERFORM public.assert_true((SELECT count(*) FROM core.outbox_delivery WHERE event_id IN (e1.id, e2.id)) = 4, 'T11 2 events x 2 subscribers deliveries');
   PERFORM public.assert_true(NOT EXISTS (SELECT 1 FROM core.outbox_delivery WHERE subscriber = 'core.webhooks'), 'T11 no webhook delivery without endpoint');
+  -- ack فرمان tenant.provision به صفحهٔ کنترل می‌رسد (09:CR-PLT-20): fan-out پایگاه داده برای uplink تحویل می‌سازد
+  INSERT INTO core.outbox_event (tenant_id, event_type, aggregate_type, aggregate_id, payload)
+  VALUES ('0a000000-0000-7000-8000-000000000001', 'core.tenant.provisioned', 'core.tenant', '0a000000-0000-7000-8000-000000000001',
+          jsonb_build_object('command_id', gen_random_uuid(), 'tenant_id', '0a000000-0000-7000-8000-000000000001')) RETURNING * INTO d;
+  PERFORM public.assert_true(EXISTS (SELECT 1 FROM core.outbox_delivery x WHERE x.event_id = d.id AND x.subscriber = 'uplink'),
+                             'T11 core.tenant.provisioned fans out to the uplink subscriber (provision ack, CR-PLT-20)');
   PERFORM public.assert_true(e2.seq > e1.seq AND e1.tx_id IS NOT NULL, 'T11 seq and tx_id assigned');
   PERFORM public.expect_error('T11 outbox immutable', $q$UPDATE core.outbox_event SET payload = '{}'$q$, '42501');
   PERFORM public.expect_error('T11 outbox not deletable by app', $q$DELETE FROM core.outbox_event$q$, '42501');
@@ -1753,6 +1759,14 @@ BEGIN
   INSERT INTO public.post_demo (tenant_id, note) VALUES (t_a, 't30-route');
   PERFORM set_config('hk.tenant_write_scope', '', true);
   PERFORM public.assert_true(EXISTS (SELECT 1 FROM public.post_demo WHERE note = 't30-route'), 'T30 allowlisted route writes in read_only');
+  -- مسیر آغاز ورود به‌جای کاربر در read_only (تصمیم آشتی نهایی؛ ۰۲ §۱۱): فقط تراکنش آغاز نشست از حصار می‌گذرد
+  PERFORM set_config('hk.tenant_write_scope', 'route:core.impersonation.start', true);
+  INSERT INTO public.post_demo (tenant_id, note) VALUES (t_a, 't30-imp');
+  PERFORM set_config('hk.tenant_write_scope', 'route:core.impersonation.request', true);
+  PERFORM public.expect_error('T30 only the impersonation start route is allowlisted, not later requests of the session',
+    $q$INSERT INTO public.post_demo (tenant_id, note) VALUES ('0a000000-0000-7000-8000-000000000001', 't30-x')$q$, '25006');
+  PERFORM set_config('hk.tenant_write_scope', '', true);
+  PERFORM public.assert_true(EXISTS (SELECT 1 FROM public.post_demo WHERE note = 't30-imp'), 'T30 impersonation start writes in a read_only tenant');
 
   -- dispatcher: reaper مکث می‌کند (نه dead)، کار و تحویل pause برداشته نمی‌شوند، رده‌های write/read برداشته می‌شوند
   SET LOCAL ROLE hk_dispatcher;
@@ -2307,6 +2321,14 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN v := SQLERRM;
   END;
   PERFORM public.assert_true(v LIKE '%HK_TENANT_READ_ONLY%', 'T30 a write that starts after exporting is refused (got: ' || coalesce(v, 'success') || ')');
+END $$;
+DO $$
+BEGIN
+  PERFORM set_config('role', 'hk_app', true);
+  PERFORM set_config('app.tenant_id', '0a000000-0000-7000-8000-000000000001', true);
+  PERFORM set_config('hk.tenant_write_scope', 'route:core.impersonation.start', true);
+  PERFORM public.expect_error('T30 impersonation cannot start in an exporting tenant (route rows never cover exporting)',
+    $q$INSERT INTO public.post_demo (tenant_id, note) VALUES ('0a000000-0000-7000-8000-000000000001', 't30-imp-x')$q$, '25006');
 END $$;
 SELECT dblink_disconnect('t30_writer') \gset
 BEGIN;

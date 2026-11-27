@@ -10,7 +10,7 @@
     "model is part of the destination for 'iran' and 'other' (a reseller gateway serves domestic and resold foreign models on one host); for 'lan' and 'cell_private' the data never leaves the private network and the model is ignored"
   ],
   "twins": ["SQL assistant.provider_fingerprint(operator, base_url, data_location, model)", "Python hesabketab.assistant.domain.provider.fingerprint"],
-  "supersedes": "assistant_fingerprint_v1.json (hkllm1, without model; kept only until section 09 switches platform.ai_provider_fingerprint to hkllm2)",
+  "supersedes": "assistant_fingerprint_v1.json (hkllm1, without model; retired: section 09 switched platform.ai_provider_fingerprint to hkllm2 and the v1 file was deleted)",
   "vectors": [
     {"operator": "Iranian AI Co", "base_url": "https://API.Example.ir/v1", "data_location": "iran", "model": "hoosh-7b-instruct",
      "expected": "f5b6e6f06e2c7d0dddfa64b83db5f78f01da920132494f4a37e830806829a34a"},

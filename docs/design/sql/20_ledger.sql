@@ -4,17 +4,26 @@
 -- دفتر کل فقط‌افزودنی، شماره‌گذاری دائم ترتیبی، ارز و نرخ، نگاشت حساب (posting profile)،
 -- بستن سال، تراز و صورت‌های مالی، و توابع راستی‌آزمایی.
 --
--- ترتیب رسمی (R-ORDER): 00_foundation.sql → 10_core.sql → این فایل. فایل هنوز روی 00 تنها هم اعمال می‌شود
--- (زنجیرهٔ مستقل هارنس)، ولی هر بخش وابسته به core فقط وقتی 10_core.sql پیش‌تر اعمال شده فعال است:
---   • ثبت در کاتالوگ‌های core (رجیستری صدور، مجوزها، مشترک رویداد) — شرطی هنگام اعمال؛
---   • پیوند شمارهٔ عطف با core.number_issued (RV-LEDGER-21) و سنجش تأیید قفل‌گشایی با core.approval_request
---     (RV-LEDGER-20) — شرطی هنگام اجرا (to_regclass)، پس ترتیب اعمال اهمیتی ندارد.
+-- ترتیب رسمی (R-ORDER): 00_foundation.sql → 10_core.sql → این فایل. 10_core پیش‌نیاز اجباری است (HK_PREREQ پایین؛
+-- زنجیرهٔ مستقل هارنس 00 → 10 → 20): ثبت در کاتالوگ‌های core (رجیستری صدور، مجوزها، مشترک رویداد)، پیوند شمارهٔ عطف با
+-- core.number_issued (RV-LEDGER-21)، سنجش تأیید قفل‌گشایی با core.approval_request (RV-LEDGER-20)، نگهبان دستیار
+-- core.forbid_actor_via و FKهای ledger → core (R-XFK-6؛ پیش‌تر در بند ۲ فایل 99) همه در همین فایل‌اند. FK به parties
+-- (dimension_value.party_id) در 99_cross_fk.sql می‌ماند، چون 20 و 25 نسبت به هم مستقل‌اند.
 -- اجرا با نقش migrator/superuser. برنامه با hk_app (نه مالک، NOBYPASSRLS) وصل می‌شود.
 -- پیشوند پیام خطاها: HK_LEDGER_* (SQLSTATE P0001) — نگاشت به کد API در سند §۵-۱۲.
 -- =====================================================================
 
 -- EXCLUDE روی بازهٔ تاریخ سال/دوره و قاعدهٔ نگاشت
 CREATE EXTENSION IF NOT EXISTS btree_gist;
+
+-- پیش‌نیاز (R-ORDER): 10_core.sql
+DO $$
+BEGIN
+  IF to_regclass('core.tenant_membership') IS NULL OR to_regclass('core.number_issued') IS NULL
+     OR to_regclass('core.approval_request') IS NULL OR to_regprocedure('core.attach_actor_via_guard(regclass)') IS NULL THEN
+    RAISE EXCEPTION 'HK_PREREQ: apply 10_core.sql before 20_ledger.sql (R-ORDER)';
+  END IF;
+END $$;
 
 -- نقش مالک توابع SECURITY DEFINER این ماژول (D-32؛ NOLOGIN, NOBYPASSRLS) را فقط 00_foundation.sql می‌سازد (R-ROLE؛ RV-IT-15).
 -- این فایل هیچ نقشی نمی‌سازد؛ فقط دسترسی اسکیما را می‌دهد.
@@ -46,19 +55,9 @@ END $$;
 
 -- نگهبان منشأ تراکنش (C-AS-02، R-AI-PRINCIPAL): در تراکنش آغازشده با مدل دستیار ('assistant') یا تحقق پیشنهاد
 -- ('assistant_confirm') هیچ نوشتنی در جدول‌های ثبت و وضعیت دفتر کل مجاز نیست (پیش‌نویس با created_via='assistant' آزاد است).
--- GUC تراکنشی app.actor_via در رجیستری R-GUC ثبت است و UnitOfWork آن را می‌گذارد. وقتی 10_core پیش‌تر اعمال شده (R-ORDER)
--- تریگرها تابع مشترک core.forbid_actor_via() را صدا می‌زنند (کد HK_CORE_ACTOR_VIA)؛ در زنجیرهٔ مستقل 00 → 20 همین تابع محلی
--- هم‌معنا (کد HK_LEDGER_ACTOR_VIA): هر مقدار جز 'direct' — از جمله مقدار ناشناخته (fail-closed) — رد می‌شود.
-CREATE OR REPLACE FUNCTION ledger.forbid_actor_via() RETURNS trigger
-LANGUAGE plpgsql AS $$
-DECLARE v text := COALESCE(NULLIF(current_setting('app.actor_via', true), ''), 'direct');
-BEGIN
-  IF v <> 'direct' THEN
-    RAISE EXCEPTION 'HK_LEDGER_ACTOR_VIA: % on %.% is not allowed in an assistant-originated transaction (actor_via=%)',
-      TG_OP, TG_TABLE_SCHEMA, TG_TABLE_NAME, v USING ERRCODE = 'P0001';
-  END IF;
-  RETURN CASE TG_OP WHEN 'DELETE' THEN OLD ELSE NEW END;
-END $$;
+-- GUC تراکنشی app.actor_via در رجیستری R-GUC ثبت است و UnitOfWork آن را می‌گذارد. تریگرها تابع مشترک core.forbid_actor_via()
+-- را صدا می‌زنند (کد HK_CORE_ACTOR_VIA؛ بخش ۱۴ پایین): هر مقدار جز 'direct' — از جمله مقدار ناشناخته (fail-closed) — رد می‌شود.
+-- نسخهٔ محلی پیشین (ledger.forbid_actor_via، HK_LEDGER_ACTOR_VIA) فقط برای زنجیرهٔ بی core بود و با پیش‌نیاز شدن 10 حذف شد.
 
 -- گرد کردن با حالت مشخص (همتای Python: Decimal.quantize)
 CREATE OR REPLACE FUNCTION ledger.round_amount(p_value numeric, p_minor smallint, p_mode text DEFAULT 'half_up')
@@ -2172,12 +2171,9 @@ BEGIN
 END $$;
 
 -- نگهبان دستیار (C-AS-02، INV-LED-44) روی جدول‌های ثبت، وضعیت، نگاشت و کدینگ؛ نام "0_…" تا پیش از هر تریگر دیگر اجرا شود.
--- journal_line تریگر جدا ندارد: هر سطر تازه به سرسندی نیاز دارد که در همان تراکنش درج شده (جایگاه‌های line_no پس از commit
--- پرند)، و درج سرسند همین‌جا رد می‌شود.
+-- تابع همیشه core.forbid_actor_via است (10_core پیش‌نیاز است). journal_line هم نگهبان خود را دارد (پایین، RV-AST-19).
 DO $$
 DECLARE r record;
-        v_fn text := CASE WHEN to_regprocedure('core.forbid_actor_via()') IS NOT NULL THEN 'core.forbid_actor_via'
-                          ELSE 'ledger.forbid_actor_via' END;
 BEGIN
   FOR r IN SELECT * FROM (VALUES
       ('ledger.journal', 'INSERT OR UPDATE'), ('ledger.fiscal_year', 'INSERT OR UPDATE'), ('ledger.fiscal_period', 'INSERT OR UPDATE'),
@@ -2187,19 +2183,16 @@ BEGIN
       ('ledger.coa_extension_applied', 'INSERT'), ('ledger.year_close_run', 'INSERT OR UPDATE'),
       ('ledger.fx_revaluation_run', 'INSERT OR UPDATE'), ('ledger.eledger_export', 'INSERT OR UPDATE')) AS v(tbl, ev) LOOP
     EXECUTE format('DROP TRIGGER IF EXISTS "0_actor_via_guard" ON %s', r.tbl);
-    EXECUTE format('CREATE TRIGGER "0_actor_via_guard" BEFORE %s ON %s FOR EACH ROW EXECUTE FUNCTION %s()', r.ev, r.tbl, v_fn);
+    EXECUTE format('CREATE TRIGGER "0_actor_via_guard" BEFORE %s ON %s FOR EACH ROW EXECUTE FUNCTION core.forbid_actor_via()', r.ev, r.tbl);
   END LOOP;
-  -- جدول ثبت قطعی journal_line هم (RV-AST-19، 10:C-AS-02): با کمک‌تابع مشترک core وقتی 10_core اعمال شده (BEFORE INSERT؛ سطر
-  -- دفتر به‌روزرسانی یا حذف نمی‌پذیرد)، وگرنه همان تریگر با تابع محلی. journal بالا رویدادهای گسترده‌تر (INSERT OR UPDATE) را
-  -- نگه می‌دارد چون گذار وضعیت سند (بررسی، دائم، ابطال) هم نوشتن است؛ attach_actor_via_guard فقط INSERT می‌گذارد و آن را تنگ نمی‌کند.
+  -- جدول ثبت قطعی journal_line هم (RV-AST-19، 10:C-AS-02) با کمک‌تابع مشترک core.attach_actor_via_guard (BEFORE INSERT؛ سطر
+  -- دفتر به‌روزرسانی یا حذف نمی‌پذیرد). journal بالا رویدادهای گسترده‌تر (INSERT OR UPDATE) را نگه می‌دارد چون گذار وضعیت سند
+  -- (بررسی، دائم، ابطال) هم نوشتن است؛ attach_actor_via_guard فقط INSERT می‌گذارد و آن را تنگ نمی‌کند.
   -- پیش‌نویس‌ها (journal_draft، journal_draft_line) عمداً نگهبان ندارند (تحقق پیشنهاد دستیار = ساخت پیش‌نویس).
-  IF to_regprocedure('core.attach_actor_via_guard(regclass)') IS NOT NULL THEN
-    PERFORM core.attach_actor_via_guard('ledger.journal_line'::regclass);
-  ELSE
-    DROP TRIGGER IF EXISTS "0_actor_via_guard" ON ledger.journal_line;
-    CREATE TRIGGER "0_actor_via_guard" BEFORE INSERT ON ledger.journal_line FOR EACH ROW EXECUTE FUNCTION ledger.forbid_actor_via();
-  END IF;
+  PERFORM core.attach_actor_via_guard('ledger.journal_line'::regclass);
 END $$;
+-- تابع محلی پیشین (زنجیرهٔ بی core) دیگر هیچ تریگری ندارد؛ اعمال دوباره روی پایگاه قدیمی آن را برمی‌دارد
+DROP FUNCTION IF EXISTS ledger.forbid_actor_via();
 
 -- =====================================================================
 -- ۱۵. عملیات (توابع با نقش فراخوان؛ RLS برقرار است)
@@ -3328,7 +3321,8 @@ INSERT INTO ledger.dimension_type_catalog (code, slot, owner_module, is_hierarch
   ('bank_account', 1, 'treasury', false, 'حساب بانکی',          '1.0'),
   ('cash_box',     1, 'treasury', false, 'صندوق',               '1.0'),
   ('petty_cash',   1, 'treasury', false, 'تنخواه‌گردان',          '1.0'),
-  ('pos_terminal', 1, 'treasury', false, 'پایانهٔ کارتخوان',     '1.0'),
+  -- پایانهٔ کارتخوان بانکی (treasury.card_terminal)، نه صندوق فروش pos.terminal (06:CR-T10/CR-T23: نام پیشین pos_terminal)
+  ('card_terminal', 1, 'treasury', false, 'پایانهٔ کارتخوان',    '1.0'),
   -- payment_gateway را بخش ۰۶ هم با همین تعریف (ON CONFLICT DO NOTHING) ثبت می‌کند؛ این‌جا هم می‌آید تا حساب قالب
   -- «واسط درگاه» در زنجیرهٔ مستقل قاعدهٔ بُعد داشته باشد. نوع employee حذف شد (CR-05، CR-CMP-03): کارمند همان شخص است.
   ('payment_gateway', 1, 'treasury', false, 'درگاه پرداخت',     '1.0'),
@@ -3459,7 +3453,7 @@ FROM (VALUES
   ('13',   '1',  2, 'سایر دریافتنی‌ها',                'group',   'asset', 'debit', NULL, '{}', 'open', '{}', NULL, 'base_only', false, '{}'),
   ('1301', '13', 3, 'سایر حساب‌های دریافتنی',          'posting', 'asset', 'debit', NULL, '{bs.ca.other_receivables}', 'open', '{}', NULL, 'base_only', false, '{"party":"required"}'),
   ('1302', '13', 3, 'مالیات بر ارزش افزودهٔ خرید',     'posting', 'asset', 'debit', 'VAT_RECEIVABLE', '{bs.ca.other_receivables}', 'open', '{}', NULL, 'base_only', false, '{}'),
-  ('1303', '13', 3, 'حساب واسط کارتخوان',             'posting', 'asset', 'debit', 'CARD_CLEARING', '{bs.ca.other_receivables}', 'open', '{}', NULL, 'base_only', false, '{"pos_terminal":"required"}'),
+  ('1303', '13', 3, 'حساب واسط کارتخوان',             'posting', 'asset', 'debit', 'CARD_CLEARING', '{bs.ca.other_receivables}', 'open', '{}', NULL, 'base_only', false, '{"card_terminal":"required"}'),
   ('1304', '13', 3, 'حساب تراز افتتاحیه',             'posting', 'asset', 'none',  'OPENING_BALANCE_CLEARING', '{bs.ca.other_receivables}', 'open', '{}', NULL, 'base_only', false, '{}'),
   ('1305', '13', 3, 'حساب معلق',                       'posting', 'asset', 'none',  'SUSPENSE', '{bs.ca.other_receivables}', 'open', '{}', NULL, 'base_only', false, '{}'),
   ('1306', '13', 3, 'واسط فروش دارایی ثابت',           'posting', 'asset', 'none',  'ASSET_DISPOSAL_CLEARING', '{bs.ca.other_receivables}', 'open', '{}', NULL, 'base_only', false, '{"fixed_asset":"optional"}'),
@@ -3839,4 +3833,45 @@ BEGIN
       ('ledger.integrity.verify',      'ledger', '{company}',        'normal',    true,  false, 'perm.ledger.integrity.verify', '1.0')
     ON CONFLICT (code) DO NOTHING;
   END IF;
+END $$;
+
+-- =====================================================================
+-- ۲۲. FKهای ledger → core (R-XFK-6، R-ACTOR؛ ۰۳ §۱۲). با پیش‌نیاز شدن 10_core (R-ORDER) از بند ۲ فایل 99 به این‌جا آمدند؛
+--     نام‌ها همان نام‌های 99 است. کنشگر هر عمل عضو مستأجر است و کنشگر سیستمی NULL. idempotent: FK هم‌ارز (همان ستون‌ها به
+--     همان جدول، با هر نامی، مثلاً ساختهٔ 99 روی پایگاه پیشین) دوباره ساخته نمی‌شود. FK به parties در 99 می‌ماند.
+-- =====================================================================
+DO $$
+DECLARE r record; v_src regclass; v_dst regclass;
+BEGIN
+  FOR r IN SELECT * FROM (VALUES
+    ('fk_journal__core_number_issued',                'ledger.journal',             'number_issued_id',    'core.number_issued',     'id'),
+    ('fk_journal__core_approval_request',             'ledger.journal',             'approval_request_id', 'core.approval_request',  'id'),
+    ('fk_journal_draft__core_approval_request',       'ledger.journal_draft',       'approval_request_id', 'core.approval_request',  'id'),
+    ('fk_fiscal_period__core_approval_request',       'ledger.fiscal_period',       'status_approval_ref', 'core.approval_request',  'id'),
+    ('fk_period_status_event__core_approval_request', 'ledger.period_status_event', 'approval_ref',        'core.approval_request',  'id'),
+    ('fk_eledger_export__core_attachment',            'ledger.eledger_export',      'file_attachment_id',  'core.attachment',        'id'),
+    ('fk_journal__core_tenant_membership_posted',     'ledger.journal',             'posted_by',           'core.tenant_membership', 'user_id'),
+    ('fk_journal__core_tenant_membership_reviewed',   'ledger.journal',             'reviewed_by',         'core.tenant_membership', 'user_id'),
+    ('fk_journal__core_tenant_membership_finalized',  'ledger.journal',             'finalized_by',        'core.tenant_membership', 'user_id'),
+    ('fk_journal_draft__core_tenant_membership',      'ledger.journal_draft',       'created_by',          'core.tenant_membership', 'user_id'),
+    ('fk_fiscal_year__core_tenant_membership_closed', 'ledger.fiscal_year',         'closed_by',           'core.tenant_membership', 'user_id'),
+    ('fk_fiscal_year__core_tenant_membership_locked', 'ledger.fiscal_year',         'locked_by',           'core.tenant_membership', 'user_id'),
+    ('fk_fiscal_period__core_tenant_membership_status','ledger.fiscal_period',      'status_changed_by',   'core.tenant_membership', 'user_id'),
+    ('fk_period_status_event__core_tenant_membership','ledger.period_status_event', 'actor_user_id',       'core.tenant_membership', 'user_id'),
+    ('fk_period_module_lock__core_tenant_membership', 'ledger.period_module_lock',  'locked_by',           'core.tenant_membership', 'user_id'),
+    ('fk_exchange_rate__core_tenant_membership',      'ledger.exchange_rate',       'entered_by',          'core.tenant_membership', 'user_id'),
+    ('fk_recurring_journal__core_tenant_membership',  'ledger.recurring_journal',   'created_by',          'core.tenant_membership', 'user_id'),
+    ('fk_year_close_run__core_tenant_membership',     'ledger.year_close_run',      'started_by',          'core.tenant_membership', 'user_id'),
+    ('fk_fx_revaluation_run__core_tenant_membership', 'ledger.fx_revaluation_run',  'created_by',          'core.tenant_membership', 'user_id'),
+    ('fk_eledger_export__core_tenant_membership',     'ledger.eledger_export',      'generated_by',        'core.tenant_membership', 'user_id')
+  ) AS v(fk, src, col, dst, refcol) LOOP
+    v_src := r.src::regclass; v_dst := r.dst::regclass;
+    CONTINUE WHEN EXISTS (
+      SELECT 1 FROM pg_constraint c
+       WHERE c.conrelid = v_src AND c.contype = 'f' AND c.confrelid = v_dst
+         AND c.conkey = ARRAY[(SELECT attnum FROM pg_attribute WHERE attrelid = v_src AND attname = 'tenant_id'),
+                              (SELECT attnum FROM pg_attribute WHERE attrelid = v_src AND attname = r.col)]::int2[]);
+    EXECUTE format('ALTER TABLE %s ADD CONSTRAINT %I FOREIGN KEY (tenant_id, %I) REFERENCES %s (tenant_id, %I)',
+                   v_src, r.fk, r.col, v_dst, r.refcol);
+  END LOOP;
 END $$;

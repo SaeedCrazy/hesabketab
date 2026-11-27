@@ -1,0 +1,167 @@
+# حساب‌کتاب — فهرست مجاز توابع SECURITY DEFINER (۰۱ D-32، «فهرست مجاز v1»؛ INV-ARCH-04)
+#
+# هر تابع SECURITY DEFINER در اسکیماهای صفحهٔ داده باید این‌جا باشد و پنج شرط D-32 را داشته باشد: مالک NOLOGIN NOBYPASSRLS،
+# search_path ثابت (pg_catalog, pg_temp)، بی EXECUTE برای PUBLIC، برچسب COMMENT «HK_DEFINER_REVIEWED:»، و مقایسهٔ صریح tenant_id
+# با core.current_tenant_id() (مگر tenant_free که پیش از تعیین مستأجر یا بی دادهٔ مستأجر کار می‌کند). افزودن یا تغییر امضا
+# بازبینی دونفرهٔ امنیتی و آزمون منفی بین‌مستأجری لازم دارد.
+#
+# آینه‌ها (باید برابر بمانند): ۰۱ D-32؛ tests/99_integration_test.sql (A5.secdef_only_allowlisted، A5.secdef_d32_conditions و
+# A5.secdef_allowlist_file_mirrors که همین فایل را می‌خواند)؛ CI: tests/security/test_functions.py.
+# بخش‌های ۰۶، ۰۷، ۰۸ و ۱۰ هیچ تابع definer ندارند.
+format = "hk-secdef-allowlist/1"
+version = 1
+
+[[function]]
+name = "core.auth_resolve_login"
+owner = "hk_core_definer"
+tenant_free = true      # پیش از تعیین مستأجر (ورود)؛ فقط شناسه برمی‌گرداند
+
+[[function]]
+name = "core.auth_resolve_api_key"
+owner = "hk_core_definer"
+tenant_free = true
+
+[[function]]
+name = "core.auth_resolve_token"
+owner = "hk_core_definer"
+tenant_free = true
+
+[[function]]
+name = "core.member_invite"
+owner = "hk_core_definer"
+tenant_free = false
+
+[[function]]
+name = "core.device_revoke_sessions"
+owner = "hk_core_definer"
+tenant_free = false
+
+[[function]]
+name = "core.number_next"
+owner = "hk_core_definer"
+tenant_free = false
+
+[[function]]
+name = "core.number_reserve_range"
+owner = "hk_core_definer"
+tenant_free = false
+
+[[function]]
+name = "core.number_record_external"
+owner = "hk_core_definer"
+tenant_free = false
+
+[[function]]
+name = "core.number_void"
+owner = "hk_core_definer"
+tenant_free = false
+
+[[function]]
+name = "core.number_void_range"
+owner = "hk_core_definer"
+tenant_free = false
+
+[[function]]
+name = "core.number_close_reservation"
+owner = "hk_core_definer"
+tenant_free = false
+
+[[function]]
+name = "core.apply_desired_state"
+owner = "hk_core_definer"
+tenant_free = false
+
+[[function]]
+name = "core.provision_tenant"
+owner = "hk_core_definer"
+tenant_free = false
+
+[[function]]
+name = "core.tenant_write_fence"
+owner = "hk_core_definer"
+tenant_free = false     # تابع تریگر حصار نوشتن (۰۱ §۴-۵-ج)
+
+[[function]]
+name = "core.tenant_write_drain"
+owner = "hk_stats_reader"
+tenant_free = true      # فقط pg_stat_activity همین پایگاه را می‌شمارد و boolean برمی‌گرداند
+
+[[function]]
+name = "core.audit_seal"
+owner = "hk_audit_writer"
+tenant_free = false
+
+[[function]]
+name = "core.audit_checkpoint_create"
+owner = "hk_audit_writer"
+tenant_free = false
+
+[[function]]
+name = "ledger.bucket_from_lines"
+owner = "hk_ledger_definer"
+tenant_free = false
+
+[[function]]
+name = "ledger.rebuild_balance_buckets"
+owner = "hk_ledger_definer"
+tenant_free = false
+
+[[function]]
+name = "ledger.compact_balance_buckets"
+owner = "hk_ledger_definer"
+tenant_free = false
+
+[[function]]
+name = "ledger.fiscal_period_history"
+owner = "hk_ledger_definer"
+tenant_free = false
+
+[[function]]
+name = "inventory.stock_move_after"
+owner = "hk_inventory_definer"
+tenant_free = false
+
+[[function]]
+name = "inventory.serial_move_after"
+owner = "hk_inventory_definer"
+tenant_free = false
+
+[[function]]
+name = "inventory.fifo_take"
+owner = "hk_inventory_definer"
+tenant_free = false
+
+[[function]]
+name = "inventory.pool_acquire"
+owner = "hk_inventory_definer"
+tenant_free = false
+
+[[function]]
+name = "inventory.repost_pool"
+owner = "hk_inventory_definer"
+tenant_free = false
+
+[[function]]
+name = "inventory.valuate"
+owner = "hk_inventory_definer"
+tenant_free = false
+
+[[function]]
+name = "inventory.add_cost_adjustment"
+owner = "hk_inventory_definer"
+tenant_free = false
+
+[[function]]
+name = "inventory.create_checkpoint"
+owner = "hk_inventory_definer"
+tenant_free = false
+
+[[function]]
+name = "inventory.rebuild_derived"
+owner = "hk_inventory_definer"
+tenant_free = false
+
+[[function]]
+name = "inventory.verify_pool_replay"
+owner = "hk_inventory_definer"
+tenant_free = false

@@ -1,0 +1,125 @@
+# حساب‌کتاب — فهرست مجاز مجری‌های مستأجر غیرفعال (حصار نوشتن؛ ۰۱ §۴-۵-ج و §۵-۶، ۰۲ §۴، RV-ARCH-03، RV-ARCH-07)
+#
+# آینهٔ دقیق کاتالوگ core.tenant_write_allowlist در 10_core.sql (آزمون 99 «A9.read_only_allowlist_file_mirrors» برابری را می‌سنجد).
+# هر ردیف تازه = migration کاتالوگ + همین فایل + بازبینی دونفرهٔ امنیتی. route هرگز در exporting و فقط write.
+format = "hk-read-only-allowlist/1"
+version = 1
+
+[[executor]]
+kind = "job"
+name_pattern = "tax.moadian.%"
+mode = "write"
+statuses = ["read_only", "suspended"]
+reason = "legal deadline for invoices issued before the suspension"
+
+[[executor]]
+kind = "route"
+name_pattern = "pos.sync.push"
+mode = "write"
+statuses = ["read_only", "suspended"]
+reason = "offline POS sales signed before the tenant left active must not be lost (06 INV-SYNC-14); stores the batch and enqueues pos.command.process"
+
+[[executor]]
+kind = "job"
+name_pattern = "pos.command.process"
+mode = "write"
+statuses = ["read_only", "suspended"]
+reason = "posts only commands with occurred_at <= core.tenant.status_since (sales invoice, Moadian document, treasury receipt in one UoW); later ones go to review"
+
+[[executor]]
+kind = "job"
+name_pattern = "core.export.%"
+mode = "write"
+statuses = ["read_only", "suspended", "exporting"]
+reason = "data export is always available; core.export.build drains writers before its snapshot"
+
+[[executor]]
+kind = "job"
+name_pattern = "core.diagnostics.%"
+mode = "write"
+statuses = ["read_only", "suspended"]
+reason = "support diagnostics"
+
+[[executor]]
+kind = "job"
+name_pattern = "core.audit.verify"
+mode = "write"
+statuses = ["read_only", "suspended"]
+reason = "core bookkeeping rows only (audit checkpoint)"
+
+[[executor]]
+kind = "job"
+name_pattern = "core.job.dead_letter_notify"
+mode = "write"
+statuses = ["read_only", "suspended"]
+reason = "core bookkeeping rows only (dead-letter event and notice)"
+
+[[executor]]
+kind = "job"
+name_pattern = "core.notification.send"
+mode = "write"
+statuses = ["read_only", "suspended"]
+reason = "core bookkeeping rows only (notification status); security messages are always sent (D3-5)"
+
+[[executor]]
+kind = "subscriber"
+name_pattern = "uplink"
+mode = "write"
+statuses = ["read_only", "suspended", "exporting"]
+reason = "usage and health of committed events must reach the control plane; writes only core.outbox_delivery, which is not exported"
+
+[[executor]]
+kind = "subscriber"
+name_pattern = "core.webhooks"
+mode = "write"
+statuses = ["read_only", "suspended"]
+reason = "deliver events committed before the suspension"
+
+[[executor]]
+kind = "subscriber"
+name_pattern = "platform_link.audit_anchor"
+mode = "write"
+statuses = ["read_only", "suspended"]
+reason = "deliver audit anchors committed before the suspension"
+
+[[executor]]
+kind = "subscriber"
+name_pattern = "core.authz.cache_invalidate"
+mode = "write"
+statuses = ["read_only", "suspended"]
+reason = "deliver authorization changes committed before the suspension"
+
+[[executor]]
+kind = "route"
+name_pattern = "core.export.request"
+mode = "write"
+statuses = ["read_only", "suspended"]
+reason = "a tenant may always request its data export"
+
+[[executor]]
+kind = "route"
+name_pattern = "core.billing.portal_claim"
+mode = "write"
+statuses = ["read_only", "suspended"]
+reason = "sign-in to the subscription payment portal to pay and reactivate"
+
+[[executor]]
+kind = "route"
+name_pattern = "core.impersonation.start"
+mode = "write"
+statuses = ["read_only", "suspended"]
+reason = "support may start a consented impersonation session to help a tenant in dunning or suspension; this transaction writes only the session, audit and event rows, later requests stay fenced"
+
+[[executor]]
+kind = "job"
+name_pattern = "reports.%.export"
+mode = "read"
+statuses = ["read_only", "suspended"]
+reason = "reports and Excel/PDF exports; a tenant in dunning can still see its data"
+
+[[executor]]
+kind = "job"
+name_pattern = "ledger.report.%"
+mode = "read"
+statuses = ["read_only", "suspended"]
+reason = "ledger reports; a tenant in dunning can still see its data"

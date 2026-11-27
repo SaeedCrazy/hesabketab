@@ -4,10 +4,9 @@
 -- (ref: کشور، استان، شهر، بانک، کد شبا، BIN کارت، واحدهای مؤدیان، snapshot شناسهٔ کالا)
 -- و توابع اعتبارسنجی شناسه‌های ایرانی (ref.is_valid_*) با همتای پایتون و بردار آزمون مشترک.
 --
--- ترتیب (R-ORDER): 00 → 10 → 25. 10_core پیش‌نیاز رسمی است؛ ثبت در کاتالوگ‌های core (رجیستری صدور، مجوز،
--- محافظ فیلد، قالب نقش، تنظیمات، فیلد سفارشی، مشترک رویداد) در بخش ۱۲ همین فایل انجام می‌شود. تا هارنس زنجیرهٔ
--- مستقل این بخش را از «00 → 25» به «00 → 10 → 25» عوض کند، فایل روی 00 → 25 هم اعمال می‌شود: بلوک‌های بخش ۱۲ با
--- to_regclass محافظت شده‌اند و shim زیر توابع core.fa_* را فقط اگر 10_core نیامده باشد می‌سازد (سند §۱۳ CR-03).
+-- ترتیب (R-ORDER): 00 → 10 → 25. 10_core پیش‌نیاز رسمی و اجباری است (HK_PREREQ در بخش ۰)؛ ثبت در کاتالوگ‌های core
+-- (رجیستری صدور، مجوز، محافظ فیلد، قالب نقش، تنظیمات، فیلد سفارشی، مشترک رویداد) در بخش ۱۲ همین فایل انجام می‌شود.
+-- نرمال‌سازی core.fa_* فقط در 10_core.sql است (shim پیشین حذف شد؛ سند §۱۳ CR-03).
 -- قواعد: PK = id uuid DEFAULT uuidv7()؛ هر جدول مستأجری tenant_id NOT NULL، UNIQUE (tenant_id, id)
 -- و core.enable_tenant_rls؛ ارجاع بین جدول‌های مستأجری همیشه FK ترکیبی (tenant_id, x_id)؛
 -- FK به ref تک‌ستونی. ویوها WITH (security_invoker = true). خطاها: 'HK_<CODE>: پیام' با ERRCODE P0001.
@@ -25,61 +24,16 @@ CREATE EXTENSION IF NOT EXISTS btree_gist;   -- EXCLUDE روی بازه‌های
 CREATE EXTENSION IF NOT EXISTS pg_trgm;      -- جست‌وجوی تقریبی نام و نامزدهای تکراری
 
 -- =====================================================================
--- ۰. shim نرمال‌سازی فارسی (fa-norm-v1) — فقط اگر 10_core اجرا نشده باشد. متن عیناً از 10_core.sql.
+-- ۰. پیش‌نیاز (R-ORDER): 10_core.sql. نرمال‌سازی فارسی (fa-norm-v1، core.fa_*) فقط یک مالک دارد: 10_core.sql (04:CR-03؛
+--    shim پیشین حذف شد چون زنجیرهٔ مستقل هارنس اکنون 00 → 10 → 25 است).
 -- =====================================================================
-DO $shim$
+DO $$
 BEGIN
-  IF to_regprocedure('core.fa_normalize_text(text)') IS NULL THEN
-    EXECUTE $f$
-CREATE FUNCTION core.fa_normalize_text(p text) RETURNS text
-LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $fn$
-SELECT btrim(
-  regexp_replace(
-   regexp_replace(
-    regexp_replace(
-     regexp_replace(
-      regexp_replace(
-       translate(
-         replace(normalize(p, NFKC), U&'\000D\000A', U&'\000A'),
-         U&'\064A\0649\0643\06C1\0660\0661\0662\0663\0664\0665\0666\0667\0668\0669\0009\000B\000C\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\202F\205F\3000\000D\0085\2028\2029\0640\061C\200B\200E\200F\202A\202B\202C\202D\202E\2066\2067\2068\2069\FEFF\00AD',
-         U&'\06CC\06CC\06A9\0647\06F0\06F1\06F2\06F3\06F4\06F5\06F6\06F7\06F8\06F9\0020\0020\0020\0020\0020\0020\0020\0020\0020\0020\0020\0020\0020\0020\0020\0020\0020\0020\0020\000A\000A\000A\000A'),
-       U&'\200C{2,}', U&'\200C', 'g'),
-      U&'\200C*([ \000A])\200C*', '\1', 'g'),
-     ' {2,}', ' ', 'g'),
-    U&' ?\000A ?', U&'\000A', 'g'),
-   U&'\000A{3,}', U&'\000A\000A', 'g'),
-  U&' \000A\200C')
-$fn$ $f$;
+  IF to_regprocedure('core.fa_normalize_text(text)') IS NULL OR to_regprocedure('core.fa_normalize_ident(text)') IS NULL
+     OR to_regclass('core.tenant_membership') IS NULL THEN
+    RAISE EXCEPTION 'HK_PREREQ: apply 10_core.sql before 25_masterdata.sql (R-ORDER; core.fa_* normalization is owned by core)';
   END IF;
-  IF to_regprocedure('core.fa_normalize_ident(text)') IS NULL THEN
-    EXECUTE $f$
-CREATE FUNCTION core.fa_normalize_ident(p text) RETURNS text
-LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $fn$
-SELECT btrim(
-  regexp_replace(
-    translate(core.fa_normalize_text(p),
-      U&'\06F0\06F1\06F2\06F3\06F4\06F5\06F6\06F7\06F8\06F9\000A\200C',
-      '0123456789 '),
-    ' {2,}', ' ', 'g'),
-  ' ')
-$fn$ $f$;
-  END IF;
-  IF to_regprocedure('core.fa_search_key(text)') IS NULL THEN
-    EXECUTE $f$
-CREATE FUNCTION core.fa_search_key(p text) RETURNS text
-LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $fn$
-SELECT btrim(
-  regexp_replace(
-    translate(core.fa_normalize_ident(p),
-      U&'\0622\0623\0625\0671\0624\0626\06C0\0629ABCDEFGHIJKLMNOPQRSTUVWXYZ'
-      || U&'\064B\064C\064D\064E\064F\0650\0651\0652\0653\0654\0655\0656\0657\0658\0659\065A\065B\065C\065D\065E\065F\0670'
-      || U&'\06D6\06D7\06D8\06D9\06DA\06DB\06DC\06DF\06E0\06E1\06E2\06E3\06E4\06E5\06E6\06E7\06E8\06EA\06EB\06EC\06ED',
-      U&'\0627\0627\0627\0627\0648\06CC\0647\0647abcdefghijklmnopqrstuvwxyz'),
-    ' {2,}', ' ', 'g'),
-  ' ')
-$fn$ $f$;
-  END IF;
-END $shim$;
+END $$;
 
 -- =====================================================================
 -- ۱. ref — توابع اعتبارسنجی شناسه‌ها (خالص، IMMUTABLE؛ ورودی NULL ← false، نه NULL،

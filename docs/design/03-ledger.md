@@ -2,7 +2,7 @@
 
 > مرحله: ۱ (پایه). مالک اسکیمای `ledger` و ماژول پایتونی `hesabketab.ledger`.
 > SQL: [`sql/20_ledger.sql`](sql/20_ledger.sql) — آزمون پایگاه داده: [`sql/tests/20_ledger_test.sql`](sql/tests/20_ledger_test.sql).
-> وابستگی کد (DAG بخش ۰۱): `core`، `ref`، `rules`، `parties`. ترتیب رسمی فایل‌های SQL (R-ORDER): `00_foundation.sql → 10_core.sql → 20_ledger.sql`. فایل روی `00` تنها هم اعمال می‌شود (زنجیرهٔ مستقل هارنس)؛ بخش‌های وابسته به core (پیوند شمارهٔ عطف، سنجش تأیید قفل‌گشایی، مشترک رویداد، نگهبان دستیار core) فقط وقتی `10_core.sql` پیش‌تر اعمال شده فعال‌اند. FKهای بیرونی در §۱۲.
+> وابستگی کد (DAG بخش ۰۱): `core`، `ref`، `rules`، `parties`. ترتیب رسمی فایل‌های SQL (R-ORDER): `00_foundation.sql → 10_core.sql → 20_ledger.sql`. 10 پیش‌نیاز اجباری است (`HK_PREREQ`؛ زنجیرهٔ مستقل هارنس `00 → 10 → 20`)؛ پیوند شمارهٔ عطف، سنجش تأیید قفل‌گشایی، ثبت در کاتالوگ‌های core، نگهبان دستیار core و ۲۰ FK به core همه در خود فایل‌اند. FK به parties و FKهای بیرونی دیگر در §۱۲ و `99_cross_fk.sql`.
 
 ## ۱. خلاصه
 
@@ -38,9 +38,9 @@
 - **گزارش‌ها همه از یک primitive می‌آیند:** تراز ۲، ۴، ۶ و ۸ ستونی در هر سطح، کارت حساب و کارت تفصیلی، و دفتر روزنامه و دفتر کل قانونی. صورت‌های مالی ایرانی (وضعیت مالی، سود و زیان، و اسکلت جریان وجوه نقد) با قالب‌های نسخه‌دار ساخته می‌شوند. هر قالب ردیف کنترلی دارد که باید صفر بماند.
 - **خروجی «دفاتر تجاری الکترونیکی»** با رابط `ELedgerExporter` تولید می‌شود. هر دو نسخهٔ قالب (بهمن ۱۴۰۳ گردش‌محور و اردیبهشت ۱۴۰۴ سندمحور) پشتیبانی می‌شوند و مشخصات قالب از موتور قواعد می‌آید.
 - **وضعیت اعتبارسنجی (پس از دور بازبینی یکپارچه‌سازی):**
-  - SQL روی PostgreSQL 18.7 در زنجیره‌های `00 → 20` و `00 → 10 → 20` و روی پایگاه یکپارچهٔ هارنس (`run_all.sh`: هر دو ترتیب، 99_cross_fk و اعمال دوباره برای idempotency) بی‌خطا اعمال شد.
+  - SQL روی PostgreSQL 18.7 در زنجیرهٔ مستقل `00 → 10 → 20` (روی `00` تنها با `HK_PREREQ` می‌ایستد) و روی پایگاه یکپارچهٔ هارنس (`run_all.sh`: هر دو ترتیب، 99_cross_fk و اعمال دوباره برای idempotency) بی‌خطا اعمال شد.
   - `core.security_lint()` روی اشیای ledger خالی است.
-  - آزمون پایگاه داده: ۳۰ گروه T00 تا T30 (شمارهٔ T27 خالی است؛ حدود ۴۵۰ ادعا)، شامل همروندی واقعی با دو نشست (T29، dblink)، گروه‌های وابسته به core (T28؛ در زنجیرهٔ `00 → 20` با NOTICE «SKIP») و گروه دور سوم تصمیم‌ها (T30: سرفصل کامل D3-7، تسعیر D3-4، شرکت آزمایشی D3-3 و درخواست‌های بخش‌ها). هر بررسی با الگوی دقیق کد و پیام خودش آزموده می‌شود. کل مجموعه روی کپی پایگاه یکپارچه (`INTEGRATED_TESTS=1`) هم سبز است.
+  - آزمون پایگاه داده: ۳۰ گروه T00 تا T30 (شمارهٔ T27 خالی است؛ حدود ۴۵۰ ادعا)، شامل همروندی واقعی با دو نشست (T29، dblink)، گروه‌های وابسته به core (T28)، R-ORDER (T31: ۲۰ FK به core در خود فایل و نگهبان فقط با تابع core) و گروه دور سوم تصمیم‌ها (T30: سرفصل کامل D3-7، تسعیر D3-4، شرکت آزمایشی D3-3 و درخواست‌های بخش‌ها). هر بررسی با الگوی دقیق کد و پیام خودش آزموده می‌شود. کل مجموعه روی کپی پایگاه یکپارچه (`INTEGRATED_TESTS=1`) هم سبز است.
   - آزمون جهش: (۱) محل‌های خطا: ۱۴۰ از ۱۴۲ کشته، دو جهش معادل (§۹)؛ (۲) دور منطق و بازگشت (RV-LEDGER-08 و هر اصلاح دور یکپارچه‌سازی): هر اصلاح یکی‌یکی برگردانده و هر جهش منطقی (ترتیب، شرط، فیلتر) اعمال شد؛ همه با آزمون مخصوص خودشان کشته شدند (§۹).
 
 ## ۲. دامنه
@@ -153,7 +153,7 @@
     - در لحظهٔ ثبت موقت، در همان تراکنش، از `core.number_next` گرفته می‌شود. سری `doc_type='ledger.journal'` است، با `reset_policy='fiscal_year'` و کلید `fy:<uuid>`.
     - بی‌فاصله است، چون rollback شمارنده را هم برمی‌گرداند.
     - سند باطل هم شمارهٔ عطفش را نگه می‌دارد، پس توالی کامل می‌ماند.
-    - **پیوند ساختاری** (INV-LED-40؛ RV-LEDGER-21): `journal.number_issued_id` به ردیف `core.number_issued` اشاره می‌کند. `journal_verify` در commit می‌سنجد که همان شماره با `doc_type='ledger.journal'`، `doc_id` = همین سند، `period_key='fy:<سال>'`، سری همین شرکت و `value = reference_no` صادر شده است (`HK_LEDGER_NUMBER_LINK`). شرکتی که سری فعال `ledger.journal` دارد سند بی‌پیوند نمی‌پذیرد. سری را `AccountService.apply_template` هنگام راه‌اندازی کدینگ شرکت (از راه سرویس شماره‌گذاری core، `reset_policy='fiscal_year'`) می‌سازد، پس هر شرکت تولیدی مشمول است؛ زنجیرهٔ مستقل `00 → 20` که core ندارد شماره‌گذاری ندارد. اگر فراخوان پیوند را نداده باشد، تریگر درج آن را از روی `doc_id` پر می‌کند.
+    - **پیوند ساختاری** (INV-LED-40؛ RV-LEDGER-21): `journal.number_issued_id` به ردیف `core.number_issued` اشاره می‌کند. `journal_verify` در commit می‌سنجد که همان شماره با `doc_type='ledger.journal'`، `doc_id` = همین سند، `period_key='fy:<سال>'`، سری همین شرکت و `value = reference_no` صادر شده است (`HK_LEDGER_NUMBER_LINK`). شرکتی که سری فعال `ledger.journal` دارد سند بی‌پیوند نمی‌پذیرد. سری را `AccountService.apply_template` هنگام راه‌اندازی کدینگ شرکت (از راه سرویس شماره‌گذاری core، `reset_policy='fiscal_year'`) می‌سازد، پس هر شرکت تولیدی مشمول است؛ (core پیش‌نیاز اجباری است؛ R-ORDER). اگر فراخوان پیوند را نداده باشد، تریگر درج آن را از روی `doc_id` پر می‌کند.
     - **ابطال و برگشت** هم شمارهٔ عطف تازه و پیوند دارند: `ledger.void_journal` و `ledger.reverse_journal` پارامتر `p_number_issued_id` می‌گیرند (RV-IT2-13).
   - **`permanent_no` (شمارهٔ سند دائم):**
     - هنگام «قطعی کردن تا تاریخ X» به ترتیب (تاریخ، رتبهٔ کلاس [افتتاحیه، عادی، اختتامیه]، شمارهٔ قدیمیِ مهاجرت، شمارهٔ عطف) داده می‌شود.
@@ -491,7 +491,7 @@
 - **تصمیم:**
   - تریگر `BEFORE` با نام `"0_actor_via_guard"` (پیش از هر تریگر دیگر) روی جدول‌های ثبت، وضعیت، نگاشت و کدینگ: `journal`، `fiscal_year`، `fiscal_period`، `period_module_lock`، `posting_rule`، `account`، `account_dimension_rule`، `company_config`، `coa_level`، `coa_extension_applied`، `year_close_run`، `fx_revaluation_run` و `eledger_export`.
   - تراکنشی که `app.actor_via` آن `'direct'` نیست (`assistant` در حالت مدل، `assistant_confirm` در تحقق پیشنهاد، یا هر مقدار ناشناخته) در این جدول‌ها نمی‌نویسد.
-  - وقتی 10_core پیش‌تر اعمال شده، تریگرها `core.forbid_actor_via()` مشترک را صدا می‌زنند (`HK_CORE_ACTOR_VIA`)؛ در زنجیرهٔ مستقل تابع هم‌معنای `ledger.forbid_actor_via()` (`HK_LEDGER_ACTOR_VIA`).
+  - تریگرها تابع مشترک `core.forbid_actor_via()` را صدا می‌زنند (`HK_CORE_ACTOR_VIA`)؛ 10_core پیش‌نیاز اجباری این بخش است (R-ORDER، `HK_PREREQ`)، پس نسخهٔ محلی پیشین `ledger.forbid_actor_via()` (`HK_LEDGER_ACTOR_VIA`) حذف شد.
   - `journal_line` (جدول ثبت قطعی) هم نگهبان خودش را دارد (RV-AST-19، 10:C-AS-02): با `core.attach_actor_via_guard('ledger.journal_line')` وقتی 10_core اعمال شده (BEFORE INSERT؛ سطر دفتر به‌روزرسانی یا حذف نمی‌پذیرد)، وگرنه همان تریگر با تابع محلی. لایهٔ دوم آن «سرسند تازه در همان تراکنش» است (پس از commit همهٔ جایگاه‌های `line_no` پرند؛ D-L06). `journal` و جدول‌های وضعیت با همان تابع ولی رویدادهای گسترده‌تر (`INSERT OR UPDATE[ OR DELETE]`) نصب می‌شوند، چون گذار وضعیت سند (بررسی، دائم، ابطال) هم نوشتن است و کمک‌تابع core فقط INSERT می‌گذارد.
   - پیش‌نویس (`journal_draft`) آزاد است: تحقق پیشنهاد دستیار همان ساخت پیش‌نویس با `created_via='assistant'` است.
 - **دلیل:** لایهٔ دوم پس از تراکنش `READ ONLY` حالت مدل و سقف مجوز (R-AI-PRINCIPAL). اگر سرویسی به‌اشتباه از تحقق پیشنهاد ثبت کند، پایگاه داده رد می‌کند.
@@ -555,7 +555,7 @@ erDiagram
 |---|---|
 | `ledger.journal_type` | نوع سند و رفتار آن. ستون‌ها:<br>• `entry_class`: opening، regular یا closing<br>• `class_rank`: ۰، ۱ یا ۲<br>• `origin`: manual، module، system، mirror یا import<br>• پرچم‌های `skip_line_rules`، `bypass_posting_policy`، `allows_base_only_lines`، `requires_input_unit` و `excluded_from_subledger_check`<br><br>۱۵ نوع: manual، adjustment، prior_period_adjustment، recurring، module، fx_revaluation، fx_revaluation_reversal، reversal، void، opening، opening_import، history_import، closing_pl، closing_re، closing_balance |
 | `ledger.posting_key` | کلیدهای نگاشت حساب، با ماژول مالک و انواع حساب مورد انتظار. نوع حساب نگاشت‌شده با تریگر سنجیده می‌شود. ۸۶ کلید: ledger و کلیدهای جریان‌های v1 ماژول‌های ۰۵، ۰۶ و ۰۷ (CR-T02، CR-T07، CR-CMP-03، RV-IT2-03؛ این دور: `sales.installment_unearned`، `sales.installment_income` و `treasury.bad_debt_expense` افزوده و `inventory.opening_stock` حذف شد). مالکان کلید تازه را با migration خود و قاعدهٔ قالب همان نسخه می‌افزایند (دروازهٔ `posting_key_coverage`) |
-| `ledger.dimension_type_catalog` | انواع بُعد سیستمی و جایگاهشان: party، bank_account، cash_box، petty_cash، pos_terminal، payment_gateway و fixed_asset در جایگاه ۱؛ cost_center در ۲؛ project در ۳. نوع `employee` حذف شد؛ کارمند همان شخص است (04:CR-05، 07:CR-CMP-03) |
+| `ledger.dimension_type_catalog` | انواع بُعد سیستمی و جایگاهشان: party، bank_account، cash_box، petty_cash، card_terminal (پایانهٔ کارتخوان؛ نام پیشین `pos_terminal`، 06:CR-T10/CR-T23)، payment_gateway و fixed_asset در جایگاه ۱؛ cost_center در ۲؛ project در ۳. نوع `employee` حذف شد؛ کارمند همان شخص است (04:CR-05، 07:CR-CMP-03) |
 | `ledger.coa_template` و `coa_template_account` و `coa_template_posting_rule` | قالب کدینگ بستهٔ صنفی (کد، نسخه، بسته، `extends`، سطوح، حالت کد، منبع، اطمینان، بازبین)، حساب‌ها (با قواعد بُعد jsonb) و نگاشت پیش‌فرض. نمونهٔ `ir.general v1` (۱۲۸ حساب و ۸۸ قاعده؛ هر کلید کاتالوگ قاعدهٔ بی‌شرط دارد؛ D-L30) و افزونه‌های `ir.cafe`، `ir.apparel` و `ir.electrical` (D-L28) در SQL هستند. انتشار تولیدی آن‌ها پیش از بازبینی حسابدار رسمی ممنوع است (`confidence='low'`) |
 | `ledger.subledger_source` | ثبت تابع ماندهٔ هر زیردفتر (§۵-۱۴) |
 | `ledger.report_template` و `report_template_row` | قالب صورت‌ها، شامل `ir.bs`، `ir.pl` و `ir.cf`، با ردیف و فرمول و ردیف کنترلی |
@@ -1225,7 +1225,7 @@ VALUES ('cheque_receivable', 'treasury', 'treasury.ledger_subledger_cheques', 1,
 | `HK_LEDGER_DIM_MERGE_CHAIN` | `ledger.dimension.merge_chain` (ادغام باید بازنده‌های قبلی را هم برگرداند) | 409 |
 | `HK_LEDGER_EXPORT_IMMUTABLE` و `HK_LEDGER_EXPORT_TRANSITION` | `ledger.eledger_export.immutable` و `ledger.eledger_export.transition_not_allowed` | 409 |
 | `HK_LEDGER_RUN_IMMUTABLE` و `HK_LEDGER_RUN_TRANSITION` | `ledger.internal.invariant` (اجراها را فقط سرویس می‌نویسد) | 500 |
-| `HK_LEDGER_ACTOR_VIA` (و `HK_CORE_ACTOR_VIA` وقتی تابع core نصب است) | `assistant.principal.write_forbidden` (R-ERR بند ۵؛ `ledger.journal.assistant_cannot_post` فقط `alias_of`) | 403 |
+| `HK_CORE_ACTOR_VIA` (نگهبان `"0_actor_via_guard"`؛ کد محلی پیشین `HK_LEDGER_ACTOR_VIA` با پیش‌نیاز شدن 10 حذف شد) | `assistant.principal.write_forbidden` (R-ERR بند ۵؛ `ledger.journal.assistant_cannot_post` فقط `alias_of`) + هشدار Sev-2 لایهٔ دوم (۰۲ §۶) | 403 |
 | `HK_LEDGER_ACCOUNT_CODE`، `_DEPTH`، `_LEVEL`، `_TYPE_MISMATCH` و `HK_LEDGER_PARENT_NOT_GROUP` | `ledger.account.invalid_tree` | 422 |
 | `HK_LEDGER_ACCOUNT_IMMUTABLE`، `_TYPE_LOCKED`، `_HAS_POSTINGS` و `_HAS_CHILDREN` | `ledger.account.locked` | 409 |
 | `HK_LEDGER_RULE_ON_GROUP` و `HK_LEDGER_RULE_SLOT_CONFLICT` | `ledger.account.dimension_rule_invalid` | 422 |
@@ -1596,7 +1596,7 @@ VALUES ('cheque_receivable', 'treasury', 'treasury.ledger_subledger_cheques', 1,
 | حساب‌های فلز گرانبها و واحدهای شمارشی (طلا) | later (Q-A) |
 | سطح دستیار هوشمند: سرویس‌های پرس‌وجوی فقط‌خواندنی، dry-run و ساخت پیش‌نویس با `created_via='assistant'`؛ رد ثبت توسط دستیار در سرویس و پایگاه داده (§۵-۱۸، D-L29) | v1 (Q-F) |
 | کد رهگیری پلمپ دفاتر روی سال مالی و پیش‌شرط ارسال (الزام با پارامتر قالب) | v1 |
-| تغییر نام نوع بُعد `pos_terminal` به `card_terminal` (06:CR-T10) | پیش از انجماد v1، هم‌زمان با بخش ۰۶ |
+| تغییر نام نوع بُعد `pos_terminal` به `card_terminal` (06:CR-T10) | **انجام‌شده** (CR-T23): ردیف کاتالوگ، سیاست بُعد حساب 1303 و آزمون T00 |
 | نشان «پیشنهاد دستیار» و مقایسهٔ پیشنهاد با نسخهٔ ارسال‌شده در UI سند | v1 (Q-F؛ UI در بخش ۱۰) |
 | `PeriodCloseHook` (مانع بستن دوره از ماژول‌ها، مثل شیفت باز POS؛ 06:CR-T22) | v1 |
 | ذخیرهٔ مطالبات مشکوک‌الوصول (`treasury.doubtful_debt_allowance`، کاهندهٔ دریافتنی) | v2 (06:CR-T17) |
@@ -1613,7 +1613,7 @@ VALUES ('cheque_receivable', 'treasury', 'treasury.ledger_subledger_cheques', 1,
 | Q-C نگهداری کلید مؤدیان | انتخاب مشتری: پیش‌فرض روی سرور با KMS داخلی و قرارداد مسئولیت؛ گزینهٔ کلید روی دستگاه مشتری (عامل امضا) | v1: ledger چیزی امضا نمی‌کند. دفاتر الکترونیکی فایل تولید می‌کنند و کاربر آن را در سامانه بارگذاری و همان‌جا امضا می‌کند. امضای سند دائم و ارسال خودکار دفاتر (later) همان انتخاب را می‌گیرند (D-L22)؛ اگر کلید روی دستگاه است، امضا فقط وقتی دستگاه برخط است انجام می‌شود و قطعی کردن هرگز منتظر آن نمی‌ماند | ندارد؛ زنجیرهٔ hash مستقل از کلید است |
 | Q-D حقوق v1 | کارکنان مشمول قانون کار + ساعتی و پاره‌وقت؛ فیش، بیمه و مالیات حقوق؛ فایل بیمه و مالیات برای بارگذاری دستی | کارمند بُعد جدا ندارد و با بُعد `party` (جایگاه ۱) ثبت می‌شود (04:CR-05، 07:CR-CMP-03)؛ نوع `employee` از کاتالوگ حذف شد. کلیدهای حقوق در کاتالوگ و قالب `ir.general`: هزینه و پرداختنی حقوق، بیمه، مالیات، سهم کارفرما، بیمهٔ بیکاری، عیدی، مزایای پایان خدمت، مرخصی (هزینه و ذخیره)، وام و مساعده، و سایر کسورات. ساعتی و پاره‌وقت اثری بر دفتر کل ندارد | چند کارگاه بیمه: نوع بُعد کاربر `insurance_workshop` در جایگاه ۴ یا ۵ و قاعدهٔ «اجباری» روی حساب بیمهٔ پرداختنی؛ کمیسیون: کلید جدید `payroll.commission_expense` با migration payroll. بدون تغییر اسکیما |
 | Q-E شبکهٔ نمایندگی | مدل داده v1، پرتال v1.1 | ندارد (پایگاه کنترل، نه دادهٔ مستأجر) | — |
-| Q-F دستیار هوشمند | در محصول؛ ارائه‌دهندهٔ مدل قابل تنظیم (API سازگار با OpenAI)؛ اختیاری؛ فقط پیشنهاد | §۵-۱۸: فقط سرویس‌های پرس‌وجو، dry-run و ساخت پیش‌نویس (`created_via='assistant'`). INV-LED-44: ثبت توسط دستیار ممکن نیست و ledger به دستیار وابسته نیست | خاموش کردن دستیار برای پلتفرم یا مستأجر هیچ تغییری در ledger نمی‌خواهد |
+| Q-F دستیار هوشمند | در محصول؛ ارائه‌دهندهٔ مدل قابل تنظیم (API سازگار با OpenAI، سرویس‌دهندهٔ داخلی یا مدل خودمیزبان)؛ برای هر مستأجر به‌طور پیش‌فرض خاموش؛ تنها استثنای سرویس خارجی (R-AI)؛ اختیاری؛ فقط پیشنهاد | §۵-۱۸: فقط سرویس‌های پرس‌وجو، dry-run و ساخت پیش‌نویس (`created_via='assistant'`). INV-LED-44: ثبت توسط دستیار ممکن نیست و ledger به دستیار وابسته نیست | خاموش کردن دستیار برای پلتفرم یا مستأجر هیچ تغییری در ledger نمی‌خواهد |
 | Q-G نرم‌افزار مبدأ و نمونهٔ داده | هلو، سپیدار، حسابفا، Excel و دفتر دستی و سایر؛ آداپتر هلو، سپیدار، حسابفا و Excel در v1؛ نمونهٔ واقعی با رضایت کتبی | نقاط ورود v1: `apply_coa_template` یا کدینگ «حفظ‌شده» (`code_mode='free'`، `legacy_code`، `report_account_map`)، `opening_import` با `amount_unit` اجباری، `history_import` با `legacy_permanent_no`، و `report_coverage` به‌عنوان دروازهٔ پایان مهاجرت. نمونه‌های واقعی دیتاست‌های طلایی تراز و صورت‌ها را برای هر آداپتر می‌سازند (بخش مهاجرت) | آداپتر بیشتر (محک، ...) فقط سمت migration است |
 | Q-H مبنای قیمت‌گذاری | مبنا قابل تنظیم می‌ماند و در پنل مالک پیکربندی می‌شود | ledger هیچ محدودیت قیمتی را در SQL ندارد. فعال بودن ماژول‌ها برای مستأجر ورودی `apply_coa_template(p_modules)`، `company_config.mapped_modules` و دروازهٔ پوشش است. شمارش شرکت، شعبه و سند برای مصرف از ویو یا `LedgerControlTotals` خوانده می‌شود. فعال بودن قابلیت‌ها (چندارزی، تسعیر، تلفیق) در سرویس با درگاه `kernel.entitlements.EntitlementGate` سنجیده می‌شود (۰۱ §۴-۵-ب؛ RV-X4-07) | هر مبنایی (کاربر، شرکت، شعبه، POS، ماژول، حجم فاکتور) فقط پیکربندی پنل مالک است |
 
@@ -1632,7 +1632,7 @@ VALUES ('cheque_receivable', 'treasury', 'treasury.ledger_subledger_cheques', 1,
 **وابستگی‌های باز به بخش‌های دیگر:**
 - **۰۷ (rules):** فیلد `requires_books_registration_code` در پروفایل `tax.eledger.format` و تکلیف سالانهٔ تقویم برای کد پلمپ (D-L20).
 - **۰۵:** ثبت کلید `sales.service_charge` در 30_commerce (CR-T07؛ تعریف ledger هم‌اکنون در 20 است)، شکستن سطرهای درآمد، تخفیف و بهای تمام‌شده به تفکیک ویژگی‌های نگاشت (`PostingLine.attributes`)، و Applier بستهٔ صنفی با `apply_coa_extension`.
-- **۰۶:** تغییر نام بُعد `pos_terminal` به `card_terminal` هم‌زمان (CR-T10)؛ پوشش چک برگشتی و بلندمدت در `cheque_holdings` و آزمون INV-CHQ-14.
+- **۰۶:** تغییر نام بُعد `pos_terminal` به `card_terminal` (CR-T10) انجام شد (CR-T23؛ treasury با `card_terminal_dim_code` دنبال می‌کند)؛ پوشش چک برگشتی و بلندمدت در `cheque_holdings` و آزمون INV-CHQ-14.
 - **۰۲ (UoW و kernel):** `forbid_assistant_actor` و `app.actor_via` در `UnitOfWork`؛ ثبت `hk.redenomination` در رجیستری R-GUC (انجام‌شده در حکم).
 - **۰۵ (دور سوم):** گروه‌های ثبت `SHOES` و `APPAREL` در بخش catalog مانیفست `retail_apparel` (تا قواعد `ir.apparel` به کار بیفتند)؛ حذف درج موقت نگاشت اقساط در 30_commerce (اکنون مال ledger و بی‌اثر است)؛ صدا زدن `MappingService.readiness` پیش از فرم فاکتور و شیفت (D-L30).
 - **۰۶ (دور سوم):** ثبت `pos.close_blockers` به‌عنوان `PeriodCloseHook` و `YearEndHook` (CR-T22)؛ تعدیل دستی ماندهٔ شخص فقط با سندهای treasury (CR-T18)؛ تسعیر حساب‌های بانک و صندوق ارزی با `FxService.revalue` (D3-4).
@@ -1648,8 +1648,10 @@ VALUES ('cheque_receivable', 'treasury', 'treasury.ledger_subledger_cheques', 1,
 
 ## ۱۲. کلیدهای خارجی بین‌ماژولی (برای `99_cross_fk.sql`)
 
+> **R-ORDER (آشتی نهایی):** از وقتی 10_core پیش‌نیاز اجباری این بخش شد، ۲۰ FK زیر به core (شش ارجاع و چهارده ستون کنشگر) در خود `20_ledger.sql` (بخش ۲۲، با همین نام‌ها، idempotent با تشخیص FK هم‌ارز) ساخته می‌شوند و آزمون `T31` آن‌ها را روی زنجیرهٔ مستقل می‌سنجد. فقط FK `ledger.dimension_value → parties.party` در `99_cross_fk.sql` می‌ماند، چون 20 و 25 نسبت به هم مستقل‌اند.
+
 ```sql
--- ledger → core (جدول‌های core بیرون از وابستگی فایل SQL این بخش)
+-- ledger → core (در 20_ledger.sql بخش ۲۲)
 ALTER TABLE ledger.journal ADD CONSTRAINT fk_journal__core_number_issued
   FOREIGN KEY (tenant_id, number_issued_id) REFERENCES core.number_issued (tenant_id, id);
 ALTER TABLE ledger.journal ADD CONSTRAINT fk_journal__core_approval_request
@@ -1708,7 +1710,7 @@ ALTER TABLE ledger.dimension_value ADD CONSTRAINT fk_dimension_value__parties_pa
 
 **FKهای ورودی به ledger** که مالکشان بخش‌های دیگرند (برای هماهنگی؛ نام‌ها از SQL مالکان، RV-X1-25):
 - `core.role_assignment_scope.cost_center_id → ledger.dimension_value` (اعلام‌شده در بخش ۰۲).
-- `treasury.bank_account`، `treasury.cash_box`، `treasury.petty_cash_fund`، `treasury.card_terminal` (کارتخوان؛ بُعد `pos_terminal`) و `treasury.gateway_account` (بُعد `payment_gateway`)، هر کدام با `.dimension_value_id → ledger.dimension_value(tenant_id, id)` (درون 40_treasury_pos).
+- `treasury.bank_account`، `treasury.cash_box`، `treasury.petty_cash_fund`، `treasury.card_terminal` (کارتخوان؛ بُعد `card_terminal`) و `treasury.gateway_account` (بُعد `payment_gateway`)، هر کدام با `.dimension_value_id → ledger.dimension_value(tenant_id, id)` (درون 40_treasury_pos).
 - `assets.asset.dimension_value_id → ledger.dimension_value(tenant_id, id)` (بُعد `fixed_asset`؛ درون 50_compliance).
 - کارکنان (`payroll.employee`) بُعد جدا ندارند و با بُعد `party` شخص خود ثبت می‌شوند (04:CR-05).
 - `pos.cash_movement.posting_key → ledger.posting_key` (استثنای برچسب‌دار R-XFK بند ۵؛ RV-ARCH-08).
@@ -1749,7 +1751,7 @@ ALTER TABLE ledger.dimension_value ADD CONSTRAINT fk_dimension_value__parties_pa
 | 05:CR-C11 `v_journal_line`، `opening_import` موجودی، هشدار coverage، `BalanceQuery.party_balance` | پذیرفته | انجام‌شده: ویو منتشرشده (§۴-۷)، `opening_import` با `source_module` ماژول (§۵-۹)، `MappingService.coverage` و `posting_key_coverage`، `BalanceQuery.party_balance` (§۵-۳) |
 | 05:CR-C13 ترتیب بستن سال ← تبدیل زیردفتر ← افتتاحیه | پذیرفته برای v2 | به تعویق (v2، حذف صفرها) |
 | 06:CR-T02 و CR-T07 حساب و قاعدهٔ قالب برای کلیدهای خزانه و حق سرویس | پذیرفته | انجام‌شده: هر کلید کاتالوگ (اکنون ۸۶) قاعدهٔ بی‌شرط دارد؛ حساب‌های چک برگشتی و بلندمدت زیر کنترل زیردفتر چک (RV-TP-24؛ T24) |
-| 06:CR-T10 تغییر نام بُعد `pos_terminal` به `card_terminal` | پذیرفته، پیش از انجماد v1 | باز: هم‌زمان با 40_treasury_pos (`fund_guard('pos_terminal')`) انجام می‌شود؛ تغییر یک‌طرفه تریگر خزانه را می‌شکند |
+| 06:CR-T10 تغییر نام بُعد `pos_terminal` به `card_terminal` | پذیرفته | **انجام‌شده** (06:CR-T23): کاتالوگ، سیاست بُعد 1303 و T00 در 20؛ treasury کد را از کاتالوگ می‌خواند (`treasury.card_terminal_dim_code()`) و آزمون T39 اکنون دقیقاً `card_terminal` را می‌خواهد |
 | 08:CR-MG03 ثبت مهاجرت روی حساب کنترل، `reset_opening`، `source_doc_type`ها | پذیرفته | انجام‌شده: `opening_import`/`history_import` با `source_module='migration'` روی حساب‌های کنترل (قالب `migration` را در `allowed_source_modules` دارد)؛ `FiscalCalendarService.reset_opening` و `POST /fiscal-years/{id}/opening/reset`؛ مرجع مبدأ اجباری (`migration.opening`، `migration.voucher`، `migration.period_summary`) |
 | 10:C-AS-02 و C-AS-11 نگهبان دستیار | پذیرفته | انجام‌شده: D-L29 (تریگر `"0_actor_via_guard"`)، کد `assistant.principal.write_forbidden` (§۵-۱۶، §۵-۱۸) |
 | RV-IT-16 آزمون T00 با عدد ثابت انواع بُعد | پذیرفته | انجام‌شده: T00 با کاتالوگ مقایسه می‌کند |
@@ -1760,7 +1762,7 @@ ALTER TABLE ledger.dimension_value ADD CONSTRAINT fk_dimension_value__parties_pa
 |---|---|---|
 | RV-X1-16 (یکپارچه‌سازی): `ledger.reason_required` دوبخشی ← سه‌بخشی؛ `ledger.journal.assistant_cannot_post` فقط `alias_of` | پذیرفته | پیش‌تر انجام شده بود: `ledger.request.reason_required` و نام قدیم فقط `alias_of`؛ `assistant.principal.write_forbidden` (§۵-۱۶). کد دوبخشی دیگری در سند نیست |
 | RV-IT2-03 (یکپارچه‌سازی): بررسی‌های `C0.default_chart_maps_*_keys` | پذیرفته | سبز: هر ۸۶ کلید کاتالوگ در `ir.general` قاعدهٔ بی‌شرط دارند و فهرست D3-7 مالک حل می‌شود (99 C0؛ T24، T30) |
-| RV-AST-19 و RV-IT-15 (۰۲): نگهبان دستیار روی جدول‌های ثبت قطعی با `core.attach_actor_via_guard`؛ حذف ساخت نقش در 20_ledger | پذیرفته با یک تبصره | `journal_line` با `core.attach_actor_via_guard` (زنجیرهٔ مستقل: تابع محلی). `journal` و جدول‌های وضعیت همان تابع `core.forbid_actor_via` را با رویدادهای گسترده‌تر نگه می‌دارند (کمک‌تابع فقط INSERT می‌گذارد و جایگزینی آن گذار وضعیت سند را بی‌نگهبان می‌کرد)؛ پیش‌نویس‌ها بی‌نگهبان. بلوک ساخت `hk_ledger_definer` حذف شد (R-ROLE). T21 |
+| RV-AST-19 و RV-IT-15 (۰۲): نگهبان دستیار روی جدول‌های ثبت قطعی با `core.attach_actor_via_guard`؛ حذف ساخت نقش در 20_ledger | پذیرفته با یک تبصره | `journal_line` با `core.attach_actor_via_guard` (تابع محلی پیشین با پیش‌نیاز شدن 10 حذف شد). `journal` و جدول‌های وضعیت همان تابع `core.forbid_actor_via` را با رویدادهای گسترده‌تر نگه می‌دارند (کمک‌تابع فقط INSERT می‌گذارد و جایگزینی آن گذار وضعیت سند را بی‌نگهبان می‌کرد)؛ پیش‌نویس‌ها بی‌نگهبان. بلوک ساخت `hk_ledger_definer` حذف شد (R-ROLE). T21 |
 | 05:CR-C15 (RV-IT2-01): قرارداد دو سند | پذیرفته | D-L15، INV-LED-12، T30 |
 | 05:CR-C16 (RV-IT2-09): `posting_key` در `v_journal_line` | پذیرفته | ستون آخر ویو؛ T30 |
 | 05:CR-C17 (RV-X3-04، RV-COM-09، RV-LEDGER-28): حساب‌های اقساط؛ حذف `inventory.opening_stock`؛ `7104` در `ir.cafe` | پذیرفته | `3302`، `6106` و نگاشتشان مال ledger (درج موقت 30_commerce بی‌اثر می‌شود)؛ کلید و حساب ابتدای دوره حذف و ضایعات به `7103` آمد تا `7104` «بهای تمام‌شدهٔ منو»ی `ir.cafe` شود؛ افزونه‌ها در SQL (D-L28)؛ T30 |
@@ -1779,7 +1781,9 @@ ALTER TABLE ledger.dimension_value ADD CONSTRAINT fk_dimension_value__parties_pa
 | ۰۷ | فیلد نسخه‌دار `requires_books_registration_code` در پروفایل `tax.eledger.format` و تکلیف سالانهٔ تقویم (مثلاً `tax.eledger.books_registration`، به ازای سال مالی) برای کد رهگیری پلمپ (RV-LEDGER-30، RV-X3-16) |
 | ۰۵ | ثبت کلید `sales.service_charge` در 30_commerce با همان تعریف 20 (CR-T07)؛ شکستن سطرهای `sales.revenue`، تخفیف و بهای تمام‌شده به تفکیک ویژگی‌های نگاشت با `PostingLine.attributes` (RV-MD-10)؛ Applier بستهٔ صنفی با `ledger.apply_coa_extension` (RV-LEDGER-09) |
 | ۰۴ | نهایی کردن §۵-۶-۴ با قرارداد `PostingLine.attributes` (RV-MD-10) |
-| ۰۶ | تغییر نام هم‌زمان بُعد `pos_terminal` (CR-T10)؛ گسترش آزمون INV-CHQ-14 به چک برگشتی و اسناد بلندمدت (RV-TP-24) |
+| ۰۶ | تغییر نام بُعد `pos_terminal` → `card_terminal` (CR-T10، انجام‌شده با CR-T23)؛ گسترش آزمون INV-CHQ-14 به چک برگشتی و اسناد بلندمدت (RV-TP-24) |
 | ۰۱ | بارگذار `errors.yaml` پیشوند پیام تکراری میان ماژول‌ها را رد کند؛ `HK_IMMUTABLE` فقط `core.record.immutable` (RV-X1-18) |
 | ۰۵ (دور سوم) | گروه‌های ثبت `SHOES`/`APPAREL` در مانیفست `retail_apparel`؛ حذف درج موقت نگاشت اقساط از 30_commerce؛ در §۵-۱۴ نام کامل R-ERR `core.internal.tenant_isolation` به‌جای `internal.tenant_isolation` |
 | ۰۶ (دور سوم) | ثبت `pos.close_blockers` به‌عنوان `PeriodCloseHook`/`YearEndHook`؛ سند تعدیل شخص در treasury برای جایگزینی سند دستی روی `1201`/`3101` |
+
+**آشتی نهایی (rc1):** (۱) R-ORDER انجام شد: 10 پیش‌نیاز اجباری این بخش است (`HK_PREREQ`)، ۲۰ FK به core در بخش ۲۲ فایل 20 ساخته می‌شوند (آزمون T31)، زنجیرهٔ مستقل هارنس `00 → 10 → 20` است و نسخهٔ محلی `ledger.forbid_actor_via` و توضیح کهنهٔ بالای نصب `0_actor_via_guard` حذف شدند؛ (۲) CR-T23 (`card_terminal`) انجام شد؛ (۳) درخواست‌های دور سوم این بخش به ۰۵ (مانیفست `retail_apparel`، حذف درج موقت اقساط، نام `core.internal.tenant_isolation`، خواندن از `ledger.v_journal_line`) و ۰۶ (`pos.close_blockers` برای هر دو قلاب، فهرست سندهای تعدیل غیرنقدی شخص) انجام شدند؛ (۴) `HK_CORE_ACTOR_VIA` همان ۴۰۳ `assistant.principal.write_forbidden` با هشدار لایهٔ دوم است (۰۲ §۶). بخش ۱۱ (گزارش و داشبورد، D-35) به مالکیت این بخش سپرده شد و پیش از انجماد v1 نوشته می‌شود.

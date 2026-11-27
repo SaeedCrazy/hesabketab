@@ -18,8 +18,10 @@
 --   بخش ۳ (hk_readonly): T17 فراداده بله، محتوا و راز نه.
 --   بخش ۴ (postgres): T18 قیدهای کاتالوگ و CHECKها، T19 ردیف‌های ساختگی منقضی (با session_replication_role=replica) و
 --          آزمون reap/purge/حذف دادهٔ شخصی/انقضا/توقیف قانونی با hk_app، T20 lint امنیتی هسته روی اسکیمای assistant، lint
---          کاتالوگ و نمایهٔ FK، T21 نگهبان پیشنهادی هسته روی ledger.journal_line (در تراکنش برگشتی)، T22 بردار اثرانگشت
---          مشترک با پایتون، T23 هم‌روندی واقعی با dblink (سقف هم‌زمانی و بودجه) و سطح جداسازی.
+--          کاتالوگ و نمایهٔ FK، T20c آزمون رفتاری lint هسته (جدول و ویوی نادرست در assistant؛ برگشتی)، T21 نگهبان واقعی
+--          "0_actor_via_guard" ماژول‌های ثبت (ledger در زنجیرهٔ مستقل؛ همهٔ ماژول‌ها روی کپی پایگاه یکپارچه)، T22 بردار اثرانگشت
+--          مشترک با پایتون، T23 هم‌روندی واقعی با dblink (سقف هم‌زمانی و بودجه) و سطح جداسازی، T24 شرکت آزمایشی تمرین انتقال
+--          داده (D3-3) و سقف ۳۶۵ روز کلاس نگهداری هسته.
 -- خروجی موفق با «ALL 80_assistant TESTS PASSED» پایان می‌یابد؛ هر شکست «TEST FAILED [...]» می‌دهد و psql با کد ≠ ۰
 -- خارج می‌شود. بردار مشترک: -v fp_vectors_file=docs/design/sql/tests/assistant_fingerprint_v2.json
 -- برچسب‌های ناوردا در سند: INV-AI-* (R-INV؛ پیش‌تر INV-AST-*).
@@ -1739,17 +1741,108 @@ BEGIN
 END $T$;
 ROLLBACK;
 
--- T21: نگهبان پیشنهادی هسته (C-AS-02) روی جدول ثبت دفتر کل؛ در تراکنش برگشتی نصب و آزموده می‌شود
+-- T20c: lint امنیتی هسته اسکیمای assistant را از کاتالوگ می‌بیند (RV-IT-05، C-AS-04): نه با متن منبع تابع، بلکه با رفتار.
+-- جدول مستأجری بی RLS و بی ثبت صدور و ویوی بی security_invoker در اسکیمای assistant ساخته می‌شوند (برگشتی) و lint باید آن‌ها را بیابد.
 BEGIN;
-CREATE TRIGGER "0_assistant_guard_demo" BEFORE INSERT ON ledger.journal_line FOR EACH ROW EXECUTE FUNCTION assistant.forbid_via_assistant();
+CREATE TABLE assistant.as_lint_probe (tenant_id uuid NOT NULL, id uuid NOT NULL);
+CREATE VIEW assistant.as_lint_probe_v AS SELECT 1 AS x;
 DO $T$
 BEGIN
-  PERFORM public.as_ctx(public.k('A'), public.k('a1'), 'assistant_confirm');
-  PERFORM public.as_expect_error('T21 human-confirmed assistant transaction cannot post GL lines',
-    format($q$INSERT INTO ledger.journal_line (tenant_id) VALUES (%L)$q$, public.k('A')), 'HK_AST_VIA_ASSISTANT');
-  PERFORM public.as_ctx(public.k('A'), public.k('a1'), 'assistant');
-  PERFORM public.as_expect_error('T21 model-initiated transaction cannot post GL lines',
-    format($q$INSERT INTO ledger.journal_line (tenant_id) VALUES (%L)$q$, public.k('A')), 'HK_AST_VIA_ASSISTANT');
+  PERFORM public.as_assert((SELECT count(DISTINCT problem) FROM core.security_lint()
+                             WHERE object = 'assistant.as_lint_probe'
+                               AND problem IN ('rls_not_enabled_or_forced','rls_no_policy','missing_unique_tenant_id_id',
+                                               'tenant_table_not_in_export_registry')) = 4,
+                           'T20c core security lint reports a bare tenant table in schema assistant');
+  PERFORM public.as_assert(EXISTS (SELECT 1 FROM core.security_lint() WHERE object = 'assistant.as_lint_probe_v'
+                                     AND problem = 'view_without_security_invoker'),
+                           'T20c core security lint reports a view without security_invoker in schema assistant');
+  PERFORM core.enable_tenant_rls('assistant.as_lint_probe');
+  PERFORM public.as_assert(NOT EXISTS (SELECT 1 FROM core.security_lint() WHERE object = 'assistant.as_lint_probe'
+                                         AND problem IN ('rls_not_enabled_or_forced','rls_no_policy')),
+                           'T20c the RLS findings disappear once the table gets core.enable_tenant_rls');
+END $T$;
+ROLLBACK;
+
+-- T21: نگهبان واقعی "0_actor_via_guard" ماژول‌ها (C-AS-02، RV-AST-19؛ core.forbid_actor_via): جدول ثبت قطعی در تراکنش
+-- assistant، assistant_confirm یا actor_via ناشناخته درج نمی‌پذیرد. زنجیرهٔ مستقل فقط ledger را دارد؛ روی کپی پایگاه یکپارچه
+-- (INTEGRATED_TESTS=1) همین آزمون جدول‌های commerce، treasury_pos و compliance را هم می‌پوشاند (ماژول غایب = اسکیمای بی‌جدول).
+DO $T$
+DECLARE v_bad text; r record; n integer := 0;
+BEGIN
+  -- (الف) شکل هر نگهبان: BEFORE، FOR EACH ROW، شامل INSERT، فعال، و همان تابع مشترک هسته (نه تابع محلی؛ 10_core اعمال شده است)
+  SELECT string_agg(g.tgrelid::regclass::text, ', ' ORDER BY 1) INTO v_bad
+    FROM pg_trigger g
+   WHERE g.tgname = '0_actor_via_guard' AND g.tgparentid = 0
+     AND (g.tgfoid <> 'core.forbid_actor_via()'::regprocedure OR (g.tgtype & 1) = 0 OR (g.tgtype & 2) = 0
+          OR (g.tgtype & 4) = 0 OR g.tgenabled <> 'O');
+  PERFORM public.as_assert(v_bad IS NULL, 'T21 every actor-via guard is a BEFORE INSERT row trigger on core.forbid_actor_via: ' || coalesce(v_bad, ''));
+  -- (ب) جدول‌های ثبت قطعی کلیدی هر ماژولِ حاضر نگهبان دارند (جدول تغییرنام‌یافته هم شکست است، نه رد شدن بی‌صدا)
+  FOR r IN SELECT * FROM (VALUES
+      ('ledger', 'ledger.journal'), ('ledger', 'ledger.journal_line'), ('ledger', 'ledger.fiscal_period'),
+      ('ledger', 'ledger.posting_rule'), ('ledger', 'ledger.fx_revaluation_run'),
+      ('inventory', 'inventory.stock_move'), ('sales', 'sales.invoice'), ('purchase', 'purchase.invoice'),
+      ('purchase', 'purchase."order"'), ('treasury', 'treasury.money_document'), ('treasury', 'treasury.open_item'),
+      ('treasury', 'treasury.cheque_event'), ('pos', 'pos.ticket'), ('tax', 'tax.invoice_issue'), ('payroll', 'payroll.run'),
+      ('payroll', 'payroll.payslip'), ('assets', 'assets.depreciation_line')) AS v(sch, tbl) LOOP
+    -- اسکیماها را پایه برای همهٔ ماژول‌ها می‌سازد؛ ماژول حاضر یعنی اسکیمایش دست‌کم یک جدول دارد
+    CONTINUE WHEN NOT EXISTS (SELECT 1 FROM pg_class c WHERE c.relnamespace = to_regnamespace(r.sch) AND c.relkind IN ('r','p'));
+    n := n + 1;
+    PERFORM public.as_assert(EXISTS (SELECT 1 FROM pg_trigger g WHERE g.tgrelid = to_regclass(r.tbl) AND g.tgname = '0_actor_via_guard'),
+                             'T21 posted-record table carries the actor-via guard: ' || r.tbl);
+  END LOOP;
+  PERFORM public.as_assert(n >= 5, 'T21 at least the ledger posted-record tables were checked (got ' || n || ')');
+  -- (ج) مقصد تحقق پیشنهاد دستیار پیش‌نویس است و نگهبان ندارد (server_draft در تراکنش assistant_confirm؛ D-AS-08)
+  PERFORM public.as_assert(NOT EXISTS (SELECT 1 FROM pg_trigger g WHERE g.tgname = '0_actor_via_guard'
+                                         AND g.tgrelid IN ('ledger.journal_draft'::regclass, 'ledger.journal_draft_line'::regclass)),
+                           'T21 journal drafts (the proposal target) carry no actor-via guard');
+END $T$;
+
+BEGIN;
+DO $T$
+DECLARE r record; v text; n integer := 0; v_state text; v_msg text;
+BEGIN
+  -- (د) رفتار: هر نگهبان بی‌شرط (بی WHEN) درج را در سه حالت منشأ ممنوع رد می‌کند؛ پیش از هر قید دیگر (نام "0_…")
+  FOR r IN SELECT g.tgrelid::regclass::text AS tbl FROM pg_trigger g
+            WHERE g.tgname = '0_actor_via_guard' AND g.tgparentid = 0 AND g.tgqual IS NULL AND (g.tgtype & 4) <> 0
+            ORDER BY 1 LOOP
+    FOREACH v IN ARRAY ARRAY['assistant_confirm', 'assistant', 'x_unknown'] LOOP
+      PERFORM public.as_ctx(public.k('A'), public.k('a1'), v);
+      PERFORM public.as_expect_error(format('T21 %s refuses INSERT when actor_via = %s', r.tbl, v),
+        format('INSERT INTO %s (tenant_id) VALUES (%L)', r.tbl, public.k('A')), 'HK_CORE_ACTOR_VIA');
+    END LOOP;
+    -- منشأ مستقیم (و خالی = direct) از نگهبان می‌گذرد و فقط به قیدهای عادی جدول می‌خورد
+    FOREACH v IN ARRAY ARRAY['direct', ''] LOOP
+      PERFORM public.as_ctx(public.k('A'), public.k('a1'), v);
+      BEGIN
+        EXECUTE format('INSERT INTO %s (tenant_id) VALUES (%L)', r.tbl, public.k('A'));
+        v_msg := NULL;
+      EXCEPTION WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_state = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+      END;
+      PERFORM public.as_assert(coalesce(v_msg, '') NOT LIKE 'HK_CORE_ACTOR_VIA%',
+                               format('T21 %s lets a direct transaction past the guard (actor_via = %L)', r.tbl, v));
+    END LOOP;
+    n := n + 1;
+  END LOOP;
+  PERFORM public.as_assert(n >= 2 AND EXISTS (SELECT 1 FROM pg_trigger g WHERE g.tgrelid = 'ledger.journal_line'::regclass
+                                                AND g.tgname = '0_actor_via_guard' AND g.tgqual IS NULL),
+                           'T21 the unconditional guards (journal and journal_line at least) were exercised (got ' || n || ')');
+  -- (هـ) نگهبان شرطی سفارش خرید (فقط در پایگاه یکپارچه): پیش‌نویس با منشأ assistant در تراکنش assistant_confirm از نگهبان
+  --     می‌گذرد (تحقق purchase_order_draft)، ولی همان درج با وضعیت قطعی رد می‌شود
+  IF to_regclass('purchase."order"') IS NOT NULL THEN
+    PERFORM public.as_ctx(public.k('A'), public.k('a1'), 'assistant_confirm');
+    PERFORM public.as_expect_error('T21 a non-draft purchase order is refused in an assistant_confirm transaction',
+      format($q$INSERT INTO purchase."order" (tenant_id, status) VALUES (%L, 'approved')$q$, public.k('A')), 'HK_CORE_ACTOR_VIA');
+    BEGIN
+      EXECUTE format($q$INSERT INTO purchase."order" (tenant_id, status) VALUES (%L, 'draft')$q$, public.k('A'));
+      v_msg := NULL;
+    EXCEPTION WHEN OTHERS THEN
+      GET STACKED DIAGNOSTICS v_state = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+    END;
+    PERFORM public.as_assert(coalesce(v_msg, '') NOT LIKE 'HK_CORE_ACTOR_VIA%',
+                             'T21 a draft purchase order (proposal realization) passes the guard in assistant_confirm');
+  END IF;
+  PERFORM public.as_ctx(NULL, NULL);
 END $T$;
 ROLLBACK;
 
@@ -1915,5 +2008,46 @@ BEGIN
                            'T23 committed tokens never exceed the cap after the race');
   PERFORM public.as_assert(NOT EXISTS (SELECT 1 FROM assistant.usage_drift()), 'T23 counters equal the derived totals after the race');
 END $T$;
+
+-- =====================================================================
+-- T24: تصمیم‌های دور سوم مالک و درخواست‌های هسته (در تراکنش برگشتی؛ نقش hk_app)
+--   (الف) شرکت آزمایشی تمرین انتقال داده (D3-3، C-AS-24): هیچ رشته یا اجرایی (چه گفت‌وگو، چه پیشنهاد نگاشت مهاجرت بی رشته)
+--         در شرکتی با core.company.kind = 'rehearsal' ساخته نمی‌شود؛ شرکت زندهٔ همان مستأجر دست‌نخورده است.
+--   (ب) سقف نگهداری گفت‌وگو ۳۶۵ روز در کاتالوگ هسته (RV-AST-22، C-AS-20 بند ۲): override بلندتر رد و دورهٔ مؤثر محدود می‌شود.
+-- =====================================================================
+RESET ROLE;
+BEGIN;
+INSERT INTO core.company (tenant_id, id, code, name, kind)
+VALUES (public.k('A'), '80a00000-0000-7000-8000-0000000000d1', 'R1', 'تمرین انتقال داده', 'rehearsal');
+SET LOCAL ROLE hk_app;
+DO $T$
+DECLARE v_thread uuid;
+BEGIN
+  PERFORM public.as_ctx(public.k('A'), public.k('a1'));
+  PERFORM public.as_expect_error('T24 no assistant thread in a migration rehearsal company',
+    format($q$INSERT INTO assistant.thread (tenant_id, user_id, company_id) VALUES (%L, %L, '80a00000-0000-7000-8000-0000000000d1')$q$,
+           public.k('A'), public.k('a1')), 'HK_AST_REHEARSAL_COMPANY');
+  PERFORM public.as_expect_error('T24 no migration-mapping run (no thread) in a migration rehearsal company',
+    $q$SELECT public.as_new_run(NULL, NULL, p_purpose => 'migration_mapping', p_company => '80a00000-0000-7000-8000-0000000000d1')$q$,
+    'HK_AST_REHEARSAL_COMPANY');
+  PERFORM public.as_expect_error('T24 no chat run in a migration rehearsal company even with a live-company thread id',
+    format($q$SELECT public.as_new_run(NULL, %L, p_company => '80a00000-0000-7000-8000-0000000000d1')$q$, public.k('tA1')),
+    'HK_AST_REHEARSAL_COMPANY');
+  INSERT INTO assistant.thread (tenant_id, user_id, company_id) VALUES (public.k('A'), public.k('a1'), public.k('A.C1')) RETURNING id INTO v_thread;
+  PERFORM public.as_assert(v_thread IS NOT NULL AND NOT assistant.is_rehearsal_company(public.k('A'), public.k('A.C1'))
+                           AND assistant.is_rehearsal_company(public.k('A'), '80a00000-0000-7000-8000-0000000000d1'),
+                           'T24 a live company of the same tenant keeps the assistant');
+  PERFORM public.as_assert((SELECT max_period = interval '365 days' AND min_period = interval '1 day' FROM core.retention_class
+                             WHERE code = 'assistant_conversation'), 'T24 conversation retention class is capped at 365 days in core');
+  PERFORM public.as_expect_error('T24 a tenant retention override above 365 days is refused by core',
+    format($q$INSERT INTO core.retention_override (tenant_id, class_code, period, set_by) VALUES (%L, 'assistant_conversation', interval '400 days', %L)$q$,
+           public.k('A'), public.k('a1')), 'HK_RET_TOO_LONG');
+  INSERT INTO core.retention_override (tenant_id, class_code, period, set_by)
+  VALUES (public.k('A'), 'assistant_conversation', interval '365 days', public.k('a1'));
+  PERFORM public.as_assert(core.retention_period(public.k('A'), 'assistant_conversation') = interval '365 days',
+                           'T24 a 365-day override is the effective conversation retention');
+  PERFORM public.as_ctx(NULL, NULL);
+END $T$;
+ROLLBACK;
 
 \echo 'ALL 80_assistant TESTS PASSED'

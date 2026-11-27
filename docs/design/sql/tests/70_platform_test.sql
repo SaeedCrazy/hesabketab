@@ -970,6 +970,12 @@ BEGIN
   PERFORM plt_t.fails('T10 plan entitlements are set',
     format($q$INSERT INTO platform.product_entitlement (product_version_id, feature_key, limit_value, combine) VALUES (%L, 'limit.users', 3, 'add')$q$, plt_t.u('PV1')),
     'HK_PLT_ENTITLEMENT_SHAPE%');
+  PERFORM plt_t.fails('T10 a platform setting is never sold in a plan (D3-3)',
+    format($q$INSERT INTO platform.product_entitlement (product_version_id, feature_key, limit_value) VALUES (%L, 'migration.rehearsal.retention_days', 90)$q$, plt_t.u('PV1')),
+    'HK_PLT_ENTITLEMENT_SHAPE: migration.rehearsal.retention_days is a platform setting or platform cost, never sold in a product%');
+  PERFORM plt_t.fails('T10 security SMS is never sold in an addon (D3-5)',
+    format($q$INSERT INTO platform.product_entitlement (product_version_id, feature_key, limit_value, combine) VALUES (%L, 'meter.sms_security_parts', 100, 'add')$q$, plt_t.u('PV2')),
+    'HK_PLT_ENTITLEMENT_SHAPE: meter.sms_security_parts is a platform setting or platform cost%');
   INSERT INTO platform.product_entitlement (product_version_id, feature_key, enabled, limit_value, enforcement, overage_pct) VALUES
     (plt_t.u('PV1'), 'module.accounting', true, NULL, 'hard', 0), (plt_t.u('PV1'), 'module.pos', true, NULL, 'hard', 0),
     (plt_t.u('PV1'), 'limit.users', NULL, 5, 'soft', 10), (plt_t.u('PV1'), 'limit.pos_devices', NULL, 2, 'hard', 0),
@@ -2612,6 +2618,33 @@ BEGIN
   PERFORM plt_t.ok('T20 update eligibility view', (SELECT latest_allowed_version = '2026.12.0' FROM platform.v_installation_update_eligibility WHERE installation_id = plt_t.u('INST1')));
 END $$;
 
+-- T20 D3-2 (۰۱ §۵-۱۴-۳ بند ۵، INV-OPS-08): انتشار legal_only (فقط موتور قواعد و migration قانون تازه) از updates_until معاف است؛
+-- انتشار عادی پس از updates_until نه؛ پرچم پس از انتشار ثابت است
+DO $$
+DECLARE v_until date;
+BEGIN
+  PERFORM plt_t.as_staff(plt_t.u('M'));
+  SELECT e.updates_until INTO v_until FROM platform.v_installation_update_eligibility e WHERE e.installation_id = plt_t.u('INST1');
+  INSERT INTO platform.release (version, channel, release_date, min_from_version, schema_heads, manifest_sha256, status, released_at, signature, kid)
+  VALUES ('2030.1.0', 'stable', v_until + 30, '2026.9.0', '{"data_plane":"a30","control_plane":"b30"}', plt_t.h('m30'), 'published', now(), plt_t.sig(), 'release-2026a');
+  PERFORM plt_t.ok('T20 D3-2 a feature release after updates_until is not offered',
+    (SELECT latest_allowed_version = '2026.12.0' AND latest_legal_only_version IS NULL
+       FROM platform.v_installation_update_eligibility WHERE installation_id = plt_t.u('INST1')));
+  INSERT INTO platform.release (version, channel, release_date, min_from_version, schema_heads, manifest_sha256, legal_only)
+  VALUES ('2030.1.1', 'stable', v_until + 40, '2026.9.0', '{"data_plane":"a31","control_plane":"b31"}', plt_t.h('m31'), true);
+  UPDATE platform.release SET status = 'published', released_at = now(), signature = plt_t.sig(), kid = 'release-2026a' WHERE version = '2030.1.1';
+  PERFORM plt_t.ok('T20 D3-2 a legal_only release reaches an installation past updates_until',
+    (SELECT latest_allowed_version = '2030.1.1' AND latest_legal_only_version = '2030.1.1'
+       FROM platform.v_installation_update_eligibility WHERE installation_id = plt_t.u('INST1')));
+  PERFORM plt_t.fails('T20 D3-2 legal_only is fixed once published',
+    $q$UPDATE platform.release SET legal_only = false WHERE version = '2030.1.1'$q$, 'HK_PLT_IMMUTABLE_FIELD%');
+  -- انتشارهای آزمایشی پس از این بررسی‌ها پس گرفته می‌شوند تا بقیهٔ آزمون همان وضعیت پیشین را ببیند
+  UPDATE platform.release SET status = 'withdrawn' WHERE version IN ('2030.1.0','2030.1.1');
+  PERFORM plt_t.ok('T20 D3-2 withdrawn releases are never offered',
+    (SELECT latest_allowed_version = '2026.12.0' AND latest_legal_only_version IS NULL
+       FROM platform.v_installation_update_eligibility WHERE installation_id = plt_t.u('INST1')));
+END $$;
+
 -- T20b (RV-PLT-12/13) معافیت‌های محدود: سهمیهٔ نماینده و آزمایشی فقط تا حق استفادهٔ محصول؛ فقط نخستین آزمایشی؛
 -- rehost بی‌تأیید حداکثر دو بار در ۳۶۵ روز؛ یک سطر پرداخت‌شده فقط یک تمدید
 DO $$
@@ -2987,6 +3020,17 @@ BEGIN
     (SELECT status = 'draft' AND version = 3 AND last_eval_run_id IS NULL AND last_probe_ok IS NULL AND disabled_reason IS NULL
             AND fingerprint = platform.ai_provider_fingerprint(operator, base_url, data_location, model)
        FROM platform.ai_provider WHERE id = v_p));
+  -- RV-AST-16: مدل جزء مقصد hkllm2 است؛ ویرایشی که فقط مدل را عوض کند اثرانگشت و نسخه را عوض می‌کند (رضایت دوباره)
+  SELECT fingerprint INTO v_fp FROM platform.ai_provider WHERE id = v_p;
+  UPDATE platform.ai_provider SET model = 'hoosh-fa-8b' WHERE id = v_p;
+  PERFORM plt_t.ok('T29 a model-only edit is a destination change (new fingerprint, new version, draft)',
+    (SELECT status = 'draft' AND version = 4 AND fingerprint <> v_fp
+            AND fingerprint = platform.ai_provider_fingerprint(operator, base_url, data_location, model)
+       FROM platform.ai_provider WHERE id = v_p));
+  UPDATE platform.ai_provider SET model = 'llama-8b' WHERE id = v_p2;
+  PERFORM plt_t.ok('T29 a model-only edit of a cell-private provider keeps its fingerprint',
+    (SELECT version = 2 AND fingerprint = platform.ai_provider_fingerprint(operator, base_url, data_location, 'llama-70b')
+       FROM platform.ai_provider WHERE id = v_p2));
   PERFORM plt_t.fails('T29 draft cannot jump to active',
     format($q$UPDATE platform.ai_provider SET status = 'active' WHERE id = %L$q$, v_p), 'HK_PLT_INVALID_TRANSITION%');
   PERFORM plt_t.fails('T29 providers never deleted', format($q$DELETE FROM platform.ai_provider WHERE id = %L$q$, v_p2), '%permission denied%');
@@ -3187,6 +3231,8 @@ BEGIN
   UPDATE platform.cell_command SET status = 'delivered' WHERE id = v_cmd;
   UPDATE platform.cell_command SET status = 'succeeded', result = jsonb_build_object('core_tenant_id', plt_t.u('TG')) WHERE id = v_cmd;
   UPDATE platform.tenant_placement SET state = 'active' WHERE tenant_id = plt_t.u('TG');
+  PERFORM plt_t.ok('T34 a placement change of a provisioning tenant queues no desired-state build',
+    NOT EXISTS (SELECT 1 FROM platform.job WHERE kind = 'control.desired_state.build' AND payload->>'tenant_id' = plt_t.u('TG')::text));
   INSERT INTO platform.tenant_lifecycle_event (tenant_id, seq, to_status, actor_kind, reason_code) VALUES (plt_t.u('TG'), 0, 'trial', 'system', 'provisioned');
   PERFORM plt_t.ok('T34 the provision ack transition queues the first desired-state build',
     EXISTS (SELECT 1 FROM platform.job WHERE kind = 'control.desired_state.build' AND dedupe_key = 'lifecycle:' || plt_t.u('TG') || ':2'));
@@ -3297,6 +3343,12 @@ BEGIN
   -- RV-ARCH-07: صدور جابه‌جایی فقط پس از اعمال exporting در سلول و با تخلیه؛ نسخهٔ مبدأ بازنشسته در exporting می‌ماند
   UPDATE platform.tenant_placement SET state = 'moving', move_target_mode = 'pooled', move_target_cell_id = 'cell-02', move_keep_source_days = 30
    WHERE tenant_id = plt_t.u('TB');
+  -- گام ۱: شروع جابه‌جایی در همان تراکنش ساخت سند exporting را صف می‌کند (وضعیت صفحهٔ داده به state جای‌گذاری بسته است)
+  PERFORM plt_t.ok('T34 starting a move queues the exporting desired-state build in the same transaction',
+    EXISTS (SELECT 1 FROM platform.job WHERE kind = 'control.desired_state.build' AND payload->>'tenant_id' = plt_t.u('TB')::text
+                                         AND payload->>'cause' = 'placement' AND payload->>'placement_state' = 'moving'
+                                         AND concurrency_key = 'ds:' || plt_t.u('TB')::text)
+    AND platform.data_plane_status((SELECT status FROM platform.tenant WHERE id = plt_t.u('TB')), 'moving') = 'exporting');
   PERFORM plt_t.fails('T34 export purpose from the core vocabulary',
     format($q$INSERT INTO platform.cell_command (cell_id, tenant_id, kind, payload, signature, kid, expires_at) VALUES ('cell-01', %L, 'tenant.export', '{"purpose": "data_request"}', plt_t.sig(), 'k', now() + interval '1 day')$q$, plt_t.u('TB')),
     'HK_PLT_DOCUMENT_MISMATCH: tenant.export purpose%');
@@ -3324,6 +3376,10 @@ BEGIN
   PERFORM plt_t.ok('T34 an offboarding export needs no move',
     platform.data_plane_status('cancelled', 'active') = 'read_only');
   UPDATE platform.tenant_placement SET state = 'active', cell_id = 'cell-02' WHERE tenant_id = plt_t.u('TB');
+  -- گام ۵: پایان جابه‌جایی سند active را برای سلول مقصد صف می‌کند
+  PERFORM plt_t.ok('T34 completing the move queues the active desired-state build for the target cell',
+    EXISTS (SELECT 1 FROM platform.job WHERE kind = 'control.desired_state.build' AND payload->>'tenant_id' = plt_t.u('TB')::text
+                                         AND payload->>'cause' = 'placement' AND payload->>'placement_state' = 'active'));
   SELECT * INTO v_rc FROM platform.tenant_retired_copy WHERE tenant_id = plt_t.u('TB') AND cell_id = 'cell-01';
   PERFORM plt_t.ok('T34 completing the move retires the source copy for the keep-source period',
     v_rc.id IS NOT NULL AND v_rc.purged_at IS NULL AND v_rc.purge_after BETWEEN now() + interval '29 days' AND now() + interval '31 days');
@@ -3419,6 +3475,9 @@ BEGIN
   PERFORM plt_t.fails('T34 a rehearsal job stays a rehearsal job',
     format($q$UPDATE platform.migration_job_stat SET rehearsal = false WHERE job_id = %L$q$, plt_t.u('G11')),
     'HK_PLT_IMMUTABLE_FIELD: a rehearsal job stays a rehearsal job%');
+  PERFORM plt_t.fails('T34 a rehearsal job is never tied to a paid service order',
+    format($q$UPDATE platform.migration_job_stat SET service_order_id = %L WHERE tenant_id = %L AND job_id = %L$q$, plt_t.u('SO1'), plt_t.u('TA'), plt_t.u('G11')),
+    '%migration_job_stat_rehearsal_unbilled%');
   UPDATE platform.tenant_runtime SET rehearsal_companies = 1 WHERE tenant_id = plt_t.u('TA');
   -- D3-5: پیامک امنیتی پس از تمام شدن اعتبار هم می‌رود و جدا سنجیده می‌شود
   INSERT INTO platform.usage_event (tenant_id, event_id, metric, quantity, occurred_at, day, batch_id)
@@ -3439,6 +3498,13 @@ BEGIN
   PERFORM plt_t.ok('T34 the rehearsal company count is shown but never billed',
     (SELECT rehearsal_companies = 1 FROM platform.tenant_runtime WHERE tenant_id = plt_t.u('TA'))
     AND NOT EXISTS (SELECT 1 FROM platform.feature WHERE key LIKE '%rehearsal%' AND billable));
+  -- D3-3 (08:CR-MG31): سفارش خدمت پولی فقط به کار زنده بسته می‌شود، نه به کار تمرینی شرکت آزمایشی
+  PERFORM plt_t.fails('T34 a paid service order never links a rehearsal job',
+    format($q$UPDATE platform.service_order SET migration_job_ref = %L WHERE id = %L$q$, plt_t.u('G11'), plt_t.u('SO1')),
+    'HK_PLT_SERVICE_ORDER_REHEARSAL: a rehearsal migration job is free%');
+  UPDATE platform.service_order SET migration_job_ref = '70000000-0000-7000-8000-00000000701f' WHERE id = plt_t.u('SO1');
+  PERFORM plt_t.ok('T34 a paid service order links the live migration job',
+    (SELECT migration_job_ref = '70000000-0000-7000-8000-00000000701f' FROM platform.service_order WHERE id = plt_t.u('SO1')));
 END $$;
 
 -- =====================================================================

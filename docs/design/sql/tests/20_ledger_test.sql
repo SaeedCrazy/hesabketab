@@ -425,7 +425,9 @@ BEGIN
   PERFORM assert_true((SELECT count(*) FROM ledger.dimension_type) = (SELECT count(*) FROM ledger.dimension_type_catalog),
                       'T00 provision dimension types = catalog');
   PERFORM assert_true((SELECT count(*) FROM ledger.dimension_type WHERE code IN ('party','bank_account','cash_box','petty_cash',
-                         'pos_terminal','payment_gateway','fixed_asset','cost_center','project')) = 9, 'T00 provision ledger-known dimension types');
+                         'card_terminal','payment_gateway','fixed_asset','cost_center','project')) = 9, 'T00 provision ledger-known dimension types');
+  PERFORM assert_true(NOT EXISTS (SELECT 1 FROM ledger.dimension_type_catalog WHERE code = 'pos_terminal'),
+                      'T00 CR-T23 the card terminal dimension is card_terminal (pos_terminal is the POS till, never a GL dimension)');
   PERFORM assert_true(NOT EXISTS (SELECT 1 FROM ledger.dimension_type WHERE code = 'employee'), 'T00 employee dimension retired (CR-05)');
   PERFORM assert_true(ledger.provision_tenant() = 0, 'T00 provision is idempotent');
   n := ledger.apply_coa_template(CA, 'ir.general', 1);
@@ -2319,6 +2321,38 @@ BEGIN
     PERFORM t_post(CA5, '2026-04-24'::date + i, jsonb_build_array(jsonb_build_object('a','5101','dr',1000 * i), jsonb_build_object('a','5201','cr',1000 * i)));
   END LOOP;
   PERFORM t_post(CA5, '2026-05-05', '[{"a":"7202","dr":5000},{"a":"6101","cr":5000}]');
+END $$;
+
+-- ---------- T31: R-ORDER — 10_core پیش‌نیاز است؛ FKهای ledger → core در خود 20 و نگهبان دستیار فقط تابع core ----------
+DO $$
+DECLARE v text;
+BEGIN
+  SELECT string_agg(x.fk, ', ') INTO v FROM (VALUES
+    ('ledger.journal', 'number_issued_id', 'core.number_issued'), ('ledger.journal', 'approval_request_id', 'core.approval_request'),
+    ('ledger.journal_draft', 'approval_request_id', 'core.approval_request'), ('ledger.fiscal_period', 'status_approval_ref', 'core.approval_request'),
+    ('ledger.period_status_event', 'approval_ref', 'core.approval_request'), ('ledger.eledger_export', 'file_attachment_id', 'core.attachment'),
+    ('ledger.journal', 'posted_by', 'core.tenant_membership'), ('ledger.journal', 'reviewed_by', 'core.tenant_membership'),
+    ('ledger.journal', 'finalized_by', 'core.tenant_membership'), ('ledger.journal_draft', 'created_by', 'core.tenant_membership'),
+    ('ledger.fiscal_year', 'closed_by', 'core.tenant_membership'), ('ledger.fiscal_year', 'locked_by', 'core.tenant_membership'),
+    ('ledger.fiscal_period', 'status_changed_by', 'core.tenant_membership'), ('ledger.period_status_event', 'actor_user_id', 'core.tenant_membership'),
+    ('ledger.period_module_lock', 'locked_by', 'core.tenant_membership'), ('ledger.exchange_rate', 'entered_by', 'core.tenant_membership'),
+    ('ledger.recurring_journal', 'created_by', 'core.tenant_membership'), ('ledger.year_close_run', 'started_by', 'core.tenant_membership'),
+    ('ledger.fx_revaluation_run', 'created_by', 'core.tenant_membership'), ('ledger.eledger_export', 'generated_by', 'core.tenant_membership')
+  ) AS x(fk, col, dst)
+   WHERE NOT EXISTS (SELECT 1 FROM pg_constraint c
+                      WHERE c.conrelid = x.fk::regclass AND c.contype = 'f' AND c.confrelid = x.dst::regclass
+                        AND c.conkey = ARRAY[(SELECT attnum FROM pg_attribute WHERE attrelid = x.fk::regclass AND attname = 'tenant_id'),
+                                             (SELECT attnum FROM pg_attribute WHERE attrelid = x.fk::regclass AND attname = x.col)]::int2[]);
+  PERFORM assert_true(v IS NULL, 'T31 R-ORDER the 20 ledger -> core FKs are created by 20_ledger.sql itself (missing: ' || coalesce(v, '') || ')');
+  PERFORM assert_true(to_regprocedure('ledger.forbid_actor_via()') IS NULL
+                      AND NOT EXISTS (SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+                                       WHERE c.relnamespace = 'ledger'::regnamespace AND t.tgname = '0_actor_via_guard'
+                                         AND t.tgfoid <> 'core.forbid_actor_via()'::regprocedure),
+                      'T31 every ledger assistant guard calls core.forbid_actor_via (no local copy)');
+  PERFORM t_ctx('A');
+  PERFORM expect_error(format($q$INSERT INTO ledger.journal_draft (tenant_id, company_id, journal_date, created_by)
+                                 VALUES (core.current_tenant_id(), %L, '2026-10-05', %L)$q$, '0a000000-0000-7000-8000-0000000000c1', uuidv7()),
+                       'fk_journal_draft__core_tenant_membership', 'T31 an actor column accepts only a member of the tenant (R-ACTOR)');
 END $$;
 
 -- ---------- T18: hk_readonly ----------

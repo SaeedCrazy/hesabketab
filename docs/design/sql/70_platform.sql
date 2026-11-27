@@ -1479,6 +1479,15 @@ BEGIN
   UPDATE platform.tenant SET deployment = v WHERE id = NEW.tenant_id AND deployment IS DISTINCT FROM v;
   PERFORM platform.enqueue('control.routing_snapshot.build', 'sync', jsonb_build_object('tenant_id', NEW.tenant_id),
                            'placement:' || NEW.tenant_id::text || ':' || NEW.row_version::text);
+  -- وضعیت صفحهٔ داده به حالت جای‌گذاری بسته است (data_plane_status: moving/frozen ← exporting): هر تغییر state یا سلول در همان
+  -- تراکنش بازسازی حالت مطلوب را صف می‌کند (RV-ARCH-07 گام ۱ و ۵؛ همان outbox تراکنشی RV-PLT-19). مستأجر provisioning یا
+  -- purged سندی نمی‌گیرد (RV-X2-11).
+  IF TG_OP = 'UPDATE' AND (NEW.state IS DISTINCT FROM OLD.state OR NEW.cell_id IS DISTINCT FROM OLD.cell_id)
+     AND (SELECT t.status NOT IN ('provisioning','purged') FROM platform.tenant t WHERE t.id = NEW.tenant_id) THEN
+    PERFORM platform.enqueue('control.desired_state.build', 'sync',
+                             jsonb_build_object('tenant_id', NEW.tenant_id, 'cause', 'placement', 'placement_state', NEW.state),
+                             'placement:' || NEW.tenant_id::text || ':' || NEW.row_version::text, 'ds:' || NEW.tenant_id::text);
+  END IF;
   -- پایان جابه‌جایی از یک سلول: نسخهٔ مبدأ بازنشسته و در exporting می‌ماند تا پاک‌سازی (RV-ARCH-07)
   IF TG_OP = 'UPDATE' AND OLD.state = 'moving' AND NEW.state = 'active' AND OLD.cell_id IS NOT NULL
      AND NEW.cell_id IS DISTINCT FROM OLD.cell_id THEN
@@ -1934,6 +1943,20 @@ CREATE TABLE IF NOT EXISTS platform.release (
   CHECK (channel <> 'lts' OR lts_until IS NOT NULL),
   CONSTRAINT release_min_from_le_version CHECK (platform.calver_key(min_from_version) <= platform.calver_key(version))
 );
+-- تصمیم مالک D3-2 (۰۱ §۵-۱۴-۳ بند ۵، INV-OPS-08): .hku با manifest.legal_only = true فقط موتور قواعد و migrationهای لازم برای
+-- یک تغییر قانونی را دارد و هیچ امکان تازه‌ای ندارد؛ پس نصب On-prem بی‌پشتیبانی هم آن را می‌گیرد (معاف از updates_until در
+-- v_installation_update_eligibility و در hkctl). پرچم جزء manifest امضاشده است و پس از انتشار تغییر نمی‌کند.
+ALTER TABLE platform.release ADD COLUMN IF NOT EXISTS legal_only boolean NOT NULL DEFAULT false;
+CREATE OR REPLACE FUNCTION platform.release_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.status <> 'draft' AND NEW.legal_only IS DISTINCT FROM OLD.legal_only THEN
+    PERFORM platform.fail('HK_PLT_IMMUTABLE_FIELD', 'legal_only is part of the signed release manifest and is fixed once published (D3-2)');
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS trg_guard ON platform.release;
+CREATE TRIGGER trg_guard BEFORE UPDATE ON platform.release FOR EACH ROW EXECUTE FUNCTION platform.release_guard();
 
 CREATE TABLE IF NOT EXISTS platform.cell_rollout (
   release_version     text NOT NULL REFERENCES platform.release(version),
@@ -2333,6 +2356,11 @@ BEGIN
   SELECT kind INTO v_fkind FROM platform.feature WHERE key = NEW.feature_key;
   SELECT p.kind INTO v_pkind FROM platform.product_version pv JOIN platform.product p ON p.code = pv.product_code
    WHERE pv.id = NEW.product_version_id;
+  -- تنظیم پلتفرم (مدت نگهداری شرکت آزمایشی؛ D3-3) و هزینهٔ پلتفرم (پیامک امنیتی؛ D3-5) در هیچ محصولی فروخته نمی‌شوند؛
+  -- فقط platform_setting (همه) و جایگزین مستأجر آن را تعیین می‌کنند
+  IF NOT (SELECT f.billable FROM platform.feature f WHERE f.key = NEW.feature_key) THEN
+    PERFORM platform.fail('HK_PLT_ENTITLEMENT_SHAPE', format('%s is a platform setting or platform cost, never sold in a product (D3-3, D3-5)', NEW.feature_key));
+  END IF;
   IF v_fkind = 'flag' AND (NEW.enabled IS NULL OR NEW.limit_value IS NOT NULL) THEN
     PERFORM platform.fail('HK_PLT_ENTITLEMENT_SHAPE', 'flag entitlements set enabled only');
   END IF;
@@ -4684,6 +4712,12 @@ BEGIN
   IF NEW.quote_amount IS NULL AND NEW.status IN ('quoted','accepted') THEN
     PERFORM platform.fail('HK_PLT_SERVICE_ORDER_QUOTE', 'a quoted order needs a price');
   END IF;
+  -- D3-3 (08:CR-MG31): کار تمرینی شرکت آزمایشی رایگان است؛ سفارش خدمت فقط به کار زنده بسته می‌شود
+  IF NEW.migration_job_ref IS NOT NULL AND (TG_OP = 'INSERT' OR NEW.migration_job_ref IS DISTINCT FROM OLD.migration_job_ref)
+     AND EXISTS (SELECT 1 FROM platform.migration_job_stat s
+                  WHERE s.tenant_id = NEW.tenant_id AND s.job_id = NEW.migration_job_ref AND s.rehearsal) THEN
+    PERFORM platform.fail('HK_PLT_SERVICE_ORDER_REHEARSAL', 'a rehearsal migration job is free and never billed; link the live job (D3-3)');
+  END IF;
   RETURN NEW;
 END $$;
 DROP TRIGGER IF EXISTS trg_guard ON platform.service_order;
@@ -6038,6 +6072,9 @@ CREATE TABLE IF NOT EXISTS platform.migration_job_stat (
 -- D3-3: کار تمرینی (شرکت آزمایشی انتقال داده؛ payload.rehearsal از 60) رایگان است و در صورتحساب، آمار پولی و قیف مهاجرت
 -- شمرده نمی‌شود؛ پرچم پس از ثبت ثابت است (همان migration.job.is_rehearsal ثابت سلول)
 ALTER TABLE platform.migration_job_stat ADD COLUMN IF NOT EXISTS rehearsal boolean NOT NULL DEFAULT false;
+-- کار تمرینی هرگز به سفارش خدمت پولی بسته نمی‌شود (سفارش «انتقال همراه کارشناس» کار زنده را صورتحساب می‌کند؛ 08:CR-MG31)
+ALTER TABLE platform.migration_job_stat DROP CONSTRAINT IF EXISTS migration_job_stat_rehearsal_unbilled;
+ALTER TABLE platform.migration_job_stat ADD CONSTRAINT migration_job_stat_rehearsal_unbilled CHECK (NOT rehearsal OR service_order_id IS NULL);
 
 -- uplink ممکن است نامرتب برسد: به‌روزرسانی کهنه‌تر از وضعیت ذخیره‌شده بی‌اثر است
 CREATE OR REPLACE FUNCTION platform.migration_job_stat_guard() RETURNS trigger
@@ -6535,13 +6572,19 @@ SELECT i.id AS installation_id, i.tenant_id, i.app_version, p.id AS package_id, 
  CROSS JOIN platform.rules_package p
  WHERE i.status IN ('pending_activation','active') AND p.status = 'published';
 
--- آخرین نسخه‌ای که هر نصب On-prem مجاز است نصب کند (release_date ≤ updates_until، همان قاعدهٔ hkctl؛ INV-OPS-08)
+-- آخرین نسخه‌ای که هر نصب On-prem مجاز است نصب کند (release_date ≤ updates_until، همان قاعدهٔ hkctl؛ INV-OPS-08)، جز انتشار
+-- legal_only که بی‌شرط پشتیبانی به همه می‌رسد (D3-2؛ ۰۱ §۵-۱۴-۳ بند ۵). latest_legal_only_version جدا گزارش می‌شود تا پنل مالک
+-- نصب‌های بی‌پشتیبانی را که فقط با انتشار قانونی به‌روز می‌شوند ببیند.
 CREATE OR REPLACE VIEW platform.v_installation_update_eligibility WITH (security_invoker = true) AS
 SELECT i.id AS installation_id, i.tenant_id, i.app_version, l.id AS license_id, l.updates_until, l.channel,
        (SELECT r.version FROM platform.release r
-         WHERE r.status = 'published' AND r.release_date <= l.updates_until
+         WHERE r.status = 'published' AND (r.release_date <= l.updates_until OR r.legal_only)
            AND (r.channel = l.channel OR (l.channel = 'stable' AND r.channel = 'lts'))
-         ORDER BY platform.calver_key(r.version) DESC LIMIT 1) AS latest_allowed_version
+         ORDER BY platform.calver_key(r.version) DESC LIMIT 1) AS latest_allowed_version,
+       (SELECT r.version FROM platform.release r
+         WHERE r.status = 'published' AND r.legal_only
+           AND (r.channel = l.channel OR (l.channel = 'stable' AND r.channel = 'lts'))
+         ORDER BY platform.calver_key(r.version) DESC LIMIT 1) AS latest_legal_only_version
   FROM platform.installation i
   JOIN platform.license l ON l.installation_id = i.id AND l.status = 'issued'
  WHERE i.status = 'active';

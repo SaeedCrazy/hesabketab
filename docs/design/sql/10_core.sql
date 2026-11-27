@@ -5154,7 +5154,10 @@ INSERT INTO core.event_subscription (event_type, subscriber) VALUES
   -- آینهٔ رضایت پشتیبانی، ack ورود به‌جای کاربر و تیکت درون‌برنامه در صفحهٔ کنترل (RV-X1-05؛ 09:CR-PLT-05)
   ('core.support_access.*',         'uplink'),
   ('core.impersonation.*',          'uplink'),
-  ('core.support_ticket.opened',    'uplink')
+  ('core.support_ticket.opened',    'uplink'),
+  -- ack فرمان tenant.provision (§۵.۲۱؛ payload {command_id, tenant_id, owner_user_id, company_id}): بی این اشتراک fan-out پایگاه داده
+  -- (R-OUTBOX) تحویلی برای uplink نمی‌سازد و صفحهٔ کنترل گذار provisioning → trial/active را هرگز نمی‌بیند (09:CR-PLT-20)
+  ('core.tenant.provisioned',       'uplink')
 ON CONFLICT DO NOTHING;
 INSERT INTO core.job_queue (queue, per_tenant_cap, description) VALUES
   ('default', 4, 'general'), ('heavy', 1, 'import/export/year close'), ('report', 2, 'async reports'),
@@ -5179,6 +5182,10 @@ INSERT INTO core.tenant_write_allowlist (executor_kind, name_pattern, mode, stat
   ('subscriber', 'core.authz.cache_invalidate',   'write', '{read_only,suspended}',           'deliver authorization changes committed before the suspension'),
   ('route',      'core.export.request',           'write', '{read_only,suspended}',           'a tenant may always request its data export'),
   ('route',      'core.billing.portal_claim',     'write', '{read_only,suspended}',           'sign-in to the subscription payment portal to pay and reactivate'),
+  -- آشتی نهایی (۰۲ §۱۱، تصمیم ۰۱ §۵-۶): پشتیبانی باید بتواند با رضایت فعال مالک به مستأجر بدهکار یا معلق کمک کند (پرداخت، صدور،
+  -- عیب‌یابی). تراکنش همین مسیر فقط نشست ورود به‌جای کاربر، ممیزی و رویداد را می‌نویسد؛ درخواست‌های بعدی نشست مسیرهای عادی‌اند
+  -- و حصار نوشتنشان را رد می‌کند. هرگز در exporting (جابه‌جایی) یا archived.
+  ('route',      'core.impersonation.start',      'write', '{read_only,suspended}',           'support may start a consented impersonation session to help a tenant in dunning or suspension; this transaction writes only the session, audit and event rows, later requests stay fenced'),
   ('job',        'reports.%.export',              'read',  '{read_only,suspended}',           'reports and Excel/PDF exports; a tenant in dunning can still see its data'),
   ('job',        'ledger.report.%',               'read',  '{read_only,suspended}',           'ledger reports; a tenant in dunning can still see its data')
 ON CONFLICT (executor_kind, name_pattern) DO UPDATE
