@@ -18,9 +18,10 @@
 7. **مالیات فقط طبقه‌بندی است.** کالا `sstid` (۱۳ رقم، با نوع عمومی یا اختصاصی) و `tax_category_code` دارد. نرخ را موتور قواعد و بخش مالیات حل می‌کنند و این بخش هیچ نرخی نگه نمی‌دارد.
 8. **قیمت.** فهرست قیمت فروش یا خرید، با ارز، دقت، تاریخ اعتبار، شکست مقداری، واحد، و فهرست مشتق (درصد و گرد کردن) تعریف می‌شود. ردیف قیمتی که اثرش آغاز شده تغییرناپذیر است: فقط «بسته» می‌شود و قیمت تازه از امروز ثبت می‌شود. «قاعدهٔ» فهرستی که تاریخچه دارد (ارز، نوع، دقت، پایه، درصد و گرد کردن) هم منجمد است. انتساب فهرست به شخص، گروه، شعبه، شرکت یا کانال هم در همین بخش است. موتور تخفیف و قیمت‌یابی نهایی در بخش فروش است.
 9. **BOM سبک.** سه نوع دارد: `kit` (بستهٔ فروشی)، `recipe` (دستور پخت کافه) و `production` (تولید داخلی نیمه‌آماده). هر BOM نسخه دارد و چرخهٔ `draft → active → archived` را طی می‌کند. هم‌پوشانی نسخهٔ فعال و چرخه در BOM ساختاری رد می‌شود. منطق مصرف در بخش انبار است.
-10. **قفل پس از استفاده.** با اولین ثبت قطعی، کالا قفل می‌شود. از آن پس واحد پایه، نوع، ردیابی (سریال، بچ و انقضا)، ضریب واحدها و محورهای موجود ثابت‌اند و کالا حذف نمی‌شود؛ تریگر این را اجرا می‌کند (افزودن محور به کالای ساده مجاز است). حذف فیزیکی کالا فقط پیش از استفاده ممکن است. شخص حذف فیزیکی ندارد (D-M25).
+10. **قفل پس از استفاده.** پایگاه داده با نخستین حرکت انبار یا ثبت فاکتور کالا را قفل می‌کند (تریگرهای بخش ۰۵، نه فراخوانی سرویس) و رویداد `catalog.item.locked` را خودش در outbox می‌نویسد. از آن پس واحد پایه، نوع، ردیابی (سریال، بچ و انقضا)، ضریب واحدها و محورهای موجود ثابت‌اند و کالا حذف نمی‌شود؛ تریگر این را اجرا می‌کند (افزودن محور به کالای ساده مجاز است). حذف فیزیکی کالا فقط پیش از استفاده ممکن است. شخص حذف فیزیکی ندارد (D-M25).
+11. **دور سوم تصمیم‌ها.** دادهٔ پایه هیچ ثبتی را بی‌نگاشت نمی‌گذارد: ویژگی‌های نگاشت فقط تفکیک می‌افزایند و سرفصل پیش‌فرض برای هر کلید قاعدهٔ بی‌شرط دارد (D3-7، D-M26). دادهٔ پایهٔ شرکت آزمایشی تمرین انتقال داده در همان شرکت می‌ماند و از مرزش نمی‌گذرد (D3-3، D-M27). کاتالوگ مدل چاپ برچسب بارکد/قیمت (`catalog.label`) و جای اختیاری «شناسهٔ رهگیری کالا» را دارد.
 
-اندازه: ۳۹ جدول مستأجری (۱۵ در `parties` و ۲۴ در `catalog`)، ۸ جدول مرجع در `ref`، ۸ ویو با `security_invoker`، ۵۶ تابع (۹ در `ref`، ۱۶ در `parties` و ۳۱ در `catalog`)، ۶۵ تریگر (به‌اضافهٔ تریگرهای فیلد سفارشی که `core.attach_custom_fields` می‌گذارد) و ۵۹ ناوردا (§۷). آزمون پایگاه داده هر ناوردای سطح پایگاه داده را با کد یا نام قید دقیق خودش، با نقش `hk_app` (و برای مسیر درون‌ریزی و همروندی با نقش مالک و دو نشست dblink) اجرا می‌کند و سبز است. آزمون جهش هر تریگر، ایندکس یکتای جزئی و قید CHECK/EXCLUDE را می‌کشد، جز بازماندگانی که دسترس‌ناپذیری‌شان در §۹-۱ اثبات شده است.
+اندازه: ۳۹ جدول مستأجری (۱۵ در `parties` و ۲۴ در `catalog`)، ۸ جدول مرجع در `ref`، ۸ ویو با `security_invoker`، ۵۸ تابع (۹ در `ref`، ۱۷ در `parties` و ۳۲ در `catalog`)، ۶۶ تریگر (به‌اضافهٔ تریگرهای فیلد سفارشی که `core.attach_custom_fields` می‌گذارد و حصار نوشتن مستأجر که `core.enable_tenant_rls` می‌گذارد) و ۶۴ ناوردا (§۷). آزمون پایگاه داده هر ناوردای سطح پایگاه داده را با کد یا نام قید دقیق خودش، با نقش `hk_app` (و برای مسیر درون‌ریزی و همروندی با نقش مالک و دو نشست dblink) اجرا می‌کند و سبز است. آزمون جهش هر تریگر، ایندکس یکتای جزئی و قید CHECK/EXCLUDE را می‌کشد، جز بازماندگانی که دسترس‌ناپذیری‌شان در §۹-۱ اثبات شده است.
 
 ## ۲. دامنه
 
@@ -39,7 +40,7 @@
 
 | موضوع | مالک |
 |---|---|
-| ماندهٔ شخص، کارت حساب، سن بدهی و تطبیق زیردفتر اشخاص | ledger (مانده بر حسب بُعد) و reports |
+| ماندهٔ شخص، کارت حساب (صورت‌حساب شخص)، سن بدهی و تطبیق زیردفتر اشخاص | **treasury** (اقلام باز و تسویه، `v_open_item`، گزارش سنی و مدل چاپ صورت‌حساب شخص؛ 05:CR-C06، 06 D-T01، RV-X3-06). ماندهٔ GL به تفکیک بُعد `party` منبع حقیقت دفتر کل است (03 D-L15) و treasury آن را با اقلام باز تطبیق می‌دهد |
 | محاسبهٔ «مصرف اعتبار» (ماندهٔ دریافتنی، سفارش باز، چک وصول‌نشده) و تصمیم «بستن فروش» | sales و treasury. این بخش فقط سقف و سیاست را نگه می‌دارد و توقیف `credit_control` را از سرویس می‌پذیرد |
 | موتور تخفیف، طرح تبلیغاتی، باشگاه مشتریان و قیمت نهایی سطر فاکتور | sales/commerce. این بخش فقط دادهٔ پایهٔ فهرست قیمت و `resolve_price` را می‌دهد |
 | موجودی، دفتر انبار، ارزیابی، سریال و بچ (شماره‌ها، تاریخ انقضا، گارانتی هر سریال)، مصرف دستور پخت و انفجار کیت | inventory |
@@ -240,6 +241,7 @@
   - `moadian_title` شرح کالا برای `sstt` است (حداکثر ۴۰۰ نویسه).
   - **FK به `ref.sstid` نیست.** snapshot ممکن است عقب باشد و شناسهٔ اختصاصی مؤدی در فهرست عمومی نیست. پس `CatalogService` در نبود شناسه در snapshot هشدار می‌دهد و job شبانه آن را گزارش می‌کند.
   - `tax_category_code` (پیش‌فرض `standard`) و `other_tax_category_code` (عوارض یا مالیات‌های دیگر) فقط **کد طبقه** هستند. بخش مالیات و موتور قواعد نرخ را با تاریخ و نسخهٔ قاعده حل می‌کنند. طبقه در کالا صریح ذخیره می‌شود و از دسته در زمان اجرا ارث برده نمی‌شود. پیش‌فرض دسته فقط فرم را پیش‌پر می‌کند تا تغییر طبقهٔ دسته بی‌صدا مالیات کالاها را عوض نکند.
+  - **شناسهٔ رهگیری کالا** (سامانهٔ جامع تجارت؛ ⚠ تأییدنشده، Q-CMP-14 بخش ۰۷، RV-X3-12، 07:CR-CMP-26): ستون اختیاری `item.trade_tracking_code` (ASCII نرمال بی‌فاصله، تا ۶۴ نویسه، بی یکتایی) و در `v_sku`. **هیچ قاعدهٔ اجباری ندارد**: نه CHECK الزام، نه یکتایی، نه شرط فروش. اگر Q-CMP-14 الزامی را تأیید کند، آن الزام قاعدهٔ تاریخ‌دار موتور قواعد (`tax.trade_system.reporting_required` بخش ۰۷) می‌شود، نه قید این جدول؛ و اگر شناسه برای هر واحد کالا (سریال) باشد، جایش ثبت سریال بخش ۰۵ است و این ستون شناسهٔ «کالا» می‌ماند. تغییرش در `changed_fields` رویداد `catalog.item.updated` می‌آید (مشترک: `tax.item_sync`).
 - **دلیل:**
   - نرخ ارزش افزودهٔ قلم باید برابر نرخ ثبت‌شدهٔ همان شناسه باشد، و این نرخ تاریخ‌دار و در اختیار قواعد است.
   - پژوهش ۰۶ تعیین سطح شناسه (الگو یا variant) را به سیاست مالیات سپرده است. هر دو پشتیبانی می‌شود.
@@ -318,8 +320,8 @@
 
 ### D-M18 — قفل کالا پس از اولین استفاده
 - **تصمیم:**
-  - `item.usage_locked_at` فقط با `CatalogService.mark_used` و فقط از NULL به زمان تنظیم می‌شود. هنگام درج ممنوع است و برگشت ندارد.
-  - inventory، sales، purchase و pos آن را در همان تراکنشِ اولین ثبت قطعی سطر صدا می‌زنند.
+  - `item.usage_locked_at` را **خود پایگاه داده** در نخستین استفادهٔ کالا می‌گذارد، نه فراخوانی سرویس (RV-MD-01، 05:CR-C22): تریگر `stock_move_before` در نخستین حرکت انبار کالا، و تریگرهای `invoice_verify` فاکتور فروش و خرید هنگام ثبت (فروش صندوق هم فاکتور فروش `channel = 'pos'` است؛ موجودی افتتاحیهٔ مهاجرت هم حرکت انبار است). همه `UPDATE … SET usage_locked_at = now() WHERE usage_locked_at IS NULL` در همان تراکنش‌اند، پس قفل را هیچ مسیر کدی جا نمی‌اندازد. `CatalogService.mark_used` وجود ندارد.
+  - قفل فقط از NULL به زمان می‌رود: هنگام درج ممنوع است (`HK_CATALOG_ITEM_LOCK_ON_INSERT`) و برگشت ندارد (`HK_CATALOG_ITEM_LOCKED`). تریگر `trg_item_locked_event` همان لحظه رویداد `catalog.item.locked` را یک بار و با شناسهٔ قطعی در outbox همان تراکنش می‌نویسد.
   - پس از قفل این‌ها ثابت‌اند:
     - `base_uom_id`، `item_type`، `track_serial`، `track_batch` و `track_expiry` (RV-MD-18)
     - محورهای موجود (افزودن محور تازه به کالای ساده مجاز است)
@@ -327,7 +329,9 @@
     - مقدار محورهای موجودِ variantها
   - کالای قفل‌شده حذف نمی‌شود (`HK_CATALOG_ITEM_LOCKED` روی DELETE؛ RV-MD-15). تریگر حذف آبشاری واحدها قفل را نمی‌بیند، چون والد پیش‌تر حذف شده است؛ پس نگهبان روی خود کالاست.
 - **دلیل:** دفتر انبار مقدار را به واحد پایه ذخیره می‌کند. تغییر ضریب یا واحد پایه همهٔ مانده‌های گذشته را بی‌صدا غلط می‌کند.
-- **ردشده:** پرس‌وجوی «آیا استفاده شده؟» از ماژول‌های بالادست هنگام هر ویرایش: خلاف DAG است و کند.
+- **ردشده:**
+  - پرس‌وجوی «آیا استفاده شده؟» از ماژول‌های بالادست هنگام هر ویرایش: خلاف DAG است و کند.
+  - فراخوانی سرویس `CatalogService.mark_used` از ماژول‌های مصرف‌کننده (طرح پیشین): مسیری که فراخوانی را فراموش کند قفل را جا می‌انداخت؛ قید پایگاه داده‌ای در همان تریگر ثبت این خطا را ناممکن می‌کند (RV-MD-01).
 - **مرجع:** [۰۶ §۷-۳](../research/06-feature-benchmark.md#۷-۳-انبار-و-ارزیابی)
 
 ### D-M19 — گروه ثبت کالا و گروه شخص: کد پایدار، انتخابگر نگاشت
@@ -401,6 +405,24 @@
   - **شخص: حذف فیزیکی ندارد (RV-MD-20).** مقدار بُعد `party` در ledger (D-M04) از لحظهٔ ساخت با FK به شخص اشاره می‌کند، و parties (L2) نمی‌تواند ledger (L3) را صدا بزند تا آن مقدار را پاک کند. پس «حذف بی‌ارجاع» عملاً هرگز رخ نمی‌داد. به‌جایش: اشتباه تایپی → ویرایش (نام، کد و شناسه‌ها تغییرپذیرند و رویداد `renamed` بُعد را همگام می‌کند)، تکراری → ادغام، و دادهٔ آزمایشی یا نامعتبر → `inactive` (از انتخابگرها پنهان، سند تازه نمی‌پذیرد). `hk_app` روی `parties.party` گرنت DELETE ندارد؛ پاک‌سازی نهایی مستأجر با `hk_migrator` است. API مسیر DELETE شخص ندارد.
   - **کالا:** حذف فقط پیش از `usage_locked_at` ممکن است (`HK_CATALOG_ITEM_LOCKED` روی کالای قفل‌شده)، و همان حفاظت FK را دارد. کالا مقدار بُعد ندارد، پس کالای تازه و استفاده‌نشده واقعاً حذف‌شدنی است. فرزندان درون‌ماژولی با `ON DELETE CASCADE` حذف می‌شوند.
 - **دلیل:** کالای اشتباه تایپیِ تازه باید پاک‌شدنی باشد. شخص از لحظهٔ ساخت در دفتر کل «حساب تفصیلی» دارد، پس غیرفعال کردن صادقانه‌تر از وعدهٔ حذفی است که FK آن را رد می‌کند. پس از استفاده، تاریخچه مقدم است.
+
+### D-M26 — دادهٔ پایه هرگز ثبت را بی‌نگاشت نمی‌گذارد (تصمیم مالک D3-7)
+- **تصمیم:**
+  - سرفصل پیش‌فرض برای هر کلید ثبت قاعدهٔ **بی‌شرط** دارد (03 D-L30). ویژگی‌های نگاشت این بخش (`attr:<role>_group`، `attr:party_role`، `attr:party_person_type`، `attr:item_posting_group`، `attr:item_type`، `attr:item_category`) فقط **تفکیک** می‌افزایند و هیچ‌کدام پیش‌شرط ثبت نیستند. شخص یا کالای بی گروه (تازه ساخته، یا مستأجری که هیچ تنظیمی نکرده) کلید بی‌مقدار نمی‌سازد (`jsonb_strip_nulls`) و از قاعدهٔ بی‌شرط می‌گذرد؛ پس هیچ جریان v1 به‌خاطر دادهٔ پایه هنگام ثبت شکست نمی‌خورد.
+  - **دو طرف قرارداد سنجیده‌اند:** هر شرط `attr:` قالب‌های سرفصل منتشرشده (`ir.general` و افزونه‌های صنفی `ir.cafe`، `ir.apparel`، `ir.electrical`) کلیدی است که این بخش می‌سازد، مقدارش در دامنهٔ همان ویژگی است و کد گروهش با قالب کد گروه (`^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$`) جور است (`T24`). وگرنه قاعدهٔ شرط‌دار هرگز منطبق نمی‌شد و تفکیک بی‌صدا از دست می‌رفت.
+  - **بستهٔ صنفی گروه‌های همان کدهایی را می‌سازد که افزونهٔ سرفصلش شرط کرده** (`MENU` برای `ir.cafe`، `SHOES` و `APPAREL` برای `ir.apparel`، `CONTRACTOR` برای `ir.electrical`)، و قاعده‌های نگاشت بسته را `ledger.apply_coa_extension` در همان تراکنش اعمال می‌کند، نه «پیشنهاد پیش‌نویس» (§۵-۶-۱۱). کد گروه تغییرناپذیر است (INV-PTY-22، INV-CAT-21)، پس شرط‌ها هرگز یتیم نمی‌شوند.
+  - این بخش خودش حساب نگه نمی‌دارد و «کار راه‌اندازی» ثبت ندارد. صفحهٔ «چرا این حساب؟» (`/parties/{id}/posting-attributes` و ویژگی‌های SKU) همان ویژگی‌ها را به `MappingService.readiness` و `resolve_account` بخش ۰۳ می‌دهد تا حسابدار ببیند کدام قاعده (شرط‌دار یا پیش‌فرض) اعمال می‌شود.
+- **دلیل:** تصمیم مالک D3-7: «سرفصل کامل؛ نبود نگاشت پیشاپیش و با راهنمای تنظیم متوقف شود، نه هنگام ثبت». دادهٔ پایه نباید راه تازه‌ای برای شکست هنگام ثبت باز کند.
+- **ردشده:** الزام گروه برای هر شخص یا کالا پیش از نخستین سند (برای مستأجر تازه «تنظیم پیش از کار» می‌ساخت که D3-7 نمی‌خواهد)؛ FK از شرط قاعدهٔ نگاشت به گروه (شرط مقدار jsonb در قالب سراسری است و گروه دادهٔ مستأجر؛ FK ممکن نیست و آزمون `T24` و یکتایی و تغییرناپذیری کد جای آن را می‌گیرند).
+
+### D-M27 — مرز شرکت آزمایشی تمرین انتقال داده (تصمیم مالک D3-3)
+- **تصمیم:**
+  - شرکت آزمایشی (`core.company.kind = 'rehearsal'`، 02 و 00_foundation) رایگان است، خودکار پاک می‌شود و هرگز به مؤدیان یا دفاتر الکترونیکی نمی‌رود. کار تمرینی مهاجرت فقط مقصد **محدود به همان شرکت** می‌سازد (08 INV-MIG-42)، پس شخص، کالا و فهرست قیمتی که می‌سازد `company_id` = شرکت آزمایشی دارند.
+  - **نگهبان پایگاه داده (INV-PTY-25، INV-CAT-26):** `company_id` شخص، کالا و فهرست قیمت نه به شرکت آزمایشی می‌رود و نه از آن بیرون می‌آید (گسترش به کل مستأجر یا انتقال به شرکت دیگر: `HK_PARTY_REHEARSAL_SCOPE` و `HK_CATALOG_REHEARSAL_SCOPE`)؛ فهرست مشتق از فهرست شرکت آزمایشی در همان شرکت می‌ماند؛ و ادغام شخص از مرز آن نمی‌گذرد (`HK_PARTY_MERGE_COMPANY_SCOPE`). نقش شرکت‌محور شخص محدود همان قاعدهٔ موجود INV-PTY-07 را دارد. تابع `parties.is_rehearsal_company` تنها منبع این تشخیص است.
+  - ارجاع **از** شرکت آزمایشی **به** دادهٔ مشترک زنده (کالای مشترک، شخص مشترک، واحد و دسته) آزاد است. ارجاع وارونه سه گونه است: (۱) ارجاعی که پس از ثبت تغییرناپذیر است یا ستون خود ردیف زنده است — مؤلفهٔ BOM و شرکت گارانتی کالا — با نگهبان بسته است (`HK_CATALOG_REHEARSAL_SCOPE` در `bom_line_guard` و `item_guard`)؛ (۲) پیوندهای دادهٔ پایه (کد تأمین‌کننده، رابطه، انتساب قیمت، بازاریاب پیش‌فرض نقش، «رد تکراری») را قلاب پاک‌سازی برمی‌دارد؛ (۳) سند زندهٔ بخش‌های دیگر را `PartyQuery.require_usable` و `CatalogQuery.require_sellable` رد می‌کنند، چون شرکت سند با شرکتِ شخص یا کالا یکی نیست. پس پاک‌سازی شرکت آزمایشی دادهٔ زنده را نمی‌برد و دادهٔ آزمایشی به شرکت زنده نشت نمی‌کند.
+  - **قلاب پاک‌سازی (`ErasureHook` این بخش):** پاک‌سازی خودکار شرکت آزمایشی کار migration است (02 §D3-3، 08) و در یک تراکنش قلاب‌های همهٔ ماژول‌ها را صدا می‌زند. قلاب parties و catalog ردیف‌های `company_id` = شرکت آزمایشی را به ترتیب وابستگی پاک می‌کند: انتساب‌ها و ردیف‌های فهرست قیمت آن شرکت، فهرست‌ها (مشتق پیش از پایه)، BOM، بارکد و واحدهای کالاهای آن شرکت، کالاها، نقش‌های `company_id` = آن شرکت روی هر شخص، فرزندان اشخاص آن شرکت (از جمله سابقهٔ ادغام درون همان شرکت) و خود اشخاص؛ و پیوندهای دادهٔ پایهٔ زنده به آن‌ها (کد تأمین‌کننده، رابطه، «رد تکراری»). شخص ادغام‌شده، کالای قفل‌شده و سابقهٔ فقط‌افزودنی نگهبان حذف دارند، پس قلاب فقط درون تراکنش پاک‌سازی migration (با همان مجوز پاک‌سازی مستأجر) اجرا می‌شود؛ هیچ مسیر `hk_app` تازه‌ای باز نمی‌شود.
+- **دلیل:** تصمیم مالک D3-3. بدون این مرز، یک ویرایش ساده («گسترش دید شخص») دادهٔ تمرین را به دادهٔ زنده تبدیل می‌کرد و پاک‌سازی خودکار یا شکست می‌خورد (FK سند زنده) یا دادهٔ زنده را می‌برد.
+- **ردشده:** شرکت آزمایشی در مستأجر جدا (دادهٔ مشترک واحد، دسته و کالا را دوباره می‌خواست و مقایسه با دادهٔ زنده را ناممکن می‌کرد)؛ نگهبان روی هر جدول پیوند (همان نتیجه با هزینهٔ بیشتر؛ پیوندها را قلاب پاک می‌کند).
 
 ## ۴. مدل داده
 
@@ -519,7 +541,7 @@ erDiagram
 
 | تریگر | جدول | قاعده |
 |---|---|---|
-| `trg_party_guard` (`party_guard`) | `party` | درج با `merged` ممنوع است. گذار به `merged` فقط با پس‌شرط‌های ادغام: ردیف `party_merge` همان (برنده، بازنده) و نبود فرزند زنده روی بازنده (`HK_PARTY_MERGED_ONLY_VIA_MERGE`، `HK_PARTY_MERGE_INCOMPLETE`؛ پیش از سنجش `FOR UPDATE`). ردیف ادغام‌شده فقط `merged_into_id` را و فقط به جانشینِ هدف فعلی تغییر می‌دهد (`HK_PARTY_MERGE_REPOINT`) و حذف نمی‌شود. هدف ادغام خودش ادغام‌شده نیست. تنگ کردن `company_id` وقتی ردیف نقش شرکت دیگری هست رد می‌شود (`HK_PARTY_ROLE_COMPANY_SCOPE`؛ RV-MD-14). `tenant_id` و `id` تغییرناپذیرند |
+| `trg_party_guard` (`party_guard`) | `party` | درج با `merged` ممنوع است. گذار به `merged` فقط با پس‌شرط‌های ادغام: ردیف `party_merge` همان (برنده، بازنده) و نبود فرزند زنده روی بازنده (`HK_PARTY_MERGED_ONLY_VIA_MERGE`، `HK_PARTY_MERGE_INCOMPLETE`؛ پیش از سنجش `FOR UPDATE`). ردیف ادغام‌شده فقط `merged_into_id` را و فقط به جانشینِ هدف فعلی تغییر می‌دهد (`HK_PARTY_MERGE_REPOINT`) و حذف نمی‌شود. هدف ادغام خودش ادغام‌شده نیست. تنگ کردن `company_id` وقتی ردیف نقش شرکت دیگری هست رد می‌شود (`HK_PARTY_ROLE_COMPANY_SCOPE`؛ RV-MD-14). `company_id` به شرکت آزمایشی نمی‌رود و از آن بیرون نمی‌آید (`HK_PARTY_REHEARSAL_SCOPE`؛ D3-3، D-M27). `tenant_id` و `id` تغییرناپذیرند |
 | `trg_party_merge_consistent` (deferred) | `party_merge` | هر ردیف سابقه در پایان تراکنش یک ادغام کامل‌شده است (`HK_PARTY_MERGE_RECORD_ORPHAN`) |
 | `trg_child_party_guard` (`child_party_guard(col)`) | `party_role`، `party_contact`، `party_address`، `party_bank_account`، `party_hold`، `party_legacy_code`، `party_taxpayer_inquiry`، `party_relation` (هر دو ستون) | درج یا تغییر ستون شخص به شخص ادغام‌شده → `HK_PARTY_MERGED`؛ شخص با `FOR KEY SHARE` (همان قفل FK) خوانده می‌شود تا با ادغام در جریان سریال شود (RV-MD-05). ویرایش بی‌تغییر ستون شخص روی ردیفی که شخصش ادغام شده فقط «بازنشسته کردن» است (`is_active=false` یا آزادسازی توقیف). **تابع عمومی** و قابل استفادهٔ ماژول‌های دیگر |
 | `trg_party_role_guard` | `party_role` | محدودیت شرکت (شخص با `FOR KEY SHARE`)، «مشتری عمومی» و بازاریاب ادغام‌شده (هنگام درج یا تغییر بازاریاب، با `FOR KEY SHARE`) |
@@ -542,6 +564,7 @@ erDiagram
 | `role_settings(party, role, company)` | `→ SETOF party_role` | ردیف مؤثر نقش: ردیف شرکت (ستون‌های انتسابی خالی از ردیف پیش‌فرض) یا ردیف پیش‌فرض |
 | `posting_attributes(party, role, company)` | `→ jsonb` | ویژگی‌های شرط قاعدهٔ نگاشت با کلیدهای `attr:` (`attr:<role>_group`، `attr:party_role`، `attr:party_person_type`)؛ ادغام‌شده → جانشین |
 | `next_party_code(role=NULL, group=NULL)` | `→ text` | کد تازه از سری |
+| `is_rehearsal_company(tenant, company)` | STABLE | آیا شرکت آزمایشی تمرین انتقال داده است (`core.company.kind = 'rehearsal'`)؛ تنها منبع مرز D-M27 در نگهبان‌های شخص، کالا، فهرست قیمت و ادغام |
 | `v_party_canonical` | ویو | `(party_id, canonical_party_id, status)`. برای گزارش و تجمیع اسناد قدیمی |
 | `v_party_ledger_identity` | ویو | ورودی `ensure_value`: کد، نام، شرکت و جانشین |
 | `v_party_hold_state` | ویو | توقیف‌های فعال تجمیعی (فروش، خرید، پرداخت) |
@@ -557,7 +580,7 @@ erDiagram
 | `attribute_set` و `attribute_set_member` | قالب ویژگی | عضو: `usage ∈ {variant_axis, descriptive}`، `axis_position` (۱ تا ۳، یکتا؛ فقط برای محور)، `is_required`. تریگر `trg_axis_guard`: محور باید `can_be_variant_axis` باشد |
 | `brand` | برند | `code`، `name`، `name_search` |
 | `item_category` | دستهٔ درختی | `parent_id` (FK خودی)، پیش‌فرض‌ها (`default_posting_group_id`، `default_tax_category_code`، `default_uom_id`، `default_attribute_set_id`). `trg_category_guard`: بی‌چرخه، عمق ≤ ۱۰ |
-| `item` | الگوی کالا یا خدمت | `code`، `name`، `short_name` (چاپ رسید، ≤ ۴۰)، `description`، `item_type ∈ {stock, non_stock, service}`، دسته، برند، گروه ثبت، قالب ویژگی، `base_uom_id`، `has_variants` و `variant_axis1..3_id`، ردیابی (`track_serial`، `track_batch`، `track_expiry`، `shelf_life_days`)، گارانتی (`warranty_days`، `warranty_basis`، `warranty_provider_party_id`)، `sstid` و `sstid_kind`، `moadian_title`، `tax_category_code` و `other_tax_category_code`، `is_sellable`، `is_purchasable`، `allow_discount`، `allow_price_override`، `status`، `usage_locked_at`، `custom`، `company_id` (محدودیت دید) |
+| `item` | الگوی کالا یا خدمت | `code`، `name`، `short_name` (چاپ رسید، ≤ ۴۰)، `description`، `item_type ∈ {stock, non_stock, service}`، دسته، برند، گروه ثبت، قالب ویژگی، `base_uom_id`، `has_variants` و `variant_axis1..3_id`، ردیابی (`track_serial`، `track_batch`، `track_expiry`، `shelf_life_days`)، گارانتی (`warranty_days`، `warranty_basis`، `warranty_provider_party_id`)، `sstid` و `sstid_kind`، `moadian_title`، `tax_category_code` و `other_tax_category_code`، `trade_tracking_code` (شناسهٔ رهگیری کالا؛ اختیاری و بی‌قاعده، D-M13، RV-X3-12)، `is_sellable`، `is_purchasable`، `allow_discount`، `allow_price_override`، `status`، `usage_locked_at` (قفل کاربرد را تریگرهای بخش ۰۵ در نخستین استفاده می‌گذارند؛ D-M18)، `custom`، `company_id` (محدودیت دید) |
 | `item_variant` | SKU | `code` (یکتا در مستأجر، ≤ ۶۰)، `is_default`، `axis1..3_value_id`، `name_suffix`، `sstid` و `sstid_kind` (استثنا)، `plu_code` (کد ترازو و صندوق، یکتا)، `status`. `UNIQUE NULLS NOT DISTINCT (tenant_id, item_id, axis1, axis2, axis3)`. پیش‌فرض بی‌محور است. `UNIQUE (tenant_id, item_id, id)` هدف FKهای «variant همان کالا» است |
 | `item_uom` | واحدهای کالا | `factor core.rate > 0`، `is_base` (یکی، با factor=1)، فروش و خرید مجاز، پیش‌فرض فروش و خرید (یکی؛ نیازمند مجاز بودن)، `moadian_unit_code` استثنا، `is_active`. هدف FK ترکیبی `(tenant_id, item_id, uom_id)` برای بارکد، قیمت و BOM |
 | `item_attribute_value` | ویژگی توصیفی کالا | دقیقاً یکی از `value_id`، `value_text`، `value_number` یا `value_bool`. تریگر نوع مقدار و «نه محور» را بررسی می‌کند |
@@ -580,14 +603,15 @@ erDiagram
 | `trg_category_guard` | بی‌چرخه و عمق ≤ ۱۰ |
 | `trg_posting_group_guard` | کد تغییرناپذیر |
 | `trg_axis_guard` و `trg_item_axis_guard` | محور فقط ویژگی محورپذیر |
-| `trg_item_guard` | قفل هنگام درج ممنوع؛ پس از قفل، واحد پایه، نوع، ردیابی (سریال، بچ و انقضا) و محورهای موجود ثابت و حذف ممنوع؛ قفل برگشت ندارد؛ شرکت گارانتی ادغام‌شده (هنگام درج یا تغییر ستون) رد |
+| `trg_item_guard` | قفل هنگام درج ممنوع؛ پس از قفل، واحد پایه، نوع، ردیابی (سریال، بچ و انقضا) و محورهای موجود ثابت و حذف ممنوع؛ قفل برگشت ندارد؛ شرکت گارانتی ادغام‌شده (هنگام درج یا تغییر ستون) رد؛ `company_id` به شرکت آزمایشی نمی‌رود و از آن بیرون نمی‌آید (`HK_CATALOG_REHEARSAL_SCOPE`؛ D-M27) |
+| `trg_item_locked_event` (`item_locked_event`) | AFTER UPDATE از NULL به زمانِ `usage_locked_at`: رویداد `catalog.item.locked` را با شناسهٔ قطعی در `core.outbox_event` همان تراکنش می‌نویسد (یک بار در عمر کالا؛ RV-MD-01) |
 | `trg_variant_guard` | هویت variant ثابت؛ پس از قفل کالا، مقدار محورِ موجود ثابت (NULL → مقدار مجاز) |
 | `trg_item_uom_guard` | پس از قفل: ضریب، واحد و پایه ثابت؛ حذف ممنوع |
 | `trg_item_integrity` (سه جدول، deferred) | `check_item_integrity`: ردیف واحد پایه، variant پیش‌فرض کالای ساده با کد کالا، و مقادیر محور variantها |
 | `trg_item_attribute_value_guard` | نوع مقدار و «نه محور» |
 | `trg_barcode_guard` | هویت ثابت؛ برخورد با پیشوند ترازوی فعال (پس از قفل مشورتی تراکنشی (مستأجر، پیشوند)؛ RV-MD-17) |
 | `trg_scale_pattern_guard` | برخورد با بارکد موجود هنگام فعال‌سازی یا تغییر پیشوند (همان قفل مشورتی)؛ واحد وزن از جنس جرم |
-| `trg_price_list_guard` | پایه هم‌نوع و هم‌ارز، بی‌چرخه، عمق ≤ ۳؛ قاعدهٔ منجمد پس از آغاز اثر خانواده؛ سازگاری فرزند مشتق، انتساب و دقت ردیف‌ها (RV-MD-04) |
+| `trg_price_list_guard` | پایه هم‌نوع و هم‌ارز، بی‌چرخه، عمق ≤ ۳؛ قاعدهٔ منجمد پس از آغاز اثر خانواده؛ سازگاری فرزند مشتق، انتساب و دقت ردیف‌ها (RV-MD-04)؛ مرز شرکت آزمایشی: نه انتقال به/از آن و نه فهرست مشتق بیرون از آن (`HK_CATALOG_REHEARSAL_SCOPE`؛ D-M27) |
 | `trg_price_list_item_guard` | دقت؛ ممنوعیت پس‌تاریخ (پرچم مهاجرت فقط برای درج)؛ تغییرناپذیری اثر گذشته؛ هویت ثابت |
 | `trg_price_list_assignment_guard` | سازگاری گروه با نوع فهرست؛ شخص ادغام‌شده (`catalog.party_ref_check`: درج یا تغییر ستون با `FOR KEY SHARE`؛ ردیف کهنه فقط غیرفعال) |
 | `trg_item_supplier_guard` | تأمین‌کنندهٔ ادغام‌شده (همان `party_ref_check`) |
@@ -612,9 +636,11 @@ erDiagram
 | `party_ref_check(...)` و `scale_prefix_lock(tenant, prefix)` | داخلی | نگهبان ارجاع به شخص و قفل مشورتی پیشوند ترازو |
 | `rewire_merged_party(merge_id)` | `→ jsonb` | مشترک `catalog.party_merge`: انتساب قیمت، تأمین‌کننده و شرکت گارانتی بازنده → جانشین؛ idempotent (RV-MD-09) |
 | `v_category_effective` | ویو بازگشتی | فقط نمای درخت (UI): مسیر (`path_ids`، `path_codes`، `path_names`)، عمق، و پیش‌فرض‌های ارث‌برده |
-| `v_sku` | ویو | SKU با نام نمایشی، نوع، واحد پایه، گروه ثبت مؤثر (`category_posting_group`)، ردیابی، `sstid` مؤثر، طبقهٔ مالیات، پرچم‌ها، `is_active` (کالا و variant)، محورها، PLU، `warranty_days`، `warranty_basis` و `warranty_provider_party_id` (05:CR-C08) |
+| `v_sku` | ویو | SKU با نام نمایشی، نوع، واحد پایه، گروه ثبت مؤثر (`category_posting_group`)، ردیابی، `sstid` مؤثر، طبقهٔ مالیات، پرچم‌ها، `is_active` (کالا و variant)، محورها، PLU، `warranty_days`، `warranty_basis` و `warranty_provider_party_id` (05:CR-C08)، `trade_tracking_code` (RV-X3-12) |
 | `v_item_uom_effective` | ویو | واحدهای کالا با کد، نام، اعشار و `moadian_unit_code` مؤثر |
 | `v_barcode_lookup` | ویو | کد → (variant، کالا، واحد، ضریب، فعال بودن) |
+
+**مدل چاپ `catalog.label`** (RV-X3-05؛ ثبت در بخش ۱۲ فایل در `core.print_model` و `core.print_template_def`): برچسب بارکد/قیمت با مجوز خواندن `catalog.item.read`، کاغذهای `label` و `a4`، و دو قالب سامانه‌ای `catalog.label.basic` (برچسب تکی ۵۰×۳۰ میلی‌متر) و `catalog.label.sheet_a4` (برگهٔ ۳×۸). دادهٔ مدل: `company_name`، `price_list_code`، `source_ref` و `labels[]` با `sku_code`، `name`، `variant_label`، `uom`، `barcode`، `symbology`، `barcode_image` (SVG به‌صورت data URI که سرویس می‌سازد؛ بی منبع بیرونی)، `price` و `price_text` (قالب‌بندی‌شده با ارقام فارسی) و `copies` (۱ تا ۱۰۰۰؛ کل برگه ≤ ۵۰۰۰). قالب مستأجر از همین قالب‌ها با نسخه‌گذاری core ساخته می‌شود.
 
 ### ۴-۵. دسترسی‌ها (grant)
 
@@ -836,6 +862,7 @@ class ItemCreate(BaseModel):
     sstid: str | None = None; sstid_kind: Literal["general", "specific"] | None = None; moadian_title: str | None = None
     tax_category_code: str | None = None          # None ← پیش‌فرض دسته ← 'standard'
     other_tax_category_code: str | None = None
+    trade_tracking_code: str | None = None        # شناسهٔ رهگیری کالا؛ اختیاری و بی‌قاعده (RV-X3-12، ⚠ Q-CMP-14)
     is_sellable: bool = True; is_purchasable: bool = True; allow_discount: bool = True; allow_price_override: bool = True
     descriptive: dict[str, Any] = {}              # attribute_code → مقدار
     barcodes: list["BarcodeIn"] = []
@@ -882,6 +909,21 @@ class BarcodeHit(BaseModel):
 class ResolvedPrice(BaseModel):
     price: Decimal; currency: str; price_list_id: UUID; source_price_list_id: UUID; entry_id: UUID
     via: Literal["direct", "base_uom", "derived"]; prices_include_tax: bool
+
+class LabelLineIn(BaseModel):                     # چاپ برچسب (RV-X3-05)
+    variant_id: UUID
+    uom_id: UUID | None = None                    # None = واحد پایه
+    barcode: str | None = None                    # None = بارکد اصلی همان (SKU، واحد)
+    copies: int = Field(ge=1, le=1000)
+
+class LabelPrintRequest(BaseModel):
+    lines: list[LabelLineIn] = Field(min_length=1, max_length=1000)   # Σ copies ≤ ۵۰۰۰
+    price_list_id: UUID | None = None             # None = بی قیمت؛ با قیمت ← مجوز catalog.price.read
+    price_on: date | None = None                  # None ← امروز مستأجر
+    template_id: UUID | None = None               # None ← قالب پیش‌فرض شرکت برای کاغذ
+    paper: Literal["label", "a4"] = "label"
+    company_id: UUID
+    source_ref: dict[str, str] | None = None      # مثلاً {"doc_type": "purchase.receipt", "doc_id": "..."}؛ فقط ممیزی
 ```
 
 ### ۵-۴. سرویس‌های parties (امضاها)
@@ -960,7 +1002,6 @@ class CatalogService:
                                          variants: list[UUID] | None = None) -> list[BarcodeOut]: ...
     async def set_images(self, uow, item_id: UUID, images: list[ItemImageIn]) -> None: ...   # attachment از core
     async def upsert_supplier_info(self, uow, item_id: UUID, s: ItemSupplierIn) -> UUID: ...
-    async def mark_used(self, uow, variant_ids: Iterable[UUID]) -> int: ...                  # idempotent؛ صدازننده: inventory/sales/purchase/pos
     async def validate(self, uow, cmd: ItemCreate) -> ValidationReport: ...                  # dry-run
 
 class PriceListService:
@@ -980,6 +1021,13 @@ class BomService:
 
 class CatalogSetupService:   # uom، دسته، برند، گروه ثبت، ویژگی، قالب، الگوی ترازو، سری کد
     ...
+
+class CatalogLabelService:   # مدل چاپ catalog.label (RV-X3-05)؛ رندر با core.PrintService (html_v1، بی شبکه)
+    async def render(self, uow, req: LabelPrintRequest) -> PrintResult: ...
+        # برای هر سطر: v_sku (نام، محورها)، بارکد (بارکد صریح، یا بارکد پیش‌فرض همان واحد، وگرنه catalog.label.no_barcode ۴۲۲)،
+        # قیمت از PriceQuery.resolve وقتی price_list_id داده شده (و مجوز catalog.price.read)، SVG بارکد clean-room؛
+        # مجموع copies ≤ ۵۰۰۰ وگرنه catalog.label.too_many (۴۲۲). purchase «چاپ برچسب از رسید» را با همین سرویس و سطرهای
+        # رسید خودش می‌سازد (جهت DAG: purchase → catalog)؛ catalog رسید را نمی‌خواند و source_ref فقط برای ممیزی است.
 
 class IndustryPackService:
     async def available(self, uow) -> list[PackInfo]: ...                                   # از rules (بستهٔ امضاشده)
@@ -1102,29 +1150,37 @@ PartyMergeService.merge(req):
 
 #### ۵-۶-۴. پیوند دفتر کل (جریان)
 
+قرارداد نهایی با بخش ۰۳ (RV-MD-10): ویژگی‌های حل حساب هر سطر = `PostingRequest.attributes` ∪ `PostingLine.attributes`، و ویژگی سطر **بر ویژگی درخواست مقدم است** (03 D-L14 «ویژگی‌های سطر»). پس ویژگی‌های شخص (مشترک همهٔ سطرهای سند) در `PostingRequest.attributes` و ویژگی‌های کالا (هر سطر جدا) در `PostingLine.attributes` می‌روند، و سندی که هم کالا و هم خدمت، یا هم منو و هم مواد اولیه دارد، هر سطر درآمد، تخفیف و بهای تمام‌شده را با قاعدهٔ خودش حل می‌کند. ماژول مبدأ سطرها را به تفکیک ویژگی‌هایی که در نگاشت اثر دارند می‌شکند.
+
 ```
 parties.party.created ──► ledger subscriber: ensure_value('party', 'parties', id, code, name, company_id)
 sales.post(invoice):
-   attrs ← PartyQuery.posting_attributes(customer, 'customer', company) ∪ CatalogQuery.posting_attributes(sku) (برای سطر کالا)
-           (کلیدها از پیش «attr:»‌دارند و بی‌تغییر در PostingRequest.attributes می‌روند؛ صدازننده پیشوند اضافه نمی‌کند)
-   PostingRequest.lines += {posting_key:'sales.receivable', attributes: attrs, dimensions:[DimensionRef('party', entity_id=customer)]}
+   party_attrs ← PartyQuery.posting_attributes(customer, 'customer', company)      -- attr:customer_group، attr:party_role، attr:party_person_type
+   PostingRequest.attributes = party_attrs                                         -- مشترک همهٔ سطرها
+   برای هر سطر کالا: line_attrs ← CatalogQuery.posting_attributes(variant)         -- attr:item_posting_group، attr:item_type، attr:item_category
+   PostingRequest.lines += {posting_key:'sales.revenue', attributes: line_attrs, ...}          -- هر سطر قاعدهٔ خودش
+   PostingRequest.lines += {posting_key:'sales.receivable', attributes: {},                     -- فقط ویژگی‌های شخص
+                            dimensions:[DimensionRef('party', entity_id=customer)]}
+   (کلیدها از پیش «attr:»‌دارند و بی‌تغییر می‌روند؛ صدازننده پیشوند اضافه نمی‌کند؛ هیچ کلیدی مقدار NULL ندارد)
    ledger.post: DimensionRef → value_id (اگر نبود: ensure_value تنبل با PartyQuery.ledger_identity؛ CR-04)
-               MappingService.resolve('sales.receivable', attrs) → حساب (مثلاً «بدهکاران تجاری – همکاران» برای WHOLESALE)
+               MappingService.resolve(posting_key, request.attributes ∪ line.attributes [سطر مقدم]) → حساب
+               (قاعدهٔ شرط‌دار منطبق، وگرنه قاعدهٔ بی‌شرط سرفصل پیش‌فرض؛ D3-7، D-M26)
 parties.party.renamed ──► DimensionService.rename
 parties.party.merged  ──► DimensionService.merge
 nightly ledger.integrity: هر party فعال بدون dimension_value ← ensure_value؛ هر dimension_value(party) با کد ≠ party.code ← rename
 ```
 
-نمونهٔ قاعده‌های نگاشت قالب «بازرگانی عمومی» (دادهٔ ledger، که بستهٔ صنفی پیشنهاد می‌دهد):
+قاعده‌های نگاشت قالب‌های منتشرشدهٔ بخش ۰۳ که ویژگی‌های این بخش را شرط می‌کنند (دادهٔ ledger؛ هر کلید در `ir.general` قاعدهٔ بی‌شرط هم دارد، پس شخص یا کالای بی گروه همیشه ثبت می‌شود — D3-7):
 
-| `posting_key` | `conditions` | حساب (نقش حساب در قالب) |
-|---|---|---|
-| `sales.receivable` | `{}` | `AR_TRADE` |
-| `sales.receivable` | `{"attr:customer_group": "WHOLESALE"}` | `AR_TRADE_PARTNERS` |
-| `sales.receivable` | `{"attr:party_person_type": ["foreign_natural","foreign_legal"]}` | `AR_FOREIGN` |
-| `purchase.payable` | `{}` | `AP_TRADE` |
-| `inventory.asset` | `{"attr:item_posting_group": "RAW"}` | `INV_RAW_MATERIALS` |
-| `sales.revenue` | `{"attr:item_type": "service"}` | `REV_SERVICES` |
+| قالب | `posting_key` | `conditions` | حساب |
+|---|---|---|---|
+| `ir.general` | `sales.receivable` و `purchase.payable` | `{}` | دریافتنی و پرداختنی تجاری (پیش‌فرض) |
+| `ir.general` | `sales.receivable` و `purchase.payable` | `{"attr:party_role": "other"}` | دریافتنی و پرداختنی غیرتجاری (`1301`، `3201`) |
+| `ir.cafe` | `inventory.cogs` | `{"attr:item_posting_group": "MENU"}` | بهای تمام‌شدهٔ منو (`7104`) |
+| `ir.apparel` | `sales.revenue` و `inventory.cogs` | `{"attr:item_posting_group": "SHOES"}` یا `"APPAREL"` | فروش و بهای تمام‌شدهٔ کفش و پوشاک (`6111`/`6112`، `7111`/`7112`) |
+| `ir.electrical` | `sales.revenue` | `{"attr:customer_group": "CONTRACTOR"}` | فروش عمده به همکاران (`6121`) |
+
+آزمون `T24` روی زنجیرهٔ دارای 20_ledger می‌سنجد که هر شرط `attr:` این قالب‌ها کلید و مقداری است که این بخش می‌سازد (D-M26).
 
 #### ۵-۶-۵. تولید ماتریسی variant
 
@@ -1206,7 +1262,7 @@ inventory.consume(sale_line): bom ← CatalogQuery.bom_for(variant, kind, sale_d
 
 #### ۵-۶-۹. قفل پس از استفاده
 
-`mark_used(variant_ids)`: کالاهای مربوط را می‌گیرد و `UPDATE catalog.item SET usage_locked_at = now() WHERE id = ANY(...) AND usage_locked_at IS NULL` را اجرا می‌کند. صدازننده آن را در همان تراکنشِ ثبت قطعی صدا می‌زند. این متد idempotent است و قفل کالا را برای تراکنش‌های هم‌زمان سریال می‌کند. پس ویرایش هم‌زمان واحد پایه یا شکست می‌خورد یا پیش از ثبت دیده می‌شود. رویداد `catalog.item.locked` فقط بار اول منتشر می‌شود. مهاجرت پیش از ورود موجودی افتتاحیه همهٔ کالاهای وارد شده را قفل می‌کند.
+قفل کاربرد را **پایگاه داده** در همان تراکنش نخستین استفاده می‌گذارد (D-M18، RV-MD-01): تریگر `stock_move_before` بخش ۰۵ در نخستین حرکت انبار کالا و تریگرهای `invoice_verify` فاکتور فروش و خرید هنگام ثبت، هر کدام `UPDATE catalog.item SET usage_locked_at = now() WHERE … AND usage_locked_at IS NULL` را اجرا می‌کنند. این UPDATE ردیف کالا را تا commit قفل می‌کند، پس ویرایش هم‌زمان واحد پایه یا ضریب یا شکست می‌خورد (`HK_CATALOG_ITEM_LOCKED`) یا پیش از حرکت دیده می‌شود. هیچ سرویس `mark_used` و هیچ فراخوانی‌ای که بتوان فراموشش کرد وجود ندارد. تریگر `trg_item_locked_event` همین بخش رویداد `catalog.item.locked` را فقط بار اول و با شناسهٔ قطعی (`md5('catalog.item.locked:' || item_id)`) در outbox همان تراکنش می‌نویسد. موجودی افتتاحیهٔ مهاجرت هم حرکت انبار است و همان قفل را می‌گذارد.
 
 #### ۵-۶-۱۰. ورود بالک از مهاجرت (idempotent)
 
@@ -1240,15 +1296,20 @@ apply(pack, version):
         ← به‌روزرسانی به نسخهٔ تازه و ثبت hash تازه؛ وگرنه رد و گزارش (05:CR-C10)
      موجود با همان code و source_pack دیگر/NULL ← رد و گزارش «تعارض کد»
      ناموجود ← insert با source_pack
-  فیلدهای سفارشی پیشنهادی ← core.CustomFieldService.ensure؛ قاعده‌های نگاشت پیشنهادی ← ledger.MappingService.propose (پیش‌نویس)
+  فیلدهای سفارشی پیشنهادی ← core.CustomFieldService.ensure
+  قاعده‌های نگاشت: این Applier هیچ قاعده‌ای نمی‌سازد و پیشنهاد پیش‌نویس هم نمی‌دهد. افزونهٔ سرفصل بسته (حساب‌ها و قاعده‌های
+     شرط‌دار) را Applier بخش ledger با ledger.apply_coa_extension در همان تراکنش نصب بسته اعمال می‌کند (05 §5-11، D3-7، D-M26).
+     این Applier فقط گروه‌هایی را که آن شرط‌ها نام می‌برند (MENU، SHOES، APPAREL، CONTRACTOR) با همان کد می‌سازد. گروهِ
+     هم‌کدِ از پیش موجود (دستی یا از بستهٔ دیگر) همان شرط را برآورده می‌کند و فقط «تعارض کد» گزارش می‌شود؛ کد گروه یکتا و
+     تغییرناپذیر است، پس قاعدهٔ شرط‌دار هرگز بی‌هدف نمی‌ماند و نبودش هم ثبت را نمی‌شکند (قاعدهٔ بی‌شرط)
   رویداد catalog.pack.applied {pack, version, counts}
 ```
 
 نمونهٔ محتوای بسته‌های v1:
 - **`cafe`:** واحدهای لیوان، گرم، کیلوگرم، میلی‌لیتر، لیتر و عدد؛ دسته‌های نوشیدنی گرم و سرد، کیک، مواد اولیه و نیمه‌آماده؛ گروه‌های ثبت `MENU` (`non_stock`)، `RAW` و `SEMI`؛ ویژگی محور `cup_size`؛ الگوی ترازوی وزنی پیشوند `21`.
-- **`retail_apparel`:** ویژگی‌های `size` و `color` (محور) و `material` و `season` (توصیفی)؛ قالب‌های «کفش» و «پوشاک»؛ واحد جفت و عدد؛ گروه مشتری `RETAIL`.
+- **`retail_apparel`:** ویژگی‌های `size` و `color` (محور) و `material` و `season` (توصیفی)؛ قالب‌های «کفش» و «پوشاک»؛ واحد جفت و عدد؛ گروه‌های ثبت `SHOES` و `APPAREL` (پیش‌فرض دسته‌های «کفش» و «پوشاک»؛ همان کدهایی که `ir.apparel` شرط می‌کند)؛ گروه مشتری `RETAIL`.
 - **`retail_electrical`:** واحدهای حلقه، متر، کارتن، رول و دستگاه؛ ویژگی‌های `voltage`، `power_w` و `brand_model` (توصیفی)؛ پیش‌فرض دستهٔ «لوازم خانگی» با گارانتی ۱۸ ماه (پیش‌پر فرم)؛ گروه مشتری `CONTRACTOR` (پیمانکار) و `RETAIL`؛ فهرست قیمت مشتق «همکار».
-- **`general`:** حداقل‌ها.
+- **`general`:** حداقل‌ها: گروه‌های ثبت `GOODS` و `SERVICE`، گروه‌های شخص `RETAIL` و `WHOLESALE`، دسته‌های «کالا»، «خدمت» و «بدون گروه». با سرفصل `ir.general` و بی هیچ گروهی هم هر جریان v1 ثبت می‌شود (قاعدهٔ بی‌شرط؛ D3-7، D-M26).
 
 #### ۵-۶-۱۲. تغییر گروهی قیمت
 
@@ -1291,27 +1352,29 @@ apply(pack, version):
 
 ### ۵-۸. رویدادهای دامنه (`contracts.events.parties` و `contracts.events.catalog`، نسخهٔ ۱)
 
-| نوع | aggregate | payload | مشترکان شناخته‌شده |
-|---|---|---|---|
-| `parties.party.created` | party | party_id، code، name، person_type، company_id، roles[] | ledger (ensure_value)، pos-sync |
-| `parties.party.renamed` | party | party_id، old_code، code، old_name، name | ledger (rename)، pos-sync |
-| `parties.party.identity_changed` | party | party_id، changed_fields[] (person_type، national_id، economic_code، ...) | tax |
-| `parties.party.status_changed` | party | party_id، from، to | pos-sync |
-| `parties.party.merged` | party | merge_id، winner_id، loser_id، loser_code، compressed_ids[] (یک نام در همه‌جا؛ §۵-۶-۳) | ledger، catalog (`catalog.party_merge`)، sales، purchase، treasury، payroll، pos، reports |
-| `parties.role.changed` | party | party_id، role، company_id، group_code، credit_limit، credit_control | sales (کش اعتبار)، pos-sync |
-| `parties.hold.placed` و `parties.hold.released` | party | party_id، hold_id، scope، source | sales، purchase، treasury، pos-sync |
-| `parties.bank_account.changed` | party | party_id، account_id، sheba_last4، verified | treasury (هشدار پرداخت به شبای تازه) |
-| `catalog.item.created` و `catalog.item.updated` | item | item_id، code، changed_fields[] | pos-sync، tax (تغییر sstid یا طبقه) |
-| `catalog.item.locked` | item | item_id، locked_at | — (ممیزی) |
-| `catalog.item.status_changed` | item | item_id، from، to | pos-sync |
-| `catalog.variant.created` و `catalog.variant.changed` | item | variant_id، item_id، code | pos-sync |
-| `catalog.barcode.added` و `catalog.barcode.removed` | item | code، variant_id، uom_id | pos-sync (حذف = tombstone) |
-| `catalog.price_list.changed` | price_list | price_list_id، effective_from، item_ids[] (≤۵۰۰، وگرنه `full=true`) | pos-sync، sales (کش) |
-| `catalog.bom.activated` و `catalog.bom.archived` | bom | bom_id، item_id، variant_id، kind، valid_from | inventory |
-| `catalog.scale_pattern.changed` | scale_pattern | pattern_id، prefix، is_active | pos-sync |
-| `catalog.pack.applied` | tenant | pack، version، counts | — |
+ستون «مشترکان» فقط اشتراک‌های **ثبت‌شده** در `core.event_subscription` (فایل SQL مالک هر مشترک) را نام می‌برد (RV-X1-10، 05:CR-C22). `pos.sync_streams` با اشتراک‌های پیشوندی `catalog.*`، `parties.party.*`، `parties.role.changed` و `parties.hold.*` همهٔ رویدادهای دادهٔ دستگاه را می‌گیرد. sales و purchase و treasury به رویدادهای نقش، توقیف، فهرست قیمت و BOM مشترک **نیستند**: وضعیت توقیف، سقف اعتبار، قیمت و نسخهٔ BOM را هنگام کار هم‌گام از `PartyQuery` (`require_usable`، `credit_settings`، `hold_state`)، `PriceQuery` و `CatalogQuery.bom_for` می‌خوانند.
 
-همهٔ رویدادها در همان تراکنش با `OutboxWriter` نوشته می‌شوند (INV-OPS-01 بخش ۰۱). `pos-sync` (بخش POS) از این رویدادها دلتای کاتالوگ و اشخاص دستگاه را می‌سازد. حذف بارکد یا variant به‌صورت tombstone می‌رسد، چون جدول حذف‌شده قابل دلتاگیری نیست.
+| نوع | aggregate | payload | مشترکان ثبت‌شده |
+|---|---|---|---|
+| `parties.party.created` | party | party_id، code، name، person_type، company_id، roles[] | `ledger.party_dimension`، `pos.sync_streams` |
+| `parties.party.renamed` | party | party_id، old_code، code، old_name، name | `ledger.party_dimension`، `pos.sync_streams` |
+| `parties.party.identity_changed` | party | party_id، changed_fields[] (person_type، national_id، economic_code، ...) | `tax.party_identity_sync`، `pos.sync_streams` |
+| `parties.party.status_changed` | party | party_id، from، to | `pos.sync_streams` |
+| `parties.party.merged` | party | merge_id، winner_id، loser_id، loser_code، compressed_ids[] (یک نام در همه‌جا؛ §۵-۶-۳) | `ledger.party_dimension`، `catalog.party_merge`، `inventory.party_merge`، `sales.party_merge`، `purchase.party_merge`، `treasury.party_merged`، `pos.party_merged`، `tax.party_merge`، `payroll.party_merge`، `assets.party_merge`، `pos.sync_streams` |
+| `parties.role.changed` | party | party_id، role، company_id، group_code، credit_limit، credit_control | `pos.sync_streams` |
+| `parties.hold.placed` و `parties.hold.released` | party | party_id، hold_id، scope، source | `pos.sync_streams` |
+| `parties.bank_account.changed` | party | party_id، account_id، sheba_last4، verified | `treasury.payee_bank_changed` (هشدار پرداخت به شبای تازه) |
+| `catalog.item.created` و `catalog.item.updated` | item | item_id، code، changed_fields[] (از جمله `sstid`، طبقه‌ها و `trade_tracking_code`) | `pos.sync_streams`؛ `catalog.item.updated` ← `tax.item_sync` |
+| `catalog.item.locked` | item | item_id، code، locked_at | `pos.sync_streams` (با پیشوند). **پایگاه داده** آن را می‌نویسد (`trg_item_locked_event`؛ D-M18) |
+| `catalog.item.status_changed` | item | item_id، from، to | `pos.sync_streams` |
+| `catalog.variant.created` و `catalog.variant.changed` | item | variant_id، item_id، code | `pos.sync_streams` |
+| `catalog.barcode.added` و `catalog.barcode.removed` | item | code، variant_id، uom_id | `pos.sync_streams` (حذف = tombstone) |
+| `catalog.price_list.changed` | price_list | price_list_id، effective_from، item_ids[] (≤۵۰۰، وگرنه `full=true`) | `pos.sync_streams` |
+| `catalog.bom.activated` و `catalog.bom.archived` | bom | bom_id، item_id، variant_id، kind، valid_from | `pos.sync_streams` (inventory نسخهٔ BOM را در لحظهٔ مصرف با `bom_for(on)` می‌خواند) |
+| `catalog.scale_pattern.changed` | scale_pattern | pattern_id، prefix، is_active | `pos.sync_streams` |
+| `catalog.pack.applied` | tenant | pack، version، counts | `pos.sync_streams` (با پیشوند؛ اثری جز ممیزی ندارد) |
+
+همهٔ رویدادها در همان تراکنش نوشته می‌شوند: رویدادهای سرویس با `OutboxWriter` و `catalog.item.locked` با تریگر پایگاه داده (INV-OPS-01 بخش ۰۱). `pos.sync_streams` (بخش ۰۶) از این رویدادها دلتای کاتالوگ و اشخاص دستگاه را می‌سازد. حذف بارکد یا variant به‌صورت tombstone می‌رسد، چون جدول حذف‌شده قابل دلتاگیری نیست. اشتراک تازه بر این رویدادها یعنی افزودن ردیف `core.event_subscription` در فایل SQL مالکِ مشترک و به‌روزرسانی همین جدول (آزمون یکپارچهٔ `C8` بخش ۹۹ هر اشتراک را با این جدول می‌سنجد).
 
 ### ۵-۹. نگاشت خطای پایگاه داده به کد API (`errors.yaml` ماژول‌ها)
 
@@ -1353,7 +1416,8 @@ apply(pack, version):
 | `HK_IMMUTABLE` (`party_merge`، `party_taxpayer_inquiry`) | `core.record.immutable` | 409 |
 | `HK_CF_*` (فیلد سفارشی) | `core.validation.failed` با `errors[].field` (کاتالوگ core؛ 02 §۵) | 422 |
 | `HK_ENCODING` (فقط هنگام migration) | — (شکست استقرار) | — |
-| `HK_TENANT_CONTEXT_MISSING` | `core.internal.tenant_isolation` | 500 (باگ) |
+| `HK_PARTY_REHEARSAL_SCOPE` و `HK_CATALOG_REHEARSAL_SCOPE` (D3-3، D-M27) | `parties.party.rehearsal_scope` و `catalog.item.rehearsal_scope` (فهرست قیمت، مؤلفهٔ BOM و شرکت گارانتی هم همین کد کاتالوگ) | 409 |
+| `42501` (نبود grant) یا «violates row-level security» (شکست WITH CHECK) در **نوشتن**، و `HK_TENANT_CONTEXT_MISSING` | `core.internal.tenant_isolation` (همان ردیف kernel در 01 §۵-۵، `kernel.http.db_errors`؛ هشدار Sev-1 و `hk_tenant_isolation_violations_total`؛ RV-X1-17، 05:CR-C24). هرگز بی‌صدا ۴۰۳ یا ۴۰۴ نمی‌شود؛ ردیفی که زیر RLS **خوانده** نمی‌شود خطای پایگاه داده نیست و سرویس `404 core.resource.not_found` می‌دهد | 500 (باگ) |
 
 ### ۵-۱۰. سطح دستیار هوشمند (Q-F)
 
@@ -1373,7 +1437,7 @@ parties و catalog هیچ import یا وابستگی به ماژول دستیا�
   - `next_party_code`، `next_item_code` و `allocate_internal_barcode` ردیف سری یا شمارنده را تا commit قفل می‌کنند (سریال‌سازی تخصیص کد).
   - ادغام دو ردیف شخص را به ترتیب `id` با `FOR UPDATE` قفل می‌کند. هر درج یا تغییر ارجاع به شخص (فرزندان parties، `party_role`، انتساب قیمت، تأمین‌کننده، شرکت گارانتی و جدول‌های ماژول‌های دیگر با `child_party_guard`) ردیف شخص را با `FOR KEY SHARE` می‌خواند؛ پس درجِ هم‌زمان با ادغام تا commit آن منتظر می‌ماند و وضعیت `merged` را می‌بیند (RV-MD-05). گذار به `merged` و تنگ کردن `company_id` درون تریگر `party_guard` به `FOR UPDATE` ارتقا می‌یابد تا با همین نگهبان‌ها سریال شود (RV-MD-14).
   - درج بارکد ۱۳ رقمی و فعال‌سازی الگوی ترازو قفل مشورتی تراکنشی `(مستأجر، پیشوند دورقمی)` می‌گیرند (RV-MD-17). سنجش پس از قفل در READ COMMITTED snapshot تازه دارد؛ `UnitOfWork` همین سطح جداسازی را به کار می‌برد.
-  - `mark_used` ردیف کالا را قفل می‌کند.
+  - نخستین حرکت انبار یا ثبت فاکتور (تریگرهای بخش ۰۵) ردیف کالا را برای گذاشتن قفل کاربرد تا commit قفل می‌کند (D-M18).
   - آزمون همروندی این قفل‌ها با دو نشست واقعی (dblink) در `T20` آزمون پایگاه داده است.
   - ورود بالک مهاجرت شمارنده را یک بار برای دسته قفل می‌کند.
 - **هدف‌های کارایی** (معیارهای `bench_*` در CI شبانه):
@@ -1494,6 +1558,7 @@ parties و catalog هیچ import یا وابستگی به ماژول دستیا�
 | POST | `/catalog/items/{id}/barcodes` | افزودن بارکد (`code=null` و `source=internal` → تخصیص) | `catalog.item.manage` | توصیه‌شده |
 | POST | `/catalog/items/{id}/barcodes/allocate-internal` | بارکد داخلی برای همهٔ variantهای بی‌بارکد | `catalog.item.manage` | توصیه‌شده |
 | DELETE | `/catalog/barcodes/{id}` | حذف بارکد | `catalog.item.manage` | — |
+| POST | `/catalog/labels/print` | چاپ برچسب بارکد/قیمت با مدل چاپ `catalog.label` (RV-X3-05): `LabelPrintRequest` با سطرهای variant × تعداد (یا سطرهایی که purchase از رسید خرید می‌سازد؛ `source_ref` فقط ممیزی)، فهرست قیمت اختیاری، قالب و کاغذ (`label` یا `a4`). پاسخ PDF (`application/pdf`)؛ بیش از ۵۰۰ برچسب ← کار پس‌زمینهٔ core و `202` با پیوند. خطاها: `422 catalog.label.no_barcode` (SKU بی بارکد در آن واحد؛ پیشنهاد «بارکد داخلی بسازید»)، `422 catalog.label.too_many` (Σ copies > ۵۰۰۰) | `catalog.item.read` (+ `catalog.price.read` اگر `price_list_id` داده شود) | — (چاپ دوباره بی‌اثر است) |
 | GET | `/catalog/lookup?code=&supplier_id=` | جست‌وجوی کد در صندوق و ورود فاکتور (§۵-۶-۶) | `catalog.item.read` | — |
 | PUT | `/catalog/items/{id}/images` | تصاویر (شناسه‌های attachment که از قبل در core بارگذاری شده‌اند) | `catalog.item.manage` | — |
 | GET، POST، PATCH | `/catalog/items/{id}/suppliers` و `/catalog/item-suppliers/{id}` | کد و شرایط تأمین‌کننده | `catalog.item.read` / `.manage` | — |
@@ -1535,8 +1600,9 @@ parties و catalog هیچ import یا وابستگی به ماژول دستیا�
 | **INV-MD-04** | `hk_readonly` می‌خواند و نمی‌نویسد | GRANT | `T19 INV-MD-04 readonly can read` و `readonly cannot write` |
 | **INV-MD-05** | ستون‌های متنی نرمال fa-norm-v1 هستند. کدها (شخص، کالا، SKU، گروه، ...) در مستأجر یکتا و ASCII‌اند. ستون‌های جست‌وجو مولدند | CHECK `x = core.fa_normalize_text(x)`؛ UNIQUE؛ `GENERATED` | `T02 INV-MD-05 fa-norm …`؛ `T06 INV-MD-05 unnormalized name (Arabic yeh)` و `duplicate party code` |
 | **INV-MD-06** | هر به‌روزرسانی ردیف تغییرپذیر `row_version` را یک واحد زیاد و `updated_at` را تازه می‌کند | `trg_touch` (`core.touch_row`) | `T06 INV-MD-06 row_version increments`؛ `tests/db/masterdata/test_concurrency.py::test_if_match_stale_412` |
-| **INV-MD-07** | هر جدول مستأجری این بخش در `core.export_table_registry` (با ستون‌های PII) ثبت است؛ مجوزها و محافظ فیلد §۵-۱۲، سهم قالب‌های نقش، تنظیم `parties.duplicate.threshold`، مشترک `catalog.party_merge` و فیلد سفارشی `party` و `item` در core ثبت‌اند؛ کنشگر هر ستون `*_by` عضو مستأجر و تصویر کالا پیوست core است (۱۴ FK، R-ACTOR)؛ `core.security_lint()` برای `parties`، `catalog` و `ref` تهی است | بخش ۱۲ فایل SQL (وقتی 10 اعمال شده؛ R-ORDER) | `T21 RV-IT-01 …`، `RV-IT-02 …`، `RV-X1-23 …`، `RV-MD-09 catalog subscribes to parties.party.merged`، `RV-IT-CUSTOM …` (کلید تعریف‌نشده ← `HK_CF_UNKNOWN_FIELD`)، `R-ORDER actor and attachment FKs …`، `R-ACTOR party created_by must be a tenant member`، `R-ACTOR merge actor must be a tenant member` و `R-ORDER item image must reference a core attachment` |
+| **INV-MD-07** | هر جدول مستأجری این بخش در `core.export_table_registry` (با ستون‌های PII) ثبت است؛ مجوزها و محافظ فیلد §۵-۱۲، سهم قالب‌های نقش، تنظیم `parties.duplicate.threshold`، مشترک `catalog.party_merge`، فیلد سفارشی `party` و `item` و مدل چاپ `catalog.label` با دو قالب سامانه‌ای (RV-X3-05) در core ثبت‌اند؛ کنشگر هر ستون `*_by` عضو مستأجر و تصویر کالا پیوست core است (۱۴ FK، R-ACTOR)؛ `core.security_lint()` برای `parties`، `catalog` و `ref` تهی است | بخش ۱۲ فایل SQL (وقتی 10 اعمال شده؛ R-ORDER) | `T21 RV-IT-01 …`، `RV-IT-02 …`، `RV-X1-23 …`، `RV-MD-09 catalog subscribes to parties.party.merged`، `RV-IT-CUSTOM …` (کلید تعریف‌نشده ← `HK_CF_UNKNOWN_FIELD`)، `R-ORDER actor and attachment FKs …`، `R-ACTOR party created_by must be a tenant member`، `R-ACTOR merge actor must be a tenant member`، `R-ORDER item image must reference a core attachment`، `RV-X3-05 catalog.label print model and its two system templates are published` و `RV-X3-05 a catalog.label template on receipt paper is rejected` |
 | **INV-MD-08** | هر قید CHECK دو اسکیما (حتی در مسیر درون‌ریزی با `session_replication_role=replica` که تریگر و FK خاموش‌اند) مقدار ناقض را با نام خودش رد می‌کند | قیدهای CHECK | `T23 every CHECK of parties and catalog is exercised by name` (شمارش = همهٔ CHECKهای کاتالوگ) و `T23 unique index …` |
+| **INV-MD-09** | دادهٔ پایه هیچ ثبتی را بی‌نگاشت نمی‌گذارد (D3-7، D-M26): ویژگی‌های نگاشت شخص و کالا هرگز مقدار NULL ندارند و بی گروه فقط کلیدهای همیشگی (`attr:party_role`، `attr:party_person_type`، `attr:item_type`) را می‌دهند، پس قاعدهٔ بی‌شرط سرفصل پیش‌فرض اعمال می‌شود؛ هر شرط `attr:` قالب‌های سرفصل منتشرشده کلید و مقداری است که این بخش می‌سازد | `jsonb_strip_nulls` در `posting_attributes`؛ کد گروه یکتا و تغییرناپذیر | `T24 D3-7 an item without posting group or category …`، `… a role without any group …`، `… never carry null values` و `T24 D3-7 every attr: condition of the shipped chart templates is one masterdata emits` (روی زنجیرهٔ دارای 20_ledger) |
 | **INV-PTY-01** | `national_id` و `national_id_status` هر دو NULL یا هر دو پرند. قالب بر حسب نوع: حقیقی ۱۰، حقوقی ۱۱، مشارکت مدنی ۱۱ (`format_only`)، تبعهٔ حقیقی ۱۲ (`format_only`)، تبعهٔ حقوقی بدون شناسه | CHECK `party_national_id_presence` و `party_national_id_valid` (`parties.national_id_acceptable`) | `T06 INV-PTY-01 legal id with 10 digits`، `civil partnership marked valid`، `foreign legal with national id` و `national id without status` |
 | **INV-PTY-02** | `valid` ⇔ checksum درست. `override` فقط برای checksum غلط، با دلیل ≥ ۵ نویسه و زمان، و هرگز برای «همه رقم یکسان». ستون‌های override فقط با `override` پرند | CHECK `party_national_id_valid` و `party_national_id_override`؛ سرویس: وضعیت را خودش تعیین می‌کند و مجوز `override_id` می‌خواهد | `T06 INV-PTY-02 bad checksum marked valid`، `override of a valid code`، `override without reason`، `override of all-same digits` و `override fields on valid`؛ `tests/integration/parties/test_party_create.py::test_override_requires_permission` |
 | **INV-PTY-03** | شناسهٔ ملی در مستأجر بین اشخاص ادغام‌نشده یکتاست (بین مستأجرها نه) | ایندکس یکتای جزئی `party_national_id_uq` | `T06 INV-PTY-03 duplicate national id`؛ `T10 INV-PTY-03 duplicate of adopted id`؛ `T17` (همان کد در مستأجر B) |
@@ -1561,12 +1627,13 @@ parties و catalog هیچ import یا وابستگی به ماژول دستیا�
 | **INV-PTY-22** | کد و نقش گروه شخص تغییرناپذیرند (انتخابگر نگاشت) | `trg_party_group_guard` | `T05 INV-PTY-22 party group code immutable` و `party group role immutable` |
 | **INV-PTY-23** | `next_party_code` کدی برمی‌گرداند که هیچ شخص مستأجر ندارد، از فعال‌ترین سری مشخص: (نقش، گروه) > نقش > پیش‌فرض. عدد بزرگ‌تر از طول صفرگذاری بریده نمی‌شود. هر (نقش، گروه) یک سری دارد و سری گروه هم‌نقش است | تابع و قفل ردیف؛ UNIQUE؛ FK ترکیبی؛ CHECK | `T18 INV-PTY-23 default series created on demand`، `allocator skips manually used code`، `role series`، `group series beats role series`، `no truncation past pad width`، `fallback to default series`، `group series with other role`، `group series without role` و `second default series`؛ `test_concurrency.py::test_parallel_code_allocation_unique` |
 | **INV-PTY-24** | `posting_attributes(p, role, company)` = `{"attr:<role>_group": گروه مؤثر, "attr:party_role": role, "attr:party_person_type": نوع}` برای جانشینِ `p`، با کلیدهایی که `ledger.valid_conditions` می‌پذیرد. گروه مؤثر فیلدبه‌فیلد: گروه ردیف شرکت > گروه ردیف پیش‌فرض > گروه پیش‌فرض نقش > حذف کلید. `v_party_ledger_identity` کد، نام و جانشین را می‌دهد | تابع SQL؛ ویو | `T18 INV-PTY-24 company-specific group (attr: keys)`، `keys accepted by ledger condition grammar`، `default role row group`، `default group of the role when no role row`، `no group -> key omitted`، `merged party resolves to successor`، `invalid role` و `ledger identity view`؛ `T10b RV-MD-03 …`؛ `tests/integration/masterdata/test_ledger_link.py::test_receivable_account_by_customer_group` |
+| **INV-PTY-25** | مرز شرکت آزمایشی (D3-3، D-M27): `company_id` شخص به شرکت آزمایشی نمی‌رود و از آن بیرون نمی‌آید، و ادغام فقط بین اشخاص همان شرکت آزمایشی است | `party_guard` (`HK_PARTY_REHEARSAL_SCOPE`)؛ `merge_parties` (`HK_PARTY_MERGE_COMPANY_SCOPE`)؛ `is_rehearsal_company` | `T25 D3-3 a rehearsal party cannot be widened …`، `… move to a live company`، `a live party cannot move into a rehearsal company`، `a tenant-wide winner cannot absorb a rehearsal party` و `parties of the same rehearsal company merge freely` |
 | **INV-CAT-01** | هر کالا دقیقاً یک ردیف واحد پایه با `factor = 1` برابر `item.base_uom_id` دارد. تبدیل = `qty × f_from / f_to` | CHECK `item_uom_base_factor`؛ ایندکس `item_uom_one_base`؛ `check_item_integrity` (deferred)؛ `convert_qty` | `T12 INV-CAT-01 base row with factor <> 1`، `carton -> pieces`، `grams -> kg` و `posting group inherited from category in v_sku`؛ hypothesis `test_convert_roundtrip` |
 | **INV-CAT-02** | هر کالا ≥ ۱ variant دارد. کالای ساده دقیقاً یک variant پیش‌فرض با کد برابر کد کالا دارد | `check_item_integrity` (deferred) | `T12 INV-CAT-02 item without variant accepted` و `default variant code accepted` |
 | **INV-CAT-03** | variantهای کالای variantدار دقیقاً مقادیر محورهای کالا (ویژگی درست) را دارند، پیش‌فرض ندارند، و ترکیبشان یکتاست | `check_item_integrity`؛ `UNIQUE NULLS NOT DISTINCT`؛ CHECK `variant_default_no_axes` | `T12 INV-CAT-03 missing axis value accepted`، `wrong attribute value accepted`، `default variant on variant item accepted` و `duplicate combination` |
 | **INV-CAT-04** | `has_variants ⇔ axis1`. محورها پیوسته و متمایزند. فقط ویژگی محورپذیر (گزینه‌ای) محور کالا یا قالب می‌شود | CHECK `item_axes_shape` و `item_axes_distinct`؛ `attribute_axis_guard` | `T12 INV-CAT-04 axes without has_variants`، `same axis twice`، `non-axis attribute as axis` و `axis member must be axis-capable` |
 | **INV-CAT-05** | ردیابی سریال، بچ و انقضا فقط برای کالای انباری است. انقضا بچ می‌خواهد و عمر قفسه انقضا | CHECKهای `item_tracking_stock_only`، `item_expiry_needs_batch` و `item_shelf_life_needs_expiry` | `T12 INV-CAT-05 serial on service` و `expiry without batch` |
-| **INV-CAT-06** | قفل استفاده فقط از NULL به زمان می‌رود و هنگام درج ممنوع است. پس از قفل: واحد پایه، نوع، سریال، بچ و انقضا، محورهای موجود، ضریب، واحد و پایه بودن واحدهای کالا، و مقدار محورِ موجود variantها ثابت‌اند. کالا و واحدش حذف نمی‌شوند. عمر قفسه پیش‌فرض بچ تازه است. تبدیل ساده به variantدار مجاز است | `trg_item_guard` (INSERT، UPDATE و DELETE)؛ `trg_variant_guard`؛ `trg_item_uom_guard` | `T13 INV-CAT-06 …`؛ `T13b RV-MD-15 locked item cannot be deleted`، `RV-MD-18 expiry tracking frozen after use`، `expiry tracking cannot be dropped after use` و `D-M15 shelf life …` |
+| **INV-CAT-06** | قفل استفاده را پایگاه داده در نخستین استفاده می‌گذارد (D-M18) و فقط از NULL به زمان می‌رود و هنگام درج ممنوع است. پس از قفل: واحد پایه، نوع، سریال، بچ و انقضا، محورهای موجود، ضریب، واحد و پایه بودن واحدهای کالا، و مقدار محورِ موجود variantها ثابت‌اند. کالا و واحدش حذف نمی‌شوند. عمر قفسه پیش‌فرض بچ تازه است. تبدیل ساده به variantدار مجاز است | `trg_item_guard` (INSERT، UPDATE و DELETE)؛ `trg_variant_guard`؛ `trg_item_uom_guard` | `T13 INV-CAT-06 …`؛ `T13b RV-MD-15 locked item cannot be deleted`، `RV-MD-18 expiry tracking frozen after use`، `expiry tracking cannot be dropped after use` و `D-M15 shelf life …` |
 | **INV-CAT-07** | درخت دسته بی‌چرخه است و عمقش ≤ ۱۰ | `trg_category_guard` | `T12 INV-CAT-07 category cycle` |
 | **INV-CAT-08** | کد بارکد در مستأجر یکتاست. GTINها طول و رقم کنترل درست دارند. variant و واحد بارکد مال همان کالایند. هویت بارکد تغییرناپذیر است. هر (variant، واحد) یک بارکد اصلی دارد. بارکد کارتن ضریب واحد را برمی‌گرداند | UNIQUE؛ CHECK `barcode_gtin_*`؛ FK ترکیبی `(item, variant)` و `(item, uom)`؛ `trg_barcode_guard`؛ `v_barcode_lookup` | `T14 INV-CAT-08 carton barcode resolves factor 24`، `bad EAN check digit`، `duplicate barcode`، `variant of another item`، `unit not allowed for item` و `barcode identity immutable` |
 | **INV-CAT-09** | بارکد `internal` همیشه EAN-13 با پیشوند `04` است. تخصیص‌دهنده کدهای پیاپی با رقم کنترل درست می‌دهد و هیچ کد موجودی را تکرار نمی‌کند | CHECK `barcode_internal_rcn`؛ `allocate_internal_barcode` با قفل شمارنده | `T14 INV-CAT-09 internal barcode outside 04`، `first internal barcode` و `allocator skips manually used code`؛ `test_concurrency.py::test_parallel_internal_barcodes_unique` |
@@ -1586,6 +1653,9 @@ parties و catalog هیچ import یا وابستگی به ماژول دستیا�
 | **INV-CAT-23** | `next_item_code` کدی می‌دهد که نه کالا و نه SKU مستأجر دارد، از سری خود دسته، نزدیک‌ترین نیا، یا پیش‌فرض. هر دسته یک سری دارد | تابع با قفل؛ UNIQUE | `T18 INV-CAT-23 default series created on demand`، `own category series`، `nearest ancestor series; skips used item/SKU code`، `own series beats ancestor`، `unknown category` و `second series for one category` |
 | **INV-CAT-24** | کد کالای تأمین‌کننده برای هر تأمین‌کننده یکتاست؛ هر (کالا، variant) حداکثر یک تأمین‌کنندهٔ ترجیحی فعال دارد. تأمین‌کننده و شرکت گارانتی ادغام‌شده پذیرفته نمی‌شوند و مشترک ادغام آن‌ها را به جانشین می‌برد | ایندکس‌های `item_supplier_code` و `item_supplier_one_preferred`؛ `trg_item_supplier_guard`؛ `trg_item_guard`؛ `rewire_merged_party` | `T12b INV-CAT-24 supplier item code unique per supplier`، `INV-PTY-14 item supplier is a merged party` و `warranty provider is a merged party`؛ `T15c RV-MD-09 …`؛ `T23 unique index item_supplier_one_preferred` |
 | **INV-CAT-25** | مبنای آغاز گارانتی کالا یکی از `sale_date` یا `activation` است (پیش‌فرض `sale_date`) و `v_sku` مدت، مبنا و ارائه‌دهندهٔ گارانتی را برای موتور سریال می‌دهد (05:CR-C08) | CHECK `item_warranty_basis_check`؛ `v_sku` | `T18 05:CR-C08 v_sku exposes warranty_basis (default sale_date)` و `unknown warranty basis`؛ `T23` |
+| **INV-CAT-26** | مرز شرکت آزمایشی (D3-3، D-M27): `company_id` کالا و فهرست قیمت به شرکت آزمایشی نمی‌رود و از آن بیرون نمی‌آید؛ فهرست مشتق از فهرست شرکت آزمایشی، BOMی که کالای شرکت آزمایشی مؤلفه‌اش است، و کالایی که شخص شرکت آزمایشی شرکت گارانتی‌اش است، همه در همان شرکت آزمایشی‌اند | `item_guard`، `price_list_guard`، `bom_line_guard` (`HK_CATALOG_REHEARSAL_SCOPE`) | `T25 D3-3 a rehearsal item cannot be widened …`، `a live item cannot move into a rehearsal company`، `a rehearsal price list cannot be widened`، `a live price list cannot move into a rehearsal company`، `a live list cannot derive from a rehearsal list`، `a live BOM cannot use a rehearsal component` و `a live item cannot name a rehearsal warranty provider` |
+| **INV-CAT-27** | قفل کاربرد را پایگاه داده در نخستین استفاده می‌گذارد (تریگرهای بخش ۰۵) و رویداد `catalog.item.locked` دقیقاً یک بار برای هر کالا، با شناسهٔ قطعی و در همان تراکنش، در outbox نوشته می‌شود؛ به‌روزرسانی بعدی کالای قفل‌شده رویداد تازه نمی‌سازد | `trg_item_locked_event` (`WHEN OLD.usage_locked_at IS NULL AND NEW.usage_locked_at IS NOT NULL`)؛ تریگرهای `stock_move_before` و `invoice_verify` بخش ۰۵ | `T13 RV-MD-01 first use writes exactly one catalog.item.locked event per item, in the same transaction`؛ آزمون‌های قفل بخش ۰۵ |
+| **INV-CAT-28** | شناسهٔ رهگیری کالا اختیاری و بی‌قاعده است (بی الزام و بی یکتایی) و فقط قالب ASCII نرمال دارد؛ پس از قفل هم ویرایش‌پذیر است و در `v_sku` می‌آید | CHECK `item_trade_tracking_code_check` | `T13b RV-X3-12 …` (چهار مورد) و `T23` |
 
 ## ۸. سناریوهای مرزی و خطا
 
@@ -1599,6 +1669,10 @@ parties و catalog هیچ import یا وابستگی به ماژول دستیا�
 | خریدار حقوقی خارجی | `foreign_legal` بدون شناسهٔ ملی. نگاشت `tob` در بخش مالیات است (پرسش باز آن بخش) |
 | شخص هم مشتری، هم تأمین‌کننده، هم کارمند | یک ردیف و سه نقش. یک مقدار بُعد. دریافتنی، پرداختنی و حقوق پرداختنی با حساب‌های معین جدا (قاعدهٔ نگاشت) |
 | شخصی که فقط برای شرکت ۱ تعریف شده و شرکت ۲ می‌خواهد به او بفروشد | `HK_PARTY_ROLE_COMPANY_SCOPE`. کاربر باید `company_id` شخص را NULL کند (گسترش دید) |
+| شخصی که کار تمرینی مهاجرت در شرکت آزمایشی ساخته و کاربر می‌خواهد در شرکت زنده هم به کارش ببرد (گسترش دید، انتقال یا ادغام در شخص زنده) | ممنوع (`HK_PARTY_REHEARSAL_SCOPE`، `HK_PARTY_MERGE_COMPANY_SCOPE`؛ D3-3، D-M27). دادهٔ شرکت آزمایشی خودکار پاک می‌شود؛ مهاجرت واقعی همان مبدأ را در شرکت زنده دوباره وارد می‌کند. کالا و فهرست قیمت همین‌طورند (`HK_CATALOG_REHEARSAL_SCOPE`) |
+| مستأجر تازه بی هیچ گروه شخص یا گروه ثبت کالا، نخستین فاکتور را ثبت می‌کند | ویژگی‌ها فقط `attr:party_role`، `attr:party_person_type` و `attr:item_type` دارند و قاعدهٔ بی‌شرط سرفصل پیش‌فرض حساب را می‌دهد؛ هیچ «کار راه‌اندازی» از این بخش لازم نیست (D3-7، D-M26) |
+| حسابدار قاعدهٔ شرط‌دار `attr:item_posting_group = SHOES` را حذف می‌کند یا گروه تازه‌ای می‌سازد که قاعدهٔ خاص ندارد | ثبت با قاعدهٔ بی‌شرط ادامه می‌یابد (تفکیک کمتر، نه شکست). نگهبان D3-7 بخش ۰۳ فقط حذف قاعدهٔ **بی‌شرط** را رد می‌کند. صفحهٔ «چرا این حساب؟» قاعدهٔ اعمال‌شده را نشان می‌دهد |
+| نوشتن بی `app.tenant_id` یا با مستأجر دیگر (باگ برنامه) | خواندن صفر ردیف؛ تابع‌های این بخش `HK_TENANT_CONTEXT_MISSING` می‌دهند و نوشتن با `42501` یا شکست WITH CHECK رد می‌شود؛ API هر دو را `500 core.internal.tenant_isolation` با هشدار Sev-1 می‌کند (RV-X1-17، ۰۱ §۵-۵)؛ ردیفِ ناپیدا در خواندن ← `404 core.resource.not_found` |
 | ویرایش هم‌زمان یک شخص در دو مرورگر | دومی `If-Match` قدیمی دارد → `412 core.concurrency.stale`؛ نبود سرآیند → `428 core.concurrency.precondition_required` (R-IDEM، 01:2132) |
 | ادغام A←B و هم‌زمان B←A | قفل به ترتیب `id`. دومی پس از اولی `HK_PARTY_ALREADY_MERGED` می‌گیرد |
 | ادغام وقتی بازنده چک در جریان دارد | چک در treasury به بازنده اشاره می‌ماند (سند قطعی). گزارش‌ها با جانشین تجمیع می‌کنند. subscriber treasury فقط «طرف‌حساب پیگیری» را عوض می‌کند |
@@ -1626,6 +1700,8 @@ parties و catalog هیچ import یا وابستگی به ماژول دستیا�
 | کیتی که مؤلفه‌اش (با واسطه) خود کیت است | `HK_CATALOG_BOM_CYCLE` هنگام افزودن سطر |
 | مهاجرت ۳۰ هزار کالا که فقط یکی گروه دارد (مشاهدهٔ پژوهش ۰۱ روی هلو) | دستهٔ پیش‌فرض «بدون گروه» از بستهٔ `general`. گروه ثبت از دستهٔ ریشه به ارث می‌رسد |
 | کد کالای هلو با فاصله یا حرف فارسی | کد تازه از سری و `item_legacy_code` با کد اصلی (ident نرمال). جست‌وجو با کد قدیم کار می‌کند |
+| چاپ برچسب برای SKU که در واحد خواسته‌شده بارکد ندارد | `422 catalog.label.no_barcode` با فهرست SKUها و پیشنهاد «بارکد داخلی بسازید» (`allocate-internal`)؛ چاپ ناقص انجام نمی‌شود |
+| شناسهٔ رهگیری کالا با ارقام فارسی یا فاصله (`۱۲۳ ۴۵`) | سرویس پیش از ذخیره نرمال می‌کند (ارقام ASCII، بی‌فاصله)؛ CHECK `item_trade_tracking_code_check` ورودی نانرمال را رد می‌کند. خالی ماندنش هیچ اثری ندارد (Q-CMP-14) |
 | کالایی با `sstid` که در snapshot نیست | هشدار `W_SSTID_NOT_IN_SNAPSHOT`، نه خطا (شناسهٔ اختصاصی یا snapshot قدیمی). job شبانه فهرست را به مالیات گزارش می‌دهد |
 | مستأجر چندشرکتی با کالای مخصوص یک شرکت | `item.company_id`. `CatalogQuery.require_sellable` برای شرکت دیگر خطای `catalog.item.not_usable` می‌دهد. این در سرویس است (DB فقط FK را تضمین می‌کند) |
 | پایان فضای کد بارکد داخلی (۱۰^۱۰) | `HK_CATALOG_BARCODE_SPACE_EXHAUSTED`. عملاً رخ نمی‌دهد و پیام روشن دارد |
@@ -1646,14 +1722,15 @@ parties و catalog هیچ import یا وابستگی به ماژول دستیا�
 | ۳ | `hk_readonly` | T19 |
 | ۴ | دو نشست dblink با `hk_app` | T20 همروندی واقعی: درج فرزند هم‌زمان با ادغام (RV-MD-05)، نقش شرکت هم‌زمان با تنگ کردن محدوده در هر دو ترتیب (RV-MD-14)، بارکد و الگوی ترازوی هم‌زمان در هر دو ترتیب (RV-MD-17). نشست دوم باید منتظر بماند و پس از commit اولی رد شود. در نبود افزونهٔ contrib `dblink` با NOTICE «SKIP» |
 | ۵ | `postgres` و `hk_app` | T21 (فقط وقتی 10 اعمال شده): رجیستری صدور هر ۳۹ جدول و `core.security_lint()` تهی، مجوزها، محافظ فیلد، قالب‌های نقش، تنظیم، مشترک رویداد، فیلد سفارشی (`HK_CF_UNKNOWN_FIELD`) و ۱۴ FK کنشگر و پیوست (`fk_party__created_by`، `fk_party_merge__merged_by`، `fk_item_image__attachment`) |
+| ۵ (دنباله) | `postgres` و `hk_app` | **دور سوم:** T13 «RV-MD-01 first use writes exactly one catalog.item.locked event per item» (رویداد قفل از تریگر پایگاه داده، یک بار)؛ T13b شناسهٔ رهگیری کالا (اختیاری، در `v_sku`، قالب نرمال، بی یکتایی؛ RV-X3-12)؛ T21 مدل چاپ `catalog.label` و قالب‌هایش، و رد قالب برچسب روی کاغذ رسید (`HK_PRINT_PAPER`؛ RV-X3-05)؛ T24 (D3-7): ویژگی‌های نگاشت بی گروه فقط کلیدهای همیشگی را می‌دهند و — روی زنجیرهٔ دارای 20_ledger — هر شرط `attr:` قالب‌های سرفصل کلید و مقداری است که این بخش می‌سازد (بی ledger با NOTICE «SKIP»)؛ T25 (D3-3): مرز شرکت آزمایشی برای شخص، کالا، فهرست قیمت، فهرست مشتق، مؤلفهٔ BOM، شرکت گارانتی و ادغام (و موارد مجاز: ادغام و فهرست مشتق درون همان شرکت آزمایشی، مؤلفهٔ زنده در BOM آزمایشی) |
 | ۶ | `hk_app` | T22 مقیاس: ۲۰ هزار شخص هم‌نام‌گونه و ۳۳۳۰ دسته. معیار قطعی: شمار seq scan تراکنش روی `party`، `party_contact` و `item_category` صفر است و طرح `v_sku` پیمایش بازگشتی ندارد (زمان فقط گزارش می‌شود؛ معیار زمانی در bench شبانه) |
 | ۷ | `postgres` با `session_replication_role=replica` | T23: **هر** قید CHECK دو اسکیما روی یک ردیف موجود با مقدار ناقض و نام دقیق خودش (شمارش = همهٔ CHECKهای کاتالوگ؛ مسیر درون‌ریزی تریگر و FK ندارد)، و ایندکس‌های یکتای جزئی‌ای که مسیر `hk_app` جدا نمی‌آزماید |
 
 خروجی موفق `ALL 25_masterdata TESTS PASSED` است. زنجیره‌های اجراشده: `00 → 25` (T21 با NOTICE «SKIP»)، `00 → 10 → 25`، و هارنس کامل `PREFIX=fx_masterdata docs/design/sql/run_all.sh` (پایگاه یکپارچه، ترتیب دوم و اعمال دوباره).
 
-**آزمون جهش (R-QUALITY، RV-MD-07):** روی پایگاه الگوی `00 → 10 → 25`، برای هر جهش یک کپی ساخته و کل آزمون اجرا شد: حذف هر تریگر غیر `trg_touch` (و غیر تریگرهای core)، هر ایندکس یکتای جزئی و هر قید CHECK و EXCLUDE دو اسکیما؛ بازگرداندن هر تابع اصلاح‌شده در این بازبینی به نسخهٔ پیش از اصلاح (`party_guard`، `child_party_guard`، `party_role_guard`، `merge_parties`، `role_settings`، `posting_attributes` هر دو ماژول، `find_duplicate_candidates`، `item_guard` و رویدادهای تریگرش، `barcode_guard`، `scale_pattern_guard`، `price_list_guard`، `price_list_item_guard`، نگهبان‌های انتساب و تأمین‌کننده، `bom_guard`، `resolve_price`، `next_item_code` و `v_sku`)؛ بی‌اثر کردن `scale_prefix_lock`، `party_merge_consistent`، `rewire_merged_party`، `category_posting_group` و `price_list_family_has_history`؛ حذف ثبت‌های core (رجیستری صدور، مجوز، محافظ فیلد، قالب نقش، تنظیم، مشترک، تریگر فیلد سفارشی)، بازگرداندن DELETE شخص، و حذف FKهای کنشگر و پیوست. نتیجه: **۳۳۹ از ۳۳۹ جهش کشته شد** (۴۱ حذف تریگر، ۱۸ حذف ایندکس یکتای جزئی، ۲۴۳ حذف قید CHECK یا EXCLUDE و ۳۷ جهش تابع، ثبت و FK) و هیچ بازمانده‌ای نماند. ۳۳۴ جهش با برچسب `TEST FAILED [...]` یک بررسی مشخص کشته شدند و ۵ بازگردانی تابع (نسخه‌های پیش از اصلاح `party_guard`، `merge_parties`، `child_party_guard` و دو نگهبان catalog) پیش از رسیدن به assert با خطای fixture شکستند. سه جهش تکمیلی پس از افزودن `warranty_basis` و آزمون ترتیب وارون ترازو (حذف `item_warranty_basis_check`، بی‌اثر کردن `scale_prefix_lock`، و `barcode_guard` بی‌قفل) هم کشته شدند. ادعای پیشین «جهش اجرا شد» (فقط یک جهش) با این اجرای کامل جایگزین شد (RV-MD-07). اسکریپت جهش در CI (job شبانهٔ `sql-mutation`، ۰۱ §CI) همین فهرست را از کاتالوگ پایگاه داده می‌سازد، پس هر قید یا تریگر تازه خودکار در آن است.
+**آزمون جهش (R-QUALITY، RV-MD-07):** روی پایگاه الگوی `00 → 10 → 25`، برای هر جهش یک کپی ساخته و کل آزمون اجرا شد: حذف هر تریگر غیر `trg_touch` (و غیر تریگرهای core)، هر ایندکس یکتای جزئی و هر قید CHECK و EXCLUDE دو اسکیما؛ بازگرداندن هر تابع اصلاح‌شده در این بازبینی به نسخهٔ پیش از اصلاح (`party_guard`، `child_party_guard`، `party_role_guard`، `merge_parties`، `role_settings`، `posting_attributes` هر دو ماژول، `find_duplicate_candidates`، `item_guard` و رویدادهای تریگرش، `barcode_guard`، `scale_pattern_guard`، `price_list_guard`، `price_list_item_guard`، نگهبان‌های انتساب و تأمین‌کننده، `bom_guard`، `resolve_price`، `next_item_code` و `v_sku`)؛ بی‌اثر کردن `scale_prefix_lock`، `party_merge_consistent`، `rewire_merged_party`، `category_posting_group` و `price_list_family_has_history`؛ حذف ثبت‌های core (رجیستری صدور، مجوز، محافظ فیلد، قالب نقش، تنظیم، مشترک، تریگر فیلد سفارشی)، بازگرداندن DELETE شخص، و حذف FKهای کنشگر و پیوست. نتیجه: **۳۳۹ از ۳۳۹ جهش کشته شد** (۴۱ حذف تریگر، ۱۸ حذف ایندکس یکتای جزئی، ۲۴۳ حذف قید CHECK یا EXCLUDE و ۳۷ جهش تابع، ثبت و FK) و هیچ بازمانده‌ای نماند. ۳۳۴ جهش با برچسب `TEST FAILED [...]` یک بررسی مشخص کشته شدند و ۵ بازگردانی تابع (نسخه‌های پیش از اصلاح `party_guard`، `merge_parties`، `child_party_guard` و دو نگهبان catalog) پیش از رسیدن به assert با خطای fixture شکستند. سه جهش تکمیلی پس از افزودن `warranty_basis` و آزمون ترتیب وارون ترازو (حذف `item_warranty_basis_check`، بی‌اثر کردن `scale_prefix_lock`، و `barcode_guard` بی‌قفل) هم کشته شدند. ادعای پیشین «جهش اجرا شد» (فقط یک جهش) با این اجرای کامل جایگزین شد (RV-MD-07). اسکریپت جهش در CI (job شبانهٔ `sql-mutation`، ۰۱ §CI) همین فهرست را از کاتالوگ پایگاه داده می‌سازد، پس هر قید یا تریگر تازه خودکار در آن است. **جهش‌های دور آشتی (دور سوم):** روی همان الگو، هر کد تازه یکی‌یکی بی‌اثر شد و آزمون شکست خورد: هفت محل `RAISE` مرز شرکت آزمایشی (شخص، کالا، فهرست، فهرست مشتق، ادغام، مؤلفهٔ BOM، شرکت گارانتی)، حذف `trg_item_locked_event`، حذف شرط `WHEN` آن (رویداد تکراری)، حذف `item_trade_tracking_code_check`، حذف ثبت مدل چاپ `catalog.label` و افزودن کاغذ رسید به آن؛ و افزودن شرط `attr:` ناشناخته به قالب سرفصل (`T24` روی زنجیرهٔ دارای ledger). هیچ بازمانده‌ای نماند.
 
-**نتیجهٔ هارنس پس از این بازبینی** (`PREFIX=fx_masterdata`): زنجیرهٔ مستقل این بخش و آزمونش، و گام `25_masterdata` در همهٔ زنجیره‌ها، پایگاه یکپارچه، ترتیب دوم و اعمال دوباره سبزند. `core.security_lint()` روی هر سه پایگاه یکپارچه تهی است (RV-IT-01 بسته شد) و 99 هر ۱۴ FK این بخش را «هم‌ارز» شناخت. این آزمون روی پایگاه یکپارچهٔ دارای 99 هم سبز است. سه شکست باقی‌مانده مال بخش‌های دیگرند: `commerce:test` (fixture پس‌تاریخ BOM؛ CR-14)، `assistant:test` (بررسی `T20 security_lint source` که با نسخهٔ پیش از اصلاح این فایل هم شکست می‌خورد)، و ۱۷ بررسی `99_integration_test` که هیچ‌کدام `parties` یا `catalog` نیست.
+**نتیجهٔ هارنس پس از دور آشتی** (`PREFIX=rq_masterdata`، سه اجرای کامل): زنجیرهٔ مستقل این بخش و آزمونش، گام `25_masterdata` در همهٔ زنجیره‌ها، پایگاه یکپارچه، ترتیب دوم و اعمال دوباره، و `security_lint` در هر سه پایگاه یکپارچه (`all`، `order2`، `idem`) سبزند؛ آزمون‌های `commerce` و `treasury_pos` هم با تریگر رویداد قفل و نگهبان‌های تازه سبزند (۷۴ گام سبز). سه شکست باقی‌مانده، یکسان پیش و پس از تغییرات این بخش، مال بخش‌های دیگرند: `migration:test` (`T33` فهرست اشیای اسکیمای migration)، `assistant:test` (`T21`: نگهبان `HK_CORE_ACTOR_VIA` هسته پیش از `HK_AST_VIA_ASSISTANT` می‌زند)، و دو بررسی `99_integration_test` (`A1` جدول سراسری تازهٔ `core.tenant_write_allowlist` در فهرست مجاز نیست؛ `C2` ثبت آزمایشی روی حساب کنترلی `1201` با `HK_LEDGER_CONTROL_ACCOUNT` رد می‌شود) که هیچ‌کدام `parties` یا `catalog` نیست.
 
 در CI همین فایل با `pytest tests/db/test_sql_suites.py::test_masterdata_sql_suite` روی PostgreSQL 18 واقعی اجرا می‌شود.
 
@@ -1689,13 +1766,15 @@ parties و catalog هیچ import یا وابستگی به ماژول دستیا�
 |---|---|
 | `tests/integration/parties/test_party_create.py` | `test_create_full_payload`، `test_possible_duplicate_409_and_ack`، `test_override_requires_permission`، `test_padded_national_code_warning`، `test_events_and_audit_written_atomically` |
 | `tests/integration/parties/test_merge.py` | `test_merge_moves_children`، `test_merge_event_payload`، `test_require_usable_returns_successor`، `test_merge_requires_approval_when_policy` |
-| `tests/integration/masterdata/test_ledger_link.py` | `test_party_created_creates_dimension_value` (subscriber)، `test_lazy_ensure_on_post` (CR-04)، `test_receivable_account_by_customer_group`، `test_rename_propagates`، `test_merge_marks_dimension_merged`، `test_item_posting_group_selects_inventory_account` |
-| `tests/integration/catalog/test_items.py` | `test_create_simple_and_variant_items`، `test_matrix_idempotent`، `test_convert_to_variants_keeps_variant_id`، `test_mark_used_locks_once_and_emits_event` |
+| `tests/integration/masterdata/test_ledger_link.py` | `test_party_created_creates_dimension_value` (subscriber)، `test_lazy_ensure_on_post` (CR-04)، `test_receivable_account_by_customer_group`، `test_rename_propagates`، `test_merge_marks_dimension_merged`، `test_item_posting_group_selects_inventory_account`، `test_line_attributes_override_request_attributes` (سطر کالا و خدمت در یک فاکتور، هر کدام قاعدهٔ خود؛ RV-MD-10)، `test_fresh_tenant_posts_without_any_group` (D3-7) |
+| `tests/integration/catalog/test_items.py` | `test_create_simple_and_variant_items`، `test_matrix_idempotent`، `test_convert_to_variants_keeps_variant_id`، `test_first_stock_move_locks_item_once_and_emits_event` (قفل را تریگر بخش ۰۵ می‌گذارد؛ D-M18) |
 | `tests/integration/catalog/test_prices.py` | `test_set_prices_closes_previous`، `test_bulk_adjust_dry_run_equals_apply`، `test_purchase_price_masked_without_permission` |
 | `tests/integration/masterdata/test_import.py` | `test_reimport_is_update` (همان فایل دو بار ⇒ صفر insert)، `test_link_by_national_id`، `test_holoo_flags_to_roles`، `test_bad_item_code_gets_series_code_and_legacy`، `test_amount_unit_required` |
-| `tests/integration/catalog/test_packs.py` | `test_apply_twice_noop`، `test_user_edit_not_overwritten`، `test_code_conflict_reported` |
+| `tests/integration/catalog/test_packs.py` | `test_apply_twice_noop`، `test_user_edit_not_overwritten`، `test_code_conflict_reported`، `test_pack_groups_match_chart_extension_conditions` (D3-7) |
+| `tests/integration/catalog/test_labels.py` | `test_print_variants_times_copies`، `test_price_requires_permission`، `test_no_barcode_422`، `test_too_many_422`، `test_purchase_receipt_lines_via_service` (RV-X3-05) |
+| `tests/integration/masterdata/test_rehearsal.py` | `test_rehearsal_rows_stay_in_company`، `test_erasure_hook_removes_only_rehearsal_rows` (همراه پاک‌سازی migration؛ D3-3) |
 | `tests/integration/catalog/test_pos_snapshot.py` | `test_delta_since_token`، `test_barcode_tombstone`، `test_identity_hidden_without_permission` |
-| `tests/db/masterdata/test_concurrency.py` | `test_if_match_stale_412`، `test_mark_used_vs_base_uom_change` (دو اتصال؛ یکی باید شکست بخورد)، `test_parallel_internal_barcodes_unique` و `test_parallel_code_allocation_unique` |
+| `tests/db/masterdata/test_concurrency.py` | `test_if_match_stale_412`، `test_first_use_vs_base_uom_change` (نخستین حرکت انبار و تغییر واحد پایه در دو اتصال؛ یکی باید شکست بخورد)، `test_parallel_internal_barcodes_unique` و `test_parallel_code_allocation_unique` |
 | `tests/security/test_rls_coverage.py` و `test_fk_lint.py` (مشترک بخش ۰۱) | همهٔ جدول‌های `parties` و `catalog` در فهرست |
 
 ### ۹-۵. E2E (Playwright، RTL فارسی) و vitest
@@ -1734,15 +1813,17 @@ parties و catalog هیچ import یا وابستگی به ماژول دستیا�
 | روابط، توقیف، کد قدیمی، سری کد | ● | | |
 | تشخیص تکراری (SQL + rapidfuzz)، رد تکراری، ادغام با پیش‌نمایش | ● | | |
 | اسکن دوره‌ای تکراری و صف بررسی | | ● | |
-| پیوند دفتر کل (بُعد party و ویژگی‌های نگاشت) | ● | | |
+| پیوند دفتر کل (بُعد party و ویژگی‌های نگاشت درخواست و سطر؛ RV-MD-10) با سرفصل کامل: بی هیچ گروهی هم ثبت می‌شود (D3-7، D-M26) | ● | | |
 | واحد و تبدیل، دسته، برند، گروه ثبت، ویژگی، قالب ویژگی | ● | | |
 | کالا، SKU، تا ۳ محور، تولید ماتریسی، تبدیل ساده به variantدار | ● | | |
 | ورود ماتریسی در اسناد خرید، فروش و انتقال (UI این بخش؛ اسناد در بخش‌های خودشان) | ● | | |
-| بارکد چندتایی، داخلی RCN-13 «04»، چاپ برچسب | ● | | |
+| بارکد چندتایی، داخلی RCN-13 «04»، چاپ برچسب (مدل چاپ `catalog.label`، variant × تعداد یا سطرهای رسید خرید، `POST /catalog/labels/print`؛ RV-X3-05) | ● | | |
 | الگوی ترازو (وزن، قیمت، تعداد) و PLU | ● | | |
 | بررسی رقم کنترل داخلی قیمت یا وزن در بارکد ترازو (`value_check_position`) | | ● | |
 | پرچم‌های سریال، بچ، انقضا و گارانتی (مدت، ارائه‌دهنده، آغاز از فروش یا فعال‌سازی) | ● | | |
 | `sstid` و کد واحد مؤدیان، طبقهٔ مالیاتی | ● | | |
+| شناسهٔ رهگیری کالا: جای اختیاری بی‌قاعده (RV-X3-12) | ● | | |
+| قاعدهٔ الزام شناسهٔ رهگیری کالا و گزارش سامانهٔ جامع تجارت (پس از پاسخ Q-CMP-14؛ در rules و tax، نه این بخش) | | | ● |
 | همگام‌سازی snapshot `ref.sstid` از پنل مالک | ● | | |
 | تصویر کالا، کد تأمین‌کننده، کد قدیمی | ● | | |
 | BOM: kit، recipe و production (یک‌سطحی + کیت تودرتو تا ۵) | ● | | |
@@ -1753,6 +1834,7 @@ parties و catalog هیچ import یا وابستگی به ماژول دستیا�
 | بستهٔ صنفی: cafe، retail_apparel، retail_electrical و general | ● | | |
 | بسته‌های pharmacy، gold، distribution، manufacturing و contracting | | | ● (Q-A) |
 | فیلد سفارشی روی شخص و کالا (core) | ● | | |
+| مرز شرکت آزمایشی تمرین انتقال داده و قلاب پاک‌سازی آن (D3-3، D-M27) | ● | | |
 | ادغام کالای تکراری پس از استفاده | | | ● |
 | dataset دستگاه (POS و edge) و مشتری آفلاین | ● | | |
 | سطح دستیار (خواندن، آزمون خشک، پیش‌پر فرم) | ● (همراه عرضهٔ دستیار) | | |
@@ -1764,18 +1846,19 @@ parties و catalog هیچ import یا وابستگی به ماژول دستیا�
 | جهت | ماژول | چه چیزی |
 |---|---|---|
 | این بخش ← | `kernel` | `UnitOfWork`، `OutboxWriter`، `AuditWriter`، `validators.iran`، `text` (fa-norm)، `money` (`AmountIn` و تبدیل واحد)، جلالی |
-| این بخش ← | `core` | پیش‌نیاز فایل SQL (R-ORDER). ثبت در بخش ۱۲ فایل: رجیستری صدور (R-EXPORT)، مجوز، `field_guard` و قالب نقش، تنظیم `parties.duplicate.threshold`، مشترک رویداد `catalog.party_merge`، فیلد سفارشی (`attach_custom_fields`)، و FK کنشگرها به `core.tenant_membership` و تصویر به `core.attachment`. در زمان اجرا: `approval_policy` (ادغام)، `EntitlementGate` (Q-H)، اعلان (صف تکراری) |
+| این بخش ← | `core` | پیش‌نیاز فایل SQL (R-ORDER). ثبت در بخش ۱۲ فایل: رجیستری صدور (R-EXPORT)، مجوز، `field_guard` و قالب نقش، تنظیم `parties.duplicate.threshold`، مشترک رویداد `catalog.party_merge`، فیلد سفارشی (`attach_custom_fields`)، و FK کنشگرها به `core.tenant_membership` و تصویر به `core.attachment`. در زمان اجرا: `approval_policy` (ادغام)، `EntitlementGate` (Q-H)، اعلان (صف تکراری)، و موتور چاپ (`core.print_model` و `print_template_def` برای مدل `catalog.label`، رندر `html_v1`؛ RV-X3-05). ستون `core.company.kind` (00_foundation؛ D3-3) را `is_rehearsal_company` می‌خواند |
 | این بخش ← | `ref` | تقسیمات، بانک، واحد مؤدیان و snapshot `sstid`. در این فایل تعریف شده‌اند (CR-02) |
 | این بخش ← | `rules` | manifest امضاشدهٔ بستهٔ صنفی و `pack_artifact.content_sha256` (05:CR-C10)؛ کاتالوگ سراسری `rules.tax_category` (CR-08؛ سه FK در `99_cross_fk.sql`) |
 | این بخش ← | `integrations` | v2: `BankInquiry` (شبا و کارت) از راه سرویس‌دهندهٔ داخلی. parties در L2 مستقیم integrations (L1) را صدا می‌زند و این هم‌جهت DAG است |
 | catalog ← parties | | CR-01 |
 | ← این بخش | ledger | `v_party_ledger_identity`، `posting_attributes` (هر دو ماژول)، رویدادهای `party.created`، `renamed` و `merged` |
-| ← این بخش | inventory | `item_variant`، `item_uom`، `convert_qty`، `bom_for`، `mark_used` و پرچم‌های ردیابی |
+| ← این بخش | inventory، sales و purchase | `item_variant`، `item_uom`، `convert_qty`، `bom_for` و پرچم‌های ردیابی. قفل کاربرد کالا را تریگرهای همین ماژول‌ها (`stock_move_before` و `invoice_verify`) با `UPDATE catalog.item … WHERE usage_locked_at IS NULL` می‌گذارند و رویدادش را `trg_item_locked_event` این بخش می‌نویسد (D-M18، RV-MD-01) |
 | ← این بخش | sales، purchase و pos | `require_usable`، `require_sellable`، `lookup_code`، `resolve_price` (قیمت واحد بی‌گرد برای واحد تبدیل‌شده؛ RV-MD-22)، `applicable_lists`، `credit_settings`، `hold_state`، `posting_attributes` (کلیدهای `attr:`) و `pos_snapshot`؛ تریگر `child_party_guard` روی جدول‌های تغییرپذیرشان (CR-06) |
 | ← این بخش | tax | `moadian_profile`، `tax_profile`، `record_taxpayer_inquiry` و رویداد `identity_changed` |
 | ← این بخش | treasury | `primary_bank_account`، `party_bank_account` (FK از treasury) و رویداد `bank_account.changed` |
 | ← این بخش | payroll | `parties.party` (FK از `payroll.employee`) و فیلدهای هویتی لیست بیمه |
-| ← این بخش | migration | `MasterdataImportService` (`job_id`، `deactivate_if_unused`؛ 08:CR-MG09) و `validate`؛ پرچم `hk.catalog_allow_backdate` فقط برای درج تاریخچهٔ قیمت و فعال‌سازی BOM پس‌تاریخ |
+| ← این بخش | migration | `MasterdataImportService` (`job_id`، `deactivate_if_unused`؛ 08:CR-MG09) و `validate`؛ پرچم `hk.catalog_allow_backdate` فقط برای درج تاریخچهٔ قیمت و فعال‌سازی BOM پس‌تاریخ؛ `ErasureHook` شرکت آزمایشی (D-M27) که پاک‌سازی خودکار migration در همان تراکنش صدا می‌زند |
+| ← این بخش | ledger (D3-7) | ویژگی‌های نگاشت برای `MappingService.readiness` و `resolve_account`؛ کدهای گروهی که افزونه‌های سرفصل (`ir.cafe`، `ir.apparel`، `ir.electrical`) شرط می‌کنند و بسته‌های صنفی همین بخش می‌سازند (D-M26) |
 | ← این بخش | reports | ویوهای `v_party_canonical`، `v_sku` و `v_category_effective` |
 
 ### ۱۱-۲. اثر پاسخ‌های صاحب محصول (Q-x)
@@ -1791,13 +1874,24 @@ parties و catalog هیچ import یا وابستگی به ماژول دستیا�
 | **Q-E** شبکهٔ نمایندگی | مدل داده v1، پرتال v1.1 | نمایندهٔ فروش پلتفرم در صفحهٔ کنترل است، نه شخص مستأجر. بازاریاب خود مستأجر نقش `sales_agent` است و به هم ربطی ندارند | — |
 | **Q-F** دستیار | در محصول، اختیاری، فقط پیشنهاد | §۵-۱۰: فقط query و validate. هیچ مجوز نوشتنی برای دستیار نیست | اگر دستیار خاموش باشد، هیچ اثری ندارد |
 | **Q-G** و **Q-G2** نرم‌افزار مبدأ و نمونهٔ واقعی | هلو، سپیدار، حسابفا و اکسل در v1؛ نمونهٔ واقعی با رضایت کتبی | `MasterdataImportService` و جدول‌های کد قدیمی با `source_scope`. نگاشت پرچم‌های هلو به نقش‌ها. **نمونه‌های واقعی** (پس از ناشناس‌سازی) بردارهای `iran_id_normalize_v1.json` و fixtureهای `test_import.py` را می‌سازند: کد ملی بی‌صفر، ی و ک عربی و کد گروه صفردار | — |
-| **Q-H** مبنای قیمت‌گذاری | **قابل تنظیم می‌ماند** (تصمیم نهایی نیست؛ پنل مالک) | قابلیت‌های قابل‌فروش جدا کلید حق استفاده (`feature_key`) در `core.tenant_entitlement` هستند: `catalog.variants`، `catalog.scale_barcode`، `catalog.bom`، `catalog.price_lists.multi` و `parties.bank_inquiry`. سرویس با `EntitlementGate.require(feature_key, quantity_after)` بررسی می‌کند و خطا `402 core.entitlement.limit_reached` است. اگر طرحی سقف شمارشی بر شمار اشخاص یا کالاها بگذارد، همین مسیر با `quantity_after` آن را می‌سنجد. سقف سخت پایگاه داده‌ای core فقط شمارش‌های خودش (عضو، شرکت، شعبه، دستگاه) را دارد و این بخش تریگر سقف ندارد | هر مبنای قیمت تازه فقط یک `feature_key` و شمارش است؛ طرح‌واره تغییر نمی‌کند |
+| **Q-H** مبنای قیمت‌گذاری | **قابل تنظیم می‌ماند** (تصمیم نهایی نیست؛ پنل مالک) | قابلیت‌های قابل‌فروش جدا کلید حق استفاده (`feature_key`) در `core.tenant_entitlement` هستند: `catalog.variants`، `catalog.scale_barcode`، `catalog.bom`، `catalog.price_lists.multi` و `parties.bank_inquiry`. سرویس با `EntitlementGate.check(feature_key, would_be_count)` (و `is_enabled(feature_key)` برای کلید بولی؛ درگاه یکتای `kernel.entitlements` در 01 §D، RV-ARCH-11) بررسی می‌کند و سقف سخت `402 core.entitlement.limit_reached` می‌دهد (`core.entitlement.exceeded` فقط `alias_of` منسوخ است و صادر نمی‌شود). اگر طرحی سقف شمارشی بر شمار اشخاص یا کالاها بگذارد، همین مسیر با `would_be_count` آن را می‌سنجد (کالا و شخص شرکت آزمایشی شمرده نمی‌شوند؛ D3-3). سقف سخت پایگاه داده‌ای core فقط شمارش‌های خودش (عضو، شرکت، شعبه، دستگاه) را دارد و این بخش تریگر سقف ندارد | هر مبنای قیمت تازه فقط یک `feature_key` و شمارش است؛ طرح‌واره تغییر نمی‌کند |
+
+**دور سوم تصمیم‌های صاحب محصول** ([`docs/00-decisions.md`](../00-decisions.md)، جدول «دور سوم تصمیم‌ها»؛ بر هر متن پیشین مقدم‌اند):
+
+| تصمیم | اثر بر این بخش | اجرا |
+|---|---|---|
+| **D3-7** سرفصل کامل؛ نبود نگاشت پیشاپیش متوقف شود | دادهٔ پایه هیچ ثبتی را بی‌نگاشت نمی‌گذارد: ویژگی‌های نگاشت فقط تفکیک می‌افزایند و شخص یا کالای بی گروه از قاعدهٔ بی‌شرط می‌گذرد؛ بسته‌های صنفی گروه‌های همان کدهایی را می‌سازند که افزونه‌های سرفصل شرط کرده‌اند (D-M26، §۵-۶-۴، §۵-۶-۱۱) | `T24` (و روی زنجیرهٔ دارای ledger، هم‌خوانی شرط‌های قالب) |
+| **D3-3** شرکت آزمایشی تمرین انتقال داده: رایگان، بیرون از سقف، خودکار پاک‌شونده، هرگز به مؤدیان و دفاتر | دادهٔ پایهٔ کار تمرینی در همان شرکت می‌ماند: نگهبان مرز برای شخص، کالا، فهرست قیمت و ادغام، و قلاب پاک‌سازی (D-M27)؛ در سقف شمارشی احتمالی اشخاص یا کالاها شمرده نمی‌شوند. ارسال مؤدیان کار بخش ۰۷ است و این بخش فقط `v_party_moadian_profile` را می‌دهد | `T25`؛ نگهبان‌ها در 25 |
+| **D3-6** شمارهٔ رسید صندوق = شمارهٔ فاکتور قانونی، سری بی‌فاصلهٔ هر دستگاه | هیچ؛ شماره‌گذاری قانونی مال core و فروش/صندوق است. سری کد شخص و کالای این بخش شماره‌گذاری قانونی نیست (D-M09، C-01) | — |
+| **D3-4** تسعیر ارز در v1 | هیچ؛ فهرست قیمت ارزی نرخ را نمی‌خواند و تبدیل گروهی نرخ **صریح** درخواست را می‌گیرد (§۵-۶-۱۲). تسعیر اقلام باز شخص مال treasury و ledger است | — |
+| **D3-1، D3-2، D3-5** (حداقل ویندوز ابزار انتقال، بستهٔ قوانین نسخهٔ نصبی، اعتبار پیامک) | بی‌ربط به این بخش | — |
 
 ### ۱۱-۳. تصمیم‌های باز فنی (بیرون از Q-x)
 
 | موضوع | پیش‌فرض این طرح | تصمیم‌گیرنده |
 |---|---|---|
 | سطح الزامی `sstid` (الگو یا variant) برای پوشاک | هر دو مجاز است و variant مقدم است. اجباری بودن برای فروش نوع ۱ را بخش مالیات تعیین می‌کند | tax |
+| شناسهٔ رهگیری کالا / سامانهٔ جامع تجارت برای کالای برق (Q-CMP-14، ⚠) | جای اختیاری `item.trade_tracking_code` بی هیچ قاعده؛ اگر الزام تأیید شود، قاعدهٔ تاریخ‌دار rules و اجرای tax، و اگر شناسه برای هر واحد است، ثبت سریال بخش ۰۵ | صاحب محصول (پرسش Q-CMP-14 بخش ۰۷) |
 | `tob` برای `foreign_legal` | نگاشتی در این بخش نیست | tax |
 | آستانهٔ تکراری | ۹۲ (تنظیم مستأجر، ۸۰ تا ۱۰۰) | پس از آزمون روی دادهٔ واقعی Q-G2 بازبینی شود |
 | فهرست کامل واحدهای RC_UMGS (۱۰۲) و تقسیمات کشوری | بستهٔ مرجع نسخه‌دار. منبع رسمی و نسخهٔ آن باید پیش از عرضه وارد شود | platform و rules |
@@ -1872,11 +1966,31 @@ FKهایی که **بخش‌های دیگر** به این بخش می‌زنند�
 | 08:CR-MG09 | `run_id` ← `job_id`؛ `source_scope` = `source_db`؛ `deactivate_if_unused` | پذیرفته (R-GLOSSARY) | **انجام‌شده**: ستون `migration_job_id` (تغییر نام idempotent در SQL)، امضاهای §۵-۵ و §۵-۶-۱۰ |
 | RV-X1-23 | تنظیم `parties.duplicate.threshold` در `core.setting_def` | — (یافتهٔ بازبینی) | **انجام‌شده** (`T21`). نام ویو در 05 و نام تنظیم در 08 درخواست به همان بخش‌هاست (پایین) |
 
+**درخواست‌های دور آشتی (پس از دور سوم تصمیم‌ها) از این بخش و نتیجه:**
+
+| شناسه | از | درخواست | نتیجه |
+|---|---|---|---|
+| RV-X1-16 | یکپارچه‌ساز | نام‌های R-ERR (`*.code_series.exhausted`، `*.internal.immutable_field`) | **از پیش انجام‌شده**: §۵-۹ همین نام‌ها را دارد؛ هیچ `code_space_exhausted` یا `core.immutable_field` در سند نیست |
+| RV-IT-01 | یکپارچه‌ساز | ثبت ۳۹ جدول در `core.export_table_registry` | **از پیش انجام‌شده** (بخش ۱۲ فایل SQL، `T21`)؛ گزارش از اجرای پیش از آن بود. در هارنس `rq_masterdata` گام `security_lint` در هر سه پایگاه یکپارچه (`all`، `order2`، `idem`) سبز است |
+| RV-X1-15 | core | `412 core.concurrency.stale` / `428 …precondition_required`؛ انتشار مدل چاپ `catalog.label` و `POST /catalog/labels/print` | ۴۱۲/۴۲۸ **از پیش انجام‌شده** (§۸)؛ مدل چاپ و قالب‌ها در بخش ۱۲ فایل SQL، API در §۶-۲، DTO و سرویس در §۵ — **انجام‌شده** (`T21`) |
+| RV-MD-10 | ledger | قرارداد نهایی `PostingLine.attributes` (مقدم بر درخواست) | **انجام‌شده**: §۵-۶-۴ |
+| (هارنس) | ledger | شکست `commerce:test` با `HK_CATALOG_BOM_BACKDATED` | **رد (کهنه)**: fixture کنونی 05 پیش از فعال‌سازی پرچم مهاجرت را می‌گذارد (CR-14) و `commerce:test` در هارنس‌های `rq_masterdata` سبز است؛ نگهبان BOM تغییری نمی‌خواهد |
+| RV-X1-17 | commerce | نگاشت `42501` و `HK_TENANT_CONTEXT_MISSING` به `core.internal.tenant_isolation` | **انجام‌شده**: §۵-۹ و §۸ (با پیشوند `core.` طبق R-ERR و 01 §۵-۵) |
+| RV-X1-10 | commerce | مشترکان رویدادهای `catalog.bom.*`، `parties.role.changed`، `parties.hold.*` و `catalog.price_list.changed` فقط `pos.sync_streams` | **انجام‌شده**: §۵-۸ فقط اشتراک‌های ثبت‌شده را نام می‌برد |
+| RV-MD-01 | commerce | قفل کاربرد را پایگاه داده می‌گذارد، نه `mark_used` | **انجام‌شده**: D-M18، §۵-۵، §۵-۶-۹؛ رویداد قفل از تریگر `trg_item_locked_event` (INV-CAT-27، `T13`) |
+| RV-X3-12 | compliance | جای اختیاری «شناسهٔ رهگیری کالا» بی‌قاعده | **انجام‌شده**: `item.trade_tracking_code` و `v_sku` (INV-CAT-28، `T13b`، `T23`) |
+| RV-ARCH-11، RV-X3-06 | architecture | `EntitlementGate.check` و `402 core.entitlement.limit_reached`؛ ماندهٔ شخص و سن بدهی مال treasury | **انجام‌شده**: §۱۱-۲ (Q-H) و §۲-۲ |
+| D3-7، D3-3 | صاحب محصول | دور سوم تصمیم‌ها | **انجام‌شده**: D-M26 (`T24`) و D-M27 (`T25`)؛ بقیهٔ D3 بی‌اثر بر این بخش (§۱۱-۲) |
+
 **درخواست‌های تازهٔ این بازبینی به بخش‌های دیگر:**
 
 | کد | به | درخواست |
 |---|---|---|
 | **CR-12** | یکپارچه‌ساز (هارنس) | `CHAIN[masterdata]` در `run_all.sh` به `00_foundation 10_core 25_masterdata` تغییر کند (R-ORDER). سپس این بخش shim `core.fa_*` را حذف می‌کند (CR-03) |
 | **CR-13** | ۰۲ و یکپارچه‌ساز | `hk.parties_merge` از رجیستری GUC (02 §۵ «رجیستری GUC» و R-GUC) حذف شود؛ تنها GUC این بخش `hk.catalog_allow_backdate` است و فقط درج تاریخچه را باز می‌کند |
-| **CR-14** | ۰۵ | fixture `30_commerce_test.sql` نسخهٔ BOM را از تاریخ گذشته فعال می‌کند (`valid_from = 2026-03-21`). پس از RV-MD-16 این کار فقط با پرچم مهاجرت ممکن است: پیش از آن `UPDATE` در همان تراکنش `PERFORM set_config('hk.catalog_allow_backdate', 'on', true)` بیاید (آزموده شد: آزمون 30 سبز می‌شود). همچنین «گزارش‌ها از `parties.v_party_identity` می‌خوانند» (05:969) باید `parties.v_party_canonical` (و برای کد و نام `parties.v_party_ledger_identity`) شود (RV-X1-23)، و موتور سریال `warranty_basis` را از `v_sku` بخواند |
+| **CR-14** | ۰۵ | fixture `30_commerce_test.sql` نسخهٔ BOM را از تاریخ گذشته فعال می‌کند (`valid_from = 2026-03-21`). پس از RV-MD-16 این کار فقط با پرچم مهاجرت ممکن است: پیش از آن `UPDATE` در همان تراکنش `PERFORM set_config('hk.catalog_allow_backdate', 'on', true)` بیاید (آزموده شد: آزمون 30 سبز می‌شود). همچنین «گزارش‌ها از `parties.v_party_identity` می‌خوانند» (05:969) باید `parties.v_party_canonical` (و برای کد و نام `parties.v_party_ledger_identity`) شود (RV-X1-23)، و موتور سریال `warranty_basis` را از `v_sku` بخواند — **انجام‌شده در ۰۵**: fixture پیش از فعال‌سازی پرچم را می‌گذارد (`30_commerce_test.sql` سطر ۳۶۳) و `commerce:test` در هارنس `rq_masterdata` سبز است |
 | **CR-15** | ۰۸ | نام تنظیم `migration.hesabfa.max_rps` (08:234) با ثبت SQL (`migration.api.hesabfa.max_rps`) یکی شود (RV-X1-23)؛ متن 08:1956 و 08:1978 نام ستون `migration_job_id` را که انجام شده ثبت کند |
+| **CR-16** | ۰۵ (بسته‌های صنفی) | در جدول محتوای بسته‌ها (05 §۵-۱۱)، ستون catalog بستهٔ `retail_apparel` گروه‌های ثبت `SHOES` و `APPAREL` را نام ببرد (همان کدهایی که شرط‌های `ir.apparel` بخش ۰۳ دارند؛ D3-7، D-M26) و Applier ledger افزونهٔ سرفصل هر بسته را با `ledger.apply_coa_extension` در همان تراکنش نصب کند |
+| **CR-17** | ۰۸ (migration) | پاک‌سازی خودکار شرکت آزمایشی (D3-3) قلاب پاک‌سازی parties و catalog (D-M27) را در همان تراکنش پاک‌سازی صدا بزند؛ کار تمرینی شخص، کالا و فهرست قیمت را با `company_id` = شرکت آزمایشی بسازد (INV-MIG-42) — نگهبان‌های این بخش انتقال بعدی آن‌ها را رد می‌کنند |
+| **CR-18** | ۰۵ (purchase) | دکمه و مسیر «چاپ برچسب از رسید خرید» سطرهای رسید را (variant، واحد، مقدار دریافتی) به `CatalogLabelService.render` بدهد (جهت DAG: purchase → catalog؛ RV-X3-05) |
+| **CR-19** | ۰۲ (core) | Protocol `EntitlementGate` در 02 §۵ (`require`، `enabled`) با نام‌های قاعدهٔ 01 (`is_enabled`، `limit`، `check`) یکی شود؛ این بخش نام‌های 01 را به کار می‌برد (RV-ARCH-11) |

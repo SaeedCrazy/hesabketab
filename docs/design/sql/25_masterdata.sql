@@ -809,6 +809,17 @@ SELECT core.enable_tenant_rls('parties.code_series');
 -- باید پیش‌تر در همین یا تراکنشی قبلی ثبت شده باشد و بازنده هیچ فرزند زنده‌ای نداشته باشد (نقش، ارتباط، نشانی و حساب
 -- فعال، توقیف آزادنشده، رابطه، کد قدیمی، «رد تکراری»). پس هیچ set_config یا UPDATE دستی نمی‌تواند ادغام ناقص بسازد.
 -- قفل: پیش از سنجش، ردیف با FOR UPDATE قفل می‌شود تا با FOR KEY SHARE نگهبان‌های فرزند (درج هم‌زمان) سریال شود.
+
+-- شرکت آزمایشی تمرین انتقال داده (تصمیم مالک D3-3؛ core.company.kind = 'rehearsal' در 00_foundation). دادهٔ پایه‌ای که کار
+-- تمرینی می‌سازد به همان شرکت محدود است (08 INV-MIG-42)؛ این نگهبان‌ها نمی‌گذارند ردیفِ محدود به شرکت آزمایشی از آن بیرون رود
+-- یا ردیف زنده به آن منتقل شود، و ادغام از مرز آن بگذرد. پس پاک‌سازی خودکار شرکت آزمایشی هرگز دادهٔ زنده را نمی‌برد و دادهٔ
+-- آزمایشی به شرکت زنده نشت نمی‌کند (شخص، کالا و فهرست قیمت؛ catalog هم همین تابع را می‌خواند).
+CREATE OR REPLACE FUNCTION parties.is_rehearsal_company(p_tenant uuid, p_company uuid) RETURNS boolean
+LANGUAGE sql STABLE AS $$
+  SELECT p_company IS NOT NULL
+     AND EXISTS (SELECT 1 FROM core.company c WHERE c.tenant_id = p_tenant AND c.id = p_company AND c.kind = 'rehearsal')
+$$;
+
 CREATE OR REPLACE FUNCTION parties.party_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE v_target_status text; v_live text;
@@ -865,6 +876,11 @@ BEGIN
       RAISE EXCEPTION 'HK_PARTY_MERGE_INCOMPLETE: loser % still has live % rows (moves are done by parties.merge_parties)', NEW.id, v_live
         USING ERRCODE = 'P0001';
     END IF;
+  END IF;
+  -- شرکت آزمایشی (D3-3، INV-PTY-25): شخص محدود به شرکت آزمایشی از آن بیرون نمی‌رود و شخص دیگری به آن منتقل نمی‌شود
+  IF NEW.company_id IS DISTINCT FROM OLD.company_id
+     AND (parties.is_rehearsal_company(NEW.tenant_id, OLD.company_id) OR parties.is_rehearsal_company(NEW.tenant_id, NEW.company_id)) THEN
+    RAISE EXCEPTION 'HK_PARTY_REHEARSAL_SCOPE: party % cannot move into or out of a rehearsal company', NEW.id USING ERRCODE = 'P0001';
   END IF;
   -- محدودیت شرکت (INV-PTY-07، RV-MD-14): تنگ کردن محدودهٔ دید وقتی ردیف نقشِ شرکت دیگری هست رد می‌شود
   IF NEW.company_id IS NOT NULL AND NEW.company_id IS DISTINCT FROM OLD.company_id THEN
@@ -1125,6 +1141,12 @@ BEGIN
   END IF;
   IF w.company_id IS NOT NULL AND l.company_id IS DISTINCT FROM w.company_id THEN
     RAISE EXCEPTION 'HK_PARTY_MERGE_COMPANY_SCOPE: widen the winner''s company scope first' USING ERRCODE = 'P0001';
+  END IF;
+  -- D3-3: شخص شرکت آزمایشی فقط با شخص همان شرکت آزمایشی ادغام می‌شود (برندهٔ مشترک مستأجر دادهٔ آزمایشی نمی‌گیرد)
+  IF w.company_id IS DISTINCT FROM l.company_id
+     AND (parties.is_rehearsal_company(v_tenant, w.company_id) OR parties.is_rehearsal_company(v_tenant, l.company_id)) THEN
+    RAISE EXCEPTION 'HK_PARTY_MERGE_COMPANY_SCOPE: a rehearsal company''s party merges only with a party of the same rehearsal company'
+      USING ERRCODE = 'P0001';
   END IF;
 
   -- نقش‌ها: انتقال آن‌هایی که برنده برای همان (نقش، شرکت) ندارد؛ بقیه روی بازنده غیرفعال. بازاریابِ ردیف منتقل‌شده اگر
@@ -1652,12 +1674,15 @@ CREATE TABLE IF NOT EXISTS catalog.item (
   moadian_title               text CHECK (moadian_title = core.fa_normalize_text(moadian_title) AND char_length(moadian_title) BETWEEN 1 AND 400),
   tax_category_code           text NOT NULL DEFAULT 'standard' CHECK (tax_category_code ~ '^[a-z][a-z0-9_.]{1,63}$'),
   other_tax_category_code     text CHECK (other_tax_category_code ~ '^[a-z][a-z0-9_.]{1,63}$'),
+  -- شناسهٔ رهگیری کالا (سامانهٔ جامع تجارت؛ ⚠ Q-CMP-14، RV-X3-12، 07:CR-CMP-26): جای اختیاری و بی‌قاعده تا پاسخ پرسش.
+  -- فقط قالب نرمال (ASCII بی‌فاصله) سنجیده می‌شود؛ هیچ قید «اجباری» یا یکتایی ندارد و قاعدهٔ احتمالی بعداً در rules می‌آید.
+  trade_tracking_code         text CHECK (trade_tracking_code ~ '^[0-9A-Za-z][0-9A-Za-z./-]{0,63}$'),
   is_sellable                 boolean NOT NULL DEFAULT true,
   is_purchasable              boolean NOT NULL DEFAULT true,
   allow_discount              boolean NOT NULL DEFAULT true,
   allow_price_override        boolean NOT NULL DEFAULT true,
   status                      text NOT NULL DEFAULT 'active' CHECK (status IN ('active','inactive')),
-  usage_locked_at             timestamptz,             -- اولین ثبت قطعی در هر ماژول (CatalogService.mark_used)
+  usage_locked_at             timestamptz,             -- قفل کاربرد (D-M18، RV-MD-01): تریگرهای پایگاه داده در نخستین حرکت انبار و ثبت فاکتور فروش/خرید
   custom                      jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(custom) = 'object'),
   source_pack                 text,
   created_by                  uuid,
@@ -2177,7 +2202,7 @@ CREATE TRIGGER trg_axis_guard BEFORE INSERT OR UPDATE ON catalog.attribute_set_m
 -- شرکت گارانتی ادغام‌شده هنگام درج یا تغییر ستون رد می‌شود (INV-PTY-14)؛ ارجاع کهنه را مشترک catalog.party_merge جابه‌جا می‌کند.
 CREATE OR REPLACE FUNCTION catalog.item_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
-DECLARE v_status text;
+DECLARE v_status text; v_pcompany uuid;
 BEGIN
   IF TG_OP = 'DELETE' THEN
     IF OLD.usage_locked_at IS NOT NULL THEN
@@ -2187,21 +2212,32 @@ BEGIN
   END IF;
   IF NEW.warranty_provider_party_id IS NOT NULL
      AND (TG_OP = 'INSERT' OR NEW.warranty_provider_party_id IS DISTINCT FROM OLD.warranty_provider_party_id) THEN
-    SELECT p.status INTO v_status FROM parties.party p
+    SELECT p.status, p.company_id INTO v_status, v_pcompany FROM parties.party p
      WHERE p.tenant_id = NEW.tenant_id AND p.id = NEW.warranty_provider_party_id FOR KEY SHARE;
     IF v_status = 'merged' THEN
       RAISE EXCEPTION 'HK_PARTY_MERGED: warranty provider % is merged; use its successor', NEW.warranty_provider_party_id
         USING ERRCODE = 'P0001';
     END IF;
+    -- D3-3 (D-M27): شخص شرکت آزمایشی فقط شرکت گارانتی کالای همان شرکت آزمایشی است
+    IF NEW.company_id IS DISTINCT FROM v_pcompany AND parties.is_rehearsal_company(NEW.tenant_id, v_pcompany) THEN
+      RAISE EXCEPTION 'HK_CATALOG_REHEARSAL_SCOPE: a rehearsal company''s party is a warranty provider only for items of that rehearsal company'
+        USING ERRCODE = 'P0001';
+    END IF;
   END IF;
   IF TG_OP = 'INSERT' THEN
     IF NEW.usage_locked_at IS NOT NULL THEN
-      RAISE EXCEPTION 'HK_CATALOG_ITEM_LOCK_ON_INSERT: usage lock is set by CatalogService.mark_used only' USING ERRCODE = 'P0001';
+      RAISE EXCEPTION 'HK_CATALOG_ITEM_LOCK_ON_INSERT: the usage lock is set on first use (first stock move or posted invoice), never on insert'
+        USING ERRCODE = 'P0001';
     END IF;
     RETURN NEW;
   END IF;
   IF NEW.tenant_id <> OLD.tenant_id OR NEW.id <> OLD.id THEN
     RAISE EXCEPTION 'HK_CATALOG_IMMUTABLE_FIELD: tenant_id/id are immutable' USING ERRCODE = 'P0001';
+  END IF;
+  -- شرکت آزمایشی (D3-3، INV-CAT-26): کالای محدود به شرکت آزمایشی از آن بیرون نمی‌رود و کالای دیگری به آن منتقل نمی‌شود
+  IF NEW.company_id IS DISTINCT FROM OLD.company_id
+     AND (parties.is_rehearsal_company(NEW.tenant_id, OLD.company_id) OR parties.is_rehearsal_company(NEW.tenant_id, NEW.company_id)) THEN
+    RAISE EXCEPTION 'HK_CATALOG_REHEARSAL_SCOPE: item % cannot move into or out of a rehearsal company', NEW.id USING ERRCODE = 'P0001';
   END IF;
   IF OLD.usage_locked_at IS NOT NULL THEN
     IF NEW.usage_locked_at IS DISTINCT FROM OLD.usage_locked_at
@@ -2220,6 +2256,24 @@ END $$;
 DROP TRIGGER IF EXISTS trg_item_guard ON catalog.item;
 CREATE TRIGGER trg_item_guard BEFORE INSERT OR UPDATE OR DELETE ON catalog.item
   FOR EACH ROW EXECUTE FUNCTION catalog.item_guard();
+
+-- رویداد قفل کاربرد (D-M18، RV-MD-01): قفل را خود پایگاه داده در نخستین استفاده می‌گذارد (تریگرهای stock_move_before و
+-- invoice_verify بخش ۰۵؛ سرویس mark_used وجود ندارد)، پس رویداد catalog.item.locked هم در همان تراکنش و از همین‌جا در
+-- outbox نوشته می‌شود. قفل برگشت ندارد، پس رویداد یک بار در عمر کالا و با شناسهٔ قطعی است. بی core کاری نمی‌کند.
+CREATE OR REPLACE FUNCTION catalog.item_locked_event() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF to_regclass('core.outbox_event') IS NOT NULL THEN
+    INSERT INTO core.outbox_event (tenant_id, id, event_type, aggregate_type, aggregate_id, company_id, payload)
+    VALUES (NEW.tenant_id, md5('catalog.item.locked:' || NEW.id::text)::uuid, 'catalog.item.locked', 'catalog.item', NEW.id,
+            NEW.company_id, jsonb_build_object('item_id', NEW.id, 'code', NEW.code, 'locked_at', NEW.usage_locked_at));
+  END IF;
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS trg_item_locked_event ON catalog.item;
+CREATE TRIGGER trg_item_locked_event AFTER UPDATE OF usage_locked_at ON catalog.item
+  FOR EACH ROW WHEN (OLD.usage_locked_at IS NULL AND NEW.usage_locked_at IS NOT NULL)
+  EXECUTE FUNCTION catalog.item_locked_event();
 DROP TRIGGER IF EXISTS trg_item_axis_guard ON catalog.item;
 CREATE TRIGGER trg_item_axis_guard BEFORE INSERT OR UPDATE OF variant_axis1_id, variant_axis2_id, variant_axis3_id ON catalog.item
   FOR EACH ROW EXECUTE FUNCTION catalog.attribute_axis_guard();
@@ -2433,6 +2487,11 @@ BEGIN
     IF b.kind <> NEW.kind OR b.currency <> NEW.currency THEN
       RAISE EXCEPTION 'HK_CATALOG_PRICE_LIST_BASE_MISMATCH: base list must have the same kind and currency' USING ERRCODE = 'P0001';
     END IF;
+    -- D3-3: فهرستِ مشتق از فهرست شرکت آزمایشی فقط در همان شرکت آزمایشی است
+    IF NEW.company_id IS DISTINCT FROM b.company_id AND parties.is_rehearsal_company(NEW.tenant_id, b.company_id) THEN
+      RAISE EXCEPTION 'HK_CATALOG_REHEARSAL_SCOPE: a list derived from a rehearsal company''s list belongs to that rehearsal company'
+        USING ERRCODE = 'P0001';
+    END IF;
     WHILE v_cur IS NOT NULL LOOP
       IF v_cur = NEW.id THEN
         RAISE EXCEPTION 'HK_CATALOG_PRICE_LIST_CYCLE: derived price lists form a cycle' USING ERRCODE = 'P0001';
@@ -2447,6 +2506,11 @@ BEGIN
   IF TG_OP = 'INSERT' THEN RETURN NEW; END IF;
   IF NEW.tenant_id <> OLD.tenant_id OR NEW.id <> OLD.id THEN
     RAISE EXCEPTION 'HK_CATALOG_IMMUTABLE_FIELD: tenant_id/id are immutable' USING ERRCODE = 'P0001';
+  END IF;
+  -- شرکت آزمایشی (D3-3، INV-CAT-26): فهرست محدود به شرکت آزمایشی از آن بیرون نمی‌رود و فهرست دیگری به آن منتقل نمی‌شود
+  IF NEW.company_id IS DISTINCT FROM OLD.company_id
+     AND (parties.is_rehearsal_company(NEW.tenant_id, OLD.company_id) OR parties.is_rehearsal_company(NEW.tenant_id, NEW.company_id)) THEN
+    RAISE EXCEPTION 'HK_CATALOG_REHEARSAL_SCOPE: price list % cannot move into or out of a rehearsal company', NEW.code USING ERRCODE = 'P0001';
   END IF;
   -- سازگاری فرزندان مشتق و انتساب‌ها با نوع/ارز تازه
   IF (NEW.kind <> OLD.kind OR NEW.currency <> OLD.currency) AND EXISTS (
@@ -2675,7 +2739,7 @@ CREATE TRIGGER trg_bom_guard BEFORE INSERT OR UPDATE OR DELETE ON catalog.bom
 
 CREATE OR REPLACE FUNCTION catalog.bom_line_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
-DECLARE b catalog.bom; r record; v_has_variants boolean;
+DECLARE b catalog.bom; r record; v_has_variants boolean; v_comp_company uuid;
 BEGIN
   r := CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
   SELECT * INTO b FROM catalog.bom x WHERE x.tenant_id = r.tenant_id AND x.id = r.bom_id;
@@ -2690,7 +2754,15 @@ BEGIN
   IF NEW.component_item_id = b.item_id OR catalog.bom_reaches(NEW.tenant_id, NEW.component_item_id, b.item_id) THEN
     RAISE EXCEPTION 'HK_CATALOG_BOM_CYCLE: component would contain its own parent' USING ERRCODE = 'P0001';
   END IF;
-  SELECT i.has_variants INTO v_has_variants FROM catalog.item i WHERE i.tenant_id = NEW.tenant_id AND i.id = NEW.component_item_id;
+  SELECT i.has_variants, i.company_id INTO v_has_variants, v_comp_company
+    FROM catalog.item i WHERE i.tenant_id = NEW.tenant_id AND i.id = NEW.component_item_id;
+  -- D3-3 (D-M27): کالای شرکت آزمایشی فقط مؤلفهٔ BOM کالای همان شرکت آزمایشی است (سطر BOM فعال تغییرناپذیر است و پاک‌سازی
+  -- نمی‌تواند آن را بردارد، پس ارجاع از اول بسته است)
+  IF parties.is_rehearsal_company(NEW.tenant_id, v_comp_company)
+     AND v_comp_company IS DISTINCT FROM (SELECT i.company_id FROM catalog.item i WHERE i.tenant_id = b.tenant_id AND i.id = b.item_id) THEN
+    RAISE EXCEPTION 'HK_CATALOG_REHEARSAL_SCOPE: a rehearsal company''s item is a component only in BOMs of that rehearsal company'
+      USING ERRCODE = 'P0001';
+  END IF;
   IF v_has_variants AND NEW.component_variant_id IS NULL THEN
     RAISE EXCEPTION 'HK_CATALOG_BOM_COMPONENT_VARIANT: a component with variants needs component_variant_id' USING ERRCODE = 'P0001';
   END IF;
@@ -2895,7 +2967,8 @@ CREATE OR REPLACE VIEW catalog.v_sku WITH (security_invoker = true) AS
          i.is_sellable, i.is_purchasable, i.allow_discount, i.allow_price_override,
          (i.status = 'active' AND v.status = 'active') AS is_active,
          v.is_default, v.axis1_value_id, v.axis2_value_id, v.axis3_value_id, v.plu_code, i.company_id,
-         i.warranty_days, i.warranty_provider_party_id, i.warranty_basis
+         i.warranty_days, i.warranty_provider_party_id, i.warranty_basis,
+         i.trade_tracking_code                                   -- RV-X3-12: اختیاری، بی‌قاعده (Q-CMP-14)
     FROM catalog.item_variant v
     JOIN catalog.item i ON i.tenant_id = v.tenant_id AND i.id = v.item_id;
 
@@ -3206,6 +3279,47 @@ BEGIN
     ON CONFLICT (entity_type) DO NOTHING;
     PERFORM core.attach_custom_fields('parties.party', 'parties.party');
     PERFORM core.attach_custom_fields('catalog.item', 'catalog.item');
+  END IF;
+
+  -- مدل چاپ «برچسب بارکد/قیمت» (RV-X3-05، 02 §قالب چاپ: هر ماژول مدل چاپ نوع‌دار خودش را منتشر می‌کند). دادهٔ مدل را
+  -- CatalogLabelService می‌سازد (variant × تعداد، یا سطرهای رسید خرید که ماژول purchase می‌دهد): تصویر بارکد SVG به‌صورت
+  -- data URI و قیمت قالب‌بندی‌شده، تا قالب html_v1 فقط متغیر ساده بخواند و هیچ منبع بیرونی نداشته باشد.
+  IF to_regclass('core.print_model') IS NOT NULL THEN
+    INSERT INTO core.print_model AS m (code, module, schema_version, json_schema, allowed_papers, read_permission, description_key)
+    VALUES ('catalog.label', 'catalog', 1, $js${
+      "type": "object", "additionalProperties": false, "required": ["labels"],
+      "properties": {
+        "company_name": {"type": "string"},
+        "price_list_code": {"type": ["string", "null"]},
+        "source_ref": {"type": ["object", "null"]},
+        "labels": {"type": "array", "minItems": 1, "maxItems": 5000, "items": {
+          "type": "object", "additionalProperties": false,
+          "required": ["sku_code", "name", "barcode", "symbology", "barcode_image", "copies"],
+          "properties": {
+            "sku_code": {"type": "string"}, "name": {"type": "string", "maxLength": 200},
+            "variant_label": {"type": ["string", "null"]}, "uom": {"type": ["string", "null"]},
+            "barcode": {"type": "string"}, "symbology": {"enum": ["ean13", "ean8", "upca", "gtin14", "code128", "code39"]},
+            "barcode_image": {"type": "string", "pattern": "^data:image/svg\\+xml;base64,"},
+            "price": {"type": ["string", "null"]}, "price_text": {"type": ["string", "null"]},
+            "currency": {"type": ["string", "null"]},
+            "copies": {"type": "integer", "minimum": 1, "maximum": 1000}}}}}}$js$::jsonb,
+      '{label,a4}', 'catalog.item.read', 'print.catalog.label')
+    ON CONFLICT (code) DO UPDATE
+      SET module = EXCLUDED.module, schema_version = EXCLUDED.schema_version, json_schema = EXCLUDED.json_schema,
+          allowed_papers = EXCLUDED.allowed_papers, read_permission = EXCLUDED.read_permission, description_key = EXCLUDED.description_key
+      WHERE (m.module, m.schema_version, m.json_schema, m.allowed_papers, m.read_permission, m.description_key)
+            IS DISTINCT FROM (EXCLUDED.module, EXCLUDED.schema_version, EXCLUDED.json_schema, EXCLUDED.allowed_papers,
+                              EXCLUDED.read_permission, EXCLUDED.description_key);
+    INSERT INTO core.print_template_def AS d (code, model_code, paper, body, is_official, rules_param_key, introduced_in) VALUES
+      ('catalog.label.basic', 'catalog.label', 'label', $b$<style>@page{size:50mm 30mm;margin:1mm}.l{page-break-after:always;direction:rtl;text-align:center}.n{font-size:8pt}.p{font-size:10pt;font-weight:bold}img{height:12mm;max-width:46mm}</style>
+{% for l in labels %}{% for i in range(l.copies) %}<div class="l"><div class="n">{{ l.name }}{% if l.variant_label %} — {{ l.variant_label }}{% endif %}</div><img src="{{ l.barcode_image }}" alt="{{ l.barcode }}"><div>{{ l.barcode }}</div>{% if l.price_text %}<div class="p">{{ l.price_text }}</div>{% endif %}</div>{% endfor %}{% endfor %}$b$,
+       false, NULL, '1.0'),
+      ('catalog.label.sheet_a4', 'catalog.label', 'a4', $b$<style>@page{size:A4;margin:8mm}.g{display:flex;flex-wrap:wrap;direction:rtl}.l{width:63mm;height:33mm;text-align:center;overflow:hidden}.n{font-size:8pt}.p{font-size:10pt;font-weight:bold}img{height:12mm;max-width:58mm}</style>
+<div class="g">{% for l in labels %}{% for i in range(l.copies) %}<div class="l"><div class="n">{{ l.name }}{% if l.variant_label %} — {{ l.variant_label }}{% endif %}</div><img src="{{ l.barcode_image }}" alt="{{ l.barcode }}"><div>{{ l.barcode }}</div>{% if l.price_text %}<div class="p">{{ l.price_text }}</div>{% endif %}</div>{% endfor %}{% endfor %}</div>$b$,
+       false, NULL, '1.0')
+    ON CONFLICT (code) DO UPDATE
+      SET model_code = EXCLUDED.model_code, paper = EXCLUDED.paper, body = EXCLUDED.body
+      WHERE (d.model_code, d.paper, d.body) IS DISTINCT FROM (EXCLUDED.model_code, EXCLUDED.paper, EXCLUDED.body);
   END IF;
 END $$;
 

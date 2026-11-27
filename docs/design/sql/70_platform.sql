@@ -1260,6 +1260,11 @@ BEGIN
   ELSIF NEW.approval_id IS NOT NULL THEN
     PERFORM platform.fail('HK_PLT_APPROVAL_MISMATCH', 'this transition takes no approval');
   END IF;
+  -- «پاک‌شده» یعنی همه‌جا: هیچ نسخهٔ بازنشستهٔ پاک‌نشده‌ای در سلول دیگری نمانده باشد (RV-ARCH-07، RV-X4-10)
+  IF NEW.to_status = 'purged' AND EXISTS (SELECT 1 FROM platform.tenant_retired_copy rc
+                                           WHERE rc.tenant_id = NEW.tenant_id AND rc.purged_at IS NULL) THEN
+    PERFORM platform.fail('HK_PLT_PURGE_PRECONDITION', 'a retired copy of this tenant on another cell is not purged yet');
+  END IF;
   IF NEW.to_status IN ('archived','purging') THEN
     SELECT * INTO ob FROM platform.tenant_offboarding WHERE tenant_id = NEW.tenant_id;
     IF NOT FOUND THEN
@@ -1290,8 +1295,9 @@ BEGIN
   IF NEW.from_status IS NOT NULL THEN
     UPDATE platform.tenant SET status = NEW.to_status, status_changed_at = NEW.occurred_at WHERE id = NEW.tenant_id;
   END IF;
-  -- هر تغییر وضعیت در همان تراکنش بازسازی «حالت مطلوب» را صف می‌کند (جز purged: سندی برایش ساخته نمی‌شود)
-  IF NEW.to_status <> 'purged' THEN
+  -- هر تغییر وضعیت در همان تراکنش بازسازی «حالت مطلوب» را صف می‌کند، جز purged (سندی برایش ساخته نمی‌شود) و رویداد ساخت
+  -- provisioning (سند hkstate/1 هرگز provisioning ندارد؛ نخستین سند با گذار پس از ack فرمان tenant.provision؛ RV-X2-11)
+  IF NEW.to_status NOT IN ('purged','provisioning') THEN
     PERFORM platform.enqueue('control.desired_state.build', 'sync',
                              jsonb_build_object('tenant_id', NEW.tenant_id, 'cause', 'lifecycle', 'event_seq', NEW.seq),
                              'lifecycle:' || NEW.tenant_id::text || ':' || NEW.seq::text, 'ds:' || NEW.tenant_id::text);
@@ -1363,6 +1369,48 @@ CREATE TABLE IF NOT EXISTS platform.tenant_placement (
   CHECK (move_target_cell_id IS NULL OR move_target_cell_id IS DISTINCT FROM cell_id)
 );
 SELECT platform.add_touch('platform.tenant_placement');
+-- مدت نگه‌داشتن نسخهٔ مبدأ پس از جابه‌جایی (MoveRequest.keep_source_read_only_days؛ ۰۱ §۵-۱۸-۴: ۳۰ روز)
+ALTER TABLE platform.tenant_placement ADD COLUMN IF NOT EXISTS move_keep_source_days smallint NOT NULL DEFAULT 30;
+ALTER TABLE platform.tenant_placement DROP CONSTRAINT IF EXISTS placement_keep_source_days;
+ALTER TABLE platform.tenant_placement ADD CONSTRAINT placement_keep_source_days CHECK (move_keep_source_days BETWEEN 1 AND 365);
+
+-- نسخهٔ بازنشستهٔ مبدأ پس از پایان جابه‌جایی (RV-ARCH-07؛ ۰۱ §۵-۱۸-۴ گام ۵). سلول مبدأ پس از جابه‌جایی سند حالت مطلوب
+-- تازه‌ای برای این مستأجر نمی‌گیرد، پس نسخهٔ آن در آخرین وضعیت اعمال‌شده، یعنی exporting (حصار نوشتن؛ بی نوشتن)، می‌ماند تا
+-- فرمان tenant.purge همان سلول پس از purge_after آن را پاک کند. هر ردیف (چه پاک‌شده چه نه) «سنگ قبر» سلولی است: ابزار
+-- بازیابی PITR یا کلون همان سلول پیش از سرویس‌دهی آن مستأجر را دوباره پاک یا حصارکشی می‌کند (v_tenant_tombstone؛ RV-X4-10).
+CREATE TABLE IF NOT EXISTS platform.tenant_retired_copy (
+  id                uuid PRIMARY KEY DEFAULT uuidv7(),
+  tenant_id         uuid NOT NULL REFERENCES platform.tenant(id),
+  cell_id           text NOT NULL REFERENCES platform.cell(id),
+  retired_at        timestamptz NOT NULL DEFAULT now(),
+  purge_after       timestamptz NOT NULL,
+  purge_command_id  uuid UNIQUE,                         -- FK پس از ساخت cell_command
+  purged_at         timestamptz,
+  CHECK (purge_after > retired_at),
+  CHECK ((purged_at IS NULL) = (purge_command_id IS NULL))
+);
+-- در هر سلول حداکثر یک نسخهٔ پاک‌نشده از هر مستأجر
+CREATE UNIQUE INDEX IF NOT EXISTS tenant_retired_copy_one_open ON platform.tenant_retired_copy (tenant_id, cell_id) WHERE purged_at IS NULL;
+
+CREATE OR REPLACE FUNCTION platform.tenant_retired_copy_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    PERFORM platform.fail('HK_PLT_IMMUTABLE', 'retired copies are tombstones and are kept');
+  END IF;
+  IF NOT platform.is_nested() THEN
+    PERFORM platform.fail('HK_PLT_DERIVED_COLUMN', 'retired copies follow the placement and the purge command');
+  END IF;
+  IF TG_OP = 'UPDATE' AND ((to_jsonb(NEW) - 'purged_at' - 'purge_command_id') <> (to_jsonb(OLD) - 'purged_at' - 'purge_command_id')
+                           OR OLD.purged_at IS NOT NULL) THEN
+    PERFORM platform.fail('HK_PLT_IMMUTABLE_FIELD', 'a retired copy is marked purged once');
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS trg_guard ON platform.tenant_retired_copy;
+CREATE TRIGGER trg_guard BEFORE INSERT OR UPDATE OR DELETE ON platform.tenant_retired_copy
+  FOR EACH ROW EXECUTE FUNCTION platform.tenant_retired_copy_guard();
+
 
 CREATE OR REPLACE FUNCTION platform.placement_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -1405,6 +1453,11 @@ BEGIN
     END IF;
   END IF;
   IF NEW.move_target_cell_id IS NOT NULL AND (TG_OP = 'INSERT' OR NEW.move_target_cell_id IS DISTINCT FROM OLD.move_target_cell_id) THEN
+    -- مقصدی که هنوز نسخهٔ بازنشستهٔ پاک‌نشدهٔ همین مستأجر را دارد نمی‌پذیرد: نخست tenant.purge همان نسخه (RV-ARCH-07)
+    IF EXISTS (SELECT 1 FROM platform.tenant_retired_copy rc
+                WHERE rc.tenant_id = NEW.tenant_id AND rc.cell_id = NEW.move_target_cell_id AND rc.purged_at IS NULL) THEN
+      PERFORM platform.fail('HK_PLT_PLACEMENT_MOVE', 'the move target still holds an unpurged retired copy of this tenant');
+    END IF;
     SELECT * INTO c FROM platform.cell WHERE id = NEW.move_target_cell_id;
     IF c.kind <> (CASE NEW.move_target_mode WHEN 'pooled' THEN 'pooled' ELSE 'dedicated' END)
        OR c.status NOT IN ('active','provisioning')
@@ -1426,6 +1479,12 @@ BEGIN
   UPDATE platform.tenant SET deployment = v WHERE id = NEW.tenant_id AND deployment IS DISTINCT FROM v;
   PERFORM platform.enqueue('control.routing_snapshot.build', 'sync', jsonb_build_object('tenant_id', NEW.tenant_id),
                            'placement:' || NEW.tenant_id::text || ':' || NEW.row_version::text);
+  -- پایان جابه‌جایی از یک سلول: نسخهٔ مبدأ بازنشسته و در exporting می‌ماند تا پاک‌سازی (RV-ARCH-07)
+  IF TG_OP = 'UPDATE' AND OLD.state = 'moving' AND NEW.state = 'active' AND OLD.cell_id IS NOT NULL
+     AND NEW.cell_id IS DISTINCT FROM OLD.cell_id THEN
+    INSERT INTO platform.tenant_retired_copy (tenant_id, cell_id, purge_after)
+    VALUES (NEW.tenant_id, OLD.cell_id, now() + make_interval(days => NEW.move_keep_source_days));
+  END IF;
   RETURN NULL;
 END $$;
 DROP TRIGGER IF EXISTS trg_sync ON platform.tenant_placement;
@@ -1447,6 +1506,12 @@ CREATE TABLE IF NOT EXISTS platform.tenant_runtime (
   updated_at         timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT runtime_applied_le_desired CHECK (applied_version <= desired_version)
 );
+
+-- D3-3: شمار شرکت‌های آزمایشی انتقال داده فقط برای نمایش؛ companies/branches/pos_devices سلول همان شمارش سقف سخت هسته‌اند و
+-- شرکت آزمایشی، شعبه و دستگاه آن را نمی‌شمارند (core.entitlement_limit_check)، پس هیچ صورتحساب یا سقفی آن را نمی‌بیند
+ALTER TABLE platform.tenant_runtime ADD COLUMN IF NOT EXISTS rehearsal_companies integer;
+ALTER TABLE platform.tenant_runtime DROP CONSTRAINT IF EXISTS tenant_runtime_rehearsal_companies_check;
+ALTER TABLE platform.tenant_runtime ADD CONSTRAINT tenant_runtime_rehearsal_companies_check CHECK (rehearsal_companies >= 0);
 
 CREATE OR REPLACE FUNCTION platform.runtime_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -1507,6 +1572,27 @@ DROP TRIGGER IF EXISTS trg_guard ON platform.routing_snapshot;
 CREATE TRIGGER trg_guard BEFORE INSERT ON platform.routing_snapshot FOR EACH ROW EXECUTE FUNCTION platform.routing_snapshot_guard();
 SELECT platform.make_append_only('platform.routing_snapshot');
 
+-- شکل entitlements سند hkstate/1 همان قرارداد core.apply_desired_state است (RV-X2-11؛ 02 §۵.۲۱): آرایهٔ
+-- [{key, enabled, limit, enforcement}]؛ key با CHECK core.tenant_entitlement.feature_key (دست‌کم یک نقطه)، enabled بولی،
+-- limit صحیح نامنفی یا null (بی‌سقف)، enforcement ∈ {hard, soft}؛ هر key یک بار. کلیدهای شمارشی سقف سخت هسته:
+-- core.members.active، core.devices.active، core.branches، core.companies.
+CREATE OR REPLACE FUNCTION platform.hkstate_entitlements_valid(p jsonb) RETURNS boolean
+LANGUAGE sql IMMUTABLE AS $$
+  SELECT jsonb_typeof(p) = 'array'
+     AND NOT EXISTS (
+           SELECT 1 FROM jsonb_array_elements(p) e
+            WHERE jsonb_typeof(e) <> 'object'
+               OR NOT (e ?& ARRAY['key','enabled','limit','enforcement'])
+               OR EXISTS (SELECT 1 FROM jsonb_object_keys(e) k WHERE k NOT IN ('key','enabled','limit','enforcement'))
+               OR jsonb_typeof(e->'key') <> 'string'
+               OR (e->>'key') !~ '^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$'
+               OR jsonb_typeof(e->'enabled') <> 'boolean'
+               OR NOT (jsonb_typeof(e->'limit') = 'null'
+                       OR (jsonb_typeof(e->'limit') = 'number' AND (e->>'limit') ~ '^[0-9]+$'))
+               OR coalesce(e->>'enforcement', '') NOT IN ('hard','soft'))
+     AND (SELECT count(*) = count(DISTINCT e->>'key') FROM jsonb_array_elements(p) e)
+$$;
+
 CREATE TABLE IF NOT EXISTS platform.desired_state (
   tenant_id        uuid NOT NULL REFERENCES platform.tenant(id),
   version          bigint NOT NULL CHECK (version >= 1),
@@ -1522,8 +1608,16 @@ CREATE TABLE IF NOT EXISTS platform.desired_state (
   CONSTRAINT desired_state_document_shape CHECK (
     document->>'format' = 'hkstate/1' AND (document->>'version')::bigint = version
     AND document->>'tenant_id' = tenant_id::text
-    AND document ? 'status' AND jsonb_typeof(document->'entitlements') = 'object')
+    AND document->>'status' IN ('active','read_only','suspended','exporting','archived')
+    AND platform.hkstate_entitlements_valid(document->'entitlements'))
 );
+-- ارتقای درجا (RV-X2-11): شکل پیشین entitlements شیء بود و provisioning هم وضعیت سند حساب می‌شد
+ALTER TABLE platform.desired_state DROP CONSTRAINT IF EXISTS desired_state_document_shape;
+ALTER TABLE platform.desired_state ADD CONSTRAINT desired_state_document_shape CHECK (
+    document->>'format' = 'hkstate/1' AND (document->>'version')::bigint = version
+    AND document->>'tenant_id' = tenant_id::text
+    AND document->>'status' IN ('active','read_only','suspended','exporting','archived')
+    AND platform.hkstate_entitlements_valid(document->'entitlements')) NOT VALID;
 
 CREATE OR REPLACE FUNCTION platform.desired_state_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -1534,12 +1628,17 @@ BEGIN
   IF NEW.version <> coalesce(v_cur, 0) + 1 THEN
     PERFORM platform.fail('HK_PLT_VERSION_SEQUENCE', 'desired state version must be current + 1');
   END IF;
-  -- فقط وضعیت‌های core.tenant.status (00_foundation)؛ پاک‌سازی وضعیت نیست، فرمان امضاشدهٔ tenant.purge است (RV-PLT-17)
-  IF NEW.document->>'status' NOT IN ('provisioning','active','read_only','suspended','exporting','archived') THEN
-    PERFORM platform.fail('HK_PLT_DOCUMENT_MISMATCH', 'desired status must be a data-plane status');
+  -- فقط وضعیت‌های core.tenant.status (00_foundation)؛ پاک‌سازی وضعیت نیست، فرمان امضاشدهٔ tenant.purge است (RV-PLT-17).
+  -- provisioning هرگز در سند نیست (RV-X2-11؛ core.apply_desired_state آن را فقط وضعیت آغاز می‌داند): مستأجر را فرمان
+  -- tenant.provision می‌سازد و نخستین سند پس از ack آن (core.tenant.provisioned) صادر می‌شود.
+  IF NEW.document->>'status' NOT IN ('active','read_only','suspended','exporting','archived') THEN
+    PERFORM platform.fail('HK_PLT_DOCUMENT_MISMATCH', 'desired status must be a data-plane status other than provisioning');
   END IF;
   IF (SELECT status FROM platform.tenant WHERE id = NEW.tenant_id) = 'purged' THEN
     PERFORM platform.fail('HK_PLT_TENANT_PURGED', 'a purged tenant gets no desired state');
+  END IF;
+  IF (SELECT status FROM platform.tenant WHERE id = NEW.tenant_id) = 'provisioning' THEN
+    PERFORM platform.fail('HK_PLT_DOCUMENT_MISMATCH', 'no desired state before the provisioning command is acknowledged');
   END IF;
   RETURN NEW;
 END $$;
@@ -1630,7 +1729,10 @@ CREATE OR REPLACE FUNCTION platform.cell_command_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
   p platform.tenant_placement%ROWTYPE;
-  v_status text;
+  t platform.tenant%ROWTYPE;
+  rc platform.tenant_retired_copy%ROWTYPE;
+  v_purpose text;
+  v_applied_status text;
 BEGIN
   IF TG_OP = 'DELETE' THEN
     PERFORM platform.fail('HK_PLT_IMMUTABLE', 'commands are never deleted');
@@ -1641,15 +1743,69 @@ BEGIN
     END IF;
     IF NEW.tenant_id IS NOT NULL THEN
       SELECT * INTO p FROM platform.tenant_placement WHERE tenant_id = NEW.tenant_id;
-      IF NOT FOUND OR NOT (NEW.cell_id = p.cell_id OR (NEW.kind = 'tenant.import' AND NEW.cell_id = p.move_target_cell_id)) THEN
+      SELECT * INTO t FROM platform.tenant WHERE id = NEW.tenant_id;
+      -- پاک‌سازی نسخهٔ بازنشستهٔ مبدأ یک جابه‌جایی (RV-ARCH-07): فقط پس از purge_after (یا وقتی خود مستأجر در پاک‌سازی است)
+      -- و بی توقیف قانونی زنده
+      IF NEW.kind = 'tenant.purge' AND p.tenant_id IS NOT NULL AND NEW.cell_id IS DISTINCT FROM p.cell_id THEN
+        SELECT * INTO rc FROM platform.tenant_retired_copy x
+         WHERE x.tenant_id = NEW.tenant_id AND x.cell_id = NEW.cell_id AND x.purged_at IS NULL;
+        IF rc.id IS NULL THEN
+          PERFORM platform.fail('HK_PLT_COMMAND_WRONG_CELL', 'purge targets the tenant''s cell or one of its unpurged retired copies');
+        END IF;
+        IF rc.purge_after > now() AND t.status <> 'purging' THEN
+          PERFORM platform.fail('HK_PLT_PURGE_PRECONDITION', format('the retired copy is kept until %s', rc.purge_after));
+        END IF;
+        IF EXISTS (SELECT 1 FROM platform.tenant_legal_hold h WHERE h.tenant_id = NEW.tenant_id AND h.released_at IS NULL) THEN
+          PERFORM platform.fail('HK_PLT_LEGAL_HOLD', 'tenant is under legal hold');
+        END IF;
+        RETURN NEW;
+      END IF;
+      IF p.tenant_id IS NULL OR NOT (NEW.cell_id = p.cell_id OR (NEW.kind = 'tenant.import' AND NEW.cell_id = p.move_target_cell_id)) THEN
         PERFORM platform.fail('HK_PLT_COMMAND_WRONG_CELL', 'command must target the tenant''s cell (or move target for import)');
       END IF;
-      SELECT status INTO v_status FROM platform.tenant WHERE id = NEW.tenant_id;
-      IF NEW.kind = 'tenant.purge' AND v_status <> 'purging' THEN
+      IF NEW.kind = 'tenant.purge' AND t.status <> 'purging' THEN
         PERFORM platform.fail('HK_PLT_PURGE_PRECONDITION', 'purge command requires tenant status purging');
       END IF;
-      IF NEW.kind = 'tenant.provision' AND v_status <> 'provisioning' THEN
-        PERFORM platform.fail('HK_PLT_INVALID_TRANSITION', 'provision command requires tenant status provisioning');
+      IF NEW.kind = 'tenant.provision' THEN
+        IF t.status <> 'provisioning' THEN
+          PERFORM platform.fail('HK_PLT_INVALID_TRANSITION', 'provision command requires tenant status provisioning');
+        END IF;
+        -- قرارداد 02 §۵.۲۱ (RV-X2-11): همان آرگومان‌های core.provision_tenant؛ command_id = شناسهٔ همین فرمان (کلید idempotency
+        -- تحویل دوباره)؛ slug و deployment همان رجیستری. ack با رویداد core.tenant.provisioned (uplink).
+        IF NOT (NEW.payload ?& ARRAY['command_id','slug','display_name','owner_mobile','owner_name','company_code','company_name',
+                                     'locale','timezone','deployment'])
+           OR NEW.payload->>'command_id' IS DISTINCT FROM NEW.id::text
+           OR NEW.payload->>'slug' IS DISTINCT FROM t.slug
+           OR NEW.payload->>'deployment' IS DISTINCT FROM t.deployment
+           OR char_length(btrim(coalesce(NEW.payload->>'display_name', ''))) = 0
+           OR char_length(btrim(coalesce(NEW.payload->>'owner_mobile', ''))) = 0
+           OR char_length(btrim(coalesce(NEW.payload->>'company_code', ''))) = 0 THEN
+          PERFORM platform.fail('HK_PLT_DOCUMENT_MISMATCH',
+            'tenant.provision payload is {command_id = command id, slug, display_name, owner_mobile, owner_name, company_code, company_name, locale, timezone, deployment} of this tenant');
+        END IF;
+      END IF;
+      IF NEW.kind = 'tenant.export' THEN
+        -- واژگان core.tenant_export.purpose (بی backup/restore_point درونی سلول)؛ data_request ← backup
+        v_purpose := NEW.payload->>'purpose';
+        IF v_purpose IS NULL OR v_purpose NOT IN ('move_placement','move_to_onprem','offboarding','archive','backup') THEN
+          PERFORM platform.fail('HK_PLT_DOCUMENT_MISMATCH', 'tenant.export purpose is move_placement, move_to_onprem, offboarding, archive or backup');
+        END IF;
+        -- صدور برای جابه‌جایی (RV-ARCH-07، INV-OPS-13): فقط در جابه‌جایی اعلام‌شده، فقط پس از آن‌که سلول سند exporting را اعمال
+        -- کرده (نسخهٔ اعمال‌شدهٔ tenant_runtime همان سند exporting است)، و با تخلیه پیش از snapshot (drain = true)
+        IF v_purpose LIKE 'move\_%' THEN
+          IF p.state <> 'moving' OR (v_purpose = 'move_to_onprem') <> (p.move_target_mode = 'onprem') THEN
+            PERFORM platform.fail('HK_PLT_EXPORT_NOT_FENCED', 'a move export needs a declared move of the same kind');
+          END IF;
+          SELECT d.document->>'status' INTO v_applied_status
+            FROM platform.tenant_runtime r JOIN platform.desired_state d ON d.tenant_id = r.tenant_id AND d.version = r.applied_version
+           WHERE r.tenant_id = NEW.tenant_id;
+          IF v_applied_status IS DISTINCT FROM 'exporting' THEN
+            PERFORM platform.fail('HK_PLT_EXPORT_NOT_FENCED', 'the cell has not applied the exporting desired state yet');
+          END IF;
+          IF jsonb_typeof(NEW.payload->'drain') IS DISTINCT FROM 'boolean' OR NOT (NEW.payload->>'drain')::boolean THEN
+            PERFORM platform.fail('HK_PLT_EXPORT_NOT_FENCED', 'a move export drains older writers before its snapshot (drain = true)');
+          END IF;
+        END IF;
       END IF;
     END IF;
     RETURN NEW;
@@ -1673,6 +1829,22 @@ BEGIN
 END $$;
 DROP TRIGGER IF EXISTS trg_guard ON platform.cell_command;
 CREATE TRIGGER trg_guard BEFORE INSERT OR UPDATE OR DELETE ON platform.cell_command FOR EACH ROW EXECUTE FUNCTION platform.cell_command_guard();
+
+ALTER TABLE platform.tenant_retired_copy DROP CONSTRAINT IF EXISTS tenant_retired_copy_command_fk;
+ALTER TABLE platform.tenant_retired_copy ADD CONSTRAINT tenant_retired_copy_command_fk FOREIGN KEY (purge_command_id) REFERENCES platform.cell_command(id);
+
+-- ack موفق tenant.purge روی سلولی که نسخهٔ بازنشستهٔ مستأجر را دارد آن نسخه را «پاک‌شده» علامت می‌زند (سنگ قبر سلولی)
+CREATE OR REPLACE FUNCTION platform.cell_command_apply() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.kind = 'tenant.purge' AND NEW.status = 'succeeded' AND OLD.status <> 'succeeded' THEN
+    UPDATE platform.tenant_retired_copy SET purged_at = now(), purge_command_id = NEW.id
+     WHERE tenant_id = NEW.tenant_id AND cell_id = NEW.cell_id AND purged_at IS NULL;
+  END IF;
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS trg_apply ON platform.cell_command;
+CREATE TRIGGER trg_apply AFTER UPDATE ON platform.cell_command FOR EACH ROW EXECUTE FUNCTION platform.cell_command_apply();
 
 CREATE TABLE IF NOT EXISTS platform.uplink_batch (
   batch_id        uuid PRIMARY KEY,
@@ -1730,6 +1902,12 @@ CREATE TABLE IF NOT EXISTS platform.uplink_event_type (
   target_table    text NOT NULL,
   description_fa  text NOT NULL
 );
+-- دامنهٔ رویداد (RV-X1-12؛ 07:CR-CMP-24): tenant = رویداد outbox مستأجری که مشترک uplink در سلول دارد؛ cell = رویداد سطح سلول
+-- (rules.package.* از rules.package_event و rules.golden_run با tenant_id NULL، بی اشتراک مستأجری؛ رونوشت‌های مستأجری
+-- rules.package_fanout فقط برای rules.retro_scan و rules.calendar_sync در خود سلول‌اند و هرگز uplink نمی‌شوند)
+ALTER TABLE platform.uplink_event_type ADD COLUMN IF NOT EXISTS scope text NOT NULL DEFAULT 'tenant';
+ALTER TABLE platform.uplink_event_type DROP CONSTRAINT IF EXISTS uplink_event_type_scope_check;
+ALTER TABLE platform.uplink_event_type ADD CONSTRAINT uplink_event_type_scope_check CHECK (scope IN ('tenant','cell'));
 
 -- =====================================================================
 -- ۹. انتشار نسخه، rollout سلول‌ها، نسخهٔ کلاینت‌ها، پشتیبان و تمرین بازیابی (قرارداد بخش ۰۱ §۴-۸)
@@ -1862,6 +2040,13 @@ CREATE TABLE IF NOT EXISTS platform.client_release (
   CHECK (platform.calver_key(min_supported_version) <= platform.calver_key(version)),
   CHECK (status = 'draft' OR released_at IS NOT NULL)
 );
+-- تصمیم مالک D3-1: کمینهٔ سیستم‌عامل ابزار انتقال داده Windows 10 / Windows Server 2016 (هسته NT 10.0؛ ساخت ۱۰۲۴۰ = نخستین
+-- Windows 10) است. هیچ نسخهٔ migration_agent ویندوز نمی‌تواند کمینه را بالاتر ببرد (وگرنه نسخه‌های اولیهٔ Windows 10 کنار
+-- می‌روند)؛ روی ویندوز قدیمی‌تر مشتری فایل پشتیبان را خودش در وب بارگذاری می‌کند (۰۸). min_os_build برای پرتال دانلود است.
+ALTER TABLE platform.client_release ADD COLUMN IF NOT EXISTS min_os_build integer;
+ALTER TABLE platform.client_release DROP CONSTRAINT IF EXISTS client_release_migration_agent_min_os;
+ALTER TABLE platform.client_release ADD CONSTRAINT client_release_migration_agent_min_os
+  CHECK (app <> 'migration_agent' OR platform <> 'windows' OR (min_os_build IS NOT NULL AND min_os_build BETWEEN 1 AND 10240)) NOT VALID;
 
 CREATE TABLE IF NOT EXISTS platform.cell_backup_status (
   cell_id           text NOT NULL REFERENCES platform.cell(id),
@@ -1882,13 +2067,20 @@ CREATE TABLE IF NOT EXISTS platform.cell_backup_status (
 CREATE TABLE IF NOT EXISTS platform.feature (
   key             text PRIMARY KEY CHECK (key ~ '^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){1,3}$'),
   kind            text NOT NULL CHECK (kind IN ('flag','limit','meter')),
-  unit            text CHECK (unit IN ('count','per_month','gb','parts','calls','hours','tokens','irr')),
+  unit            text CHECK (unit IN ('count','per_month','gb','parts','calls','hours','tokens','irr','days')),
   enforcement     text NOT NULL CHECK (enforcement IN ('data_plane','control_plane','both')),
-  data_plane_key  text CHECK (data_plane_key ~ '^[a-z][a-z0-9_.]*$'),   -- کلید در entitlements حالت مطلوب
+  data_plane_key  text CHECK (data_plane_key ~ '^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$'),   -- کلید در entitlements حالت مطلوب (= core.tenant_entitlement.feature_key)
   description_fa  text NOT NULL,
   introduced_in   text NOT NULL,
   CHECK ((kind = 'flag') = (unit IS NULL))
 );
+-- واحد «روز» برای تنظیم مدت نگهداری شرکت آزمایشی (D3-3)؛ ارتقای درجا
+ALTER TABLE platform.feature DROP CONSTRAINT IF EXISTS feature_unit_check;
+ALTER TABLE platform.feature ADD CONSTRAINT feature_unit_check
+  CHECK (unit IN ('count','per_month','gb','parts','calls','hours','tokens','irr','days'));
+-- قابل‌فروش بودن: تنظیم پلتفرم (مدت نگهداری شرکت آزمایشی؛ D3-3) و هزینهٔ پلتفرم (پیامک امنیتی؛ D3-5) مبنای قیمت، قلم اشتراک
+-- یا رزرو اعتبار نمی‌شوند (نگهبان‌های price_component، subscription_item و credit_reservation)
+ALTER TABLE platform.feature ADD COLUMN IF NOT EXISTS billable boolean NOT NULL DEFAULT true;
 
 CREATE TABLE IF NOT EXISTS platform.product (
   code        text PRIMARY KEY CHECK (code ~ '^[a-z][a-z0-9_]{1,40}$'),
@@ -2102,6 +2294,9 @@ BEGIN
     IF v_mkind = 'flag' THEN
       PERFORM platform.fail('HK_PLT_PRICE_SHAPE', 'pricing metric must be a limit or meter feature');
     END IF;
+    IF NOT (SELECT billable FROM platform.feature WHERE key = NEW.metric_key) THEN
+      PERFORM platform.fail('HK_PLT_PRICE_SHAPE', format('%s is a platform setting or platform cost, never a pricing basis (D3-3, D3-5)', NEW.metric_key));
+    END IF;
   END IF;
   IF NEW.tiers IS NULL THEN RETURN NEW; END IF;
   IF jsonb_typeof(NEW.tiers) <> 'array' OR jsonb_array_length(NEW.tiers) = 0 THEN
@@ -2293,16 +2488,35 @@ $$;
 
 -- ---------- دستیار هوشمند (Q-F؛ قرارداد C-AS-07 بخش ۱۰ §۵-۱۹) ----------
 -- ارائه‌دهندهٔ مدل: تنها فراخوانی بیرونی مجاز محصول؛ کلید فقط به‌صورت ارجاع OpenBao.
--- اثرانگشت مقصد داده = همان فرمول assistant.provider_fingerprint (بردار مشترک tests/assistant_fingerprint_v1.json).
+-- اثرانگشت مقصد داده = همان فرمول assistant.provider_fingerprint نسخهٔ hkllm2 (بردار مشترک tests/assistant_fingerprint_v2.json؛
+-- C-AS-21، RV-AST-16). نسخهٔ hkllm1 (بی مدل، با lower/trim یونیکد) کنار گذاشته شد.
 CREATE OR REPLACE FUNCTION platform.url_host(p_url text) RETURNS text
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
   SELECT lower(substring(p_url FROM '^[A-Za-z][A-Za-z0-9+.-]*://([^/:?#@]+)'))
 $$;
 
-CREATE OR REPLACE FUNCTION platform.ai_provider_fingerprint(p_operator text, p_base_url text, p_data_location text) RETURNS text
+-- شکل متعارف نام اپراتور (همتای assistant.canon_operator): فقط فاصلهٔ ASCII (U+0020) دو سر بریده و فقط A–Z کوچک می‌شود.
+-- lower() پایگاه داده و str.lower() پایتون برای نویسه‌هایی مثل «İ» متفاوت‌اند؛ پس هیچ‌کدام به کار نمی‌رود.
+CREATE OR REPLACE FUNCTION platform.ai_canon_operator(p text) RETURNS text
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
-  SELECT encode(sha256(convert_to('hkllm1|' || lower(btrim(p_operator)) || '|' || coalesce(platform.url_host(p_base_url), '')
-                                  || '|' || p_data_location, 'UTF8')), 'hex')
+  SELECT translate(btrim(p, ' '), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')
+$$;
+
+-- نام اپراتور بی نویسهٔ مبهم (همتای assistant.is_clean_operator): نویسهٔ کنترل، tab، NBSP و فاصله‌های یونیکد غیر ASCII،
+-- bidi و zero-width به‌جز ZWNJ (U+200C) رد می‌شوند، تا دو همتا (SQL و پایتون) هرگز ورودی مبهم hash نکنند.
+CREATE OR REPLACE FUNCTION platform.ai_is_clean_operator(p text) RETURNS boolean
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+  SELECT p !~ '[\u0001-\u001F\u007F-\u00A0\u1680\u2000-\u200B\u200D-\u200F\u2028-\u202F\u205F-\u206F\u3000\uFEFF]'
+$$;
+
+-- hkllm2: اپراتور متعارف + میزبان + محل داده + مدل. مدل در هر محل داده‌ای جز مقصد خصوصی (cell_private؛ و lan در طرف مستأجر)
+-- بخشی از مقصد است، چون واسط‌های داخلی مدل داخلی و مدل خارجیِ بازفروش‌شده را روی همان میزبان ارائه می‌کنند؛ پس ویرایشی که
+-- فقط مدل را عوض کند رضایت تازهٔ مستأجرها را لازم دارد (پنل پیش از انتشار هشدار می‌دهد؛ v_ai_consent_gap).
+CREATE OR REPLACE FUNCTION platform.ai_provider_fingerprint(p_operator text, p_base_url text, p_data_location text, p_model text)
+RETURNS text LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+  SELECT encode(sha256(convert_to('hkllm2|' || platform.ai_canon_operator(p_operator) || '|' || coalesce(platform.url_host(p_base_url), '')
+                                  || '|' || p_data_location || '|'
+                                  || CASE WHEN p_data_location IN ('lan', 'cell_private') THEN '' ELSE p_model END, 'UTF8')), 'hex')
 $$;
 
 CREATE TABLE IF NOT EXISTS platform.ai_provider (
@@ -2311,6 +2525,7 @@ CREATE TABLE IF NOT EXISTS platform.ai_provider (
   version                 integer NOT NULL DEFAULT 1 CHECK (version >= 1),     -- +۱ با هر تغییر محتوا (تریگر)
   name                    text NOT NULL CHECK (char_length(btrim(name)) >= 2),
   operator                text NOT NULL CHECK (char_length(btrim(operator)) >= 2),   -- نام حقوقی اپراتور (در متن رضایت مستأجر)
+  CONSTRAINT ai_provider_operator_clean CHECK (platform.ai_is_clean_operator(operator)),
   data_location           text NOT NULL CHECK (data_location IN ('iran','cell_private','other')),
   network                 text NOT NULL CHECK (network IN ('public','cell_private')),
   -- بدون اعتبارنامه، query یا fragment در URL
@@ -2327,7 +2542,7 @@ CREATE TABLE IF NOT EXISTS platform.ai_provider (
   rpm                     integer NOT NULL DEFAULT 60     CHECK (rpm BETWEEN 1 AND 100000),
   tpm                     integer NOT NULL DEFAULT 100000 CHECK (tpm BETWEEN 1000 AND 100000000),
   max_concurrency         integer NOT NULL DEFAULT 4      CHECK (max_concurrency BETWEEN 1 AND 1000),
-  fingerprint             text GENERATED ALWAYS AS (platform.ai_provider_fingerprint(operator, base_url, data_location)) STORED,
+  fingerprint             text GENERATED ALWAYS AS (platform.ai_provider_fingerprint(operator, base_url, data_location, model)) STORED,
   status                  text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','validated','active','disabled','retired')),
   is_default              boolean NOT NULL DEFAULT false,
   last_probe_at           timestamptz,
@@ -2352,6 +2567,20 @@ CREATE TABLE IF NOT EXISTS platform.ai_provider (
   CHECK (first_token_timeout_ms <= total_timeout_ms)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ai_provider_one_default ON platform.ai_provider ((true)) WHERE is_default;
+-- ارتقای درجا از hkllm1 (RV-AST-16): ستون تولیدی به فرمول چهارآرگومانی و قید نام تمیز؛ سپس تابع سه‌آرگومانی پیشین حذف می‌شود
+DO $$
+BEGIN
+  IF pg_get_expr((SELECT d.adbin FROM pg_attrdef d JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+                   WHERE d.adrelid = 'platform.ai_provider'::regclass AND a.attname = 'fingerprint'), 'platform.ai_provider'::regclass)
+     NOT LIKE '%model%' THEN
+    ALTER TABLE platform.ai_provider ALTER COLUMN fingerprint SET EXPRESSION AS (platform.ai_provider_fingerprint(operator, base_url, data_location, model));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'platform.ai_provider'::regclass AND conname = 'ai_provider_operator_clean') THEN
+    ALTER TABLE platform.ai_provider ADD CONSTRAINT ai_provider_operator_clean CHECK (platform.ai_is_clean_operator(operator));
+  END IF;
+END $$;
+DROP FUNCTION IF EXISTS platform.ai_provider_fingerprint(text, text, text);
+
 SELECT platform.add_touch('platform.ai_provider');
 
 -- اجرای ارزیابی (suite طلایی دستیار) روی یک نسخهٔ ارائه‌دهنده؛ فقط‌افزودنی
@@ -2871,8 +3100,8 @@ BEGIN
   END IF;
   IF NEW.metric_key IS NOT NULL THEN
     SELECT kind INTO v_mkind FROM platform.feature WHERE key = NEW.metric_key;
-    IF NEW.product_version_id <> v_plan OR v_mkind <> 'limit' THEN
-      PERFORM platform.fail('HK_PLT_ITEM_SHAPE', 'metric items are extra limit units of the subscription''s own plan');
+    IF NEW.product_version_id <> v_plan OR v_mkind <> 'limit' OR NOT (SELECT billable FROM platform.feature WHERE key = NEW.metric_key) THEN
+      PERFORM platform.fail('HK_PLT_ITEM_SHAPE', 'metric items are extra billable limit units of the subscription''s own plan');
     END IF;
   ELSIF v_kind <> 'addon' THEN
     PERFORM platform.fail('HK_PLT_ITEM_SHAPE', 'non-metric items must be addons');
@@ -4012,6 +4241,10 @@ BEGIN
   IF (SELECT kind FROM platform.feature WHERE key = NEW.service_key) <> 'meter' THEN
     PERFORM platform.fail('HK_PLT_RESERVATION_SHAPE', 'credit reservations are for meter features');
   END IF;
+  -- فقط سنجه‌ای که سقف تجمعی‌اش با hkstate/1 به سلول می‌رسد و قابل‌فروش است؛ پیامک امنیتی (D3-5) هرگز از اعتبار مستأجر نیست
+  IF NOT (SELECT billable AND data_plane_key IS NOT NULL FROM platform.feature WHERE key = NEW.service_key) THEN
+    PERFORM platform.fail('HK_PLT_RESERVATION_SHAPE', format('%s is not a prepaid credit distributed to the cell', NEW.service_key));
+  END IF;
   v_wallet := platform.wallet_for('tenant', NEW.tenant_id);
   PERFORM 1 FROM platform.wallet WHERE id = v_wallet FOR UPDATE;      -- سریال‌سازی هر مستأجر
   SELECT r.cumulative_units, r.cumulative_amount, r.seq INTO v_prev_units, v_prev_amount, v_prev_seq
@@ -4076,6 +4309,12 @@ CREATE TABLE IF NOT EXISTS platform.reminder (
   CONSTRAINT reminder_once UNIQUE (subject_type, subject_id, kind, anchor_date, channel),
   CHECK ((status = 'sent') = (sent_at IS NOT NULL))
 );
+-- D3-5: هشدار پیش از تمام شدن اعتبار پیامک خط پلتفرم به مخاطبان صورتحساب (موضوع: کیف پول مستأجر)، و اعلان تمام شدن آن؛
+-- اعلان درون‌برنامهٔ کاربران مستأجر را خود سلول می‌دهد (core.sms_credit_low/core.sms_credit_exhausted)
+ALTER TABLE platform.reminder DROP CONSTRAINT IF EXISTS reminder_kind_check;
+ALTER TABLE platform.reminder ADD CONSTRAINT reminder_kind_check
+  CHECK (kind IN ('renewal_7d','renewal_3d','renewal_1d','grace_started','read_only','cancel_warning','low_wallet',
+                  'license_expiry_30d','license_expiry_7d','support_expiry_30d','invoice_due','sms_credit_low','sms_credit_exhausted'));
 
 CREATE TABLE IF NOT EXISTS platform.coupon_redemption (
   id                 uuid PRIMARY KEY DEFAULT uuidv7(),
@@ -4560,6 +4799,50 @@ BEGIN
 END $$;
 DROP TRIGGER IF EXISTS trg_guard ON platform.support_consent;
 CREATE TRIGGER trg_guard BEFORE UPDATE OR DELETE ON platform.support_consent FOR EACH ROW EXECUTE FUNCTION platform.support_consent_guard();
+
+-- آینه از payload رویدادهای core.support_access.granted / .shortened / .revoked (RV-CORE-21؛ 02 جدول رویدادها):
+-- {grant_id, grantee_kind, access_mode, starts_at, expires_at, max_session_minutes, revoked_at}. اشتراک uplink نامرتب است،
+-- پس ادغام جابه‌جاپذیر و idempotent است: هر کدام از سه رویداد که اول برسد ردیف را می‌سازد؛ بعدی‌ها فقط expires_at را کوتاه‌تر
+-- و نخستین revoked_at را ثبت می‌کنند؛ رویداد کهنه بی‌اثر است. محتوای ثابت (نوع گیرنده، حالت، مدت نشست، آغاز) باید با ردیف
+-- موجود بخواند، وگرنه دسته رد می‌شود. reseller_id در payload نیست: رضایت «reseller» همیشه برای نمایندهٔ ثبت‌شدهٔ همان مستأجر است.
+CREATE OR REPLACE FUNCTION platform.support_consent_mirror(p_tenant uuid, p_payload jsonb) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_batch    uuid := NULLIF(current_setting('app.uplink_batch_id', true), '')::uuid;
+  v_grant    uuid;
+  v_reseller uuid;
+  c platform.support_consent%ROWTYPE;
+BEGIN
+  IF jsonb_typeof(p_payload) IS DISTINCT FROM 'object'
+     OR NOT (p_payload ?& ARRAY['grant_id','grantee_kind','access_mode','starts_at','expires_at','max_session_minutes','revoked_at']) THEN
+    PERFORM platform.fail('HK_PLT_DOCUMENT_MISMATCH',
+      'core.support_access payload is {grant_id, grantee_kind, access_mode, starts_at, expires_at, max_session_minutes, revoked_at}');
+  END IF;
+  v_grant := (p_payload->>'grant_id')::uuid;
+  IF p_payload->>'grantee_kind' = 'reseller' THEN
+    SELECT t.reseller_id INTO v_reseller FROM platform.tenant t WHERE t.id = p_tenant;
+    IF v_reseller IS NULL THEN
+      PERFORM platform.fail('HK_PLT_CONSENT_GRANTEE', 'a reseller consent needs a reseller of record on the tenant');
+    END IF;
+  END IF;
+  INSERT INTO platform.support_consent AS x (tenant_id, grant_id, grantee_kind, reseller_id, access_mode, max_session_minutes,
+                                             starts_at, expires_at, revoked_at, batch_id)
+  VALUES (p_tenant, v_grant, p_payload->>'grantee_kind', v_reseller, p_payload->>'access_mode',
+          (p_payload->>'max_session_minutes')::smallint, (p_payload->>'starts_at')::timestamptz,
+          (p_payload->>'expires_at')::timestamptz, (p_payload->>'revoked_at')::timestamptz, v_batch)
+  ON CONFLICT (tenant_id, grant_id) DO UPDATE
+     SET expires_at  = least(x.expires_at, EXCLUDED.expires_at),
+         revoked_at  = coalesce(x.revoked_at, EXCLUDED.revoked_at),
+         reported_at = now(),
+         batch_id    = EXCLUDED.batch_id
+   WHERE EXCLUDED.expires_at < x.expires_at OR (x.revoked_at IS NULL AND EXCLUDED.revoked_at IS NOT NULL);
+  SELECT * INTO c FROM platform.support_consent x WHERE x.tenant_id = p_tenant AND x.grant_id = v_grant;
+  IF (c.grantee_kind, c.access_mode, c.max_session_minutes, c.starts_at, c.reseller_id)
+     IS DISTINCT FROM (p_payload->>'grantee_kind', p_payload->>'access_mode', (p_payload->>'max_session_minutes')::smallint,
+                       (p_payload->>'starts_at')::timestamptz, v_reseller) THEN
+    PERFORM platform.fail('HK_PLT_IMMUTABLE_FIELD', 'consent event content differs from the mirrored grant');
+  END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS platform.ticket (
   id                    uuid PRIMARY KEY DEFAULT uuidv7(),
@@ -5353,7 +5636,6 @@ CREATE TABLE IF NOT EXISTS platform.rules_package (
   authored_by          uuid NOT NULL REFERENCES platform.staff(id),
   review_due_on        date,
   activate_at          timestamptz,
-  distribution         text NOT NULL DEFAULT 'support_required' CHECK (distribution IN ('support_required','all_installations')),
   payload_sha256       bytea CHECK (octet_length(payload_sha256) = 32),
   hksb_sha256          bytea CHECK (octet_length(hksb_sha256) = 32),
   signer_kid           text,
@@ -5372,6 +5654,10 @@ CREATE TABLE IF NOT EXISTS platform.rules_package (
   CHECK ((status = 'withdrawn') = (withdrawn_at IS NOT NULL AND withdraw_reason IS NOT NULL))
 );
 SELECT platform.add_touch('platform.rules_package');
+-- تصمیم مالک D3-2: بستهٔ قواعد قانونی (.hkrules؛ مالیات، بیمه، حقوق) به همهٔ نصب‌های On-prem می‌رسد، با یا بی پشتیبانی فعال؛
+-- فقط بستهٔ نرم‌افزار و امکانات (.hku) به updates_until گره خورده است. پس انتخاب «فقط با پشتیبانی» (ستون distribution با
+-- support_required) دیگر وجود ندارد و ارتقای درجا آن را برمی‌دارد (CR-PLT-08 رد شد؛ v_installation_rules_eligibility).
+ALTER TABLE platform.rules_package DROP COLUMN IF EXISTS distribution;
 
 CREATE TABLE IF NOT EXISTS platform.rules_value (
   id                  uuid PRIMARY KEY DEFAULT uuidv7(),
@@ -5632,12 +5918,17 @@ CREATE TABLE IF NOT EXISTS platform.rules_distribution (
   package_id   uuid NOT NULL REFERENCES platform.rules_package(id),
   target_kind  text NOT NULL CHECK (target_kind IN ('cell','installation')),
   target_id    text NOT NULL,
-  status       text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','delivered','installed','active','rejected','failed')),
-  golden_ok    boolean,
+  status       text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','delivered','installed','active','rejected','failed',
+                                                                 'superseded','withdrawn')),
+  golden_ok    boolean,                       -- rules.package.golden_verified سلول
   detail       text,
   reported_at  timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (package_id, target_kind, target_id)
 );
+-- ارتقای درجا: وضعیت‌های superseded و withdrawn رویدادهای سلولی rules.package.* (RV-X1-12)
+ALTER TABLE platform.rules_distribution DROP CONSTRAINT IF EXISTS rules_distribution_status_check;
+ALTER TABLE platform.rules_distribution ADD CONSTRAINT rules_distribution_status_check
+  CHECK (status IN ('pending','delivered','installed','active','rejected','failed','superseded','withdrawn'));
 
 -- =====================================================================
 -- ۱۸. بستهٔ صنفی (کاتالوگ منتشرشده؛ طرف داده: rules.industry_pack*)
@@ -5744,10 +6035,17 @@ CREATE TABLE IF NOT EXISTS platform.migration_job_stat (
   PRIMARY KEY (tenant_id, job_id)
 );
 
+-- D3-3: کار تمرینی (شرکت آزمایشی انتقال داده؛ payload.rehearsal از 60) رایگان است و در صورتحساب، آمار پولی و قیف مهاجرت
+-- شمرده نمی‌شود؛ پرچم پس از ثبت ثابت است (همان migration.job.is_rehearsal ثابت سلول)
+ALTER TABLE platform.migration_job_stat ADD COLUMN IF NOT EXISTS rehearsal boolean NOT NULL DEFAULT false;
+
 -- uplink ممکن است نامرتب برسد: به‌روزرسانی کهنه‌تر از وضعیت ذخیره‌شده بی‌اثر است
 CREATE OR REPLACE FUNCTION platform.migration_job_stat_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
+  IF NEW.rehearsal IS DISTINCT FROM OLD.rehearsal THEN
+    PERFORM platform.fail('HK_PLT_IMMUTABLE_FIELD', 'a rehearsal job stays a rehearsal job (D3-3)');
+  END IF;
   IF NEW.source_event_at < OLD.source_event_at THEN
     RETURN OLD;
   END IF;
@@ -5992,6 +6290,64 @@ CREATE TRIGGER trg_guard BEFORE INSERT OR UPDATE ON platform.data_request FOR EA
 -- قاعده: پایهٔ پلن (set؛ NULL = نامحدود) + افزونه‌ها (add / add_per_unit × تعداد) + واحد اضافهٔ پلن (add)؛
 -- جایگزین مستأجر: set پایهٔ پلن را عوض می‌کند (افزوده‌ها همچنان جمع می‌شوند)، add جمع می‌شود؛ پرچم = OR (جایگزین set مقدم).
 -- =====================================================================
+-- ---------- تنظیم سراسری پلتفرم که به‌شکل حق استفاده به همهٔ مستأجرها می‌رسد (D3-3) ----------
+-- نمونهٔ v1: migration.rehearsal.retention_days (مدت نگهداری شرکت آزمایشی انتقال داده؛ 60: migration.rehearsal_retention).
+-- مقدار سراسری در همهٔ hkstate/1ها پایهٔ حق استفاده است؛ جایگزین مستأجر (tenant_entitlement_override با mode=set) برای یک
+-- مستأجر آن را عوض می‌کند. تنظیم قابل‌فروش نیست (feature.billable = false) و هر تغییرش بازسازی حالت مطلوب را صف می‌کند.
+CREATE TABLE IF NOT EXISTS platform.platform_setting (
+  feature_key   text PRIMARY KEY REFERENCES platform.feature(key),
+  limit_value   numeric(20,0) NOT NULL,
+  min_value     numeric(20,0) NOT NULL,
+  max_value     numeric(20,0) NOT NULL,
+  description   text NOT NULL,
+  updated_by    uuid REFERENCES platform.staff(id),
+  updated_at    timestamptz NOT NULL DEFAULT now(),
+  row_version   integer NOT NULL DEFAULT 1,
+  CONSTRAINT platform_setting_bounds CHECK (min_value <= limit_value AND limit_value <= max_value)
+);
+
+CREATE OR REPLACE FUNCTION platform.platform_setting_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    PERFORM platform.fail('HK_PLT_IMMUTABLE', 'platform settings are changed, never deleted');
+  END IF;
+  IF TG_OP = 'INSERT' THEN
+    IF (SELECT kind <> 'limit' OR billable OR data_plane_key IS NULL FROM platform.feature WHERE key = NEW.feature_key) THEN
+      PERFORM platform.fail('HK_PLT_ENTITLEMENT_SHAPE', 'a platform setting is a non-billable data-plane limit feature');
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF NEW.feature_key <> OLD.feature_key OR NEW.min_value <> OLD.min_value OR NEW.max_value <> OLD.max_value THEN
+    PERFORM platform.fail('HK_PLT_IMMUTABLE_FIELD', 'setting identity and bounds change only by migration');
+  END IF;
+  IF NEW.updated_by IS DISTINCT FROM platform.current_staff_id()
+     OR NOT platform.staff_has_permission(NEW.updated_by, 'platform.settings.manage') THEN
+    PERFORM platform.fail('HK_PLT_PERMISSION', 'changing a platform setting needs platform.settings.manage');
+  END IF;
+  NEW.updated_at := now();
+  NEW.row_version := OLD.row_version + 1;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS trg_guard ON platform.platform_setting;
+CREATE TRIGGER trg_guard BEFORE INSERT OR UPDATE OR DELETE ON platform.platform_setting
+  FOR EACH ROW EXECUTE FUNCTION platform.platform_setting_guard();
+
+-- هر تغییر تنظیم، حالت مطلوب همهٔ مستأجرهای زنده را (یک job برای هر مستأجر، dedupe بر نسخهٔ تنظیم) بازسازی می‌کند
+CREATE OR REPLACE FUNCTION platform.platform_setting_apply() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE t record;
+BEGIN
+  FOR t IN SELECT x.id FROM platform.tenant x WHERE x.status NOT IN ('provisioning','purging','purged') LOOP
+    PERFORM platform.enqueue('control.desired_state.build', 'sync',
+                             jsonb_build_object('tenant_id', t.id, 'cause', 'override', 'setting', NEW.feature_key),
+                             'setting:' || NEW.feature_key || ':' || NEW.row_version::text || ':' || t.id::text, 'ds:' || t.id::text);
+  END LOOP;
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS trg_apply ON platform.platform_setting;
+CREATE TRIGGER trg_apply AFTER UPDATE ON platform.platform_setting FOR EACH ROW EXECUTE FUNCTION platform.platform_setting_apply();
+
 CREATE OR REPLACE FUNCTION platform.effective_entitlements(p_tenant uuid, p_on date DEFAULT current_date)
 RETURNS TABLE (feature_key text, kind text, enabled boolean, limit_value numeric, unlimited boolean, enforcement text, overage_pct smallint)
 LANGUAGE plpgsql STABLE AS $$
@@ -6013,6 +6369,10 @@ BEGIN
     SELECT i.metric_key, NULL::boolean, i.quantity::numeric, 'add', NULL::text, NULL::smallint
       FROM platform.subscription_item i
      WHERE i.subscription_id = s.id AND i.metric_key IS NOT NULL AND i.valid_from <= p_on AND (i.valid_to IS NULL OR i.valid_to > p_on)
+    UNION ALL
+    -- تنظیم سراسری پلتفرم (D3-3): پایهٔ همهٔ مستأجرها، سخت؛ جایگزین مستأجر با mode=set بر آن غالب است
+    SELECT ps.feature_key, true, ps.limit_value, 'base', 'hard', 0::smallint
+      FROM platform.platform_setting ps
     UNION ALL
     SELECT o.feature_key, o.enabled, o.limit_value, CASE o.mode WHEN 'set' THEN 'override_set' ELSE 'add' END, NULL::text, NULL::smallint
       FROM platform.tenant_entitlement_override o
@@ -6042,6 +6402,22 @@ BEGIN
          coalesce(a.enf, 'hard'), coalesce(a.ov, 0::smallint)
     FROM agg a JOIN platform.feature f ON f.key = a.fk;
 END $$;
+
+-- بلوک entitlements سند hkstate/1 (RV-X2-11): فقط پرچم و سقف‌هایی که صفحهٔ داده اجرا می‌کند (enforcement ∈ data_plane/both و
+-- data_plane_key دار)، با کلید صفحهٔ داده. سقف نامحدود ← limit = null. مازاد مجاز (overage_pct) به سقف سخت سلول افزوده می‌شود
+-- (مصرف مازاد در تمدید حساب می‌شود). سنجه‌ها (meter) این‌جا نیستند و سقف تجمعی‌شان در بلوک credit است.
+CREATE OR REPLACE FUNCTION platform.hkstate_entitlements(p_tenant uuid, p_on date DEFAULT current_date) RETURNS jsonb
+LANGUAGE sql STABLE AS $$
+  SELECT coalesce(jsonb_agg(jsonb_build_object(
+           'key', f.data_plane_key,
+           'enabled', CASE WHEN e.kind = 'flag' THEN coalesce(e.enabled, false) ELSE true END,
+           'limit', CASE WHEN e.kind = 'flag' OR e.unlimited THEN NULL
+                         ELSE (e.limit_value + floor(e.limit_value * e.overage_pct / 100))::bigint END,
+           'enforcement', e.enforcement) ORDER BY f.data_plane_key), '[]'::jsonb)
+    FROM platform.effective_entitlements(p_tenant, p_on) e
+    JOIN platform.feature f ON f.key = e.feature_key
+   WHERE e.kind IN ('flag','limit') AND f.enforcement IN ('data_plane','both') AND f.data_plane_key IS NOT NULL
+$$;
 
 -- =====================================================================
 -- ۲۳. ویوها (همه security_invoker)
@@ -6133,6 +6509,32 @@ SELECT r.id AS reseller_id, r.code, coalesce(w.balance, 0) AS balance,
        coalesce((SELECT sum(p.amount) FROM platform.payout p WHERE p.reseller_id = r.id AND p.status IN ('submitted','approved')), 0) AS pending_payouts
   FROM platform.reseller r LEFT JOIN platform.wallet w ON w.reseller_id = r.id;
 
+-- سنگ قبر مستأجرهای پاک‌شده (RV-X2-11، RV-X4-10؛ 02 §۵.۲۱): پاک‌سازی از پایگاه زنده فوری است ولی ردیف‌ها تا پایان
+-- نگهداری pgBackRest در پشتیبان می‌مانند. ابزار بازیابی PITR یا کلون یک سلول این فهرست را پیش از سرویس‌دهی از صفحهٔ کنترل
+-- می‌گیرد (نه از پایگاه بازیابی‌شده، که خودش کهنه است): scope = tenant ← در هر سلولی core.purge_tenant دوباره اجرا شود؛
+-- scope = cell_copy ← فقط در همان سلول: پاک‌شده (action = purge) دوباره پاک شود و پاک‌نشده (action = keep_exporting)
+-- در exporting بماند و هرگز active سرویس داده نشود (مستأجر زنده در سلول دیگری است).
+CREATE OR REPLACE VIEW platform.v_tenant_tombstone WITH (security_invoker = true) AS
+SELECT t.id AS tenant_id, t.slug, 'tenant'::text AS scope, NULL::text AS cell_id, 'purge'::text AS action,
+       (SELECT max(e.occurred_at) FROM platform.tenant_lifecycle_event e WHERE e.tenant_id = t.id AND e.to_status = 'purged') AS since
+  FROM platform.tenant t
+ WHERE t.status = 'purged'
+UNION ALL
+SELECT rc.tenant_id, t.slug, 'cell_copy', rc.cell_id, CASE WHEN rc.purged_at IS NULL THEN 'keep_exporting' ELSE 'purge' END,
+       coalesce(rc.purged_at, rc.retired_at)
+  FROM platform.tenant_retired_copy rc JOIN platform.tenant t ON t.id = rc.tenant_id;
+
+-- بسته‌های قواعد قانونی که هر نصب On-prem می‌گیرد (D3-2؛ INV-PLIC-12): هر بستهٔ منتشرشده و پس‌گرفته‌نشده، برای هر نصب زنده،
+-- بی هیچ شرطی روی لایسنس، support_until یا updates_until. فقط امضای HKSB (کلید rules) و min_engine_version در خود نصب سنجیده
+-- می‌شود (07 §۵). نصب جایگزین‌شده، غیرفعال یا ابطال‌شده فایل تازه نمی‌گیرد.
+CREATE OR REPLACE VIEW platform.v_installation_rules_eligibility WITH (security_invoker = true) AS
+SELECT i.id AS installation_id, i.tenant_id, i.app_version, p.id AS package_id, p.code, p.version, p.seq, p.covers_from, p.covers_to,
+       p.min_engine_version, p.hksb_sha256, p.published_at,
+       (i.app_version IS NOT NULL AND platform.calver_key(i.app_version) >= platform.calver_key(p.min_engine_version)) AS engine_ok
+  FROM platform.installation i
+ CROSS JOIN platform.rules_package p
+ WHERE i.status IN ('pending_activation','active') AND p.status = 'published';
+
 -- آخرین نسخه‌ای که هر نصب On-prem مجاز است نصب کند (release_date ≤ updates_until، همان قاعدهٔ hkctl؛ INV-OPS-08)
 CREATE OR REPLACE VIEW platform.v_installation_update_eligibility WITH (security_invoker = true) AS
 SELECT i.id AS installation_id, i.tenant_id, i.app_version, l.id AS license_id, l.updates_until, l.channel,
@@ -6143,6 +6545,30 @@ SELECT i.id AS installation_id, i.tenant_id, i.app_version, l.id AS license_id, 
   FROM platform.installation i
   JOIN platform.license l ON l.installation_id = i.id AND l.status = 'issued'
  WHERE i.status = 'active';
+
+-- وضعیت اعتبار پیامک خط پلتفرم هر مستأجر (D3-5): سقف تجمعی رزرو باز (= credit.sms_parts سند hkstate/1)، مصرف غیرامنیتی،
+-- مانده و درصد مصرف (هشدار ۸۰٪ و ۹۵٪، و تمام شدن)، و جدا از آن بخش‌های پیامک امنیتی که با هزینهٔ پلتفرم و حتی پس از تمام
+-- شدن اعتبار رفته‌اند. job شارژ خودکار و یادآورهای sms_credit_low/sms_credit_exhausted از همین ویو می‌خوانند.
+CREATE OR REPLACE VIEW platform.v_sms_credit_status WITH (security_invoker = true) AS
+WITH open_res AS (
+  SELECT DISTINCT ON (r.tenant_id) r.tenant_id, r.cumulative_units
+    FROM platform.credit_reservation r WHERE r.service_key = 'meter.sms_parts'
+   ORDER BY r.tenant_id, r.seq DESC
+), used AS (
+  SELECT u.tenant_id, sum(u.quantity) FILTER (WHERE u.metric = 'meter.sms_parts') AS parts,
+         sum(u.quantity) FILTER (WHERE u.metric = 'meter.sms_security_parts') AS security_parts
+    FROM platform.usage_daily u WHERE u.metric IN ('meter.sms_parts','meter.sms_security_parts') GROUP BY u.tenant_id
+)
+SELECT t.id AS tenant_id, coalesce(o.cumulative_units, 0) AS reserved_parts, coalesce(u.parts, 0) AS used_parts,
+       greatest(coalesce(o.cumulative_units, 0) - coalesce(u.parts, 0), 0) AS remaining_parts,
+       CASE WHEN coalesce(o.cumulative_units, 0) = 0 THEN NULL
+            ELSE round(100 * coalesce(u.parts, 0) / o.cumulative_units, 1) END AS used_percent,
+       coalesce(o.cumulative_units, 0) > 0 AND coalesce(u.parts, 0) >= o.cumulative_units AS exhausted,
+       coalesce(u.security_parts, 0) AS security_parts_platform_cost
+  FROM platform.tenant t
+  LEFT JOIN open_res o ON o.tenant_id = t.id
+  LEFT JOIN used u ON u.tenant_id = t.id
+ WHERE o.tenant_id IS NOT NULL OR u.tenant_id IS NOT NULL;
 
 -- الگوی فعال بدون کد تأییدشده نزد یک حساب فعال (داشبورد سلامت پیامک؛ خالی = failover آماده)
 CREATE OR REPLACE VIEW platform.v_sms_template_coverage WITH (security_invoker = true) AS
@@ -6307,6 +6733,11 @@ BEGIN
     v_kind := CASE WHEN r->>'cell_id' IS NOT NULL THEN 'cell' ELSE 'installation' END;
     v_obj := coalesce(r->>'cell_id', r->>'installation_id');
   ELSIF TG_TABLE_NAME = 'rules_distribution' THEN
+    -- وضعیت توزیع بسته سلولی است: فقط دستهٔ بی مستأجر (رویداد سطح سلول rules.package.*، tenant_id NULL) آن را می‌نویسد
+    -- (RV-X1-12؛ 07:CR-CMP-24). دستهٔ مستأجری (مثلاً رونوشت rules.package_fanout) هرگز وضعیت توزیع را عوض نمی‌کند.
+    IF b.tenant_id IS NOT NULL THEN
+      PERFORM platform.fail('HK_PLT_UPLINK_FOREIGN_TENANT', 'rules distribution status comes only from cell-level batches (tenant_id NULL)');
+    END IF;
     v_kind := r->>'target_kind'; v_obj := r->>'target_id';
   ELSIF TG_TABLE_NAME = 'license_activation' THEN
     v_kind := 'installation'; v_obj := r->>'installation_id';
@@ -6420,7 +6851,8 @@ INSERT INTO platform.staff_permission (code, risk, description) VALUES
   ('platform.flag.manage', 'sensitive', 'پرچم ویژگی و kill switch'),
   ('platform.ai.manage', 'sensitive', 'ارائه‌دهندهٔ مدل دستیار، سیاست و استثنای مستأجر'),
   ('platform.ai.approve', 'critical', 'تأیید فعال‌سازی ارائه‌دهنده و استثنای بازکنندهٔ دستیار'),
-  ('platform.sms.manage', 'sensitive', 'حساب سرویس‌دهندهٔ پیامک و نگاشت الگو')
+  ('platform.sms.manage', 'sensitive', 'حساب سرویس‌دهندهٔ پیامک و نگاشت الگو'),
+  ('platform.settings.manage', 'sensitive', 'تنظیم سراسری پلتفرم (مثلاً مدت نگهداری شرکت آزمایشی؛ D3-3)')
 ON CONFLICT (code) DO NOTHING;
 
 INSERT INTO platform.staff_role_permission (role_code, permission_code)
@@ -6504,8 +6936,11 @@ INSERT INTO platform.uplink_event_type (event_type, producer, handler, target_ta
   ('rules.package.withdrawn',        'rules',     'rules_distribution', 'rules_distribution',            'برداشتن بسته در سلول'),
   ('rules.package.golden_verified',  'rules',     'rules_distribution', 'rules_distribution',            'آزمون طلایی بسته روی موتور سلول'),
   ('assistant.run.metered',          'assistant', 'ai_meter',           'usage_event',                   'سه meter: ai.tokens، ai.cost، ai.runs'),
-  ('assistant.consent.changed',      'assistant', 'ai_consent_mirror',  'ai_tenant_consent',             'آینهٔ رضایت دستیار مستأجر (هشدار پیش از تغییر ارائه‌دهنده)')
+  ('assistant.consent.changed',      'assistant', 'ai_consent_mirror',  'ai_tenant_consent',             'آینهٔ رضایت دستیار مستأجر (هشدار پیش از تغییر ارائه‌دهنده)'),
+  -- ack فرمان tenant.provision (RV-X2-11؛ 02 §۵.۲۱): payload {command_id, tenant_id, owner_user_id, company_id}
+  ('core.tenant.provisioned',        'core',      'provision_ack',      'cell_command',                  'ack فرمان tenant.provision ← succeeded و گذار provisioning → trial/active')
 ON CONFLICT (event_type) DO NOTHING;
+UPDATE platform.uplink_event_type SET scope = 'cell' WHERE event_type LIKE 'rules.package.%' AND scope <> 'cell';
 
 INSERT INTO platform.tenant_lifecycle_transition (from_status, to_status, actor_kinds, approval_action) VALUES
   ('provisioning','trial',     '{system}',               NULL),
@@ -6562,15 +6997,22 @@ INSERT INTO platform.feature (key, kind, unit, enforcement, data_plane_key, desc
   ('catalog.price_lists.multi',  'flag',  NULL,        'data_plane',    'catalog.price_lists.multi','چند فهرست قیمت', '2026.11.0'),
   ('parties.bank_inquiry',       'flag',  NULL,        'data_plane',    'parties.bank_inquiry', 'استعلام شبا', '2026.11.0'),
   ('export.scheduled',           'flag',  NULL,        'control_plane', NULL,                   'بستهٔ صادراتی زمان‌بندی‌شده', '2026.11.0'),
-  ('limit.users',                'limit', 'count',     'data_plane',    'users',                'کاربر فعال', '2026.11.0'),
-  ('limit.companies',            'limit', 'count',     'data_plane',    'companies',            'شرکت', '2026.11.0'),
-  ('limit.branches',             'limit', 'count',     'data_plane',    'branches',             'شعبه', '2026.11.0'),
-  ('limit.pos_devices',          'limit', 'count',     'data_plane',    'pos_devices',          'دستگاه صندوق', '2026.11.0'),
-  ('limit.warehouses',           'limit', 'count',     'data_plane',    'warehouses',           'انبار', '2026.11.0'),
-  ('limit.invoices_per_month',   'limit', 'per_month', 'data_plane',    'invoices_per_month',   'فاکتور در ماه', '2026.11.0'),
-  ('limit.storage_gb',           'limit', 'gb',        'data_plane',    'storage_gb',           'فضای ذخیره', '2026.11.0'),
+  -- کلیدهای شمارشی صفحهٔ داده همان کلیدهای سقف سخت core.entitlement_limit_check (RV-X2-11؛ 02 §۵.۲۱)
+  ('limit.users',                'limit', 'count',     'data_plane',    'core.members.active',  'کاربر فعال', '2026.11.0'),
+  ('limit.companies',            'limit', 'count',     'data_plane',    'core.companies',       'شرکت (بی شرکت آزمایشی انتقال داده؛ D3-3)', '2026.11.0'),
+  ('limit.branches',             'limit', 'count',     'data_plane',    'core.branches',        'شعبه', '2026.11.0'),
+  ('limit.pos_devices',          'limit', 'count',     'data_plane',    'core.devices.active',  'دستگاه صندوق', '2026.11.0'),
+  ('limit.warehouses',           'limit', 'count',     'data_plane',    'inventory.warehouses', 'انبار', '2026.11.0'),
+  ('limit.invoices_per_month',   'limit', 'per_month', 'data_plane',    'sales.invoices_per_month', 'فاکتور در ماه', '2026.11.0'),
+  ('limit.storage_gb',           'limit', 'gb',        'data_plane',    'core.storage_gb',      'فضای ذخیره', '2026.11.0'),
   ('limit.support_sla_hours',    'limit', 'hours',     'control_plane', NULL,                   'SLA پاسخ تیکت', '2026.11.0'),
   ('meter.sms_parts',            'meter', 'parts',     'both',          'credit.sms_parts',     'بخش پیامک خط پلتفرم', '2026.11.0'),
+  -- D3-5: پیامک امنیتی (OTP، هشدار ورود) با تمام شدن اعتبار هم می‌رود و از سهمیهٔ اضطراری پلتفرم است؛ سنجهٔ جدا و فقط
+  -- صفحهٔ کنترل (هزینهٔ پلتفرم)، بی data_plane_key، پس هرگز رزرو نمی‌شود و از اعتبار پیش‌خرید مستأجر کم نمی‌کند
+  ('meter.sms_security_parts',   'meter', 'parts',     'control_plane', NULL,                   'بخش پیامک امنیتی خط پلتفرم (هزینهٔ پلتفرم؛ D3-5)', '2026.11.0'),
+  -- D3-3: مدت نگهداری شرکت آزمایشی انتقال داده؛ تنظیم پلتفرم (platform_setting) که با hkstate/1 به سلول می‌رسد
+  -- (60: migration.rehearsal_retention)؛ مبنای قیمت نیست و در هیچ مؤلفهٔ قیمت یا شمارش صورتحساب نمی‌آید
+  ('migration.rehearsal.retention_days', 'limit', 'days', 'data_plane', 'migration.rehearsal.retention_days', 'مدت نگهداری شرکت آزمایشی انتقال داده (روز؛ D3-3)', '2026.11.0'),
   ('meter.inquiry_calls',        'meter', 'calls',     'both',          'credit.inquiry_calls', 'استعلام پولی', '2026.11.0'),
   ('meter.invoices_issued',      'meter', 'count',     'control_plane', NULL,                   'فاکتور صادره (مصرف)', '2026.11.0'),
   ('meter.moadian_sent',         'meter', 'count',     'control_plane', NULL,                   'ارسال به مؤدیان', '2026.11.0'),
@@ -6579,6 +7021,22 @@ INSERT INTO platform.feature (key, kind, unit, enforcement, data_plane_key, desc
   ('ai.cost',                    'meter', 'irr',       'control_plane', NULL,                   'هزینهٔ تمام‌شدهٔ دستیار (ریال صحیح)', '2026.11.0'),
   ('ai.runs',                    'meter', 'count',     'control_plane', NULL,                   'اجرای دستیار', '2026.11.0')
 ON CONFLICT (key) DO NOTHING;
+-- ارتقای درجا (RV-X2-11): کلید صفحهٔ داده همان CHECK core.tenant_entitlement.feature_key است (دست‌کم یک نقطه)
+UPDATE platform.feature f SET data_plane_key = v.k
+  FROM (VALUES ('limit.users','core.members.active'), ('limit.companies','core.companies'), ('limit.branches','core.branches'),
+               ('limit.pos_devices','core.devices.active'), ('limit.warehouses','inventory.warehouses'),
+               ('limit.invoices_per_month','sales.invoices_per_month'), ('limit.storage_gb','core.storage_gb')) v(key, k)
+ WHERE f.key = v.key AND f.data_plane_key IS DISTINCT FROM v.k;
+ALTER TABLE platform.feature DROP CONSTRAINT IF EXISTS feature_data_plane_key_check;
+ALTER TABLE platform.feature DROP CONSTRAINT IF EXISTS feature_data_plane_key_core_shape;
+ALTER TABLE platform.feature ADD CONSTRAINT feature_data_plane_key_core_shape
+  CHECK (data_plane_key ~ '^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$');
+UPDATE platform.feature SET billable = false
+ WHERE key IN ('migration.rehearsal.retention_days', 'meter.sms_security_parts') AND billable;
+-- مقدار سراسری پیش‌فرض: ۳۰ روز (بازهٔ ۱..۳۶۵ همان بستن migration.rehearsal_retention در 60)
+INSERT INTO platform.platform_setting (feature_key, limit_value, min_value, max_value, description)
+VALUES ('migration.rehearsal.retention_days', 30, 1, 365, 'شرکت آزمایشی انتقال داده پس از این چند روز از ساخت خودکار پاک می‌شود (D3-3)')
+ON CONFLICT (feature_key) DO NOTHING;
 
 -- پرچم سراسری دستیار (ops_kill_switch؛ اهداف cell/plan/tenant). جدول feature_flag کاتالوگ کدی نیست؛ این فقط بذر اولیه است
 INSERT INTO platform.feature_flag (key, description, kind, default_on, rollout_percent, kill_switch)
@@ -6626,6 +7084,7 @@ GRANT INSERT ON
   platform.rules_review, platform.rules_golden_ci_run, platform.ticket_message, platform.ai_eval_run
 TO hk_platform_app;
 GRANT UPDATE ON platform.uplink_batch TO hk_platform_app;
+GRANT UPDATE (limit_value, updated_by) ON platform.platform_setting TO hk_platform_app;
 
 -- hk_platform_ingest: فقط آنچه کانال کنترل و uplink لازم دارد
 GRANT SELECT ON platform.cell, platform.tenant, platform.tenant_placement, platform.routing_snapshot, platform.desired_state,
@@ -6651,7 +7110,10 @@ GRANT SELECT (tenant_id, event_id, metric) ON platform.usage_event TO hk_platfor
 GRANT UPDATE (last_seen_at, app_version, schema_head, state_applied_version) ON platform.cell TO hk_platform_ingest;
 GRANT UPDATE (status, attempts) ON platform.cell_command TO hk_platform_ingest;
 GRANT UPDATE (applied_version, applied_at, last_uplink_at, last_activity_at, active_users, companies, branches, pos_devices,
-              storage_bytes, data_plane_status) ON platform.tenant_runtime TO hk_platform_ingest;
+              storage_bytes, data_plane_status, rehearsal_companies) ON platform.tenant_runtime TO hk_platform_ingest;
+GRANT SELECT ON platform.tenant_retired_copy TO hk_platform_ingest;
+GRANT UPDATE (purged_at, purge_command_id) ON platform.tenant_retired_copy TO hk_platform_ingest, hk_platform_app;
+GRANT INSERT ON platform.tenant_retired_copy TO hk_platform_app;
 GRANT UPDATE (finished_at, outcome, restored_lsn, control_totals_match, report) ON platform.backup_drill TO hk_platform_ingest;
 GRANT UPDATE (status, session_started_at, session_ended_at, end_reason) ON platform.impersonation_request TO hk_platform_ingest;
 GRANT UPDATE (app_version, schema_head, last_checkin_at, last_usage_period, last_backup_at, last_drill_at, last_drill_ok, max_seen_at)

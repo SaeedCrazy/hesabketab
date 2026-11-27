@@ -1679,6 +1679,335 @@ BEGIN
   SET LOCAL ROLE hk_app;
 END $$;
 
+-- ---------- T30: دور یکپارچه‌سازی — حصار نوشتن مستأجر غیرفعال، کار مکث‌شده، فهرست مجاز مجری‌ها، شرط ۴ D-32 شماره‌گذاری،
+--            سقف نگهداری، پیامک امنیتی، شرکت آزمایشی و سری دستگاه (RV-ARCH-07، RV-ARCH-03، RV-X2-09، RV-AST-22، D-32،
+--            D3-3، D3-5، D3-6). هر ادعا روی نسخهٔ پیش از این دور شکست می‌خورد. ----------
+-- T30.1 (active): کارها، زمان‌بندی‌ها و تحویل‌هایی که پیش از غیرفعال شدن ساخته یا برداشته شده‌اند؛ سپس read_only
+DO $$
+DECLARE t_a uuid := '0a000000-0000-7000-8000-000000000001'; j core.job; n int; sig bytea := decode(repeat('ab', 64), 'hex');
+BEGIN
+  PERFORM set_config('app.tenant_id', t_a::text, true);
+  PERFORM set_config('app.user_id', '', true);
+  PERFORM public.assert_true((SELECT count(*) FROM pg_trigger WHERE tgrelid = 'public.post_demo'::regclass AND tgname = 'trg_tenant_write_fence'
+                                AND (tgtype & 1) = 0 AND (tgtype & 2) = 2 AND (tgtype & (4|8|16)) = (4|8|16)) = 1,
+                             'T30 enable_tenant_rls installs the statement-level write fence on a later tenant table');
+  PERFORM public.assert_true(NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_tenant_write_fence'
+                                            AND tgrelid IN ('core.tenant_desired_state'::regclass, 'core.tenant_entitlement'::regclass)),
+                             'T30 desired-state tables are exempt from the fence');
+  PERFORM public.assert_true(EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'core.company'::regclass AND tgname = 'trg_tenant_write_fence'),
+                             'T30 foundation tables created before 10_core get the fence too');
+  INSERT INTO core.job (tenant_id, id, queue, kind, max_attempts) VALUES
+    (t_a, '0a000000-0000-7000-8000-0000003a0001', 'moadian',   'tax.moadian.send',     5),
+    (t_a, '0a000000-0000-7000-8000-0000003a0002', 'webhook',   'reports.sales.export', 5),
+    (t_a, '0a000000-0000-7000-8000-0000003a0003', 'migration', 'test.paused',          2),
+    (t_a, '0a000000-0000-7000-8000-0000003a0005', 'heavy',     'core.export.build',    5),
+    (t_a, '0a000000-0000-7000-8000-0000003a0006', 'moadian',   'tax.moadian.resend',   5);
+  INSERT INTO core.job (tenant_id, id, queue, kind, max_attempts, priority) VALUES
+    (t_a, '0a000000-0000-7000-8000-0000003a0004', 'migration', 'test.reap', 1, 0),
+    (t_a, '0a000000-0000-7000-8000-0000003a0007', 'moadian',   'test.moadian_paused', 5, 0);
+  INSERT INTO core.job_schedule (tenant_id, kind, queue, cron, next_fire_at, code) VALUES
+    (t_a, 'test.paused_sched', 'default',     '0 1 * * *', now() - interval '1 minute', 'test.t30_paused'),
+    (t_a, 'core.audit.verify', 'maintenance', '0 2 * * *', now() - interval '1 minute', 'test.t30_audit');
+  INSERT INTO core.outbox_event (tenant_id, id, event_type, aggregate_type, aggregate_id, payload) VALUES
+    (t_a, '0a000000-0000-7000-8000-0000003ae003', 'test.thing.updated', 'test.thing', gen_random_uuid(), '{}');
+  SET LOCAL ROLE hk_dispatcher;
+  PERFORM set_config('app.tenant_id', '', true);
+  SELECT * INTO j FROM core.job_claim(ARRAY['migration'], 'w30', 1, 60, 1);
+  PERFORM public.assert_true(j.id = '0a000000-0000-7000-8000-0000003a0004' AND j.attempts = 1, 'T30 job claimed while active (attempts = max)');
+  PERFORM count(*) FROM core.outbox_claim(ARRAY['test.wild'], 'r30', 500, 60, 500);
+  PERFORM public.assert_true((SELECT status FROM core.outbox_delivery WHERE event_id = '0a000000-0000-7000-8000-0000003ae003' AND subscriber = 'test.wild') = 'running',
+                             'T30 delivery claimed while active');
+  SET LOCAL ROLE hk_app;
+  PERFORM set_config('app.tenant_id', t_a::text, true);
+  INSERT INTO core.outbox_event (tenant_id, id, event_type, aggregate_type, aggregate_id, payload) VALUES
+    (t_a, '0a000000-0000-7000-8000-0000003ae001', 'core.audit.checkpoint_created', 'core.audit', gen_random_uuid(), '{}'),
+    (t_a, '0a000000-0000-7000-8000-0000003ae002', 'test.thing.updated', 'test.thing', gen_random_uuid(), '{}');
+  PERFORM public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', t_a, 'version', 100, 'status', 'read_only')::text,
+                                                      sig, 'plt-2026-1') = 'applied', 'T30 tenant becomes read_only (dunning)');
+  PERFORM public.assert_true((SELECT status_since FROM core.tenant) = now(), 'T30 status change moves status_since (RV-ARCH-03)');
+END $$;
+
+-- T30.2 (read_only): حصار پایگاه داده، کار و تحویل ردهٔ pause، رده‌های write و read، حوزهٔ job/delivery/route
+DO $$
+DECLARE t_a uuid := '0a000000-0000-7000-8000-000000000001'; j core.job; n int; tok text;
+        jw uuid := '0a000000-0000-7000-8000-0000003a0001'; jr uuid := '0a000000-0000-7000-8000-0000003a0002';
+        jp uuid := '0a000000-0000-7000-8000-0000003a0003'; jx uuid := '0a000000-0000-7000-8000-0000003a0004';
+        ev uuid := '0a000000-0000-7000-8000-0000003ae001'; ev2 uuid := '0a000000-0000-7000-8000-0000003ae002';
+        ev3 uuid := '0a000000-0000-7000-8000-0000003ae003';
+BEGIN
+  PERFORM set_config('app.tenant_id', t_a::text, true);
+  PERFORM set_config('app.user_id', '', true);
+  PERFORM public.expect_error('T30 write in a read_only tenant is refused by the database (stale route cache cannot write)',
+    $q$INSERT INTO public.post_demo (tenant_id, note) VALUES ('0a000000-0000-7000-8000-000000000001', 't30-x')$q$, '25006');
+  PERFORM public.expect_error('T30 a statement that touches no row is fenced too',
+    $q$UPDATE public.post_demo SET note = note WHERE false$q$, '25006');
+  PERFORM public.expect_error('T30 core tables are fenced',
+    $q$INSERT INTO core.job (tenant_id, queue, kind) VALUES ('0a000000-0000-7000-8000-000000000001', 'default', 'test.blocked')$q$, '25006');
+  PERFORM set_config('hk.tenant_write_scope', 'desired_state', true);
+  PERFORM public.expect_error('T30 a forged desired_state scope is fenced (no desired state applied in this transaction)',
+    $q$INSERT INTO public.post_demo (tenant_id, note) VALUES ('0a000000-0000-7000-8000-000000000001', 't30-x')$q$, '25006');
+  PERFORM set_config('hk.tenant_write_scope', 'route:sales.invoice.create', true);
+  PERFORM public.expect_error('T30 a route outside the allowlist is fenced',
+    $q$INSERT INTO public.post_demo (tenant_id, note) VALUES ('0a000000-0000-7000-8000-000000000001', 't30-x')$q$, '25006');
+  PERFORM set_config('hk.tenant_write_scope', 'route:pos.sync.push', true);
+  INSERT INTO public.post_demo (tenant_id, note) VALUES (t_a, 't30-route');
+  PERFORM set_config('hk.tenant_write_scope', '', true);
+  PERFORM public.assert_true(EXISTS (SELECT 1 FROM public.post_demo WHERE note = 't30-route'), 'T30 allowlisted route writes in read_only');
+
+  -- dispatcher: reaper مکث می‌کند (نه dead)، کار و تحویل pause برداشته نمی‌شوند، رده‌های write/read برداشته می‌شوند
+  SET LOCAL ROLE hk_dispatcher;
+  PERFORM set_config('app.tenant_id', '', true);
+  UPDATE core.job SET lease_expires_at = now() - interval '1 second' WHERE id = jx;
+  UPDATE core.outbox_delivery SET lease_expires_at = now() - interval '1 second' WHERE event_id = ev3 AND subscriber = 'test.wild';
+  n := core.job_reap_expired(500);
+  PERFORM public.assert_true((SELECT status = 'queued' AND attempts = 0 AND last_error ->> 'code' = 'tenant_read_only' FROM core.job WHERE id = jx),
+                             'T30 reaper pauses a job of a read_only tenant without counting the attempt (never dead)');
+  PERFORM public.assert_true((SELECT status = 'pending' AND attempts = 0 FROM core.outbox_delivery WHERE event_id = ev3 AND subscriber = 'test.wild'),
+                             'T30 reaper pauses a delivery of a read_only tenant without counting the attempt');
+  PERFORM public.assert_true(NOT EXISTS (SELECT 1 FROM core.job_claim(ARRAY['migration'], 'w30', 10, 60, 10)),
+                             'T30 pause-class jobs of a read_only tenant are not claimed');
+  PERFORM public.assert_true((SELECT bool_and(status = 'queued' AND attempts = 0) FROM core.job WHERE id IN (jp, jx)),
+                             'T30 paused jobs stay queued with no attempt counted');
+  SELECT * INTO j FROM core.job_claim(ARRAY['moadian'], 'w30', 10, 60, 10);
+  PERFORM public.assert_true(j.id = jw, 'T30 allowlisted write-class job (tax.moadian.%) is claimed in read_only, never a paused job of the same queue');
+  SELECT * INTO j FROM core.job_claim(ARRAY['webhook'], 'w30', 10, 60, 10);
+  PERFORM public.assert_true(j.id = jr, 'T30 allowlisted read-class job (reports.%.export) is claimed in read_only');
+  SELECT count(*) INTO n FROM core.outbox_claim(ARRAY['uplink','platform_link.audit_anchor','test.wild'], 'r30', 500, 60, 500) x
+   WHERE x.tenant_id = t_a AND x.subscriber = 'test.wild';
+  PERFORM public.assert_true(n = 0, 'T30 pause-class subscriber deliveries of a read_only tenant are not claimed');
+  PERFORM public.assert_true((SELECT count(*) FROM core.outbox_delivery WHERE event_id = ev AND status = 'running'
+                                AND subscriber IN ('uplink','platform_link.audit_anchor')) = 2,
+                             'T30 allowlisted subscribers (uplink, audit anchor) are claimed in read_only');
+  PERFORM public.assert_true((SELECT status = 'pending' AND attempts = 0 FROM core.outbox_delivery WHERE event_id = ev2 AND subscriber = 'test.wild'),
+                             'T30 paused delivery stays pending');
+  PERFORM public.assert_true(NOT EXISTS (SELECT 1 FROM core.schedule_due(100) s WHERE s.code = 'test.t30_paused'),
+                             'T30 schedules of a read_only tenant are not fired');
+  PERFORM public.assert_true(EXISTS (SELECT 1 FROM core.schedule_due(100) s WHERE s.code = 'test.t30_audit'),
+                             'T30 allowlisted schedule kind still fires in read_only');
+
+  -- رده write: حوزهٔ job با lock_token درست می‌نویسد؛ توکن غلط حصار می‌خورد؛ صف مرده (نوشتن تریگری) هم می‌گذرد
+  SET LOCAL ROLE hk_app;
+  PERFORM set_config('app.tenant_id', t_a::text, true);
+  tok := (SELECT lock_token::text FROM core.job WHERE id = jw);
+  PERFORM set_config('hk.tenant_write_scope', 'job:' || jw, true);
+  PERFORM set_config('app.job_lock_token', tok, true);
+  INSERT INTO public.post_demo (tenant_id, note) VALUES (t_a, 't30-job');
+  PERFORM set_config('app.job_lock_token', gen_random_uuid()::text, true);
+  PERFORM public.expect_error('T30 job scope with a wrong lock_token is fenced',
+    $q$INSERT INTO public.post_demo (tenant_id, note) VALUES ('0a000000-0000-7000-8000-000000000001', 't30-x')$q$, '25006');
+  PERFORM set_config('app.job_lock_token', tok, true);
+  UPDATE core.job SET status = 'dead', finished_at = now(), lock_token = NULL, lease_owner = NULL, lease_expires_at = NULL,
+                      last_error = '{"code":"t30"}' WHERE id = jw;
+  PERFORM public.assert_true(EXISTS (SELECT 1 FROM core.job WHERE kind = 'core.job.dead_letter_notify' AND dedupe_key = 'dead:' || jw),
+                             'T30 dead-letter notice of an allowlisted job is written in read_only (trigger write inherits the fence decision)');
+  -- رده read: handler نمی‌نویسد؛ تکمیل فقط core.job را با همان توکن می‌نویسد
+  tok := (SELECT lock_token::text FROM core.job WHERE id = jr);
+  PERFORM set_config('hk.tenant_write_scope', 'job:' || jr, true);
+  PERFORM set_config('app.job_lock_token', tok, true);
+  PERFORM public.expect_error('T30 read-class job cannot write business data',
+    $q$INSERT INTO public.post_demo (tenant_id, note) VALUES ('0a000000-0000-7000-8000-000000000001', 't30-x')$q$, '25006');
+  UPDATE core.job SET status = 'succeeded', finished_at = now(), result = '{"file":"t30"}', lock_token = NULL, lease_owner = NULL,
+                      lease_expires_at = NULL WHERE id = jr;
+  PERFORM public.assert_true((SELECT status FROM core.job WHERE id = jr) = 'succeeded', 'T30 read-class completion writes only core.job');
+  -- حوزهٔ delivery: lease همین worker
+  PERFORM set_config('app.job_lock_token', '', true);
+  PERFORM set_config('hk.tenant_write_scope', 'delivery:' || ev || ':platform_link.audit_anchor', true);
+  PERFORM set_config('app.worker_id', 'someone-else', true);
+  PERFORM public.expect_error('T30 delivery scope with a foreign lease is fenced',
+    $q$INSERT INTO public.post_demo (tenant_id, note) VALUES ('0a000000-0000-7000-8000-000000000001', 't30-x')$q$, '25006');
+  PERFORM set_config('app.worker_id', 'r30', true);
+  INSERT INTO public.post_demo (tenant_id, note) VALUES (t_a, 't30-delivery');
+  PERFORM set_config('hk.tenant_write_scope', 'delivery:' || ev || ':uplink', true);
+  UPDATE core.outbox_delivery SET status = 'done', done_at = now(), lease_owner = NULL, lease_expires_at = NULL
+   WHERE event_id = ev AND subscriber = 'uplink';
+  PERFORM public.assert_true((SELECT status FROM core.outbox_delivery WHERE event_id = ev AND subscriber = 'uplink') = 'done',
+                             'T30 uplink delivery completes in read_only');
+  PERFORM set_config('hk.tenant_write_scope', '', true);
+  PERFORM set_config('app.worker_id', '', true);
+END $$;
+
+-- T30.3 (exporting): مسیر هرگز، کار صدور بله، کار مؤدیان نه
+DO $$
+DECLARE t_a uuid := '0a000000-0000-7000-8000-000000000001'; j core.job; sig bytea := decode(repeat('ab', 64), 'hex');
+BEGIN
+  PERFORM set_config('app.tenant_id', t_a::text, true);
+  PERFORM set_config('app.user_id', '', true);
+  PERFORM public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', t_a, 'version', 101, 'status', 'exporting')::text,
+                                                      sig, 'plt-2026-1') = 'applied', 'T30 tenant becomes exporting (move)');
+  PERFORM set_config('hk.tenant_write_scope', 'route:pos.sync.push', true);
+  PERFORM public.expect_error('T30 allowlisted route is fenced in exporting',
+    $q$INSERT INTO public.post_demo (tenant_id, note) VALUES ('0a000000-0000-7000-8000-000000000001', 't30-x')$q$, '25006');
+  PERFORM set_config('hk.tenant_write_scope', '', true);
+  SET LOCAL ROLE hk_dispatcher;
+  PERFORM set_config('app.tenant_id', '', true);
+  PERFORM public.assert_true(NOT EXISTS (SELECT 1 FROM core.job_claim(ARRAY['moadian'], 'w30', 10, 60, 10)),
+                             'T30 tax.moadian jobs pause in exporting');
+  SELECT * INTO j FROM core.job_claim(ARRAY['heavy'], 'w30', 10, 60, 10);
+  PERFORM public.assert_true(j.id = '0a000000-0000-7000-8000-0000003a0005', 'T30 core.export.build is claimed in exporting');
+  SET LOCAL ROLE hk_app;
+  PERFORM set_config('app.tenant_id', t_a::text, true);
+  PERFORM set_config('hk.tenant_write_scope', 'job:' || j.id, true);
+  PERFORM set_config('app.job_lock_token', j.lock_token::text, true);
+  INSERT INTO public.post_demo (tenant_id, note) VALUES (t_a, 't30-export');
+  UPDATE core.job SET status = 'succeeded', finished_at = now(), lock_token = NULL, lease_owner = NULL, lease_expires_at = NULL WHERE id = j.id;
+  PERFORM set_config('hk.tenant_write_scope', '', true);
+  PERFORM set_config('app.job_lock_token', '', true);
+END $$;
+
+-- T30.4 (دوباره active): کار و زمان‌بندی مکث‌شده ادامه می‌یابند
+DO $$
+DECLARE t_a uuid := '0a000000-0000-7000-8000-000000000001'; n int; sig bytea := decode(repeat('ab', 64), 'hex');
+BEGIN
+  PERFORM set_config('app.tenant_id', t_a::text, true);
+  PERFORM set_config('app.user_id', '', true);
+  PERFORM public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', t_a, 'version', 102, 'status', 'active')::text,
+                                                      sig, 'plt-2026-1') = 'applied', 'T30 tenant active again');
+  INSERT INTO public.post_demo (tenant_id, note) VALUES (t_a, 't30-active');
+  SET LOCAL ROLE hk_dispatcher;
+  PERFORM set_config('app.tenant_id', '', true);
+  SELECT count(*) INTO n FROM core.job_claim(ARRAY['migration'], 'w30', 10, 60, 10) x
+   WHERE x.id IN ('0a000000-0000-7000-8000-0000003a0003', '0a000000-0000-7000-8000-0000003a0004');
+  PERFORM public.assert_true(n = 1, 'T30 paused job runs once the tenant is active again (queue cap 1)');
+  SELECT count(*) INTO n FROM core.job_claim(ARRAY['moadian'], 'w30', 10, 60, 10) x
+   WHERE x.id IN ('0a000000-0000-7000-8000-0000003a0006', '0a000000-0000-7000-8000-0000003a0007');
+  PERFORM public.assert_true(n = 1, 'T30 moadian jobs paused during exporting run after reactivation (queue cap 1)');
+  PERFORM public.assert_true(EXISTS (SELECT 1 FROM core.schedule_due(100) s WHERE s.code = 'test.t30_paused'), 'T30 paused schedule fires after reactivation');
+  PERFORM public.assert_true(EXISTS (SELECT 1 FROM core.outbox_claim(ARRAY['test.wild'], 'r30', 500, 60, 500) x
+                                      WHERE x.event_id = '0a000000-0000-7000-8000-0000003ae002' AND x.attempts = 1),
+                             'T30 paused delivery is delivered after reactivation');
+  SET LOCAL ROLE hk_app;
+END $$;
+
+-- T30.5: شرط ۴ D-32 — هر definer مستأجری هسته tenant_id را خودش با core.current_tenant_id() مقایسه می‌کند
+DO $$
+DECLARE v text;
+BEGIN
+  SELECT string_agg(p.oid::regprocedure::text, ', ' ORDER BY 1) INTO v
+    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace AND n.nspname = 'core' JOIN pg_roles r ON r.oid = p.proowner
+   WHERE p.prosecdef AND r.rolname = 'hk_core_definer' AND p.prorettype <> 'trigger'::regtype
+     AND has_function_privilege('hk_app', p.oid, 'EXECUTE') AND p.proname NOT LIKE 'auth\_resolve\_%'
+     AND pg_get_functiondef(p.oid) !~ '(current_tenant_id|require_tenant|assert_tenant)';
+  PERFORM public.assert_true(v IS NULL, 'T30 tenant-scoped core definers check app.tenant_id themselves (D-32 condition 4): ' || coalesce(v, ''));
+END $$;
+
+-- T30.6: پیامک امنیتی هرگز held نمی‌شود؛ پیامک عادی held با شارژ دوباره صف می‌شود (D3-5)
+DO $$
+DECLARE t_a uuid := '0a000000-0000-7000-8000-000000000001'; nid uuid; nid2 uuid;
+BEGIN
+  PERFORM set_config('app.tenant_id', t_a::text, true);
+  INSERT INTO core.notification (tenant_id, category, template_code, channel, recipient_address, status, held_reason)
+  VALUES (t_a, 'core.system', 'core.job_dead', 'sms', '09120000001', 'held', 'sms_credit_exhausted') RETURNING id INTO nid;
+  PERFORM public.assert_true(NOT EXISTS (SELECT 1 FROM core.job WHERE dedupe_key = 'ntf:' || nid), 'T30 a held SMS is not queued for sending');
+  PERFORM public.expect_error('T30 a security SMS (OTP) is never held for SMS credit (D3-5)',
+    $q$INSERT INTO core.notification (tenant_id, category, template_code, channel, recipient_address, status, held_reason)
+       VALUES ('0a000000-0000-7000-8000-000000000001', 'core.security', 'core.otp', 'sms', '09120000001', 'held', 'sms_credit_exhausted')$q$,
+    'HK_NTF_SECURITY_HELD');
+  PERFORM public.expect_error('T30 held needs its reason',
+    $q$INSERT INTO core.notification (tenant_id, category, template_code, channel, recipient_address, status)
+       VALUES ('0a000000-0000-7000-8000-000000000001', 'core.system', 'core.job_dead', 'sms', '09120000001', 'held')$q$, '23514');
+  PERFORM public.expect_error('T30 only SMS is held',
+    $q$INSERT INTO core.notification (tenant_id, category, template_code, channel, recipient_address, status, held_reason)
+       VALUES ('0a000000-0000-7000-8000-000000000001', 'core.system', 'core.job_dead', 'email', 'a@example.ir', 'held', 'sms_credit_exhausted')$q$, '23514');
+  UPDATE core.notification SET status = 'pending', held_reason = NULL WHERE id = nid;
+  PERFORM public.assert_true(EXISTS (SELECT 1 FROM core.job WHERE dedupe_key = 'ntf:' || nid AND kind = 'core.notification.send' AND status = 'queued'),
+                             'T30 credit top-up re-queues a held SMS');
+  UPDATE core.notification SET status = 'held', held_reason = 'sms_credit_exhausted' WHERE id = nid;
+  UPDATE core.notification SET status = 'pending', held_reason = NULL WHERE id = nid;
+  PERFORM public.assert_true((SELECT count(*) FROM core.job WHERE dedupe_key = 'ntf:' || nid AND status IN ('queued','running')) = 1,
+                             'T30 re-queue of an already queued SMS is idempotent');
+  UPDATE core.notification SET status = 'held', held_reason = 'sms_credit_exhausted' WHERE id = nid;
+  PERFORM public.expect_error('T30 a held notification cannot jump to sent',
+    format($q$UPDATE core.notification SET status = 'sent', held_reason = NULL, sent_at = now() WHERE id = %L$q$, nid), 'HK_CORE_INVALID_TRANSITION');
+  INSERT INTO core.notification (tenant_id, category, template_code, channel, recipient_address)
+  VALUES (t_a, 'core.system', 'core.job_dead', 'sms', '09120000001') RETURNING id INTO nid2;
+  UPDATE core.notification SET status = 'sent', sent_at = now() WHERE id = nid2;
+  PERFORM public.expect_error('T30 a sent notification is never held',
+    format($q$UPDATE core.notification SET status = 'held', held_reason = 'sms_credit_exhausted' WHERE id = %L$q$, nid2), 'HK_CORE_INVALID_TRANSITION');
+END $$;
+
+-- T30.7: شرکت آزمایشی (rehearsal) بیرون از سقف پلن است (D3-3)
+DO $$
+DECLARE t_a uuid := '0a000000-0000-7000-8000-000000000001'; sig bytea := decode(repeat('ab', 64), 'hex');
+BEGIN
+  PERFORM set_config('app.tenant_id', t_a::text, true);
+  PERFORM set_config('app.user_id', '', true);
+  PERFORM public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', t_a, 'version', 103, 'status', 'active',
+                               'entitlements', jsonb_build_array(jsonb_build_object('key', 'core.companies', 'limit', 1, 'enforcement', 'hard'),
+                                                                 jsonb_build_object('key', 'core.branches', 'limit', 1, 'enforcement', 'hard')))::text,
+                                                      sig, 'plt-2026-1') = 'applied', 'T30 plan limits: 1 company, 1 branch');
+  INSERT INTO core.company (tenant_id, id, code, name, kind) VALUES (t_a, '0a000000-0000-7000-8000-0000000000c2', 'RH1', 'شرکت آزمایشی', 'rehearsal');
+  INSERT INTO core.branch (tenant_id, company_id, code, name) VALUES (t_a, '0a000000-0000-7000-8000-0000000000c2', 'main', 'شعبهٔ مرکزی');
+  SET CONSTRAINTS ALL IMMEDIATE;
+  PERFORM public.expect_error('T30 a second live company still hits the plan limit',
+    $q$INSERT INTO core.company (tenant_id, code, name) VALUES ('0a000000-0000-7000-8000-000000000001', 'C9', 'شرکت دوم')$q$, 'HK_CORE_ENTITLEMENT_LIMIT');
+  SET CONSTRAINTS ALL DEFERRED;
+  PERFORM public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', t_a, 'version', 104, 'status', 'active',
+                                                                         'entitlements', '[]'::jsonb)::text, sig, 'plt-2026-1') = 'applied',
+                             'T30 plan limits removed');
+END $$;
+
+-- T30.8: سری دستگاه پیشونددار و یکتا (D3-6)
+DO $$
+BEGIN
+  PERFORM set_config('app.tenant_id', '0a000000-0000-7000-8000-000000000001', true);
+  PERFORM public.expect_error('T30 a device series needs a device prefix before {seq} (D3-6)',
+    $q$INSERT INTO core.number_series (tenant_id, company_id, code, name, doc_type, scope, branch_id, device_id, allocation, pattern, reset_policy, is_default)
+       VALUES ('0a000000-0000-7000-8000-000000000001', '0a000000-0000-7000-8000-0000000000c1', 'dev1x', 'x', 'pos.sale', 'device',
+               '0a000000-0000-7000-8000-0000000000b1', '0a000000-0000-7000-8000-0000000d0001', 'device', '{jy}-{seq}', 'jalali_year', false)$q$, '23514');
+  PERFORM public.expect_error('T30 two device series of a company never share a pattern (same printed number)',
+    $q$INSERT INTO core.number_series (tenant_id, company_id, code, name, doc_type, scope, branch_id, device_id, allocation, pattern, reset_policy, is_default)
+       VALUES ('0a000000-0000-7000-8000-000000000001', '0a000000-0000-7000-8000-0000000000c1', 'dev1y', 'x', 'pos.sale', 'device',
+               '0a000000-0000-7000-8000-0000000000b1', '0a000000-0000-7000-8000-0000000d0001', 'device', '{device}-{jy}-{seq}', 'jalali_year', false)$q$, '23505');
+END $$;
+RESET ROLE;
+
+-- T30.9: شرط ۴ D-32 رفتاری — حتی اگر policy تازه‌ای سری مستأجر دیگر را به مالک definer نشان دهد، توابع شماره‌گذاری آن را نمی‌پذیرند
+BEGIN;
+CREATE POLICY t30_probe ON core.number_series FOR SELECT TO hk_core_definer USING (true);
+SET LOCAL ROLE hk_app;
+DO $$
+BEGIN
+  PERFORM set_config('app.tenant_id', '0a000000-0000-7000-8000-000000000001', true);
+  PERFORM public.expect_error('T30 number_next refuses a series of another tenant even if a policy leaks it',
+    $q$SELECT * FROM core.number_next('0b000000-0000-7000-8000-000000050001', 'jy:1405', 'JV-{seq}', 'ledger.journal', gen_random_uuid())$q$,
+    'HK_NUM_SERIES_NOT_FOUND');
+  PERFORM public.expect_error('T30 number_reserve_range refuses a series of another tenant',
+    $q$SELECT core.number_reserve_range('0b000000-0000-7000-8000-000000050001', 'all', '0a000000-0000-7000-8000-0000000d0001', 10)$q$,
+    'HK_NUM_SERIES_NOT_FOUND');
+  PERFORM public.expect_error('T30 number_record_external refuses a series of another tenant',
+    $q$SELECT core.number_record_external('0b000000-0000-7000-8000-000000050001', 'jy:1405', 5, 'X-5', 'ledger.journal', gen_random_uuid(),
+                                          '0a000000-0000-7000-8000-0000000d0001')$q$, 'HK_NUM_SERIES_NOT_FOUND');
+  PERFORM public.expect_error('T30 number_void_range refuses a series of another tenant',
+    $q$SELECT core.number_void_range('0b000000-0000-7000-8000-000000050001', 'jy:1405', 1, 1, 'آزمون ابطال')$q$, 'HK_NUM_SERIES_NOT_FOUND');
+END $$;
+ROLLBACK;
+
+-- T30.10: سقف دورهٔ نگهداری کلاس (RV-AST-22)
+BEGIN;
+INSERT INTO core.retention_class (code, basis, default_period, rules_param_key, min_period, max_period, action, description_key)
+VALUES ('test_capped', 'created_at', interval '90 days', NULL, interval '1 day', interval '365 days', 'delete', 'ret.test_capped');
+SELECT public.expect_error('T30 class cap below its minimum is rejected',
+  $q$INSERT INTO core.retention_class (code, basis, default_period, min_period, max_period, action, description_key)
+     VALUES ('test_bad_cap', 'created_at', interval '10 days', interval '30 days', interval '20 days', 'delete', 'x')$q$, '23514') \gset
+SET LOCAL ROLE hk_app;
+DO $$
+BEGIN
+  PERFORM set_config('app.tenant_id', '0a000000-0000-7000-8000-000000000001', true);
+  PERFORM public.expect_error('T30 tenant retention above the class cap is rejected (RV-AST-22)',
+    $q$INSERT INTO core.retention_override (tenant_id, class_code, period, set_by)
+       VALUES ('0a000000-0000-7000-8000-000000000001', 'test_capped', interval '400 days', '0a000000-0000-7000-8000-00000000a001')$q$, 'HK_RET_TOO_LONG');
+  INSERT INTO core.retention_override (tenant_id, class_code, period, set_by)
+  VALUES ('0a000000-0000-7000-8000-000000000001', 'test_capped', interval '300 days', '0a000000-0000-7000-8000-00000000a001');
+  PERFORM public.assert_true(core.retention_period('0a000000-0000-7000-8000-000000000001', 'test_capped') = interval '300 days',
+                             'T30 tenant retention within the cap applies');
+END $$;
+RESET ROLE;
+UPDATE core.retention_class SET max_period = interval '200 days' WHERE code = 'test_capped';
+SELECT public.assert_true(core.retention_period(:'A', 'test_capped') = interval '200 days',
+                          'T30 effective retention never exceeds the class cap (second layer)') \gset
+ROLLBACK;
+SET ROLE hk_app;
+
 -- ---------- T17: بردارهای مشترک نرمال‌سازی (همان فایل آزمون پایتون) ----------
 SELECT public.assert_true(count(*) = 0, 'T17 fa-norm-v1 vectors (SQL)')
   FROM jsonb_array_elements((:'fa_vectors')::jsonb -> 'vectors') v
@@ -1827,6 +2156,8 @@ SELECT public.assert_true(EXISTS (SELECT 1 FROM core.security_lint() WHERE objec
                           'T20 lint flags a dispatcher grant on a business table') \gset
 SELECT public.assert_true(EXISTS (SELECT 1 FROM core.security_lint() WHERE object = 'core.tenant.status' AND problem = 'app_can_update_tenant_control_column'),
                           'T20 lint flags hk_app UPDATE on tenant status') \gset
+SELECT public.assert_true(EXISTS (SELECT 1 FROM core.security_lint() WHERE object = 'zz_probe.t' AND problem = 'tenant_table_without_write_fence'),
+                          'T30 lint flags a tenant table without the write fence (RV-ARCH-07)') \gset
 ROLLBACK;
 
 -- RV-X4-01: راستی‌آزمایی درون‌ریزی .hkx ردیف نوشته‌شده در مستأجر دیگر و FK آویزانِ حالت replica را می‌گیرد
@@ -1925,5 +2256,64 @@ SELECT dblink_disconnect('t20_order') \gset
 SELECT public.assert_true((SELECT array_agg(payload ->> 'n' ORDER BY seq) FROM core.outbox_event
                             WHERE aggregate_id = '0a000000-0000-7000-8000-0000000aaa01') = ARRAY['first','second'],
                           'T20 commit order equals seq order per aggregate') \gset
+
+-- RV-ARCH-24: پاک‌سازی دوره‌ای کارهای سیستمی پایان‌یافته (موفق پس از ۷ روز، ناموفق پس از ۹۰ روز؛ در حال اجرا هرگز)
+BEGIN;
+INSERT INTO core.system_task_run (task, fire_at, claimed_by, claimed_at, finished_at, outcome) VALUES
+  ('test.t30', now() - interval '8 days',   'w', now() - interval '8 days',   now() - interval '8 days',   'succeeded'),
+  ('test.t30', now() - interval '6 days',   'w', now() - interval '6 days',   now() - interval '6 days',   'succeeded'),
+  ('test.t30', now() - interval '91 days',  'w', now() - interval '91 days',  now() - interval '91 days',  'failed'),
+  ('test.t30', now() - interval '89 days',  'w', now() - interval '89 days',  now() - interval '89 days',  'failed'),
+  ('test.t30', now() - interval '200 days', 'w', now() - interval '200 days', NULL, NULL);
+SET LOCAL ROLE hk_dispatcher;
+SELECT core.purge_ephemeral(5000) ->> 'system_task_run' AS t30_purged \gset
+SELECT core.purge_ephemeral(5000) ->> 'system_task_run' AS t30_purged_again \gset
+RESET ROLE;
+SELECT public.assert_true((SELECT array_agg(extract(day FROM now() - fire_at)::int ORDER BY fire_at) FROM core.system_task_run WHERE task = 'test.t30')
+                          = ARRAY[200, 89, 6] AND :t30_purged = 2 AND :t30_purged_again = 0,
+                          'T30 purge_ephemeral removes finished system task runs after 7/90 days and never a running one') \gset
+ROLLBACK;
+
+-- RV-ARCH-07: حصار + تخلیه با دو نشست واقعی (dblink). نویسنده‌ای که پیش از exporting آغاز کرده تخلیه می‌شود و نوشته‌اش در
+-- snapshot صدور هست؛ نوشتن تازه پس از exporting در پایگاه داده رد می‌شود (INV-OPS-13، INV-API-11)
+SELECT dblink_connect('t30_writer', format('dbname=%s port=%s user=postgres', current_database(), current_setting('port'))) \gset
+SELECT dblink_exec('t30_writer', 'BEGIN') AS t30_begin \gset
+SELECT * FROM dblink('t30_writer', $q$SELECT set_config('role', 'hk_app', true), set_config('app.tenant_id', '0a000000-0000-7000-8000-000000000001', true)$q$)
+  AS x(r text, t text) \gset
+SELECT dblink_exec('t30_writer', $q$INSERT INTO public.post_demo (tenant_id, note) VALUES ('0a000000-0000-7000-8000-000000000001', 't30-race')$q$) AS t30_ins \gset
+BEGIN;
+SET LOCAL ROLE hk_app;
+SELECT set_config('app.tenant_id', :'A', true) \gset
+SELECT public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', :'A', 'version', 105, 'status', 'exporting')::text,
+                                                   decode(repeat('ab', 64), 'hex'), 'plt-2026-1') = 'applied', 'T30 move: tenant exporting') \gset
+COMMIT;
+SELECT clock_timestamp() AS t30_since \gset
+SET ROLE hk_app;
+SELECT public.assert_true(NOT core.tenant_write_drain(:'t30_since', interval '300 milliseconds'),
+                          'T30 drain waits for a writer that began before exporting') \gset
+RESET ROLE;
+SELECT dblink_exec('t30_writer', 'COMMIT') AS t30_commit \gset
+SET ROLE hk_app;
+SELECT public.assert_true(core.tenant_write_drain(:'t30_since', interval '10 seconds'), 'T30 drain completes once that writer commits') \gset
+RESET ROLE;
+SELECT public.assert_true((SELECT count(*) FROM public.post_demo WHERE note = 't30-race') = 1,
+                          'T30 the drained write is in the export snapshot') \gset
+DO $$
+DECLARE v text;
+BEGIN
+  BEGIN
+    PERFORM dblink_exec('t30_writer', $q$SET ROLE hk_app; SELECT set_config('app.tenant_id', '0a000000-0000-7000-8000-000000000001', false);
+      INSERT INTO public.post_demo (tenant_id, note) VALUES ('0a000000-0000-7000-8000-000000000001', 't30-late')$q$);
+  EXCEPTION WHEN OTHERS THEN v := SQLERRM;
+  END;
+  PERFORM public.assert_true(v LIKE '%HK_TENANT_READ_ONLY%', 'T30 a write that starts after exporting is refused (got: ' || coalesce(v, 'success') || ')');
+END $$;
+SELECT dblink_disconnect('t30_writer') \gset
+BEGIN;
+SET LOCAL ROLE hk_app;
+SELECT set_config('app.tenant_id', :'A', true) \gset
+SELECT public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', :'A', 'version', 106, 'status', 'active')::text,
+                                                   decode(repeat('ab', 64), 'hex'), 'plt-2026-1') = 'applied', 'T30 move aborted: tenant active again') \gset
+COMMIT;
 
 \echo 'ALL 10_core TESTS PASSED'

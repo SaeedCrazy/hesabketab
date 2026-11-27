@@ -10,7 +10,8 @@
 --   psql -h localhost -p 5433 -U postgres -d ds_migration -v ON_ERROR_STOP=1 -f docs/design/sql/tests/60_migration_test.sql
 --
 -- ساختار (یک نشست psql که با superuser وصل می‌شود):
---   بخش ۱ (fixture، نقش postgres): مستأجر A و B، چهار شرکت، سه کاربر و عضویت، سال مالی ۱۴۰۵ هر شرکت، سه رضایت
+--   بخش ۱ (fixture، نقش postgres): مستأجر A و B، شش شرکت (C3 آزمایشی D3-3؛ C5 بی‌کدینگ D3-7؛ سرفصل ir.general روی
+--          C1..C4)، سه کاربر و عضویت، سال مالی ۱۴۰۵ هر شرکت، سه رضایت
 --          پشتیبانی، پروفایل منتشرشده، پیوست فرم کتبی، چند سند دفتر کل با منشأهای گوناگون (پیش از T15) و توابع
 --          کمکی public.mg_* (همه SECURITY INVOKER؛ با نقش فراخوان اجرا می‌شوند).
 --   بخش ۲ (assert، «SET ROLE hk_app»: نه مالک، NOBYPASSRLS): T01..T27، T21b و T31. هر DO block مستأجر و کاربر را با
@@ -19,12 +20,16 @@
 --   بخش ۳ (hk_readonly): T28 فقط خواندن و پنهان بودن ستون‌های راز.
 --   بخش ۴ (postgres): T29 کاتالوگ پروفایل و مترادف و لایهٔ دوم تریگرها (حتی برای مالک جدول‌ها)، T30 lint امنیتی هسته،
 --          رجیستری صدور و بستار FK آن، تحویل uplink، مجوزها و grantهای فقط‌افزودنی؛ T32 هم‌روندی با دو نشست واقعی
---          (dblink؛ در نبود افزونه SKIP)؛ T33 موجودی اشیای اسکیما و «زنده بودن» هر CHECK، FK و تریگر touch.
+--          (dblink؛ در نبود افزونه SKIP)؛ T34 قرارداد رویداد با پنل مالک (بازپخش در DDL واقعی 70_platform.sql) و بردارهای
+--          taxid بخش ۰۷ (RV-MG-10، RV-IT-12)؛ T35 شرکت آزمایشی: مدت نگهداری و پاک‌سازی خودکار (مستأجر P؛ D3-3)؛
+--          T36 توقف پیشاپیش با کار راه‌اندازی (D3-7)؛ T33 (آخر) موجودی اشیای اسکیما و «زنده بودن» هر CHECK، FK و تریگر touch.
 -- پوشش (RV-MG-11): جهش هر raise_error، هر assert_job_status/assert_human_act، فهرست دستی شرط‌های گیت، و حذف هر CHECK،
 -- UNIQUE و تریگر؛ نتیجه و بازمانده‌های دسترس‌ناپذیر در سند §۹-۷.
 -- خروجی موفق با «ALL 60_migration TESTS PASSED» پایان می‌یابد؛ هر شکست «TEST FAILED [...]» می‌دهد
 -- و psql با کد ≠ ۰ خارج می‌شود. بردارهای مشترک با همتای پایتون:
 --   -v hdr_vectors_file=docs/design/sql/tests/mig_header_norm_v1.json  -v taxid_vectors_file=docs/design/sql/tests/mig_taxid_v1.json
+-- و فقط‌خواندنی از بخش‌های دیگر: -v moadian_vectors_file=docs/design/sql/tests/moadian_taxid_vectors_v1.json (۰۷)
+--   -v platform_sql_file=docs/design/sql/70_platform.sql (۰۹؛ فقط متن DDL جدول آمار مهاجرت و تابع dict_kind با sed)
 -- =====================================================================
 \set ON_ERROR_STOP 1
 \set QUIET 1
@@ -38,8 +43,21 @@
 \else
   \set taxid_vectors_file docs/design/sql/tests/mig_taxid_v1.json
 \endif
+\if :{?moadian_vectors_file}
+\else
+  \set moadian_vectors_file docs/design/sql/tests/moadian_taxid_vectors_v1.json
+\endif
+\if :{?platform_sql_file}
+\else
+  \set platform_sql_file docs/design/sql/70_platform.sql
+\endif
 \set hdr_vectors `cat :hdr_vectors_file`
 \set taxid_vectors `cat :taxid_vectors_file`
+-- RV-IT-12: بردارهای taxid مشترک بخش ۰۷ (فقط خواندن). RV-MG-10: DDL واقعی جدول آمار مهاجرت و تابع dict_kind پنل مالک از
+-- 70_platform.sql (پایگاه کنترل جداست؛ T34 همین متن را در اسکیمای موقت mgplt بازسازی می‌کند و payloadها را در آن بازپخش می‌کند)
+\set moadian_vectors `cat :moadian_vectors_file`
+\set plt_job_stat_ddl `sed -n '/^CREATE TABLE IF NOT EXISTS platform.migration_job_stat (/,/^);/p' :platform_sql_file`
+\set plt_dict_kind_fn `sed -n '/^CREATE OR REPLACE FUNCTION platform.migration_dict_kind(/,/^\$\$;/p' :platform_sql_file`
 
 -- =====================================================================
 -- بخش ۱: fixture (postgres)
@@ -49,11 +67,15 @@ BEGIN;
 INSERT INTO core.tenant (id, slug, display_name) VALUES
   ('60a00000-0000-7000-8000-000000000001', 'mg-tenant-a', 'A'),
   ('60b00000-0000-7000-8000-000000000001', 'mg-tenant-b', 'B');
-INSERT INTO core.company (tenant_id, id, code, name) VALUES
-  ('60a00000-0000-7000-8000-000000000001', '60a00000-0000-7000-8000-0000000000c1', 'C1', 'کافه الف'),
-  ('60a00000-0000-7000-8000-000000000001', '60a00000-0000-7000-8000-0000000000c2', 'C2', 'کفش الف'),
-  ('60a00000-0000-7000-8000-000000000001', '60a00000-0000-7000-8000-0000000000c3', 'C3', 'شرکت تمرینی'),
-  ('60b00000-0000-7000-8000-000000000001', '60b00000-0000-7000-8000-0000000000c1', 'C1', 'برق ب');
+-- C3 شرکت آزمایشی تمرین انتقال داده است (D3-3: core.company.kind = 'rehearsal'؛ کار تمرینی فقط این‌جا). C4 شرکت زندهٔ کار
+-- عمومی آزمون‌ها، C5 شرکت زندهٔ بی‌کدینگ (D3-7: کار راه‌اندازی).
+INSERT INTO core.company (tenant_id, id, code, name, kind) VALUES
+  ('60a00000-0000-7000-8000-000000000001', '60a00000-0000-7000-8000-0000000000c1', 'C1', 'کافه الف', 'live'),
+  ('60a00000-0000-7000-8000-000000000001', '60a00000-0000-7000-8000-0000000000c2', 'C2', 'کفش الف', 'live'),
+  ('60a00000-0000-7000-8000-000000000001', '60a00000-0000-7000-8000-0000000000c3', 'C3', 'شرکت تمرینی', 'rehearsal'),
+  ('60a00000-0000-7000-8000-000000000001', '60a00000-0000-7000-8000-0000000000c4', 'C4', 'شرکت چهارم', 'live'),
+  ('60a00000-0000-7000-8000-000000000001', '60a00000-0000-7000-8000-0000000000c5', 'C5', 'شرکت بی‌کدینگ', 'live'),
+  ('60b00000-0000-7000-8000-000000000001', '60b00000-0000-7000-8000-0000000000c1', 'C1', 'برق ب', 'live');
 INSERT INTO core.app_user (id, kind, display_name) VALUES
   ('60a00000-0000-7000-8000-0000000000a1', 'human', 'مالک الف'),
   ('60a00000-0000-7000-8000-0000000000a2', 'human', 'حسابدار الف'),
@@ -97,6 +119,18 @@ END $$;
 SELECT public.mg_make_year('60a00000-0000-7000-8000-000000000001', '60a00000-0000-7000-8000-0000000000c1', '60a00000-0000-7000-8000-0000000000f1');
 SELECT public.mg_make_year('60a00000-0000-7000-8000-000000000001', '60a00000-0000-7000-8000-0000000000c2', '60a00000-0000-7000-8000-0000000000f2');
 SELECT public.mg_make_year('60a00000-0000-7000-8000-000000000001', '60a00000-0000-7000-8000-0000000000c3', '60a00000-0000-7000-8000-0000000000f3');
+SELECT public.mg_make_year('60a00000-0000-7000-8000-000000000001', '60a00000-0000-7000-8000-0000000000c4', '60a00000-0000-7000-8000-0000000000f4');
+SELECT public.mg_make_year('60a00000-0000-7000-8000-000000000001', '60a00000-0000-7000-8000-0000000000c5', '60a00000-0000-7000-8000-0000000000f5');
+-- تصمیم مالک D3-7: سرفصل پیش‌فرض کامل (ir.general v1، بخش ۰۳) روی شرکت‌هایی که کار ثبت‌کننده دارند؛ C5 عمداً بی‌کدینگ است
+DO $$
+BEGIN
+  PERFORM set_config('app.tenant_id', '60a00000-0000-7000-8000-000000000001', true);
+  PERFORM ledger.provision_tenant();
+  PERFORM ledger.apply_coa_template('60a00000-0000-7000-8000-0000000000c1', 'ir.general', 1);
+  PERFORM ledger.apply_coa_template('60a00000-0000-7000-8000-0000000000c2', 'ir.general', 1);
+  PERFORM ledger.apply_coa_template('60a00000-0000-7000-8000-0000000000c3', 'ir.general', 1);
+  PERFORM ledger.apply_coa_template('60a00000-0000-7000-8000-0000000000c4', 'ir.general', 1);
+END $$;
 SELECT public.mg_make_year('60b00000-0000-7000-8000-000000000001', '60b00000-0000-7000-8000-0000000000c1', '60b00000-0000-7000-8000-0000000000f1');
 
 -- ---------- توابع کمکی آزمون ----------
@@ -222,7 +256,8 @@ BEGIN
     INSERT INTO migration.agent_session (tenant_id, id, job_id, pairing_code_hash, expires_at, created_by)
     VALUES (t, a, p_job, public.mg_sha('pair' || a), now() + interval '1 hour', core.current_user_id());
     UPDATE migration.agent_session SET status = 'paired', agent_public_key = substr(public.mg_sha('key' || a), 1, 32),
-           paired_at = now(), agent_version = '2027.1.0', db_driver = 'pytds', trust_server_certificate = true WHERE id = a;
+           paired_at = now(), agent_version = '2027.1.0', host_os = 'Windows 10 Pro 22H2', host_os_build = 19045,
+           db_driver = 'pytds', trust_server_certificate = true WHERE id = a;
   END IF;
   INSERT INTO migration.package (tenant_id, id, job_id, upload_id, producer, agent_session_id, format_version, manifest, manifest_sha256,
                                  signer_key_id, source_system, source_db, extractor, amount_unit, date_mode, extracted_at, row_count_total)
@@ -362,21 +397,21 @@ BEGIN
   PERFORM public.mg_ctx('60a00000-0000-7000-8000-000000000001', '60a00000-0000-7000-8000-0000000000a2');
   PERFORM public.mg_expect_error('T03 job must start as draft',
     $q$INSERT INTO migration.job (tenant_id, company_id, title, source_system, channel, mode, cutover_date, amount_unit, status, created_by)
-       VALUES ('60a00000-0000-7000-8000-000000000001', '60a00000-0000-7000-8000-0000000000c3', 't', 'holoo', 'agent', 'opening',
+       VALUES ('60a00000-0000-7000-8000-000000000001', '60a00000-0000-7000-8000-0000000000c4', 't', 'holoo', 'agent', 'opening',
                '2026-03-21', 'IRR', 'mapping', '60a00000-0000-7000-8000-0000000000a2')$q$, 'HK_MIG_JOB_INITIAL');
   PERFORM public.mg_expect_error('T03 hesabfa has no agent channel',
-    $q$SELECT public.mg_new_job('60a00000-0000-7000-8000-0000000000c3', 'hesabfa', 'agent', 'opening')$q$, 'HK_MIG_CHANNEL');
+    $q$SELECT public.mg_new_job('60a00000-0000-7000-8000-0000000000c4', 'hesabfa', 'agent', 'opening')$q$, 'HK_MIG_CHANNEL');
   PERFORM public.mg_expect_error('T03 assisted needs a support grant',
     $q$INSERT INTO migration.job (tenant_id, company_id, title, source_system, channel, mode, cutover_date, amount_unit, assisted, created_by)
-       VALUES ('60a00000-0000-7000-8000-000000000001', '60a00000-0000-7000-8000-0000000000c3', 't', 'holoo', 'agent', 'opening',
+       VALUES ('60a00000-0000-7000-8000-000000000001', '60a00000-0000-7000-8000-0000000000c4', 't', 'holoo', 'agent', 'opening',
                '2026-03-21', 'IRR', true, '60a00000-0000-7000-8000-0000000000a2')$q$, '23514');
   PERFORM public.mg_expect_error('T03 unknown source system',
-    $q$SELECT public.mg_new_job('60a00000-0000-7000-8000-0000000000c3', 'nosuch', 'file', 'opening')$q$, 'HK_MIG_CHANNEL');
+    $q$SELECT public.mg_new_job('60a00000-0000-7000-8000-0000000000c4', 'nosuch', 'file', 'opening')$q$, 'HK_MIG_CHANNEL');
   PERFORM public.mg_expect_error('T03 creator must be a member',
     $q$INSERT INTO migration.job (tenant_id, company_id, title, source_system, channel, mode, cutover_date, amount_unit, created_by)
-       VALUES ('60a00000-0000-7000-8000-000000000001', '60a00000-0000-7000-8000-0000000000c3', 't', 'holoo', 'agent', 'opening',
+       VALUES ('60a00000-0000-7000-8000-000000000001', '60a00000-0000-7000-8000-0000000000c4', 't', 'holoo', 'agent', 'opening',
                '2026-03-21', 'IRR', '60b00000-0000-7000-8000-0000000000b1')$q$, '23503');
-  j := public.mg_new_job('60a00000-0000-7000-8000-0000000000c3', 'template', 'file', 'opening');
+  j := public.mg_new_job('60a00000-0000-7000-8000-0000000000c4', 'template', 'file', 'opening');
   PERFORM public.mg_expect_error('T03 file job needs the data-owner consent',
     format($q$UPDATE migration.job SET status = 'awaiting_source' WHERE id = %L$q$, j), 'HK_MIG_CONSENT_REQUIRED: an active data-owner consent');
   UPDATE migration.job SET status = 'cancelled' WHERE id = j;
@@ -389,13 +424,13 @@ BEGIN
   PERFORM public.mg_expect_error('T03 the unit is confirmed at creation only by the acting user',
     $q$INSERT INTO migration.job (tenant_id, company_id, title, source_system, channel, mode, cutover_date, amount_unit,
                                  amount_unit_confirmed_by, amount_unit_confirmed_at, created_by)
-       VALUES ('60a00000-0000-7000-8000-000000000001', '60a00000-0000-7000-8000-0000000000c3', 't', 'holoo', 'agent', 'opening',
+       VALUES ('60a00000-0000-7000-8000-000000000001', '60a00000-0000-7000-8000-0000000000c4', 't', 'holoo', 'agent', 'opening',
                '2026-03-21', 'IRR', '60a00000-0000-7000-8000-0000000000a1', now(), '60a00000-0000-7000-8000-0000000000a2')$q$, 'HK_MIG_ACTOR');
   PERFORM public.mg_expect_error('T03 status timestamps are gate-managed',
     format($q$UPDATE migration.job SET status_changed_at = now() - interval '1 day' WHERE id = %L$q$, j), 'HK_MIG_JOB_IMMUTABLE: status timestamps');
   PERFORM public.mg_expect_error('T03 locked_at only with go-live (live ⇔ locked_at)',
     $q$INSERT INTO migration.job (tenant_id, company_id, title, source_system, channel, mode, cutover_date, amount_unit, locked_at, created_by)
-       VALUES ('60a00000-0000-7000-8000-000000000001', '60a00000-0000-7000-8000-0000000000c3', 't', 'holoo', 'agent', 'opening',
+       VALUES ('60a00000-0000-7000-8000-000000000001', '60a00000-0000-7000-8000-0000000000c4', 't', 'holoo', 'agent', 'opening',
                '2026-03-21', 'IRR', now(), '60a00000-0000-7000-8000-0000000000a2')$q$, 'HK_MIG_JOB_INITIAL');
   PERFORM public.mg_expect_error('T03 job delete forbidden (no grant)', format($q$DELETE FROM migration.job WHERE id = %L$q$, j), '42501');
   PERFORM public.mg_expect_error('T03 company immutable',
@@ -572,7 +607,29 @@ BEGIN
     format($q$UPDATE migration.agent_session SET status = 'paired', paired_at = now() WHERE id = %L$q$, a), '23514');
   PERFORM public.mg_expect_error('T06 Ed25519 key is 32 bytes',
     format($q$UPDATE migration.agent_session SET status = 'paired', paired_at = now(), agent_public_key = '\x0102'::bytea WHERE id = %L$q$, a), '23514');
-  UPDATE migration.agent_session SET status = 'paired', paired_at = now(), agent_public_key = public.mg_sha('k1') WHERE id = a;
+  -- تصمیم مالک D3-1 (INV-MIG-43): عامل فقط روی ویندوز ۱۰ یا Windows Server 2016 به بالا (build ≥ 10240) جفت می‌شود
+  PERFORM public.mg_expect_error('T06 D3-1 an agent on Windows 8.1 / Server 2012 R2 (build 9600) never pairs',
+    format($q$UPDATE migration.agent_session SET status = 'paired', paired_at = now(), agent_public_key = sha256('k1'), host_os_build = 9600
+               WHERE id = %L$q$, a), '23514');
+  PERFORM public.mg_expect_error('T06 D3-1 an agent on Windows 7 / Server 2008 R2 (build 7601) never pairs',
+    format($q$UPDATE migration.agent_session SET status = 'paired', paired_at = now(), agent_public_key = sha256('k1'), host_os_build = 7601
+               WHERE id = %L$q$, a), '23514');
+  PERFORM public.mg_expect_error('T06 D3-1 an agent with an unknown host build never pairs',
+    format($q$UPDATE migration.agent_session SET status = 'paired', paired_at = now(), agent_public_key = sha256('k1') WHERE id = %L$q$, a), '23514');
+  BEGIN
+    UPDATE migration.agent_session SET status = 'paired', paired_at = now(), agent_public_key = sha256('k1'), host_os_build = 9600 WHERE id = a;
+    RAISE EXCEPTION 'TEST FAILED [T06 D3-1 build 9600 paired]';
+  EXCEPTION WHEN check_violation THEN
+    DECLARE v_con text; BEGIN
+      GET STACKED DIAGNOSTICS v_con = CONSTRAINT_NAME;
+      PERFORM public.mg_assert(v_con = 'agent_session_min_os', 'T06 D3-1 the minimum OS is its own constraint: ' || v_con);
+    END;
+  END;
+  UPDATE migration.agent_session SET status = 'paired', paired_at = now(), agent_public_key = public.mg_sha('k1'),
+         host_os = 'Windows Server 2016', host_os_build = 14393 WHERE id = a;
+  PERFORM public.mg_assert((SELECT status = 'paired' FROM migration.agent_session WHERE id = a), 'T06 D3-1 Windows Server 2016 (build 14393) pairs');
+  PERFORM public.mg_expect_error('T06 D3-1 a paired session cannot fall below the minimum OS',
+    format($q$UPDATE migration.agent_session SET host_os_build = 9200 WHERE id = %L$q$, a), '23514');
   PERFORM public.mg_expect_error('T06 pairing code single-use',
     format($q$UPDATE migration.agent_session SET pairing_code_hash = sha256('again') WHERE id = %L$q$, a), 'HK_MIG_IMMUTABLE_FIELD: pairing code');
   PERFORM public.mg_expect_error('T06 agent key bound once',
@@ -1843,11 +1900,11 @@ DECLARE t uuid := '60a00000-0000-7000-8000-000000000001'; jd uuid; w uuid := '60
 BEGIN
   PERFORM public.mg_ctx(t, '60a00000-0000-7000-8000-0000000000a2');
   -- گذار failed → validated حذف شد (RV-MG-06)؛ failed بی failure_code ممنوع است
-  jf := public.mg_new_job('60a00000-0000-7000-8000-0000000000c3', 'template', 'file', 'opening');
+  jf := public.mg_new_job('60a00000-0000-7000-8000-0000000000c4', 'template', 'file', 'opening');
   PERFORM public.mg_open(jf);
   PERFORM public.mg_stage(jf, 1);
   PERFORM public.mg_party(jf, 'F1');
-  PERFORM public.mg_validate(jf, '60a00000-0000-7000-8000-0000000000f3');
+  PERFORM public.mg_validate(jf, '60a00000-0000-7000-8000-0000000000f4');
   PERFORM public.mg_expect_error('T31 a failed job names its failure',
     format($q$UPDATE migration.job SET status = 'failed' WHERE id = %L$q$, jf), '23514');
   UPDATE migration.job SET status = 'failed', failure_code = 'MIG_WORKER_CRASH' WHERE id = jf;
@@ -2116,7 +2173,7 @@ DO $$
 DECLARE t uuid := '60a00000-0000-7000-8000-000000000001'; je uuid;
 BEGIN
   PERFORM public.mg_ctx(t, '60a00000-0000-7000-8000-0000000000a2');
-  je := public.mg_new_job('60a00000-0000-7000-8000-0000000000c3', 'holoo', 'agent', 'archive');
+  je := public.mg_new_job('60a00000-0000-7000-8000-0000000000c4', 'holoo', 'agent', 'archive');
   PERFORM set_config('test.je', je::text, false);
 END $$;
 RESET ROLE;
@@ -2309,6 +2366,12 @@ BEGIN
                              WHERE n.nspname = 'migration' AND tg.tgname = 'trg_no_truncate') =
                            (SELECT count(*) FROM pg_tables t JOIN pg_attribute a ON a.attrelid = (t.schemaname || '.' || t.tablename)::regclass
                              AND a.attname = 'tenant_id' WHERE t.schemaname = 'migration'), 'T29 every migration tenant table forbids TRUNCATE');
+  -- RV-ARCH-07 (۰۲ §۴-۵-ج): حصار نوشتن مستأجر غیرفعال روی هر جدول مستأجری migration (core.enable_tenant_rls نصب می‌کند)
+  PERFORM public.mg_assert((SELECT count(*) FROM pg_trigger tg JOIN pg_class c ON c.oid = tg.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+                             WHERE n.nspname = 'migration' AND tg.tgname = 'trg_tenant_write_fence'
+                               AND tg.tgfoid = 'core.tenant_write_fence()'::regprocedure) =
+                           (SELECT count(*) FROM pg_tables t JOIN pg_attribute a ON a.attrelid = (t.schemaname || '.' || t.tablename)::regclass
+                             AND a.attname = 'tenant_id' WHERE t.schemaname = 'migration'), 'T29 every migration tenant table carries the tenant write fence');
   PERFORM public.mg_expect_error('T29 overridable codes name a permission',
     $q$INSERT INTO migration.issue_code (code, category, default_severity, overridable, message_key, introduced_in) VALUES ('MIG_X_TEST', 'business', 'error', true, 'x', '1.0')$q$, '23514');
 END $$;
@@ -2499,8 +2562,462 @@ BEGIN
 END $$;
 
 -- =====================================================================
+-- T34: قرارداد رویداد با پنل مالک (RV-MG-10) و بردارهای مشترک taxid (RV-IT-12)
+--   (الف) هر ساخت و گذار کار یک migration.job.status_changed در outbox دارد؛ payload برای هر منبع و هر کانالِ آن منبع
+--         در جدول واقعی platform.migration_job_stat بازپخش می‌شود. DDL همان جدول (و platform.migration_dict_kind) عیناً از
+--         70_platform.sql خوانده می‌شود (sed)، فقط FKهای صفحهٔ کنترل حذف و اسکیما mgplt می‌شود؛ پس هر ناسازگاری واژگان یکی از
+--         دو سمت این آزمون را قرمز می‌کند.
+--   (ب) dict_kind نگاشت: column ← header_synonym، value_* ← value_alias، بقیه هرگز منتشر نمی‌شوند؛ هم‌ارز تابع پلتفرم.
+--   (ج) migration.taxid_is_valid با بردارهای مشترک moadian_taxid_vectors_v1.json (رسمی، مرزی، پذیرفته، نامعتبر) هم‌رأی است.
+-- =====================================================================
+RESET ROLE;
+SELECT set_config('test.plt_ddl', :'plt_job_stat_ddl', false);
+SELECT set_config('test.plt_fn', :'plt_dict_kind_fn', false);
+DO $$
+DECLARE v_ddl text := current_setting('test.plt_ddl'); v_fn text := current_setting('test.plt_fn');
+BEGIN
+  PERFORM public.mg_assert(v_ddl LIKE 'CREATE TABLE IF NOT EXISTS platform.migration_job_stat (%' AND v_ddl LIKE '%channel%',
+                           'T34 the platform migration_job_stat DDL is read from 70_platform.sql');
+  PERFORM public.mg_assert(v_fn LIKE 'CREATE OR REPLACE FUNCTION platform.migration_dict_kind(%', 'T34 the platform dict_kind function is read from 70_platform.sql');
+  v_ddl := regexp_replace(v_ddl, '\s+REFERENCES\s+platform\.[a-z_]+\s*\([a-z_]+\)', '', 'g');
+  v_ddl := replace(v_ddl, 'platform.migration_job_stat', 'mgplt.migration_job_stat');
+  v_fn := replace(v_fn, 'platform.migration_dict_kind', 'mgplt.migration_dict_kind');
+  PERFORM public.mg_assert(position('platform.' IN v_ddl) = 0 AND position('platform.' IN v_fn) = 0, 'T34 only control-plane FKs were dropped from the replayed DDL');
+  DROP SCHEMA IF EXISTS mgplt CASCADE;
+  CREATE SCHEMA mgplt;
+  EXECUTE v_ddl;
+  EXECUTE v_fn;
+  GRANT USAGE ON SCHEMA mgplt TO hk_app;
+  GRANT SELECT, INSERT, UPDATE ON mgplt.migration_job_stat TO hk_app;
+END $$;
+
+SET ROLE hk_app;
+-- (الف) یک کار برای هر (منبع، کانال) در مستأجر B (حالت آرشیو: محدودیت «یک کار فعال» ندارد)، سپس یک گذار
+DO $$
+DECLARE t uuid := '60b00000-0000-7000-8000-000000000001'; s record; ch text; j uuid; n int := 0; e record; v_rows int; v_jobs uuid[] := '{}';
+BEGIN
+  PERFORM public.mg_ctx(t, '60b00000-0000-7000-8000-0000000000b1');
+  FOR s IN SELECT code, channels FROM migration.source_system ORDER BY code LOOP
+    FOREACH ch IN ARRAY s.channels LOOP
+      j := public.mg_new_job('60b00000-0000-7000-8000-0000000000c1', s.code, ch, 'archive');
+      IF s.code = 'holoo' AND ch = 'agent' THEN
+        UPDATE migration.job SET profile_code = 'holoo_std', profile_version = 1 WHERE id = j;
+      END IF;
+      UPDATE migration.job SET status = 'cancelled' WHERE id = j;
+      v_jobs := v_jobs || j;
+      n := n + 1;
+    END LOOP;
+  END LOOP;
+  PERFORM set_config('test.t34_pairs', n::text, false);
+  PERFORM public.mg_assert(n = (SELECT sum(cardinality(channels)) FROM migration.source_system) AND n >= 26,
+                           'T34 a sample job for every source and channel: ' || n);
+  -- هر کار دو رویداد: ساخت (from = NULL ← draft) و لغو (draft ← cancelled)
+  PERFORM public.mg_assert((SELECT count(*) FROM core.outbox_event o
+                             WHERE o.event_type = 'migration.job.status_changed' AND o.aggregate_id = ANY (v_jobs)
+                               AND o.company_id = '60b00000-0000-7000-8000-0000000000c1') = 2 * n
+                           AND (SELECT count(*) FROM core.outbox_event o
+                                 WHERE o.event_type = 'migration.job.status_changed' AND o.aggregate_id = ANY (v_jobs)
+                                   AND o.payload ->> 'from' IS NULL AND o.payload ->> 'to' = 'draft') = n,
+                           'T34 every job creation and transition emits migration.job.status_changed');
+  PERFORM public.mg_assert((SELECT count(*) FROM core.outbox_delivery d JOIN core.outbox_event o ON o.id = d.event_id
+                             WHERE o.event_type = 'migration.job.status_changed' AND o.aggregate_id = ANY (v_jobs) AND d.subscriber = 'uplink') = 2 * n,
+                           'T34 every status_changed reaches uplink');
+  -- envelope و payload بی شناسهٔ شخص
+  PERFORM public.mg_assert(NOT EXISTS (SELECT 1 FROM core.outbox_event o WHERE o.tenant_id = t AND o.event_type = 'migration.job.status_changed'
+                                         AND (o.actor_user_id IS NOT NULL OR o.payload ?| ARRAY['created_by','title','actor','user_id'])),
+                           'T34 status_changed carries no person');
+  -- بازپخش در جدول پلتفرم (همان نگاشت گرداننده job_stat؛ ۰۸ §۵-۱۶)
+  FOR e IN SELECT o.tenant_id, o.payload, o.occurred_at FROM core.outbox_event o
+            WHERE o.aggregate_id = ANY (v_jobs) AND o.event_type = 'migration.job.status_changed' ORDER BY o.seq LOOP
+    INSERT INTO mgplt.migration_job_stat (tenant_id, job_id, source_system, profile_code, profile_version, channel, assisted, batch_id,
+                                         status, rows_total, rows_failed, issues_by_code, started_at, finished_at, source_event_at)
+    VALUES (e.tenant_id, (e.payload ->> 'job_id')::uuid, e.payload ->> 'source_system', e.payload ->> 'profile_code',
+            (e.payload ->> 'profile_version')::integer, e.payload ->> 'channel', (e.payload ->> 'assisted')::boolean,
+            '60b00000-0000-7000-8000-0000000ba7c1', e.payload ->> 'to', (e.payload #>> '{counts,raw}')::bigint,
+            (e.payload #>> '{counts,blocked}')::bigint, e.payload #> '{counts,issues_by_code}',
+            (e.payload ->> 'started_at')::timestamptz, (e.payload ->> 'finished_at')::timestamptz, e.occurred_at)
+    ON CONFLICT (tenant_id, job_id) DO UPDATE
+       SET status = EXCLUDED.status, profile_code = EXCLUDED.profile_code, profile_version = EXCLUDED.profile_version,
+           assisted = EXCLUDED.assisted, rows_total = EXCLUDED.rows_total, rows_failed = EXCLUDED.rows_failed,
+           issues_by_code = EXCLUDED.issues_by_code, finished_at = EXCLUDED.finished_at, source_event_at = EXCLUDED.source_event_at;
+  END LOOP;
+  SELECT count(*) INTO v_rows FROM mgplt.migration_job_stat s2 JOIN migration.job j3 ON j3.tenant_id = s2.tenant_id AND j3.id = s2.job_id
+   WHERE s2.source_system = j3.source_system AND s2.channel = j3.channel AND s2.assisted = j3.assisted AND s2.status = 'cancelled'
+     AND s2.finished_at IS NOT NULL AND s2.profile_code IS NOT DISTINCT FROM j3.profile_code
+     AND s2.profile_version IS NOT DISTINCT FROM j3.profile_version;
+  PERFORM public.mg_assert(v_rows = current_setting('test.t34_pairs')::int,
+                           'T34 RV-MG-10 every source/channel status_changed replays into platform.migration_job_stat: ' || v_rows);
+  PERFORM public.mg_assert((SELECT count(*) FROM mgplt.migration_job_stat WHERE profile_code = 'holoo_std' AND profile_version = 1) = 1,
+                           'T34 profile code and integer version replay');
+  PERFORM public.mg_assert((SELECT bool_and(jsonb_typeof(o.payload -> 'assisted') = 'boolean' AND jsonb_typeof(o.payload -> 'rehearsal') = 'boolean'
+                                            AND jsonb_typeof(o.payload -> 'profile_version') IN ('number','null')
+                                            AND jsonb_typeof(o.payload -> 'counts') = 'object')
+                              FROM core.outbox_event o WHERE o.tenant_id = t AND o.event_type = 'migration.job.status_changed'),
+                           'T34 assisted and rehearsal are booleans, profile_version an integer');
+  PERFORM public.mg_expect_error('T34 the platform side refuses a channel outside the migration vocabulary (assisted is a flag)',
+    $q$INSERT INTO mgplt.migration_job_stat (tenant_id, job_id, source_system, channel, batch_id, status, source_event_at)
+       VALUES ('60b00000-0000-7000-8000-000000000001', uuidv7(), 'holoo', 'assisted', uuidv7(), 'draft', now())$q$, '23514');
+END $$;
+
+-- (ب) dict_kind و رویداد migration.mapping.confirmed
+DO $$
+DECLARE t uuid := '60b00000-0000-7000-8000-000000000001'; j uuid; k text; m uuid; v_kinds text[];
+BEGIN
+  PERFORM public.mg_ctx(t, '60b00000-0000-7000-8000-0000000000b1');
+  SELECT ARRAY(SELECT DISTINCT x[1] FROM pg_constraint c, regexp_matches(pg_get_constraintdef(c.oid), '''([a-z_]+)''', 'g') x
+                WHERE c.conrelid = 'migration.mapping'::regclass AND pg_get_constraintdef(c.oid) LIKE 'CHECK ((kind = ANY%')
+    INTO v_kinds;
+  PERFORM public.mg_assert(cardinality(v_kinds) = 14, 'T34 every mapping kind is checked: ' || cardinality(v_kinds));
+  FOREACH k IN ARRAY v_kinds LOOP
+    PERFORM public.mg_assert(migration.mapping_dict_kind(k) IS NULL OR migration.mapping_dict_kind(k) = mgplt.migration_dict_kind(k),
+                             'T34 RV-MG-10 dict_kind agrees with the platform for ' || k);
+    PERFORM public.mg_assert((k = 'column') = (migration.mapping_dict_kind(k) IS NOT DISTINCT FROM 'header_synonym')
+                             AND (k LIKE 'value\_%') = (migration.mapping_dict_kind(k) IS NOT DISTINCT FROM 'value_alias'),
+                             'T34 column → header_synonym, value_* → value_alias, nothing else published: ' || k);
+  END LOOP;
+  j := public.mg_new_job('60b00000-0000-7000-8000-0000000000c1', 'holoo', 'file', 'archive');
+  PERFORM public.mg_open(j);
+  PERFORM public.mg_stage(j, 1);
+  INSERT INTO migration.mapping (tenant_id, id, job_id, kind, source_system, scope, source_value, source_value_norm, target_value, method,
+                                 confidence, status, confirmed_by)
+  VALUES (t, uuidv7(), j, 'column', 'holoo', 'T01', 'کد حساب', migration.norm_header('کد حساب'), 'account_code', 'manual', 1, 'confirmed',
+          core.current_user_id()) RETURNING id INTO m;
+  PERFORM public.mg_assert((SELECT payload ->> 'dict_kind' = 'header_synonym' AND payload ->> 'kind' = 'column' AND payload ->> 'value_kind' IS NULL
+                                   AND payload ->> 'source_value_norm' = migration.norm_header('کد حساب') AND actor_user_id IS NULL
+                              FROM core.outbox_event WHERE event_type = 'migration.mapping.confirmed' AND aggregate_id = m),
+                           'T34 a human-confirmed column mapping is a header_synonym vote');
+  INSERT INTO migration.mapping (tenant_id, id, job_id, kind, source_system, scope, source_value, source_value_norm, target_value, method,
+                                 confidence, status)
+  VALUES (t, uuidv7(), j, 'value_unit', 'holoo', 'T04', 'عدد', 'عدد', 'pcs', 'manual', 1, 'suggested') RETURNING id INTO m;
+  PERFORM public.mg_assert(NOT EXISTS (SELECT 1 FROM core.outbox_event WHERE aggregate_id = m), 'T34 a suggestion is not a vote');
+  UPDATE migration.mapping SET status = 'confirmed', confirmed_by = core.current_user_id() WHERE id = m;
+  PERFORM public.mg_assert((SELECT payload ->> 'dict_kind' = 'value_alias' AND payload ->> 'value_kind' = 'unit'
+                              FROM core.outbox_event WHERE event_type = 'migration.mapping.confirmed' AND aggregate_id = m),
+                           'T34 a confirmed value_unit mapping is a value_alias vote with value_kind unit');
+  UPDATE migration.mapping SET status = 'confirmed', target_value = 'pc' WHERE id = m;
+  PERFORM public.mg_assert((SELECT count(*) FROM core.outbox_event WHERE aggregate_id = m) = 1, 'T34 one vote per confirmation (re-confirming is not a second vote)');
+  INSERT INTO migration.mapping (tenant_id, id, job_id, kind, source_system, scope, source_value, source_value_norm, target_ref, method,
+                                 confidence, status, confirmed_by)
+  VALUES (t, uuidv7(), j, 'account', 'holoo', 'T01', '1101', '1101', uuidv7(), 'manual', 1, 'confirmed', core.current_user_id()) RETURNING id INTO m;
+  PERFORM public.mg_assert(NOT EXISTS (SELECT 1 FROM core.outbox_event WHERE aggregate_id = m), 'T34 account mappings are tenant data, never published');
+  INSERT INTO migration.mapping (tenant_id, id, job_id, kind, source_system, scope, source_value, source_value_norm, target_value, method,
+                                 confidence, status)
+  VALUES (t, uuidv7(), j, 'column', 'holoo', 'T02', 'نام', migration.norm_header('نام'), 'name', 'synonym', 0.99, 'confirmed') RETURNING id INTO m;
+  PERFORM public.mg_assert(NOT EXISTS (SELECT 1 FROM core.outbox_event WHERE aggregate_id = m), 'T34 a machine confirmation (no human) is not a vote');
+  UPDATE migration.job SET status = 'cancelled' WHERE id = j;
+END $$;
+
+-- (ج) RV-IT-12 / CR-MG22: migration.taxid_is_valid با بردارهای مشترک بخش ۰۷ (moadian_taxid_vectors_v1.json) هم‌رأی است
+RESET ROLE;
+SELECT public.mg_assert(bool_and(migration.taxid_is_valid(x.taxid)), 'T34 RV-IT-12 official taxid vectors are valid')
+  FROM jsonb_to_recordset((:'moadian_vectors')::jsonb -> 'official') AS x(taxid text);
+SELECT public.mg_assert(NOT bool_or(migration.taxid_is_valid(x.standard_verhoeff_taxid)), 'T34 RV-IT-12 a textbook-Verhoeff taxid is invalid')
+  FROM jsonb_to_recordset((:'moadian_vectors')::jsonb -> 'official') AS x(standard_verhoeff_taxid text);
+SELECT public.mg_assert(count(*) >= 2 AND bool_and(migration.taxid_is_valid(x.taxid)), 'T34 RV-IT-12 boundary taxid vectors (zfill never truncates) are valid')
+  FROM jsonb_to_recordset((:'moadian_vectors')::jsonb -> 'boundary') AS x(taxid text);
+SELECT public.mg_assert(bool_and(migration.taxid_is_valid(x.v)), 'T34 RV-IT-12 accepted production taxids are valid')
+  FROM jsonb_array_elements_text((:'moadian_vectors')::jsonb -> 'accepted') AS x(v);
+SELECT public.mg_assert(NOT bool_or(migration.taxid_is_valid(x.v)), 'T34 RV-IT-12 invalid taxid vectors are invalid')
+  FROM jsonb_array_elements_text((:'moadian_vectors')::jsonb -> 'invalid') AS x(v);
+DROP SCHEMA mgplt CASCADE;
+
+-- =====================================================================
+-- T35: شرکت آزمایشی تمرین انتقال داده (تصمیم مالک D3-3؛ INV-MIG-42، INV-MIG-45)
+--   کار تمرینی دقیقاً کار شرکت آزمایشی است؛ مدت نگهداری از حق استفادهٔ پلتفرم؛ پس از آن کار تازه رد و شرکت خودکار پاک
+--   می‌شود: همهٔ ردیف‌های شرکت در همهٔ ماژول‌ها، بی دست زدن به دادهٔ شرکت زنده یا مشترک، بی ارجاع آویزان.
+-- =====================================================================
+SET ROLE hk_app;
+DO $$
+BEGIN
+  PERFORM public.mg_ctx('60a00000-0000-7000-8000-000000000001', '60a00000-0000-7000-8000-0000000000a2');
+  PERFORM public.mg_expect_error('T35 D3-3 a rehearsal company takes only rehearsal jobs',
+    $q$SELECT public.mg_new_job('60a00000-0000-7000-8000-0000000000c3', 'holoo', 'file', 'archive', false)$q$,
+    'HK_MIG_REHEARSAL_SCOPE: is_rehearsal follows the company kind: a rehearsal company');
+  PERFORM public.mg_expect_error('T35 D3-3 a live company never takes a rehearsal job',
+    $q$SELECT public.mg_new_job('60a00000-0000-7000-8000-0000000000c4', 'holoo', 'file', 'archive', true)$q$,
+    'HK_MIG_REHEARSAL_SCOPE: is_rehearsal follows the company kind: a live company');
+  PERFORM public.mg_assert(migration.rehearsal_retention('60a00000-0000-7000-8000-000000000001') = interval '30 days',
+                           'T35 D3-3 default rehearsal retention is 30 days');
+END $$;
+
+-- مستأجر P: شرکت زندهٔ L1، شرکت آزمایشی R1 (ساخته ۲۰ روز پیش)، شخص مشترک، و کاربری که شرکت پیش‌فرضش R1 است
+RESET ROLE;
+BEGIN;
+INSERT INTO core.tenant (id, slug, display_name) VALUES ('60c00000-0000-7000-8000-000000000001', 'mg-tenant-p', 'P');
+INSERT INTO core.company (tenant_id, id, code, name, kind, created_at) VALUES
+  ('60c00000-0000-7000-8000-000000000001', '60c00000-0000-7000-8000-0000000000c1', 'L1', 'زندهٔ پ', 'live', now() - interval '20 days'),
+  ('60c00000-0000-7000-8000-000000000001', '60c00000-0000-7000-8000-0000000000c2', 'R1', 'آزمایشی پ', 'rehearsal', now() - interval '20 days');
+INSERT INTO core.app_user (id, kind, display_name) VALUES ('60c00000-0000-7000-8000-0000000000a1', 'human', 'مالک پ');
+INSERT INTO core.tenant_membership (tenant_id, user_id, status, is_owner, joined_at, default_company_id) VALUES
+  ('60c00000-0000-7000-8000-000000000001', '60c00000-0000-7000-8000-0000000000a1', 'active', true, now(), '60c00000-0000-7000-8000-0000000000c2');
+COMMIT;
+SELECT public.mg_make_year('60c00000-0000-7000-8000-000000000001', '60c00000-0000-7000-8000-0000000000c1', '60c00000-0000-7000-8000-0000000000f1');
+SELECT public.mg_make_year('60c00000-0000-7000-8000-000000000001', '60c00000-0000-7000-8000-0000000000c2', '60c00000-0000-7000-8000-0000000000f2');
+BEGIN;
+SELECT set_config('app.tenant_id', '60c00000-0000-7000-8000-000000000001', true);
+INSERT INTO parties.party (tenant_id, id, company_id, code, person_type, name) VALUES
+  ('60c00000-0000-7000-8000-000000000001', '60c00000-0000-7000-8000-0000000000d1', '60c00000-0000-7000-8000-0000000000c2', 'RP1', 'legal', 'شخص آزمایشی'),
+  ('60c00000-0000-7000-8000-000000000001', '60c00000-0000-7000-8000-0000000000d2', '60c00000-0000-7000-8000-0000000000c1', 'LP1', 'legal', 'شخص زنده'),
+  ('60c00000-0000-7000-8000-000000000001', '60c00000-0000-7000-8000-0000000000d3', NULL, 'SP1', 'legal', 'شخص مشترک');
+INSERT INTO parties.party_contact (tenant_id, party_id, kind, value) VALUES
+  ('60c00000-0000-7000-8000-000000000001', '60c00000-0000-7000-8000-0000000000d1', 'mobile', '09120000001'),
+  ('60c00000-0000-7000-8000-000000000001', '60c00000-0000-7000-8000-0000000000d2', 'mobile', '09120000002');
+INSERT INTO parties.party_relation (tenant_id, party_id, related_party_id, relation) VALUES
+  ('60c00000-0000-7000-8000-000000000001', '60c00000-0000-7000-8000-0000000000d3', '60c00000-0000-7000-8000-0000000000d1', 'contact_person');
+-- ممیزی مستأجر (زنجیرهٔ hash سراسری مستأجر) با ردیف‌هایی از هر دو شرکت
+INSERT INTO core.audit_log (tenant_id, actor_kind, action, company_id, details) VALUES
+  ('60c00000-0000-7000-8000-000000000001', 'system', 'migration.job.created', '60c00000-0000-7000-8000-0000000000c2', '{}'),
+  ('60c00000-0000-7000-8000-000000000001', 'system', 'migration.job.created', '60c00000-0000-7000-8000-0000000000c1', '{}');
+COMMIT;
+
+SET ROLE hk_app;
+DO $$
+DECLARE t uuid := '60c00000-0000-7000-8000-000000000001'; jr uuid; jl uuid;
+BEGIN
+  PERFORM public.mg_ctx(t, '60c00000-0000-7000-8000-0000000000a1');
+  jr := public.mg_new_job('60c00000-0000-7000-8000-0000000000c2', 'holoo', 'file', 'archive', true);
+  PERFORM public.mg_open(jr);
+  PERFORM public.mg_stage(jr, 2);
+  PERFORM public.mg_party(jr, 'P1');
+  INSERT INTO migration.mapping (tenant_id, job_id, kind, source_system, scope, source_value, source_value_norm, target_value, method,
+                                 confidence, status, confirmed_by)
+  VALUES (t, jr, 'column', 'holoo', 'T01', 'شرح', migration.norm_header('شرح'), 'description', 'manual', 1, 'confirmed', core.current_user_id());
+  jl := public.mg_new_job('60c00000-0000-7000-8000-0000000000c1', 'holoo', 'file', 'archive');
+  PERFORM public.mg_open(jl);
+  PERFORM public.mg_stage(jl, 2);
+  PERFORM public.mg_party(jl, 'P1');
+  PERFORM set_config('test.p_jr', jr::text, false);
+  PERFORM set_config('test.p_jl', jl::text, false);
+  PERFORM public.mg_assert((SELECT bool_and((payload ->> 'rehearsal')::boolean) FROM core.outbox_event
+                             WHERE event_type = 'migration.job.status_changed' AND aggregate_id = jr),
+                           'T35 D3-3 the rehearsal flag travels in status_changed (the platform keeps it out of billing)');
+END $$;
+RESET ROLE;
+
+-- مدت نگهداری از حق استفادهٔ پلتفرم (hkstate/1 ← core.tenant_entitlement)؛ بازهٔ ۱..۳۶۵ روز
+DO $$
+DECLARE t uuid := '60c00000-0000-7000-8000-000000000001';
+BEGIN
+  INSERT INTO core.tenant_entitlement (tenant_id, feature_key, enabled, limit_value, enforcement, source_version)
+  VALUES (t, 'migration.rehearsal.retention_days', true, 0, 'hard', 1);
+  PERFORM public.mg_assert(migration.rehearsal_retention(t) = interval '1 day', 'T35 D3-3 retention is at least one day');
+  UPDATE core.tenant_entitlement SET limit_value = 9999 WHERE tenant_id = t AND feature_key = 'migration.rehearsal.retention_days';
+  PERFORM public.mg_assert(migration.rehearsal_retention(t) = interval '365 days', 'T35 D3-3 retention is at most 365 days');
+  UPDATE core.tenant_entitlement SET enabled = false WHERE tenant_id = t AND feature_key = 'migration.rehearsal.retention_days';
+  PERFORM public.mg_assert(migration.rehearsal_retention(t) = interval '30 days', 'T35 D3-3 a disabled entitlement means the 30-day default');
+  PERFORM public.mg_assert(NOT EXISTS (SELECT 1 FROM migration.rehearsal_purge_due() d WHERE d.tenant_id = t), 'T35 D3-3 nothing due inside the retention');
+  UPDATE core.tenant_entitlement SET enabled = true, limit_value = 10 WHERE tenant_id = t AND feature_key = 'migration.rehearsal.retention_days';
+  PERFORM public.mg_assert((SELECT array_agg(d.company_code) FROM migration.rehearsal_purge_due() d WHERE d.tenant_id = t) = ARRAY['R1'],
+                           'T35 D3-3 the expired rehearsal company (and never the live one) is due for purge');
+END $$;
+SET ROLE hk_app;
+DO $$
+BEGIN
+  PERFORM public.mg_ctx('60c00000-0000-7000-8000-000000000001', '60c00000-0000-7000-8000-0000000000a1');
+  PERFORM public.mg_expect_error('T35 D3-3 an expired rehearsal company takes no new job',
+    $q$SELECT public.mg_new_job('60c00000-0000-7000-8000-0000000000c2', 'holoo', 'file', 'archive', true)$q$, 'HK_MIG_REHEARSAL_EXPIRED');
+  PERFORM public.mg_expect_error('T35 D3-3 the application role cannot purge', format($q$SELECT migration.purge_rehearsal_company(%L, %L, 'R1')$q$,
+    '60c00000-0000-7000-8000-000000000001', '60c00000-0000-7000-8000-0000000000c2'), '42501');
+END $$;
+RESET ROLE;
+
+-- پیش‌شرط‌های پاک‌سازی (نقش ممتاز، replica، کد تأییدی، فقط آزمایشی، legal hold، کار در حال نوشتن) و نشت
+DO $$
+DECLARE t uuid := '60c00000-0000-7000-8000-000000000001'; r uuid := '60c00000-0000-7000-8000-0000000000c2';
+        l uuid := '60c00000-0000-7000-8000-0000000000c1'; jr uuid := current_setting('test.p_jr')::uuid; h uuid := uuidv7();
+BEGIN
+  BEGIN
+    GRANT EXECUTE ON FUNCTION migration.purge_rehearsal_company(uuid, uuid, text) TO hk_app;
+    EXECUTE 'SET LOCAL ROLE hk_app';
+    PERFORM public.mg_expect_error('T35 D3-3 only the privileged maintenance tool purges',
+      format($q$SELECT migration.purge_rehearsal_company(%L, %L, 'R1')$q$, t, r), 'HK_MIG_REHEARSAL_PURGE: a rehearsal company is purged only');
+    RAISE EXCEPTION 'MG_T35_UNDO';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'MG_T35_UNDO' THEN RAISE; END IF;
+  END;
+  PERFORM public.mg_expect_error('T35 D3-3 purge needs session_replication_role = replica',
+    format($q$SELECT migration.purge_rehearsal_company(%L, %L, 'R1')$q$, t, r), 'HK_MIG_REHEARSAL_PURGE: rehearsal purge needs session_replication_role');
+  PERFORM set_config('session_replication_role', 'replica', true);
+  PERFORM public.mg_expect_error('T35 D3-3 purge needs the matching confirmation code',
+    format($q$SELECT migration.purge_rehearsal_company(%L, %L, 'L1')$q$, t, r), 'HK_MIG_REHEARSAL_PURGE: company id and confirmation code');
+  PERFORM public.mg_expect_error('T35 D3-3 a live company is never purged',
+    format($q$SELECT migration.purge_rehearsal_company(%L, %L, 'L1')$q$, t, l), 'HK_MIG_REHEARSAL_PURGE: only a rehearsal company');
+  UPDATE core.tenant_entitlement SET limit_value = 60 WHERE tenant_id = t AND feature_key = 'migration.rehearsal.retention_days';
+  PERFORM public.mg_expect_error('T35 D3-3 never before the retention ends',
+    format($q$SELECT migration.purge_rehearsal_company(%L, %L, 'R1')$q$, t, r), 'HK_MIG_REHEARSAL_PURGE: the rehearsal retention period has not ended');
+  UPDATE core.tenant_entitlement SET limit_value = 10 WHERE tenant_id = t AND feature_key = 'migration.rehearsal.retention_days';
+  INSERT INTO core.legal_hold (tenant_id, id, scope, company_id, reason, placed_by) VALUES (t, h, 'company', r, 'inquiry from the tax office', '60c00000-0000-7000-8000-0000000000a1');
+  PERFORM public.mg_expect_error('T35 D3-3 an active legal hold blocks the purge',
+    format($q$SELECT migration.purge_rehearsal_company(%L, %L, 'R1')$q$, t, r), 'HK_MIG_REHEARSAL_PURGE: an active legal hold');
+  UPDATE core.legal_hold SET released_at = now(), released_by = '60c00000-0000-7000-8000-0000000000a1' WHERE id = h;
+  UPDATE migration.job SET status = 'committing' WHERE id = jr;
+  PERFORM public.mg_expect_error('T35 D3-3 never while a rehearsal job is writing',
+    format($q$SELECT migration.purge_rehearsal_company(%L, %L, 'R1')$q$, t, r), 'HK_MIG_REHEARSAL_PURGE: a job of the company is committing');
+  UPDATE migration.job SET status = 'staged' WHERE id = jr;
+  -- نشت (۱): ردیف مشترک (company_id NULL) با FK ارجاعی به شخص آزمایشی (با replica از نگهبان ۰۴ گذشته؛ شبیه‌سازی خطا)
+  INSERT INTO parties.party (tenant_id, id, company_id, code, person_type, name, status, merged_into_id, merged_at)
+  VALUES (t, '60c00000-0000-7000-8000-0000000000d4', NULL, 'SP2', 'legal', 'ادغام‌شده در آزمایشی', 'merged', '60c00000-0000-7000-8000-0000000000d1', now());
+  PERFORM public.mg_expect_error('T35 D3-3 a shared row referencing rehearsal data stops the purge',
+    format($q$SELECT migration.purge_rehearsal_company(%L, %L, 'R1')$q$, t, r), 'HK_MIG_REHEARSAL_PURGE_LEAK: live or shared rows reference');
+  DELETE FROM parties.party WHERE id = '60c00000-0000-7000-8000-0000000000d4';
+  -- نشت (۲): سطر بی company_id (رابطه) که پدر دیگرش شخص شرکت زنده است
+  INSERT INTO parties.party_relation (tenant_id, id, party_id, related_party_id, relation)
+  VALUES (t, '60c00000-0000-7000-8000-0000000000e1', '60c00000-0000-7000-8000-0000000000d2', '60c00000-0000-7000-8000-0000000000d1', 'contact_person');
+  PERFORM public.mg_expect_error('T35 D3-3 a live company row linked to rehearsal data stops the purge',
+    format($q$SELECT migration.purge_rehearsal_company(%L, %L, 'R1')$q$, t, r), 'HK_MIG_REHEARSAL_PURGE_LEAK: live or shared rows reference');
+  DELETE FROM parties.party_relation WHERE id = '60c00000-0000-7000-8000-0000000000e1';
+  PERFORM public.mg_assert(EXISTS (SELECT 1 FROM core.company WHERE id = r), 'T35 D3-3 a refused purge leaves the rehearsal company intact');
+END $$;
+
+-- پاک‌سازی موفق و اثبات مستقل
+DO $$
+DECLARE t uuid := '60c00000-0000-7000-8000-000000000001'; r uuid := '60c00000-0000-7000-8000-0000000000c2';
+        l uuid := '60c00000-0000-7000-8000-0000000000c1'; jr uuid := current_setting('test.p_jr')::uuid;
+        res jsonb; rel record; n bigint; v_live_before bigint := 0; v_live_after bigint := 0; v_left text; v_dangling text; f record; v_join text;
+        v_tenant_before bigint;
+BEGIN
+  FOR rel IN SELECT c.oid::regclass AS r FROM pg_class c JOIN pg_namespace ns ON ns.oid = c.relnamespace
+              WHERE c.relkind = 'r' AND ns.nspname IN (SELECT nspname FROM core.data_plane_schemas())
+                AND EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'company_id' AND NOT a.attisdropped)
+                AND EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped) LOOP
+    EXECUTE format('SELECT count(*) FROM %s WHERE tenant_id = $1 AND company_id = $2', rel.r) INTO n USING t, l;
+    v_live_before := v_live_before + n;
+  END LOOP;
+  PERFORM public.mg_assert(v_live_before >= 15, 'T35 the live company has data to protect: ' || v_live_before);
+  SELECT count(*) INTO v_tenant_before FROM core.audit_log WHERE tenant_id = t;
+  PERFORM set_config('session_replication_role', 'replica', true);
+  res := migration.purge_rehearsal_company(t, r, 'R1');
+  PERFORM set_config('session_replication_role', 'origin', true);
+  PERFORM public.mg_assert((res ->> 'rows')::bigint > 20 AND (res #>> '{tables,core.company}')::int = 1
+                           AND (res #>> '{tables,migration.job}')::int = 1 AND (res #>> '{tables,migration.raw_record}')::int = 2
+                           AND (res #>> '{tables,migration.staged_record}')::int >= 1 AND (res #>> '{tables,parties.party}')::int = 1
+                           AND (res #>> '{tables,parties.party_contact}')::int = 1 AND (res #>> '{tables,parties.party_relation}')::int = 1
+                           AND (res #>> '{tables,ledger.fiscal_year}')::int = 1 AND (res #>> '{tables,ledger.fiscal_period}')::int = 12
+                           AND (res #>> '{tables,migration.mapping}')::int = 1 AND (res #>> '{tables,core.outbox_event}')::int >= 1,
+                           'T35 D3-3 the purge removes the rehearsal company across modules: ' || res::text);
+  PERFORM public.mg_assert(res -> 'kept' = '["core.audit_log"]'::jsonb, 'T35 D3-3 the tenant audit chain is never touched');
+  PERFORM public.mg_assert((res #>> '{nulled,core.tenant_membership.tenant_membership_tenant_id_default_company_id_fkey}')::int = 1
+                           AND (SELECT default_company_id IS NULL FROM core.tenant_membership WHERE tenant_id = t), 'T35 D3-3 a default company pointer is cleared, the member stays');
+  -- هیچ ردیفی با شرکت آزمایشی نمانده و دادهٔ شرکت زنده دست‌نخورده است
+  FOR rel IN SELECT c.oid::regclass AS r FROM pg_class c JOIN pg_namespace ns ON ns.oid = c.relnamespace
+              WHERE c.relkind = 'r' AND ns.nspname IN (SELECT nspname FROM core.data_plane_schemas())
+                AND EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'company_id' AND NOT a.attisdropped)
+                AND EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped) LOOP
+    EXECUTE format('SELECT count(*) FROM %s WHERE tenant_id = $1 AND company_id = $2', rel.r) INTO n USING t, r;
+    IF n > 0 AND rel.r <> 'core.audit_log'::regclass THEN v_left := concat_ws(', ', v_left, rel.r::text || '=' || n); END IF;
+    EXECUTE format('SELECT count(*) FROM %s WHERE tenant_id = $1 AND company_id = $2', rel.r) INTO n USING t, l;
+    v_live_after := v_live_after + n;
+  END LOOP;
+  PERFORM public.mg_assert(v_left IS NULL, 'T35 D3-3 no row of the rehearsal company remains: ' || coalesce(v_left, ''));
+  PERFORM public.mg_assert(v_live_after = v_live_before, format('T35 D3-3 the live company keeps every row (%s → %s)', v_live_before, v_live_after));
+  PERFORM public.mg_assert(NOT EXISTS (SELECT 1 FROM core.company WHERE id = r) AND EXISTS (SELECT 1 FROM core.company WHERE id = l),
+                           'T35 D3-3 only the rehearsal company is gone');
+  PERFORM public.mg_assert(NOT EXISTS (SELECT 1 FROM migration.raw_record WHERE job_id = jr) AND NOT EXISTS (SELECT 1 FROM migration.staged_record WHERE job_id = jr)
+                           AND NOT EXISTS (SELECT 1 FROM migration.job_event WHERE job_id = jr) AND NOT EXISTS (SELECT 1 FROM migration.upload WHERE job_id = jr),
+                           'T35 D3-3 rows without company_id are purged through their owner (job)');
+  PERFORM public.mg_assert(EXISTS (SELECT 1 FROM parties.party WHERE id = '60c00000-0000-7000-8000-0000000000d3')
+                           AND (SELECT count(*) FROM parties.party_contact WHERE tenant_id = t) = 1,
+                           'T35 D3-3 shared and live master data survive (only the link to the rehearsal party went)');
+  PERFORM public.mg_assert((SELECT count(*) FROM core.audit_log WHERE tenant_id = t) = v_tenant_before AND v_tenant_before >= 2
+                           AND EXISTS (SELECT 1 FROM core.audit_log WHERE tenant_id = t AND company_id = r), 'T35 D3-3 audit rows are kept');
+  PERFORM set_config('app.tenant_id', t::text, true);
+  PERFORM public.mg_assert(NOT EXISTS (SELECT 1 FROM core.audit_verify()), 'T35 D3-3 the tenant audit hash chain still verifies after the purge');
+  PERFORM public.mg_assert(NOT EXISTS (SELECT 1 FROM migration.mapping WHERE tenant_id = t),
+                           'T35 D3-3 a rehearsal job mapping is purged, never turned into tenant mapping memory (job_id is ownership, not a pointer)');
+  -- اثبات مستقل: هیچ FKی در مستأجر P آویزان نیست (FKها در replica بررسی نشده بودند)
+  FOR f IN SELECT con.conname, con.conrelid::regclass AS child, con.confrelid::regclass AS parent, con.conkey, con.confkey
+             FROM pg_constraint con
+            WHERE con.contype = 'f' AND con.conparentid = 0
+              AND EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = con.conrelid AND a.attname = 'tenant_id' AND NOT a.attisdropped) LOOP
+    SELECT string_agg(format('p.%I = x.%I', pa.attname, ca.attname), ' AND ' ORDER BY k.i) || ' ',
+           string_agg(format('x.%I IS NOT NULL', ca.attname), ' AND ')
+      INTO v_join, v_left
+      FROM unnest(f.conkey, f.confkey) WITH ORDINALITY k(ck, pk, i)
+      JOIN pg_attribute ca ON ca.attrelid = f.child AND ca.attnum = k.ck
+      JOIN pg_attribute pa ON pa.attrelid = f.parent AND pa.attnum = k.pk;
+    EXECUTE format('SELECT count(*) FROM %s x WHERE x.tenant_id = $1 AND %s AND NOT EXISTS (SELECT 1 FROM %s p WHERE %s)',
+                   f.child, v_left, f.parent, v_join) INTO n USING t;
+    IF n > 0 THEN v_dangling := concat_ws(', ', v_dangling, f.child::text || '.' || f.conname || '=' || n); END IF;
+  END LOOP;
+  PERFORM public.mg_assert(v_dangling IS NULL, 'T35 D3-3 no dangling reference anywhere in the tenant after the purge: ' || coalesce(v_dangling, ''));
+  PERFORM set_config('session_replication_role', 'replica', true);
+  PERFORM public.mg_expect_error('T35 D3-3 a purged company cannot be purged again',
+    format($q$SELECT migration.purge_rehearsal_company(%L, %L, 'R1')$q$, t, r), 'HK_MIG_REHEARSAL_PURGE: company id and confirmation code');
+  PERFORM set_config('session_replication_role', 'origin', true);
+  PERFORM public.mg_assert(NOT EXISTS (SELECT 1 FROM migration.rehearsal_purge_due() d WHERE d.tenant_id = t), 'T35 D3-3 nothing left to purge');
+END $$;
+
+-- =====================================================================
+-- T36: سرفصل کامل و توقف پیشاپیش (تصمیم مالک D3-7؛ INV-MIG-44): کار افتتاحیه یا سال جاری بی نگاشت پیش‌فرض قابل‌ثبت
+-- ledger.opening_balance_clearing به validated نمی‌رسد؛ نگاشتی که پس از پیش‌نمایش برداشته شود commit را پیش از نخستین ثبت
+-- متوقف می‌کند؛ مشکل MIG_SETUP_REQUIRED کد کار راه‌اندازی را دارد.
+-- =====================================================================
+SET ROLE hk_app;
+DO $$
+DECLARE t uuid := '60a00000-0000-7000-8000-000000000001'; j uuid; ja uuid; i uuid;
+BEGIN
+  PERFORM public.mg_ctx(t, '60a00000-0000-7000-8000-0000000000a2');
+  PERFORM public.mg_assert(EXISTS (SELECT 1 FROM migration.setup_gaps('60a00000-0000-7000-8000-0000000000c5', '60a00000-0000-7000-8000-0000000000f5', 'opening'))
+                           AND EXISTS (SELECT 1 FROM migration.setup_gaps('60a00000-0000-7000-8000-0000000000c5', '60a00000-0000-7000-8000-0000000000f5', 'current_fy'))
+                           AND NOT EXISTS (SELECT 1 FROM migration.setup_gaps('60a00000-0000-7000-8000-0000000000c5', '60a00000-0000-7000-8000-0000000000f5', 'archive'))
+                           AND NOT EXISTS (SELECT 1 FROM migration.setup_gaps('60a00000-0000-7000-8000-0000000000c4', '60a00000-0000-7000-8000-0000000000f4', 'opening')),
+                           'T36 D3-7 setup gaps follow the company mapping and the job mode');
+  ja := public.mg_new_job('60a00000-0000-7000-8000-0000000000c5', 'template', 'file', 'archive');
+  PERFORM public.mg_open(ja);
+  PERFORM public.mg_stage(ja, 1);
+  PERFORM public.mg_party(ja, 'A1');
+  PERFORM public.mg_validate(ja, NULL);
+  PERFORM public.mg_assert((SELECT status FROM migration.job WHERE id = ja) = 'validated', 'T36 D3-7 an archive job posts nothing and needs no mapping');
+  UPDATE migration.job SET status = 'cancelled' WHERE id = ja;
+  j := public.mg_new_job('60a00000-0000-7000-8000-0000000000c5', 'template', 'file', 'opening');
+  PERFORM public.mg_open(j);
+  PERFORM public.mg_stage(j, 1);
+  PERFORM public.mg_party(j, 'S1');
+  PERFORM public.mg_expect_error('T36 D3-7 an opening job without the opening clearing mapping stops before validation',
+    format($q$SELECT public.mg_validate(%L, '60a00000-0000-7000-8000-0000000000f5')$q$, j),
+    'HK_MIG_SETUP_REQUIRED: complete the setup task first; missing default account mapping: ledger.opening_balance_clearing (unmapped');
+  PERFORM public.mg_expect_error('T36 D3-7 the setup issue names its setup task',
+    format($q$INSERT INTO migration.issue (tenant_id, job_id, code, severity) VALUES (%L, %L, 'MIG_SETUP_REQUIRED', 'error')$q$, t, j), '23514');
+  PERFORM public.mg_expect_error('T36 D3-7 the setup task is a non-empty string',
+    format($q$INSERT INTO migration.issue (tenant_id, job_id, code, severity, params) VALUES (%L, %L, 'MIG_SETUP_REQUIRED', 'error', '{"setup_task": ""}')$q$, t, j), '23514');
+  PERFORM public.mg_expect_error('T36 D3-7 the setup task is text',
+    format($q$INSERT INTO migration.issue (tenant_id, job_id, code, severity, params) VALUES (%L, %L, 'MIG_SETUP_REQUIRED', 'error', '{"setup_task": 7}')$q$, t, j), '23514');
+  INSERT INTO migration.issue (tenant_id, id, job_id, code, severity, params)
+  VALUES (t, uuidv7(), j, 'MIG_SETUP_REQUIRED', 'error', '{"setup_task": "ledger.opening_balance_clearing"}') RETURNING id INTO i;
+  PERFORM public.mg_assert((SELECT NOT overridable AND default_severity = 'error' FROM migration.issue_code WHERE code = 'MIG_SETUP_REQUIRED'),
+                           'T36 D3-7 a setup task is a blocking, non-overridable issue');
+  -- حسابدار کدینگ پیش‌فرض را اعمال می‌کند؛ مشکل حل می‌شود و کار جلو می‌رود
+  PERFORM ledger.apply_coa_template('60a00000-0000-7000-8000-0000000000c5', 'ir.general', 1);
+  UPDATE migration.issue SET status = 'resolved', resolved_at = now() WHERE id = i;
+  PERFORM public.mg_validate(j, '60a00000-0000-7000-8000-0000000000f5');
+  PERFORM public.mg_preview(j);
+  INSERT INTO migration.commit_chunk (tenant_id, job_id, chunk_no, stage, item_count) VALUES (t, j, 1, 'masterdata', 1);
+  PERFORM set_config('test.t36_j', j::text, false);
+END $$;
+-- نگاشت پس از پیش‌نمایش برداشته می‌شود (با replica از نگهبان ۰۳ گذشته؛ شبیه‌سازی لایهٔ دوم)
+RESET ROLE;
+DO $$
+BEGIN
+  PERFORM set_config('session_replication_role', 'replica', true);
+  DELETE FROM ledger.posting_rule WHERE company_id = '60a00000-0000-7000-8000-0000000000c5' AND posting_key = 'ledger.opening_balance_clearing';
+END $$;
+SET ROLE hk_app;
+DO $$
+DECLARE j uuid := current_setting('test.t36_j')::uuid;
+BEGIN
+  PERFORM public.mg_ctx('60a00000-0000-7000-8000-000000000001', '60a00000-0000-7000-8000-0000000000a2');
+  PERFORM public.mg_expect_error('T36 D3-7 a mapping removed after preview stops the commit before any posting',
+    format($q$UPDATE migration.job SET status = 'committing' WHERE id = %L$q$, j),
+    'HK_MIG_SETUP_REQUIRED: a required default account mapping was removed after preview: ledger.opening_balance_clearing (unmapped');
+  UPDATE migration.job SET status = 'cancelled' WHERE id = j;
+END $$;
+RESET ROLE;
+
+-- =====================================================================
 -- T33: پوشش ساختاری (RV-MG-11). موجودی اشیای اسکیما (برای هر جدول: شمار CHECK، FK، کلید اصلی، UNIQUE، ایندکس یکتای
 -- بی‌قید و تریگر کاربر) دقیقاً همین است؛ حذف یا افزودن هر قید، ایندکس یا تریگری بی بازبینی همین آزمون قرمز می‌شود.
+-- بازبینی دور سوم: هر جدول مستأجری trg_tenant_write_fence هسته را دارد (RV-ARCH-07)؛ agent_session_min_os (D3-1)،
+-- issue_setup_task (D3-7) و trg_mapping_confirmed_event (RV-MG-10) تازه‌اند.
 -- =====================================================================
 SELECT public.mg_assert((
   SELECT string_agg(x, ';' ORDER BY x) FROM (
@@ -2515,7 +3032,7 @@ SELECT public.mg_assert((
             SELECT tg.tgrelid, 't', count(*) FROM pg_trigger tg JOIN pg_class t ON t.oid = tg.tgrelid JOIN pg_namespace ns ON ns.oid = t.relnamespace
              WHERE ns.nspname = 'migration' AND NOT tg.tgisinternal GROUP BY 1) q
       JOIN pg_class c ON c.oid = q.rel GROUP BY c.relname) z)
-  = 'agent_session:c11,f3,p1,t3,u2;archive_entry:c3,f2,i2,p1,t4,u2;commit_chunk:c9,f2,p1,t4,u2;consent:c11,f5,i1,p1,t2,u2;dry_run:c8,f3,p1,t3,u3;explanation:c11,f4,p1,t3,u2;header_synonym:c5,f1,i1,p1;id_map:c5,f6,i1,p1,t4,u2;issue:c6,f7,i2,p1,t3,u1;issue_code:c5,f1,p1;job:c16,f13,i2,p1,t4,u2;job_event:f3,i1,p1,t2,u1;job_partition_policy:f4,p1,t2,u2;mapping:c13,f4,i1,p1,t3,u1;moadian_continuity:c7,f2,p1,t4,u2;package:c15,f7,i1,p1,t2,u2;partition_rule:c4,i1,p1;posting:c9,f6,i3,p1,t3,u1;profile:c10,f1,p1,t1;raw_record:c5,f2,p1,t2,u3;reconciliation:c7,f3,p1,t4,u3;reconciliation_line:c2,f3,p1,t3,u3;source_balance:c4,f2,i1,p1,t3,u1;source_credential:c6,f3,p1,t3,u1;source_system:c5,p1;staged_record:c24,f5,i2,p1,t6,u3;template_column:c8,p1,u1;upload:c14,f4,i1,p1,t3,u3',
+  = 'agent_session:c12,f3,p1,t4,u2;archive_entry:c3,f2,i2,p1,t5,u2;commit_chunk:c9,f2,p1,t5,u2;consent:c11,f5,i1,p1,t3,u2;dry_run:c8,f3,p1,t4,u3;explanation:c11,f4,p1,t4,u2;header_synonym:c5,f1,i1,p1;id_map:c5,f6,i1,p1,t5,u2;issue:c7,f7,i2,p1,t4,u1;issue_code:c5,f1,p1;job:c16,f13,i2,p1,t5,u2;job_event:f3,i1,p1,t3,u1;job_partition_policy:f4,p1,t3,u2;mapping:c13,f4,i1,p1,t5,u1;moadian_continuity:c7,f2,p1,t5,u2;package:c15,f7,i1,p1,t3,u2;partition_rule:c4,i1,p1;posting:c9,f6,i3,p1,t4,u1;profile:c10,f1,p1,t1;raw_record:c5,f2,p1,t3,u3;reconciliation:c7,f3,p1,t5,u3;reconciliation_line:c2,f3,p1,t4,u3;source_balance:c4,f2,i1,p1,t4,u1;source_credential:c6,f3,p1,t4,u1;source_system:c5,p1;staged_record:c24,f5,i2,p1,t7,u3;template_column:c8,p1,u1;upload:c14,f4,i1,p1,t4,u3',
   'T33 schema object inventory of migration (CHECK/FK/PK/UNIQUE/index/trigger per table) is the reviewed one');
 
 -- =====================================================================

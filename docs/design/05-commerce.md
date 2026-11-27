@@ -1,6 +1,6 @@
 # 05 — بازرگانی: انبار و ارزیابی، فروش، خرید، قیمت و تخفیف، بسته‌های صنفی
 
-> **وضعیت:** طراحی مرحلهٔ ۲؛ ۲۶ آبان ۱۴۰۵ (2026-11-17).
+> **وضعیت:** طراحی مرحلهٔ ۲؛ ۲۶ آبان ۱۴۰۵ (2026-11-17)؛ دور آشتی درخواست‌های بخش‌ها و تصمیم‌های دور سوم مالک: ۳۰ آبان ۱۴۰۵ (2026-11-21؛ §۱۳-۱).
 > **SQL:** [`sql/30_commerce.sql`](sql/30_commerce.sql) — آزمون: [`sql/tests/30_commerce_test.sql`](sql/tests/30_commerce_test.sql).
 > **پیش‌نیاز SQL:** `00_foundation` → `10_core` → `20_ledger` → `25_masterdata` → این فایل. روی پایگاه یکپارچه با `40_treasury_pos.sql` (بخش ۰۶) هم آزموده شد.
 > **اسکیماهای مالک:** `inventory`، `sales`، `purchase`. سازوکار بستهٔ صنفی (Industry Pack) هم در این سند طراحی شده است؛ جدول‌های ذخیرهٔ بسته در اسکیمای `rules` پیشنهاد شده‌اند (§۱۳، CR-C01).
@@ -25,7 +25,9 @@
 - **خرید:** درخواست، سفارش، رسید (GRN با حساب GRNI)، فاکتور (مستقیم یا بر اساس رسید) با هزینهٔ جانبی سرمایه‌ای و تسهیم، برگشت از خرید، و صندوق ورودی صورتحساب‌های خرید از Excel کارپوشهٔ مؤدیان با تطبیق. ورود دوبارهٔ فاکتور تأمین‌کننده (شماره یا taxid) ساختاری ناممکن است.
 - **بستهٔ صنفی فقط داده است:** مانیفست `hkpack/1` درون HKSB، نصب/ارتقا/حذف با «ردپای مصنوع» و hash محتوا، اعمال‌کنندهٔ هر ماژول، و چهار بستهٔ v1 (`general`، `cafe`، `retail_apparel`، `retail_electrical`) به‌طور مشخص.
 
-**اندازه:** ۵۳ جدول مستأجری (inventory ۲۵، sales ۱۶، purchase ۱۲)، ۹ ویو `security_invoker`، ۵۹ تابع، ۸۱ تریگر، ۱۰ تابع definer؛ ۱۰۳ ناوردای شماره‌دار (INV-INV ۴۰، INV-SAL ۳۵، INV-PUR ۱۵، INV-PCK ۸، INV-COM ۵)؛ آزمون پایگاه داده‌ای T01…T93 با حدود ۳۰۰ ادعا، سبز روی PostgreSQL 18.7.
+**اندازه (شمارش روی پایگاه تازه):** ۵۵ جدول مستأجری (inventory ۲۶، sales ۱۷، purchase ۱۲)، ۹ ویو `security_invoker`، ۷۸ تابع، ۱۹۷ تریگر، ۱۰ تابع definer (هیچ definer تازه‌ای در این دور)، ۲ مدل چاپ؛ ناورداهای شماره‌دار INV-INV ۴۲، INV-SAL ۴۶، INV-PUR ۱۵، INV-PCK ۸، INV-COM ۹؛ آزمون پایگاه داده‌ای T01…T94 (با T62–T67 این دور) با بیش از ۵۰۰ ادعای `c_ok`/`c_err`، سبز روی PostgreSQL 18.7.
+
+**دور آشتی (بیست درخواست بخش‌ها و دور سوم تصمیم‌ها):** درخواست تأیید فقط مال همین سند و approved در قطعی‌شدن (D-C31)؛ شمارهٔ رسید صندوق = شمارهٔ فاکتور (D3-6، D-C27)؛ سرفصل کامل و توقف پیشاپیش (D3-7)؛ مواجههٔ چک در کنترل اعتبار (D-C18)؛ گارانتی از `v_sku` با فعال‌سازی و تاریخچهٔ سریال مهاجرت (D-C08)؛ مدل‌های چاپ (D-C32)؛ جابه‌جایی کنترل‌شدهٔ پیوند سند مؤدیان (RV-X3-09)؛ جزئیات در §۱۳-۱.
 
 ## ۲. دامنه
 
@@ -115,6 +117,8 @@
 - **تصمیم:** سند (فاکتور، رسید، حواله، سند انبار) فقط `bundle_id` نگه می‌دارد. `tracking_bundle` (پیش‌نویس/ثبت‌شده) ورودی‌های سریال/بچ را دارد؛ ثبت آن جمع = مقدار سطر و «bundle خروجی سریال یا بچ تازه نمی‌سازد» را اجبار می‌کند. هنگام ثبت سند، سرویس برای هر بچ یک `stock_move` و برای هر سریال یک `serial_move` می‌سازد. سریال: `registered → in_stock (انبار) → out`؛ ورود فقط از `registered/out`، خروج فقط از `in_stock` در همان انبار. فروش، گارانتی (`warranty_days` کالا) و خریدار را روی سریال می‌نویسد. FEFO با `inventory.fefo_candidates` (بچ فعال، نامنقضی، به ترتیب انقضا) و سیاست فروش بچ منقضی (`inventory.expired_batch_sale`: هشدار یا مسدود).
 - **دلیل:** الگوی Serial and Batch Bundle از انفجار سطر جلوگیری می‌کند؛ کالای برق سریال و گارانتی، و کافه بچ و انقضا لازم دارند.
 - **مرجع:** [۰۶ §۷-۳](../research/06-feature-benchmark.md#۷-۳-انبار-و-ارزیابی)، [۰۶ §۵-۳](../research/06-feature-benchmark.md#۵-۳-لوازم-برقی-و-خانگی-خرده-و-عمده-مشتری-سوم)
+- **گارانتی از قرارداد خواندن catalog (05:CR-C08، انجام‌شده در ۰۴):** موتور سریال روزها، مبنا و ضامن گارانتی را از `catalog.v_sku` (`warranty_days`، `warranty_basis`، `warranty_provider_party_id`) می‌خواند، نه از `catalog.item`. مبنای `sale_date` (پیش‌فرض): آغاز = تاریخ فروش، پایان = آغاز + روزها. مبنای `activation`: سریال فروخته‌شده خریدار و ضامن دارد ولی آغاز و پایان خالی می‌مانند تا `SerialService.activate_warranty` آن را ثبت کند: یک بار، فقط روی سریال `out` که آخرین حرکتش فروش است (یا ردیف تاریخچهٔ مهاجرت)، نه پیش از فروش، و پایان = آغاز + روزهای کالا (`serial_guard`، `HK_INV_SERIAL_WARRANTY`). تاریخ گارانتی فروش بر مبنای `sale_date` با دست عوض نمی‌شود. نگهبان شخص ادغام‌شده روی ضامن فقط تغییر دستی را می‌سنجد (موتور ضامن را از کالا کپی می‌کند که خودش نگهبان دارد).
+- **تاریخچهٔ سریال مهاجرت (RV-MG-26، 08:CR-MG26):** `InventoryImportService.serial_history` برای سریال‌های فروخته‌شدهٔ زیر گارانتی در نرم‌افزار قبلی ردیف `inventory.serial` با `origin='migration'`، `status='out'`، شرکت، خریدار، تاریخ فروش (`history_sale_date`)، شمارهٔ فاکتور مبدأ (`history_ref`) و گارانتی و ضامن منبع می‌سازد؛ بی‌حرکت انبار و بی‌GL (موجودی و GL از افتتاحیه می‌آیند)؛ idempotent با lineage در `migration.id_map`. ردیف تاریخچه هرگز موجودی نیست (`HK_INV_SERIAL_STATE`) و تاریخ فروش دارد (CHECK `serial_history_shape`)؛ شناسه و تاریخچه تغییرناپذیرند. برگشت بعدی کالا مثل هر سریال `out` آن را به انبار می‌آورد. `cancel_serial_history` (بازگشت مهاجرت) فقط ردیف تاریخچهٔ **بی‌حرکت** را حذف می‌کند؛ سریال بومی هرگز حذف نمی‌شود.
 
 ### D-C09 — انتقال یک یا دومرحله‌ای با انبار در راه؛ بها همراه کالا
 - **تصمیم:** سند `transfer`؛ دومرحله‌ای: ارسال (`transfer_out` از مبدأ + `transfer_in` به انبار در راه) ← `in_transit` ← دریافت (`transfer_out` از در راه + `transfer_in` به مقصد) ← `posted`. `transfer_in` با قاعدهٔ `source` دقیقاً ارزش خروج متناظر را می‌گیرد؛ تاریخ دریافت ≥ ارسال. کسری دریافت = تعدیل خروج از انبار در راه با دلیل.
@@ -146,6 +150,8 @@
 - **مرجع:** بخش ۰۳ D-L13/D-L14/D-L15
 - **دو سند در یک تراکنش (بازبینی، RV-IT2-01؛ گزینهٔ الف):** حساب کنترلی موجودی (`1401`، `subledger_only` با `{inventory, migration}`) فقط از ماژول inventory سند می‌پذیرد. پس هر سند تجاری دو `PostingRequest` در همان UoW می‌فرستد: **سند تجاری** (`source_module` = sales/purchase: دریافتنی/پرداختنی، درآمد، تخفیف، مالیات، GRNI) و **سند موجودی** (`source_module='inventory'`، `source_doc_type/id` = همان سند، `source_event='post'`: موجودی در برابر کلید طرف مقابل هر حرکت). شناسهٔ سند موجودی روی `sales.invoice.stock_journal_id`، `purchase.invoice.stock_journal_id` و `sales.gl_batch.stock_journal_id` می‌نشیند؛ رسید، حواله و سند انبار فقط سند موجودی دارند (`gl_journal_id` از inventory). خرید مستقیم: سند موجودی بد موجودی / بس GRNI و سند خرید بد GRNI و مالیات / بس پرداختنی (GRNI واسط دو سند است).
 - **حساب و کلید روی هر حرکت دائمی (RV-COM-17):** در حالت دائمی `asset_account_id` الزامی است (`HK_INV_ASSET_ACCOUNT_REQUIRED`) و `contra_posting_key` اگر خالی باشد از نوع حرکت پر می‌شود (`inventory.default_contra_key`)؛ در حالت ادواری هر دو خالی‌اند (`HK_INV_PERIODIC_NO_GL`). سطرهای GL موجودی همیشه به ارز پایه‌اند (حساب `1401` `base_only` است) و زیردفتر هم ارز پایه گزارش می‌کند.
+- **ویژگی‌های سطر (RV-MD-10):** سطرهای `sales.revenue`/`sales.returns`، `sales.discount` و `inventory.cogs` (و معادل خرید: `purchase.grni`، `purchase.purchases`، `purchase.returns`، `purchase.discount`، `purchase.price_difference`) به تفکیک ویژگی‌های کالا که در نگاشت اثر دارند (`attr:item_posting_group`، `attr:item_type`، `attr:item_category`) شکسته می‌شوند و هر سطر ویژگی‌هایش را در `PostingLine.attributes` می‌برد؛ ویژگی سطر بر ویژگی سرسند `PostingRequest` در `MappingService.resolve` مقدم است. چون راستی‌آزمایی deferred مبالغ را **به تفکیک کلید** جمع می‌زند، شکستن سطر با آن سازگار است (T67).
+- **سرفصل کامل و توقف پیشاپیش (تصمیم مالک D3-7؛ ۰۳ D-L30):** با سرفصل پیش‌فرض `ir.general` همهٔ کلیدهای جریان‌های این بخش (فروش، برگشت، تخفیف، حق سرویس، اقساط، GRNI، خرید و برگشت و تخفیف ادواری، تفاوت قیمت، هزینهٔ جانبی، ضایعات، مصرف داخلی، پورسانت) بی‌تنظیم ثبت می‌شوند (T66: `ledger.mapping_gaps` برای شرکت تازه خالی است). هر سرویس این بخش **پیش از شروع** عملیات (باز کردن فرم، ثبت، job) `MappingService.readiness(company, keys)` را می‌پرسد و شکاف را با ۴۰۹ `ledger.mapping.setup_required` و «کار راه‌اندازی» برمی‌گرداند؛ `HK_LEDGER_MAPPING_MISSING` هنگام ثبت فقط سد آخر است. نگاشت موقت کلیدهای اقساط که این فایل داشت حذف شد؛ ledger مالک آن است (`3302`/`6106`؛ CR-C17).
 - **مبالغ به تفکیک کلید (RV-IT2-09):** تریگر deferred سند تجاری را با `journal_line.posting_key` می‌سنجد: فروش ← `sales.receivable` = `total_base`، `sales.revenue` (یا `sales.returns`) = Σ ناخالص کالا، `sales.service_charge` = Σ ناخالص حق سرویس، `sales.installment_unearned` = Σ خالص اضافه‌بهای اقساط، `sales.discount` = Σ تخفیف، `tax.vat_payable`/`tax.other_tax_payable`/`tax.levy_payable`؛ اصلاحی فقط تفاوت؛ خرید ← `purchase.payable` = کل و `tax.vat_receivable` = مالیات سطرها + هزینه‌ها. سند موجودی برای هر حساب موجودی = Σ ارزش لایه‌های `move`/تسویهٔ حرکت‌های سند (`HK_COMMERCE_GL_AMOUNT`/`HK_COMMERCE_STOCK_GL_MISSING`). سند ریالی دقیق؛ سند ارزی یک واحد خرد پایه رواداری برای هر کلید.
 
 ### D-C14 — مدل سند فروش: سفارش، حواله، فاکتور سه‌نوعه؛ مسیر پیشخوان
@@ -177,10 +183,14 @@
 ### D-C18 — کنترل اعتبار با ثبت فقط‌افزودنی و استثنای تأییدشده
 - **تصمیم:** مواجهه = ماندهٔ دریافتنی شخص (ledger، بُعد party روی حساب‌های دریافتنی) + سفارش‌های تأییدشدهٔ فاکتورنشده + چک‌های وصول‌نشده (`treasury.v_party_cheque_exposure`، اگر `credit_includes_uncleared_cheques`) + مبلغ همین سند. سیاست از `party_role` (none/warn/block). نتیجه در `sales.credit_check` با CHECKهای سازگاری؛ `block` فقط با مجوز `sales.credit.override` و درخواست تأیید core به `overridden` می‌رسد.
 - **مرجع:** [۰۶ §۴-ب](../research/06-feature-benchmark.md#۴-ب-چرخهٔ-فروش-و-خرید)، بخش ۰۴ (party_role)
+- **مواجهه از چک‌ها (RV-TP-22، 06:CR-T19(3)):** از `treasury.ChequeQuery.party_exposure` (`ChequeExposure`): مواجهه = ماندهٔ دریافتنی (AR) + سفارش‌های باز + `bounced_outside_ar` (**همیشه**) + `uncleared` (**فقط** اگر `credit_includes_uncleared_cheques` شخص روشن است) + مبلغ سند. `endorsed_contingent` (چک خرج‌شده‌ای که ممکن است برگردد) فقط هشدار است و در جمع نمی‌آید؛ برگشتیِ داخل AR (`bounce_target=party_receivable`) در AR هست و دوباره شمرده نمی‌شود. `sales.credit_check` تنظیم را snapshot می‌کند (`includes_uncleared_cheques`) و ستون‌های `exposure_bounced_cheques` و `endorsed_contingent` را دارد؛ CHECKها: جمع = اجزا (بدون مبلغ هشدار)، و وصول‌نشده فقط با تنظیم (`credit_check_uncleared_policy`).
+- **override با تأیید همین سند (RV-CORE-26):** ردیف `overridden` افزون بر `override_by` درخواست تأیید core با نوع موضوع `sales.credit_override` و `subject_id` = شناسهٔ سند بررسی‌شده می‌خواهد (FK چهارستونی؛ CHECK)، که در درج باید approved باشد (`HK_APPROVAL_REQUIRED`؛ D-C31). override در تراکنش دستیار درج نمی‌شود (`"0_actor_via_guard"`).
 
 ### D-C19 — اقلام باز و تسویه در treasury؛ بدون جدول تسویهٔ موازی
 - **تصمیم:** هم‌راستا با بخش ۰۶: فاکتور فروش/خرید، برگشت و اصلاحی هنگام ثبت `OpenItemService.register` (treasury) را در همان تراکنش صدا می‌زنند (`source_module/source_doc_type/source_doc_id/source_line_key`). اصلاحی قلم تفاوت (`correction:<id>`) ثبت می‌کند. ابطال `OpenItemService.cancel` را صدا می‌زند که قلم دارای تخصیص را رد می‌کند (`treasury.open_item_cancel`). DAG: `sales/purchase → treasury` مجاز است.
 - **ردشده:** `sales.invoice_settlement` و `purchase.invoice_settlement` (نسخهٔ پیش‌نویس این بخش): دو منبع حقیقت برای ماندهٔ شخص و تسویه.
+- **قرارداد پس از بازبینی (RV-IT2-04، 06:CR-T19(1،2)):** `OpenItemRegistration.account_id` = حساب کنترلی سطر شخص (دریافتنی/پرداختنی یا درآمد تحقق‌نیافتهٔ اقساط) در `PostingResult` همان سند تجاری، تا زیردفتر اقلام باز به تفکیک حساب و شخص با GL تطبیق شود (`ledger.check_control_accounts`). ابطال `OpenItemService.cancel_by_source(..., cancel_date=<تاریخ سند برگشت>)` را صدا می‌زند تا زیردفتر در همان تاریخ GL بسته شود. تخصیص پیش‌دریافت (`3301`) به فاکتور (`1201`) فقط با `AllocationService.reclass` است که سند طبقه‌بندی دو حساب کنترلی را می‌زند؛ `allocate` ساده بین دو حساب کنترلی متفاوت نیست.
+- **تسعیر ارز (تصمیم مالک D3-4):** تسعیر در v1 است. این بخش ماندهٔ شخص نگه نمی‌دارد: اقلام باز ارزی فاکتور خرید/فروش ارزی در treasury و حساب‌های کنترلی‌شان در ledger با `ledger.fx_revaluation_preview` تسعیر می‌شوند و سود و زیان تحقق‌یافته هنگام تخصیص با `ledger.fx.realized_*` در treasury ثبت می‌شود. فاکتور فقط `exchange_rate` و `total_base` ثبتش را نگه می‌دارد و هرگز بازنویسی نمی‌شود.
 
 ### D-C20 — دستهٔ GL برای صندوق
 - **تصمیم:** فاکتور صندوق می‌تواند `gl_mode='batched'` با `gl_batch_id` باشد: فاکتور قانونی (شماره، مؤدیان، حرکت انبار) فوراً ثبت می‌شود ولی GL یک سند تجمیعی برای هر شیفت است (`sales.gl_batch`). پیوستن فاکتور فقط به دستهٔ باز. پاسخ به C-L16 (رقابت روی شمارندهٔ عطف).
@@ -207,6 +217,7 @@
 ### D-C24 — بستهٔ صنفی: دادهٔ امضاشده، هماهنگ‌کنندهٔ بی‌اسکیما، ردپای مصنوع
 - **تصمیم:** بسته = مانیفست `hkpack/1` (JSON) درون HKSB (C-07 بخش ۰۱)، ذخیره در `rules.industry_pack_version` (پیشنهاد CR-C01). ماژول `packs` (بدون اسکیما، بالاترین لایه، مثل `edge`) نصب را هماهنگ می‌کند و هر ماژول یک `PackApplier` دارد که فقط جدول‌های خودش را می‌نویسد. هر شیء ساخته‌شده یک «مصنوع» با hash محتوای نصب است؛ ارتقا فقط مصنوع ویرایش‌نشده را به‌روز می‌کند؛ حذف هرگز دادهٔ استفاده‌شده را پاک نمی‌کند. چند بسته هم‌زمان فعال‌اند. جزئیات §۵-۱۱.
 - **مرجع:** [۰۶ §۷-۱](../research/06-feature-benchmark.md#۷-۱-اصل-معماری-هستهٔ-عمومی-بهاضافهٔ-بستههای-صنفی)، [۰۶ §۵-۰](../research/06-feature-benchmark.md#۵-۰-ماتریس-اهمیت-امکانات-برای-هر-صنف)، بخش ۰۴ D-M22، بخش ۰۳ C-L11
+- **پس از بازبینی (RV-ARCH-11، RV-LEDGER-09، RV-X3-05):** ماژول `packs` در لایهٔ L7 جدول ۰۱ §۵-۱ است؛ مجوزهای `packs.pack.read` و `packs.pack.manage` (critical) را این بخش در `core.permission` ثبت می‌کند. حق استفاده با درگاه kernel `EntitlementGate` (۰۱ §۴-۵-ب) سنجیده می‌شود. Applier بخش `ledger` پس از کدینگ پایه (`AccountService.apply_template('ir.general')` بستهٔ `general`) `AccountService.apply_extension` ← `ledger.apply_coa_extension(company, 'ir.cafe'|'ir.apparel'|'ir.electrical', version)` را صدا می‌زند؛ این قالب‌ها افزونه‌اند (`extends_code='ir.general'`) و فقط حساب‌ها و قاعده‌های ویژهٔ صنف را دارند. بخش `reports.print_templates` را `reports.PackApplier` در رجیستری `core.print_template` با `source='pack'` و `base_def_code` یک قالب سامانه‌ای نصب می‌کند (هر قالب یک مصنوع).
 
 ### D-C25 — پیوند سند با شماره، GL و انبار در تریگرهای deferred
 - **تصمیم:** هنگام ثبت (در commit): شماره برای همین سند و نوع صادر شده باشد (`core.number_issued`)، سند GL از همین سند آمده باشد (`ledger.v_journal_line`)، و هر سطر کالای انباری با تحویل فوری دقیقاً به اندازهٔ مقدار حرکت داشته باشد. ابطال: هر حرکت برگشت خورده باشد و سند GL ابطال به سند اشاره کند.
@@ -221,6 +232,8 @@
 - **تصمیم:** فاکتور `channel='pos'` با `number_source='device'` همان شمارهٔ رسید صندوق را دارد: `number_issued` با `doc_type='pos.ticket'`، `doc_id` = `sales.invoice.pos_ticket_id` (ارجاع نرم به `pos.ticket`؛ جهت DAG) و `device_id` = دستگاه فاکتور (CHECK `invoice_device_number`؛ `HK_COMMERCE_NUMBER_LINK`). یکتایی `number_issued_id` در هر دو جدول مانع دو فاکتور برای یک رسید است؛ `pos` (L6) سازگاری `pos.ticket.sales_doc_id`/`number_issued_id` را از سمت خود می‌سنجد. `PosTicketIn` شماره (`number_issued_id`، `ticket_no`) و شناسهٔ هر سطر رسید را دارد؛ هر سطر فاکتور `pos_ticket_line_id` (یکتا) را نگه می‌دارد.
 - **برگشت صندوق:** `post_from_pos(kind='return')` سطر فروش اصلی را با `sales.invoice_line.pos_ticket_line_id` = `pos.ticket_line.original_line_id` می‌یابد و فاکتور برگشت (`ins=4`) به فاکتور اصلی همان رسید می‌سازد. هر سطر رسید حداکثر یک سطر فاکتور دارد (نمایهٔ یکتای `invoice_line_pos_line_uq`) و `pos_ticket_line_id` فقط در فاکتور `channel='pos'` مجاز است (`HK_SALES_POS_LINE`؛ T46).
 - **تعویض:** دستگاه تعویض را **دو رسید پیوسته** (برگشت + فروش، با `exchange_ref` مشترک) صادر می‌کند؛ هر رسید یک شماره، یک فاکتور و یک سند مؤدیان (`ins=4` و `ins=1`) دارد و treasury خالص دو طرف را تسویه می‌کند. سند واحدِ مختلط برگشت و فروش در `sales.invoice` ممکن نیست (درخواست به ۰۶ و ۰۷ در §۱۳).
+- **تصمیم مالک D3-6 (شمارهٔ رسید = شمارهٔ فاکتور):** شمارهٔ چاپ‌شده روی رسید صندوق **همان** شمارهٔ فاکتور فروش در دفاتر و سند مؤدیان است و هر دستگاه سری بی‌فاصلهٔ پیشونددار خودش را دارد (سری `pos.ticket` با `scope='device'` در core). پایگاه داده اجبار می‌کند: فاکتور کانال `pos` ⇔ `number_source='device'` (CHECK `invoice_device_number`؛ پس فاکتور صندوق هرگز شمارهٔ سرور `sales.*` نمی‌گیرد)، شماره از همان دستگاه و همان رسید (`HK_COMMERCE_NUMBER_LINK`)، و برای هر فاکتور فروش `doc_no` = `number_issued.formatted` (چیزی جز شمارهٔ صادرشده چاپ یا دفتر نمی‌شود؛ T64، C4 بخش ۹۹). سند مؤدیان همان شماره را (`source_doc_no`؛ inno/سریال در ۰۷) می‌گیرد.
+- **ورودی `post_from_pos` (RV-TP-15، RV-TP-16، RV-TP-09، RV-X2-16؛ 06:CR-T19(4)):** خالص و مالیات هر سطر رسید مرجوعی **عیناً** به سطر برگشت از فروش می‌رود و دوباره قیمت‌گذاری نمی‌شود؛ پایگاه دادهٔ pos آن را ≤ سهم نسبی سطر فروش نگه می‌دارد (INV-POS-09) و `invoice_verify` همان را با فرمول برگشت D-C16 می‌سنجد (پس دستگاه همان فرمول را اجرا می‌کند؛ §۱۳). تسویهٔ نسیه فقط به نام `ticket.customer_party_id` (هرگز مشتری عمومی). ردیف‌های `ticket_line_tracking` (سریال/بچ) به bundle سطر فاکتور و حرکت‌ها نگاشت می‌شوند و `tax_inty`/`tax_inp` رسید همان `moadian_type`/`moadian_pattern` فاکتورند.
 
 ### D-C28 — حق سرویس رستوران (CR-T07، RV-COM-23)
 - **تصمیم:** حق سرویس سطر فاکتور با `line_kind='service_charge'` روی کالای غیرانباری خدمت (کالای «حق سرویس» بستهٔ کافه) است؛ همان فرمول مؤدیان (شناسهٔ خدمت، مالیات طبق ماشین‌حساب مالیات) و درآمدش در کلید `sales.service_charge` (درآمد؛ ir.general ← `6105`). `pos.ticket.service_charge` در `post_from_pos` به همین سطر نگاشت می‌شود.
@@ -230,6 +243,14 @@
 
 ### D-C30 — قیمت شامل مالیات و گرد کردن نقدی (RV-X1-11، RV-COM-16)
 - **تصمیم (قرارداد یکتای sales برای pos و مالیات):** بدنهٔ مؤدیان همیشه بدون مالیات و ریالی است. برای قیمت شامل مالیات P (به ازای واحد، نرخ r): `fee = floor(P × 100 / (100 + r))` (ریال صحیح)؛ سپس `prdis = am × fee`، `vam = trunc(adis × r / 100)` طبق CHECK؛ اگر `tsstam` سطرها با مبلغ پرداختی مشتری فرق کند، تفاوت **تخفیف فاکتوری `rounding`** (ردپای `source='rounding'`، تسهیم مثل تخفیف فاکتور) است اگر مبلغ پرداختی کمتر باشد، و اگر بیشتر باشد در دریافت صندوق به کلید `treasury.cash_over_short` می‌رود؛ هیچ حساب «گرد کردن» دیگری نیست. `pos.ticket.rounding_adjustment` به همین تخفیف نگاشت می‌شود و یک تنظیم واحد `sales.cash_rounding.increment` جای `pos.cash_rounding_increment` را می‌گیرد (درخواست به ۰۶). بردارهای ناممکن (قیمت گرد که هیچ fee صحیحی tsstam برابر آن نمی‌سازد، مثل ۱٬۲۰۰٬۰۰۰ با ۱۰٪) در `testdata/pricing` و `pos_totals` مشترک‌اند. فاکتور مؤدیان v1 فقط ریالی است (`HK_SALES_MOADIAN_CURRENCY`)؛ `currency_minor` snapshot برابر `ref.currency.minor_unit` (`HK_COMMERCE_CURRENCY_MINOR`) و `unit_price` با دقت ارز (`HK_SALES_UNIT_PRICE_MINOR`). بدنهٔ ریالی فاکتور ارزی در v2.
+
+### D-C31 — درخواست تأیید فقط مال همین سند، approved در لحظهٔ قطعی‌شدن (RV-CORE-26)
+- **تصمیم:** هر سندی که `approval_request_id` دارد (`inventory.stock_doc`، `sales."order"`، `sales.invoice`، `purchase."order"`، `purchase.invoice`، و override در `sales.credit_check`) ستون تولیدی ثابت `approval_subject_type` (به‌ترتیب `inventory.stock_doc`، `sales.order`، `sales.invoice`، `purchase.order`، `purchase.invoice`، `sales.credit_override`) و FK چهارستونی `(tenant_id, approval_request_id, approval_subject_type, id|doc_id) → core.approval_request (tenant_id, id, subject_type, subject_id)` روی قید `approval_request_subject_key` دارد؛ پس درخواستِ سند دیگر یا نوع موضوع دیگر حتی در پیش‌نویس پذیرفته نیست. تریگر `trg_approval_guard` (`inventory.approval_finalize_guard`) در گذار به وضعیت قطعی (`in_transit`/`posted`، `open`/`confirmed`، `posted`، `approved`/`confirmed`، `overridden`) یا تعویض درخواست در همان وضعیت `core.approval_assert_approved(request, type, id)` را صدا می‌زند (`HK_APPROVAL_REQUIRED`). اینکه **کِی** تأیید لازم است (سقف تخفیف دستی، پس‌تاریخ، override اعتبار) تصمیم سرویس و سیاست core است؛ پایگاه داده تضمین می‌کند درخواستِ پیوسته هم مال همین سند است و هم پیش از قطعی‌شدن approved شده است.
+- **دلیل:** بدون FK چهارستونی، سرویس معیوب می‌توانست تأیید سند دیگری را به سند بزرگ‌تر بچسباند؛ بدون assert، سند با درخواست باز ثبت می‌شد.
+- **هزینه:** ستون تولیدی در تریگر BEFORE هنوز NULL است؛ `inventory.changed_columns` آن را تغییر نمی‌شمارد.
+
+### D-C32 — مدل‌های چاپ نوع‌دار این بخش (RV-X3-05)
+- **تصمیم:** `ModuleSpec.print_models` این بخش دو مدل را در `core.print_model` منتشر می‌کند: `sales.invoice` (کاغذ A4/A5؛ مجوز `sales.invoice.read`) و `inventory.warranty_card` (کارت/A5/A4؛ مجوز `inventory.stock.read`)، هر کدام با JSON Schema دادهٔ چاپ که `SalesPrintService`/`SerialService` از سرسند، سطرها، `core.company` و `core.letterhead` می‌سازد (تصاویر QR و بارکد به‌صورت data URI؛ موتور `html_v1` بی‌منبع بیرونی). قالب‌های سامانه‌ای: `sales.invoice.official_a4` با `is_official` و `rules_param_key='tax.moadian.instruction_version'` (چیدمان رسمی صورتحساب الکترونیکی پیوست ۸؛ ⚠ تاریخ‌دار، نسخه با پارامتر قواعد؛ مستأجر نسخه نمی‌زند، `HK_PRINT_OFFICIAL`)، `sales.invoice.store_a5` (فاکتور فروشگاهی) و `inventory.warranty_card.basic`. بسته‌های صنفی قالب‌های خود را با `source='pack'` روی همین مدل‌ها نصب می‌کنند (T66).
 
 ## ۴. مدل داده
 
@@ -313,7 +334,7 @@ erDiagram
 | `branch_default` | انبار پیش‌فرض فروش، دریافت و مصرف (دستور پخت) هر شعبه |
 | `reorder_rule` | حداقل، حداکثر و مقدار سفارش برای (انبار، SKU) |
 | `batch` | `(item, variant, batch_no)` یکتا؛ `mfg_date`، `expiry_date` (اگر `catalog.item.track_expiry`)، `status ∈ {active, blocked, recalled}`؛ تاریخ‌ها پس از اولین حرکت ثابت |
-| `serial` | `(item, serial_no)` یکتا؛ `status ∈ {registered, in_stock, out}`، `warehouse_id` (فقط در `in_stock`)، `last_move_id`، گارانتی (`warranty_start/end`، ارائه‌دهنده)، `sold_to_party_id`. وضعیت فقط با موتور؛ `hk_app` فقط `notes` و ارائه‌دهندهٔ گارانتی را به‌روز می‌کند |
+| `serial` | `(item, serial_no)` یکتا؛ `status ∈ {registered, in_stock, out}`، `warehouse_id` (فقط در `in_stock`)، `last_move_id`، گارانتی (`warranty_start/end`، ضامن از `v_sku`)، `sold_to_party_id`؛ `origin ∈ {native, migration}` با `history_sale_date`/`history_ref` (تاریخچهٔ مهاجرت؛ CHECK `serial_history_shape`). وضعیت فقط با موتور؛ `hk_app` فقط `notes`، ضامن و فعال‌سازی گارانتی (`warranty_start/end` زیر `serial_guard`) را به‌روز و فقط ردیف تاریخچهٔ بی‌حرکت را حذف می‌کند (D-C08) |
 | `tracking_bundle` / `tracking_bundle_entry` | bundle سریال/بچ سطر سند: `direction ∈ {in, out}`، `total_qty_base`، `status ∈ {draft, posted, cancelled}`؛ entry یا سریال موجود (`serial_id`)، یا سریال تازه (`serial_no`، فقط ورودی)، یا بچ موجود/تازه با مقدار. ثبت‌شده تغییرناپذیر و نیازمند سند مبدأ |
 
 ### ۴-۳. انبار: اسناد و دفتر موجودی
@@ -354,13 +375,13 @@ erDiagram
 | `"order"` / `order_line` | `kind ∈ {quotation, order}`؛ پیش‌فاکتور `draft → open → won/lost/expired` (تأییدشدنی نیست)، سفارش `draft → confirmed → closed` (لغو)؛ `valid_until` فقط پیش‌فاکتور؛ `quotation_id`؛ ارسال‌شده/تأییدشده تغییرناپذیر |
 | `delivery` / `delivery_line` | `direction ∈ {out, return}`؛ رسید مرجوعی `original_delivery_id`؛ هر سطر کالای انباری با حرکت مقدار برابر (deferred) |
 | `gl_batch` | دستهٔ GL صندوق: `source_kind ∈ {pos_shift, manual}`، `source_ref` (شیفت؛ بدون FK)، `status: open → posted` |
-| **`invoice`** | `doc_kind ∈ {invoice, return, correction}`، `status: draft → posted → cancelled`؛ `issued_at`؛ شماره (`number_source ∈ {server, device}`، `device_id`)؛ `original_invoice_id`، `supersedes_invoice_id`؛ snapshot خریدار (`buyer_person_type`، کد ملی، کد اقتصادی، کد پستی، کد شعبه، گذرنامه)؛ `currency`/`currency_minor`/`exchange_rate`؛ `price_list_id`، `prices_include_tax`، `pricing_date`؛ `settlement_method ∈ {cash, credit, mixed}` با `cash_amount/credit_amount`؛ `stock_mode ∈ {none, immediate, via_delivery}`، `warehouse_id`؛ جمع‌ها (`gross`، `line_discount_total`، تخفیف فاکتور با حالت/درصد/مبلغ، `net`، `vat`، `other_tax`، `other_levy`، `total`، `total_base`)؛ `moadian_required/type/pattern/extra`، `tax_snapshot`، `tax_document_id` (FK بین‌ماژولی §۱۲)؛ `channel ∈ {invoice, pos, online, migration}`، `source_ref`؛ `gl_mode ∈ {per_document, batched, none}`، `gl_journal_id`، `gl_batch_id`، `cancel_journal_id`؛ `credit_check_id`، `approval_request_id`؛ `custom` (فیلد سفارشی). یک اصلاحی ثبت‌شده برای هر نسخه (ایندکس یکتا) |
+| **`invoice`** | `doc_kind ∈ {invoice, return, correction}`، `status: draft → posted → cancelled`؛ `issued_at`؛ شماره (`number_source ∈ {server, device}`، `device_id`)؛ `original_invoice_id`، `supersedes_invoice_id`؛ snapshot خریدار (`buyer_person_type`، کد ملی، کد اقتصادی، کد پستی، کد شعبه، گذرنامه)؛ `currency`/`currency_minor`/`exchange_rate`؛ `price_list_id`، `prices_include_tax`، `pricing_date`؛ `settlement_method ∈ {cash, credit, mixed}` با `cash_amount/credit_amount`؛ `stock_mode ∈ {none, immediate, via_delivery}`، `warehouse_id`؛ جمع‌ها (`gross`، `line_discount_total`، تخفیف فاکتور با حالت/درصد/مبلغ، `net`، `vat`، `other_tax`، `other_levy`، `total`، `total_base`)؛ `moadian_required/type/pattern/extra`، `tax_snapshot`، `tax_document_id` (FK بین‌ماژولی §۱۲)؛ `channel ∈ {invoice, pos, online, migration}`، `source_ref`؛ `gl_mode ∈ {per_document, batched, none}`، `gl_journal_id`، `gl_batch_id`، `cancel_journal_id`؛ `credit_check_id`، `approval_request_id` با `approval_subject_type` تولیدی (D-C31)؛ `custom` (فیلد سفارشی). یک اصلاحی ثبت‌شده برای هر نسخه (ایندکس یکتا). کانال `pos` ⇔ شمارهٔ دستگاه و `doc_no` = شمارهٔ صادرشده (D3-6). پس از ثبت فقط `tax_document_id` و فقط از سند withdrawn به سند تازهٔ همین فاکتور جابه‌جا می‌شود (`invoice_tax_doc_guard`؛ RV-X3-09) |
 | **`invoice_line`** | ستون‌های مؤدیان: `qty`، `unit_price`، `gross_amount`، `line_discount_amount`، `invoice_discount_alloc`، `discount_amount`، `net_amount`، `tax_rounding` (snapshot)، `vat_rate`، `vat_amount`، `other_tax_code/rate/amount`، `other_levy_code/rate/amount`، `line_total`؛ `tax_category_code`، `sstid`، `moadian_unit_code`، `item_title`؛ `price_source ∈ {price_list, manual, rule, contract, migration}`، `price_list_id`، `price_entry_id`؛ `original_line_id`، `order_line_id`، `delivery_line_id`؛ `warehouse_id`، `bundle_id`، `bom_id`؛ ابعاد مرکز هزینه و پروژه؛ فروشنده؛ `moadian_extra`. CHECKهای فرمول در §D-C15 |
 | `invoice_line_discount` | ردپای تخفیف: `seq`، `source ∈ {manual, rule, invoice, rounding, coupon}`، `pricing_rule_id`، `basis ∈ {percent, amount, price_override, free_item}`، `percent`، `amount`. Σ سطری = `line_discount_amount`، Σ فاکتوری = `invoice_discount_alloc` |
 | `invoice_salesperson` | سهم فروشندگان (Σ = ۱۰۰) |
 | `invoice_installment` | جدول اقساط فاکتور: `seq`، `due_date`، `amount`، `markup_amount`، `cheque_ref` (نرم)؛ فقط در پیش‌نویس؛ Σ = کل فاکتور (D-C29) |
 | (ستون‌های تازهٔ `invoice`/`invoice_line`/`gl_batch`) | `invoice.stock_journal_id`، `cancel_stock_journal_id`، `pos_ticket_id`؛ `invoice_line.line_kind ∈ {goods, service_charge, installment_markup}`، `pos_ticket_line_id` (یکتا)؛ `gl_batch.stock_journal_id` |
-| `credit_check` | فقط‌افزودنی: `doc_type ∈ {sales.order, sales.invoice}`، `policy`، `credit_limit`، اجزای مواجهه، `total_exposure`، `result ∈ {ok, warn, blocked, overridden}`، تأییدکننده |
+| `credit_check` | فقط‌افزودنی: `doc_type ∈ {sales.order, sales.invoice}`، `policy`، `credit_limit`، اجزای مواجهه (AR، سفارش باز، چک وصول‌نشده با snapshot `includes_uncleared_cheques`، چک برگشتیِ بیرون از AR، و `endorsed_contingent` فقط هشدار)، `total_exposure`، `result ∈ {ok, warn, blocked, overridden}`، تأییدکننده و درخواست تأیید `sales.credit_override` (D-C18، D-C31) |
 | `commission_plan` / `commission_rule` / `commission_assignment` / `commission_entry` | طرح (`basis ∈ {net_revenue, gross_profit, collected}`)، قاعده (دسته/کالا، کمینه، درصد یا مبلغ)، انتساب بی‌هم‌پوشان (EXCLUDE)، ثبت فقط‌افزودنی با برگشت قرینه (`reversal_of_id`) و `settled_ref` |
 
 ### ۴-۶. خرید (`purchase`)
@@ -399,9 +420,10 @@ erDiagram
 
 ### ۴-۸. ثبت در کاتالوگ‌های سراسری
 
-- **`ledger.posting_key`:** کلیدهای §D-C13 به‌اضافهٔ `sales.service_charge` (CR-T07) و `sales.installment_unearned`/`sales.installment_income` (فروش اقساطی؛ نگاشت موقت ir.general تا ledger حساب اختصاصی بدهد، §۱۳)؛ `inventory.opening_stock` دیگر استفاده نمی‌شود (RV-COM-09).
+- **`ledger.posting_key`:** کلیدهای §D-C13 به‌اضافهٔ `sales.service_charge` (`('sales.service_charge','sales','{income}',false,'حق سرویس (رستوران)','1.0')`؛ CR-T07، RV-IT2-03؛ ir.general ← `6105`) و `sales.installment_unearned`/`sales.installment_income` (فروش اقساطی؛ نگاشت ir.general را ledger مالک است: `3302`/`6106`، CR-C17)؛ `inventory.opening_stock` دیگر استفاده نمی‌شود (RV-COM-09).
 - **`ledger.subledger_source`:** `('inventory', 'inventory', 'inventory.ledger_subledger_stock', NULL, false)`.
-- **`core.permission`:** ۴۹ مجوز (`inventory.*` ۱۶، `sales.*` ۲۰، `purchase.*` ۱۳) و `role_template_permission` برای قالب‌های نقش core.
+- **`core.permission`:** ۵۱ مجوز (`inventory.*` ۱۶، `sales.*` ۲۰، `purchase.*` ۱۳، `packs.pack.read`/`packs.pack.manage` ۲؛ RV-ARCH-11) و `role_template_permission` برای قالب‌های نقش core.
+- **`core.print_model` / `core.print_template_def`:** `sales.invoice` (A4/A5) و `inventory.warranty_card` با قالب‌های `sales.invoice.official_a4` (`is_official`، `rules_param_key='tax.moadian.instruction_version'`)، `sales.invoice.store_a5` و `inventory.warranty_card.basic` (D-C32؛ RV-X3-05).
 - **`core.field_guard`:** بها و ارزش در `inventory.stock`، و `cost_amount`/`margin_amount` در `sales.invoice_line` (مجوز `inventory.cost.read`).
 - **`core.setting_def`:** `inventory.expired_batch_sale`، `inventory.fefo.enforce`، `inventory.repost.inline_limit`، `sales.discount.max_manual_percent`، `sales.credit.check_on`، `sales.cash_rounding.increment`، `sales.below_cost`، `sales.invoice.max_backdate_days`، `sales.return.window_days`، `purchase.receipt.over_receipt_percent`، `purchase.invoice.price_tolerance_percent`.
 - **`core.event_subscriber`:** `inventory.party_merge`، `sales.party_merge`، `purchase.party_merge` (مشترک `parties.party.merged`) ، `inventory.year_close` (مشترک `ledger.fiscal_year.closed` و `ledger.fiscal_year.reopened`؛ نام منتشرشدهٔ ۰۳، RV-LEDGER-10) و `inventory.pos_waste` (مشترک `pos.order.line_wasted` بخش ۰۶؛ RV-TP-14).
@@ -412,9 +434,9 @@ erDiagram
 
 | نقش | دسترسی |
 |---|---|
-| `hk_app` | پیکربندی و اسناد: `SELECT, INSERT, UPDATE, DELETE` (نگهبان‌ها حالت را کنترل می‌کنند). دفترها: `stock_move`، `serial_move`، `count_entry`، `credit_check`، `commission_entry` فقط `SELECT, INSERT`. `serial`: درج و `UPDATE(notes, warranty_provider_party_id)`. مشتق‌ها (`valuation_layer`، `cost_pool`، `fifo_layer`، `pool_checkpoint`، `stock_balance`) فقط `SELECT`؛ `stock_exception` فقط `SELECT` و `UPDATE` ستون‌های وضعیت. `USAGE` روی `posting_seq`. اجرای توابع سطح موتور منتشرشده؛ توابع داخلی (`valuate`، `fifo_take`، `pool_acquire`) `REVOKE` از `PUBLIC` |
+| `hk_app` | پیکربندی و اسناد: `SELECT, INSERT, UPDATE, DELETE` (نگهبان‌ها حالت را کنترل می‌کنند). دفترها: `stock_move`، `serial_move`، `count_entry`، `credit_check`، `commission_entry` فقط `SELECT, INSERT`. `serial`: درج، `UPDATE(notes, warranty_provider_party_id, warranty_start, warranty_end)` و `DELETE` (همه زیر `serial_guard`). مشتق‌ها (`valuation_layer`، `cost_pool`، `fifo_layer`، `pool_checkpoint`، `stock_balance`) فقط `SELECT`؛ `stock_exception` فقط `SELECT` و `UPDATE` ستون‌های وضعیت. `USAGE` روی `posting_seq`. اجرای توابع سطح موتور منتشرشده؛ توابع داخلی (`valuate`، `fifo_take`، `pool_acquire`) `REVOKE` از `PUBLIC` |
 | `hk_readonly` | `SELECT` روی همه |
-| `hk_inventory_definer` | `NOLOGIN NOBYPASSRLS`؛ مالک ۱۰ تابع definer؛ `SELECT` روی inventory و `core.company`، `ref.currency`، `catalog.item`، و نوشتن فقط روی مشتق‌ها، `serial`، `stock_exception` و `repost_run` |
+| `hk_inventory_definer` | `NOLOGIN NOBYPASSRLS`؛ فقط `00_foundation.sql` آن را می‌سازد و `30_commerce.sql` فقط وجود و ویژگی‌هایش را assert می‌کند (R-ROLE، RV-IT-15)؛ مالک ۱۰ تابع definer؛ `SELECT` روی inventory و `core.company`، `ref.currency`، `catalog.item`، `catalog.item_variant`، `catalog.item_category`، `catalog.v_sku` (گارانتی از v_sku؛ CR-C08)، و نوشتن فقط روی مشتق‌ها، `serial`، `stock_exception` و `repost_run` |
 
 ## ۵. منطق دامنه و سرویس‌ها
 
@@ -448,7 +470,7 @@ backend/src/hesabketab/purchase/   layer=5  depends_on={"core","ref","rules","pa
                     LandedCostService (v2)، MoadianInboxService, PurchaseImportService
   api/queries.py    PurchaseQuery, GrniQuery, PurchaseControlTotals
 
-backend/src/hesabketab/packs/      layer=8 (بالاترین)، بدون اسکیما؛ depends_on = سرویس‌های PackApplier همهٔ ماژول‌ها (CR-C02)
+backend/src/hesabketab/packs/      layer=7 (جدول ۰۱ §۵-۱)، بدون اسکیما؛ depends_on = سرویس‌های PackApplier همهٔ ماژول‌ها جز migration (CR-C02)
   api/services.py   PackService (plan / install / upgrade / uninstall / repair)
   manifest.py       مدل Pydantic مانیفست hkpack/1 و اعتبارسنجی
 ```
@@ -629,6 +651,19 @@ class PeriodicCloseService:
 class SerialService:
     async def lookup(self, uow, serial_no: str, *, item_id: UUID | None = None) -> SerialOut: ...  # تاریخچه و گارانتی
     async def register(self, uow, item_id: UUID, variant_id: UUID, serial_nos: list[str]) -> int: ...
+    async def activate_warranty(self, uow, serial_id: UUID, activated_on: date) -> SerialOut: ...
+        # فقط warranty_basis='activation' (v_sku)، یک بار، نه پیش از فروش؛ پایان = آغاز + روزهای کالا (serial_guard؛ CR-C08)
+    async def print_warranty_card(self, uow, serial_id: UUID, *, template_id: UUID | None = None) -> bytes: ...  # مدل inventory.warranty_card
+
+class InventoryImportService:        # فقط migration (مجوز inventory.opening.import)
+    async def opening(self, uow, company_id: UUID, as_of: date, rows: list[StockOpeningRow], *, amount_unit: AmountUnit,
+                      gl_effect: Literal["none", "post"] = "none", lineage: str) -> UUID: ...          # §۵-۱۵
+    async def cancel_opening(self, uow, stock_doc_id: UUID, reason: str) -> UUID: ...
+    async def serial_history(self, uow, company_id: UUID, rows: list[SerialHistoryRow], *, source_ref: str) -> list[UUID]: ...
+        # RV-MG-26 / CR-MG26: inventory.serial با origin='migration'، status='out'، sold_to_party_id، history_sale_date،
+        # history_ref، warranty_start/end و warranty_provider_party_id؛ بی‌حرکت و بی‌GL؛ idempotent با lineage در migration.id_map
+    async def cancel_serial_history(self, uow, serial_ids: list[UUID], reason: str) -> None: ...
+        # فقط ردیف تاریخچهٔ بی‌حرکت (last_move_id خالی) حذف می‌شود؛ سریال جابه‌جاشده ← 409 inventory.serial.history_locked
 
 class PricingEngine:                 # خالص و قطعی؛ همتای TypeScript در frontend/packages/pricing
     def price(self, ctx: PricingContext, lines: list[PricingLineIn], *, base_prices: dict[int, "BasePrice"],
@@ -641,8 +676,13 @@ class SalesInvoiceService:
     async def post(self, uow, invoice_id: UUID, row_version: int, *, approval_request_id: UUID | None = None) -> InvoiceOut: ...
     async def post_counter_sale(self, uow, cmd: SalesInvoiceDraft, payments: list["PaymentIn"]) -> InvoiceOut: ...
         # پیشخوان: پیش‌نویس + ثبت + دریافت treasury در یک تراکنش
-    async def post_from_pos(self, uow, ticket: "PosTicketIn") -> InvoiceOut: ...     # pos؛ origin و شمارهٔ دستگاه
+    async def post_from_pos(self, uow, ticket: "PosTicketIn") -> InvoiceOut: ...     # pos؛ origin و شمارهٔ دستگاه (D3-6، D-C27)
     async def cancel(self, uow, invoice_id: UUID, reason: str, row_version: int) -> InvoiceOut: ...
+    async def reissue_tax_document(self, uow, invoice_id: UUID, reason: str) -> InvoiceOut: ...
+        # RV-X3-09: TaxDocumentService.withdraw(سند فعلی ارسال‌نشده) + create_for_sales(snapshot تازه) در همین UoW و جابه‌جایی
+        # tax_document_id (invoice_tax_doc_guard: فقط از withdrawn به سند زندهٔ همین فاکتور)
+    async def print(self, uow, invoice_id: UUID, *, paper: Literal["a4", "a5"], template_id: UUID | None = None) -> bytes: ...
+        # مدل sales.invoice (D-C32)؛ قالب رسمی is_official برای صورتحساب مؤدیان
 
 class SalesReturnService:
     async def draft_from(self, uow, original_invoice_id: UUID, lines: list[tuple[UUID, Decimal]]) -> InvoiceOut: ...
@@ -654,8 +694,11 @@ class SalesCorrectionService:
 
 class CreditControlService:
     async def check(self, uow, *, company_id: UUID, party_id: UUID, doc_type: Literal["sales.order","sales.invoice"],
-                    doc_id: UUID, doc_amount: Decimal, currency: str) -> CreditCheckOut: ...
+                    doc_id: UUID, doc_amount: Decimal, currency: str) -> CreditCheckOut: ...   # §۵-۹ (ChequeExposure؛ RV-TP-22)
+    async def request_override(self, uow, credit_check_id: UUID, reason: str) -> ApprovalRequestOut: ...
+        # core.approval_request با subject_type='sales.credit_override' و subject_id = doc_id بررسی‌شده (D-C31)
     async def override(self, uow, credit_check_id: UUID, approval_request_id: UUID) -> CreditCheckOut: ...
+        # ردیف تازهٔ overridden؛ پایگاه داده approved بودن همان درخواست را در درج می‌سنجد (HK_APPROVAL_REQUIRED)
 
 class GlBatchService:
     async def open_for_shift(self, uow, *, company_id: UUID, branch_id: UUID, shift_ref: str, batch_date: date) -> UUID: ...
@@ -696,6 +739,8 @@ class PackApplier(Protocol):         # هر ماژول یکی؛ فقط جدول�
     async def remove(self, uow, ref: ArtifactRef) -> Literal["removed","deactivated","detached"]: ...
     def content_hash(self, entity_row: Mapping[str, Any]) -> bytes: ...  # hash فیلدهای مدیریت‌شده (canonical JSON)
 ```
+
+**پیش‌شرط مشترک همهٔ سرویس‌های نوشتن (D3-7):** پیش از شروع عملیات (باز کردن فرم ثبت، `post`، job) کلیدهای نگاشت همان جریان به `ledger.MappingService.readiness(company, keys)` داده می‌شود؛ شکاف ← ۴۰۹ `ledger.mapping.setup_required` با `SetupTask`، پیش از هر نوشتن.
 
 **پرس‌وجوها (قرارداد خواندن برای reports، pos و دستیار):** `StockQuery.on_hand(company, warehouse?, variant?, as_of?)`، `StockQuery.availability(variant, branch)` (برای صندوق)، `KardexQuery.kardex(variant, warehouse?, from, to)` با ارزش (اگر مجوز بها)، `ValuationQuery.valuation_report(company, as_of, group_by)`، `SalesQuery.invoice(...)`، `ReturnableQuery.for_invoice(id)`، `MarginQuery.by_line/by_item/by_branch`، `GrniQuery.open_receipts(company, as_of)`. همه با مجوز و `field_guard` ستون‌های بها.
 
@@ -752,7 +797,7 @@ repost_pool(pool, run, floor):       # SQL، definer
 
 ### ۵-۶. قالب‌های ثبت GL
 
-ویژگی‌های مشترک: `branch`، `attr:item_posting_group` (از `CatalogQuery.posting_attributes`)، `attr:item_type`، `attr:item_category`، `attr:warehouse`، `attr:warehouse_kind`، `attr:customer_group` یا `attr:supplier_group`، `attr:reason` (سند انبار)، `attr:channel`. سطرهای موجودی با `account_id` حل‌شده‌ای که روی حرکت نشسته (نه کلید) فرستاده می‌شوند. بُعد `party` روی دریافتنی/پرداختنی. ستون «ادواری» جایی که فرق دارد.
+ویژگی‌های مشترک: `branch`، `attr:item_posting_group` (از `CatalogQuery.posting_attributes`)، `attr:item_type`، `attr:item_category`، `attr:warehouse`، `attr:warehouse_kind`، `attr:customer_group` یا `attr:supplier_group`، `attr:reason` (سند انبار)، `attr:channel`. ویژگی‌های سند (شعبه، کانال، گروه شخص) روی `PostingRequest.attributes` و ویژگی‌های کالا روی **هر سطر** (`PostingLine.attributes`؛ مقدم بر سرسند در `MappingService.resolve`)؛ پس درآمد، تخفیف، برگشت و بهای تمام‌شده (و معادل خرید) به ازای هر ترکیب ویژگی کالا سطر جدا دارند (RV-MD-10). سطرهای موجودی با `account_id` حل‌شده‌ای که روی حرکت نشسته (نه کلید) فرستاده می‌شوند. بُعد `party` روی دریافتنی/پرداختنی. ستون «ادواری» جایی که فرق دارد.
 
 **قاعدهٔ دو سند (RV-IT2-01):** هر سطر روی حساب کنترلی موجودی فقط در **سند موجودی** (`source_module='inventory'`، `source_doc` = همان سند تجاری) می‌آید؛ سند تجاری (`sales`/`purchase`) هرگز سطر موجودی یا بهای تمام‌شده ندارد. هر دو در یک UoW و تراکنش ثبت می‌شوند و تریگرهای deferred مبالغ هر دو را می‌سنجند (§D-C13).
 
@@ -787,7 +832,10 @@ repost_pool(pool, run, floor):       # SQL، definer
 SalesInvoiceService.post(id, row_version):
   inv ← SELECT … FOR UPDATE؛ وضعیت draft و row_version
   require_permission(sales.invoice.post | sales.return.post | sales.correction.post)
+  ledger.MappingService.readiness(company, keys=کلیدهای این فاکتور) → شکاف ← 409 ledger.mapping.setup_required (D3-7؛ پیش از هر نوشتن)
   ledger.ModuleLock.assert_open(company, 'sales', doc_date)؛ backdate ≤ sales.invoice.max_backdate_days (وگرنه تأیید core)
+  # تأیید: اگر قاعده‌ای (تخفیف دستی بالای سقف، پس‌تاریخ) تأیید بخواهد، approval_request_id همین فاکتور (subject_type='sales.invoice')
+  #        در پیش‌نویس می‌نشیند؛ پایگاه داده در گذار به posted آن را approved می‌خواهد (D-C31؛ HK_APPROVAL_REQUIRED)
   # ۱) قیمت و مالیات قطعی
   priced ← PricingEngine.price(ctx از inv، خطوط، base_prices از PriceQuery، قاعده‌های فعال در pricing_date)
      — سطرهای قیمت دستی/تخفیف دستی > sales.discount.max_manual_percent ← نیازمند approval_request_id
@@ -805,6 +853,7 @@ SalesInvoiceService.post(id, row_version):
   # ۵) GL — دو سند در همین UoW (§۵-۶): سند فروش (source_module='sales') و سند موجودی (source_module='inventory'،
   #    source_doc = همین فاکتور) از ارزش حرکت‌ها؛ هر دو را تریگر deferred با مبالغ فاکتور/حرکت‌ها می‌سنجد
   if gl_mode='per_document':
+      # sales_lines: درآمد/برگشت، تخفیف و بهای تمام‌شده به تفکیک ویژگی‌های کالا؛ هر PostingLine.attributes خودش (RV-MD-10)
       jr ← LedgerPostingService.post(PostingRequest(source=('sales', f'sales.{doc_kind}', inv.id), lines=sales_lines(inv)))
       sj ← LedgerPostingService.post(PostingRequest(source=('inventory', f'sales.{doc_kind}', inv.id), lines=stock_lines(results)))  # اگر ارزشی هست
   else: assert batch open
@@ -812,21 +861,27 @@ SalesInvoiceService.post(id, row_version):
   schedule ← InstallmentPlanner.from_terms(payment_term | plan, doc_date, total, minor)   # D-C29؛ بی‌شرط ← یک قسط
   persist sales.invoice_installment(schedule)  # اگر بیش از یک قسط یا اضافه‌بها
   for inst in schedule: treasury.OpenItemService.register(source=('sales', f'sales.{doc_kind}', inv.id, f'inst:{inst.seq}'),
-                                                         party, direction, inst.amount, inst.due_date)
+                                                         party, direction, inst.amount, inst.due_date,
+                                                         account_id=jr.party_line_account_id)   # حساب کنترل سطر شخص (RV-IT2-04)
   if counter sale: treasury.ReceiptService.record_and_allocate(...)
   # ۷) مالیات
-  tax_doc ← tax.TaxDocumentService.create_for_sales(inv, tax) if moadian_required    # پیش‌نویس سند مؤدیان؛ ارسال async
+  tax_doc ← tax.TaxDocumentService.create_for_sales(SalesTaxSnapshot(..., branch_id=inv.branch_id, ...)) if moadian_required
+            # snapshot شعبه را دارد تا issue_guard کد شعبهٔ ثبت‌شده را بسنجد (INV-TAX-25؛ RV-X3-09)؛ پیش‌نویس سند؛ ارسال async
   # ۸) سرسند
   UPDATE invoice SET status='posted', number_issued_id, doc_no, gl_journal_id, stock_journal_id, tax_document_id, posted_by, posted_at
   outbox: sales.invoice.posted {invoice_id, doc_kind, company_id, total, moadian_required}
   commit → deferred: invoice_verify (جمع‌ها، ردپای تخفیف، سهم‌ها، فیلدهای مؤدیان، شماره، GL، دسته، قواعد برگشت/اصلاحی، پیوند انبار)
 ```
 
-**ابطال:** فقط بدون برگشت/اصلاحی ثبت‌شده؛ `StockPostingService.reverse_source` (هر حرکت `reverse` در همان تاریخ اصل؛ حرکت‌های بعدی بازارزیابی می‌شوند)؛ `LedgerPostingService.reverse_by_source(…, cancel_event='cancel')`؛ `OpenItemService.cancel` (اگر تخصیص دارد ← رد با `treasury.open_item.allocated`)؛ `TaxDocumentService.request_cancel` (ابطالی `ins=3` اگر ارسال شده بود). ابطال پس از ارسال موفق به مؤدیان فقط با مجوز `sales.invoice.cancel` و پیام هشدار.
+**ابطال:** فقط بدون برگشت/اصلاحی ثبت‌شده؛ `StockPostingService.reverse_source` (هر حرکت `reverse` در همان تاریخ اصل؛ حرکت‌های بعدی بازارزیابی می‌شوند)؛ `LedgerPostingService.reverse_by_source(…, cancel_event='cancel')`؛ `OpenItemService.cancel_by_source(..., cancel_date=<تاریخ سند برگشت>)` (RV-IT2-04؛ اگر تخصیص دارد ← رد با `treasury.open_item.allocated`)؛ `TaxDocumentService.request_cancel` (ابطالی `ins=3` اگر ارسال شده بود). ابطال پس از ارسال موفق به مؤدیان فقط با مجوز `sales.invoice.cancel` و پیام هشدار.
 
 **فاکتور صندوق (pos):** pos پس از دریافت فرمان آفلاین `post_from_pos` را با `origin='offline_device'`، `number_source='device'` و `device_id` صدا می‌زند. سرویس هرگز به دلیل موجودی منفی یا سریال ناموجود رد نمی‌کند (استثنا می‌سازد). اگر قیمت/تخفیف دستگاه با موتور سرور (همان `rule_set_version`) نخواند، **مقدار دستگاه** ثبت می‌شود (فاکتور قانونی صادر شده) و یک `stock_exception`/هشدار قیمت در گزارش مغایرت صندوق می‌آید؛ قاعدهٔ CHECKهای فرمول برقرار می‌ماند چون دستگاه همان کتابخانه را اجرا می‌کند.
 
-**قرارداد شماره و سطر صندوق (RV-IT2-06، D-C27):** `post_from_pos` شمارهٔ فاکتور را از سری `sales.*` نمی‌گیرد؛ `number_issued_id` همان شمارهٔ رسید (`pos.ticket`) از همان دستگاه است و `pos_ticket_id` = شناسهٔ رسید؛ `doc_no` = `ticket_no`. هر سطر فاکتور `pos_ticket_line_id` سطر رسید را دارد؛ برگشت صندوق سطر اصلی را با آن می‌یابد؛ تعویض = دو رسید (برگشت + فروش). حق سرویس رسید ← سطر `line_kind='service_charge'`؛ `rounding_adjustment` ← تخفیف فاکتوری `rounding` (D-C30).
+**پیوند سند مؤدیان (RV-X3-09):** `tax_document_id` همیشه سندی با `sales_invoice_id` همین فاکتور است (FK چهارستونی `fk_invoice__tax_invoice` در 99). اگر سند مؤدیان پیش از ارسال withdraw شود، `reissue_tax_document` در همان UoW سند تازه می‌سازد و اشاره را جابه‌جا می‌کند؛ پایگاه داده جز این جابه‌جایی را رد می‌کند (`HK_SALES_TAX_DOC_RELINK`).
+
+**پیش‌دریافت:** دریافت پیش از فاکتور قلم باز بستانکار روی پیش‌دریافت (`3301`) است؛ تخصیص آن به قلم فاکتور (`1201`) با `AllocationService.reclass` (سند طبقه‌بندی دو حساب کنترلی؛ 06:CR-T19(2)) است، نه `allocate` ساده.
+
+**قرارداد شماره و سطر صندوق (RV-IT2-06، D-C27، D3-6):** `post_from_pos` شمارهٔ فاکتور را از سری `sales.*` نمی‌گیرد؛ `number_issued_id` همان شمارهٔ رسید (`pos.ticket`) از همان دستگاه است و `pos_ticket_id` = شناسهٔ رسید؛ `doc_no` = `ticket_no`. هر سطر فاکتور `pos_ticket_line_id` سطر رسید را دارد؛ برگشت صندوق سطر اصلی را با آن می‌یابد؛ تعویض = دو رسید (برگشت + فروش). حق سرویس رسید ← سطر `line_kind='service_charge'`؛ `rounding_adjustment` ← تخفیف فاکتوری `rounding` (D-C30). خالص و مالیات سطر مرجوعی رسید عیناً (بدون قیمت‌گذاری دوباره) به سطر برگشت می‌رود؛ نسیه فقط برای `ticket.customer_party_id`؛ `ticket_line_tracking` ← bundle سریال/بچ؛ `tax_inty`/`tax_inp` ← `moadian_type`/`moadian_pattern` (RV-TP-15/16، RV-TP-09، RV-X2-16).
 
 **ثبت مالیات خرید (CR-CMP-04):** `PurchaseInvoiceService.post`/`cancel` در همان UoW `tax.TaxRegisterService.record_purchase(invoice, calc_snapshot)` را صدا می‌زند و `MoadianInboxService.match`/`ignore` تابع `update_moadian_match` را؛ فروش شناسهٔ `calc_snapshot` ماشین‌حساب مالیات را در `sales.invoice.tax_snapshot` نگه می‌دارد. سطر فروش دارایی ثابت (کالای نوع دارایی) به `assets.disposal_clearing` می‌رود، نه `sales.revenue`.
 
@@ -876,13 +931,17 @@ check(company, party, doc_type, doc_id, doc_amount, currency):
                                                              credit_includes_uncleared_cheques  (ردیف شرکت بر پیش‌فرض مقدم)
   ar ← ledger.BalanceQuery.party_balance(company, party, account_role='receivable', as_of=today)   # منبع واحد
   oo ← Σ total سفارش‌های confirmed و فاکتورنشدهٔ همین شخص (به‌جز doc_id)
-  ch ← credit_includes_uncleared_cheques ? treasury.ChequeQuery.party_exposure(company, party) : 0   # treasury.v_party_cheque_exposure
-  total ← ar + oo + ch + doc_amount
+  x  ← treasury.ChequeQuery.party_exposure(company, party)       # ChequeExposure از treasury.v_party_cheque_exposure (RV-TP-22)
+  ch ← credit_includes_uncleared_cheques ? x.uncleared : 0      # in_hand + deposited فقط با تنظیم شخص
+  bo ← x.bounced_outside_ar                                     # همیشه؛ برگشتیِ داخل AR در ar هست و دوباره شمرده نمی‌شود
+  warn_endorsed ← x.endorsed_contingent                          # فقط هشدار در پاسخ؛ جزء total نیست
+  total ← ar + oo + ch + bo + doc_amount
   result ← control='none' or total ≤ limit ? 'ok' : (control='warn' ? 'warn' : 'blocked')
-  INSERT credit_check(...)                          # CHECKهای سازگاری؛ append-only
+  INSERT credit_check(..., includes_uncleared_cheques, exposure_uncleared_cheques=ch, exposure_bounced_cheques=bo,
+                      endorsed_contingent=warn_endorsed)          # CHECKهای سازگاری؛ append-only
 ```
 
-`override` با مجوز `sales.credit.override` و درخواست تأیید core یک ردیف تازهٔ `overridden` با `override_by` می‌نویسد (ردیف قبلی دست نمی‌خورد).
+`override` با مجوز `sales.credit.override` و درخواست تأیید core (`subject_type='sales.credit_override'`، `subject_id` = شناسهٔ سند) یک ردیف تازهٔ `overridden` با `override_by` و `approval_request_id` می‌نویسد (ردیف قبلی دست نمی‌خورد)؛ پایگاه داده approved بودن همان درخواست را در درج می‌سنجد و در تراکنش دستیار درج را رد می‌کند (D-C18، D-C31).
 
 ### ۵-۱۰. خرید و صندوق ورودی کارپوشه
 
@@ -925,8 +984,7 @@ import_file(company, attachment, amount_unit, format_version):
   "confidence": "medium",
   "reviewed_by": "<بازبین حسابدار>",
   "sections": {
-    "ledger":    {"coa_template": {"code": "ir.cafe", "version": 1, "extends": "ir.general"},
-                  "posting_rules": [{"key": "inventory.cogs", "when": {"attr:item_posting_group": "MENU"}, "account_code": "7104"}]},
+    "ledger":    {"coa_extension": {"code": "ir.cafe", "version": 1}},
     "catalog":   {"uoms": [{"code": "CUP", "name_fa": "لیوان", "moadian_unit": "<کد از rules>"}],
                   "categories": [{"code": "HOT", "name_fa": "نوشیدنی گرم", "defaults": {"item_type": "non_stock", "posting_group": "MENU"}}],
                   "posting_groups": ["MENU", "RAW", "SEMI"], "attributes": [{"code": "cup_size", "axis": true}],
@@ -941,10 +999,14 @@ import_file(company, attachment, amount_unit, format_version):
     "pos":       {"features": ["tables", "modifiers", "kitchen_print"], "layout": "cafe_grid_v1"},
     "core":      {"settings": {"inventory.expired_batch_sale": "warn"}, "feature_flags": ["recipes"],
                   "custom_fields": [], "number_series": [{"doc_type": "sales.invoice", "pattern": "{yy}{seq:6}"}]},
-    "reports":   {"print_templates": ["receipt_80mm_v1"], "dashboards": ["cafe_daily_v1"]}
+    "reports":   {"print_templates": [{"code": "cafe.invoice_a5", "model": "sales.invoice", "paper": "a5",
+                                       "base": "sales.invoice.store_a5", "default": true}],
+                  "dashboards": ["cafe_daily_v1"]}
   }
 }
 ```
+
+**بخش `ledger`** فقط به یک قالب افزونهٔ منتشرشدهٔ ledger اشاره می‌کند (`extends_code='ir.general'`؛ حساب‌ها و قاعده‌های ویژهٔ صنف، مثل `7104` و قاعدهٔ `inventory.cogs` با `attr:item_posting_group=MENU` در `ir.cafe`)؛ `LedgerPackApplier` پس از کدینگ پایهٔ بستهٔ `general` (`AccountService.apply_template('ir.general', 1)`) `AccountService.apply_extension(company, code, version)` ← `ledger.apply_coa_extension` را صدا می‌زند (RV-LEDGER-09). قاعدهٔ نگاشت آزاد در مانیفست نیست تا دروازهٔ پوشش قالب (`ledger.posting_key_coverage`) و نگهبان D3-7 دور زده نشود. **بخش `reports.print_templates`** را `reports.PackApplier` در `core.print_template` با `source='pack'`، `base_def_code` = قالب سامانه‌ای همان مدل و کاغذ مجاز مدل نصب می‌کند (RV-X3-05؛ مدل‌های این بخش در D-C32)؛ قالب ویرایش‌شده توسط کاربر نسخهٔ مستأجر می‌گیرد و ارتقا آن را بازنویسی نمی‌کند.
 
 بخش اختیاری `assistant` (رأی 10:C-AS-19): مثل `{"assistant": {"skills": ["cafe_daily_close"], "prompts_fa": [...]}}`. این بخش Applier ندارد و جدولی نمی‌نویسد؛ `packs` فقط شکل آن را با طرح‌وارهٔ منتشرشدهٔ بخش ۱۰ اعتبارسنجی می‌کند و دستیار آن را با `rules.PackQuery.manifest_section(pack, version, 'assistant')` می‌خواند. کلید ناشناخته در این بخش هم ← رد.
 
@@ -953,7 +1015,7 @@ import_file(company, attachment, amount_unit, format_version):
 ```
 plan(pack, version, company):
   m ← rules.PackQuery.manifest(pack, version)            # فقط published؛ امضای HKSB در rules بررسی شده
-  check entitlement (core.EntitlementQuery)، requires (نصب‌شده با نسخهٔ ≥ min یا در همین طرح)، conflicts، min_app_version
+  check entitlement (kernel.entitlements.EntitlementGate.is_enabled(m.entitlement)؛ ۰۱ §۴-۵-ب)، requires (نصب‌شده با نسخهٔ ≥ min یا در همین طرح)، conflicts، min_app_version
   for section in ترتیب ثابت (core → ledger → parties → catalog → inventory → sales → pos → reports):
       changes += Applier[section].plan(ctx, m.sections[section], artifacts(tenant_pack, section))
   هر change ∈ {create, update (مصنوع managed و hash فعلی = hash نصب), keep_modified (hash ≠), conflict_code (کد موجود با مالک دیگر یا بدون مالک),
@@ -981,10 +1043,10 @@ uninstall:  feature flags و تنظیمات بسته خاموش؛ هر مصنو�
 
 | بسته | ledger | catalog / parties | inventory / sales | pos / core / reports |
 |---|---|---|---|---|
-| `general` (پایه، پیش‌نیاز همه) | قالب `ir.general` و قاعده‌های نگاشت پایهٔ همهٔ کلیدهای §D-C13 | واحدهای عدد، کیلوگرم، متر، لیتر، بسته، کارتن؛ دستهٔ «کالا» و «خدمت»؛ گروه ثبت `GOODS`/`SERVICE`؛ گروه شخص `RETAIL`/`WHOLESALE`؛ شرایط پرداخت نقد، ۳۰ و ۶۰ روزه | سیاست: میانگین، دائمی، دامنهٔ شرکت، `allow_warn`؛ انبار `MAIN`؛ بدون قاعدهٔ قیمت | تنظیمات پیش‌فرض، قالب چاپ A4/A5 فاکتور رسمی و فروشگاهی |
-| `cafe` | `ir.cafe` (extends `ir.general`): بهای تمام‌شدهٔ منو جدا (حساب هزینهٔ `7104` «بهای تمام‌شدهٔ منو» که این قالب می‌افزاید؛ نه `6102` فروش خدمات؛ RV-LEDGER-28)، ضایعات آشپزخانه، مصرف کارکنان | واحدهای لیوان، گرم، میلی‌لیتر؛ دسته‌های نوشیدنی گرم/سرد، کیک، مواد اولیه، نیمه‌آماده؛ گروه ثبت `MENU` (`non_stock` با دستور پخت)، `RAW`، `SEMI`؛ محور `cup_size`؛ ترازوی وزنی پیشوند `21`؛ گروه شخص `STAFF` | انبارهای `STORE`، `BAR`، `KITCHEN` و پیش‌فرض مصرف شعبه؛ منفی `allow_warn`؛ دلایل تعدیل `waste_kitchen`، `staff_meal`، `spill`؛ قاعدهٔ پیش‌نویس «ساعت خوش» | pos: میز، modifier، چاپ آشپزخانه/بار، چیدمان کافه؛ داشبورد فروش ساعتی و «مصرف نظری در برابر واقعی» |
-| `retail_apparel` | `ir.apparel`: درآمد و بهای تمام‌شده به تفکیک گروه کفش/پوشاک | محورهای `size`، `color`؛ ویژگی‌های `material`، `season`؛ قالب ویژگی «کفش» و «پوشاک»؛ واحد «جفت»؛ سری کد داخلی و بارکد داخلی پیشوند `04` | دامنهٔ استخر پیشنهادی `warehouse` برای چندشعبه (فقط پیش از اولین حرکت)؛ انتقال دومرحله‌ای بین شعب؛ قاعدهٔ پیش‌نویس «حراج پایان فصل» (دسته + بازه) | چاپ برچسب بارکد، ماتریس سایز/رنگ موجودی، گزارش فروش به تفکیک سایز/رنگ/فصل |
-| `retail_electrical` | `ir.electrical`: درآمد خرده/عمده، ذخیرهٔ گارانتی (later) | واحدهای حلقه، متر، رول، کارتن، دستگاه؛ ویژگی‌های `voltage`، `power_w`، `brand_model`؛ دستهٔ «لوازم خانگی» با `track_serial` و گارانتی ۱۸ ماه (پیش‌پر)؛ گروه شخص `CONTRACTOR`، `RETAIL` | فهرست قیمت مشتق «همکار» (−۸٪، پیش‌نویس)؛ قاعدهٔ پلکانی پیش‌نویس برای کابل؛ کنترل اعتبار `warn` پیش‌فرض گروه `CONTRACTOR` | پیش‌فرض نوع ۱ صورتحساب برای خریدار حقوقی، چاپ کارت گارانتی، گزارش سریال و گارانتی |
+| `general` (پایه، پیش‌نیاز همه) | قالب `ir.general` و قاعده‌های نگاشت پایهٔ همهٔ کلیدهای §D-C13 | واحدهای عدد، کیلوگرم، متر، لیتر، بسته، کارتن؛ دستهٔ «کالا» و «خدمت»؛ گروه ثبت `GOODS`/`SERVICE`؛ گروه شخص `RETAIL`/`WHOLESALE`؛ شرایط پرداخت نقد، ۳۰ و ۶۰ روزه | سیاست: میانگین، دائمی، دامنهٔ شرکت، `allow_warn`؛ انبار `MAIN`؛ بدون قاعدهٔ قیمت | تنظیمات پیش‌فرض؛ قالب‌های چاپ پیش‌فرض شرکت روی مدل `sales.invoice`: رسمی A4 (`sales.invoice.official_a4`، `is_official`) و فروشگاهی A5 (`sales.invoice.store_a5`) |
+| `cafe` | افزونهٔ `ir.cafe` (`apply_coa_extension` روی `ir.general`): بهای تمام‌شدهٔ منو جدا (حساب هزینهٔ `7104` «بهای تمام‌شدهٔ منو» که این قالب می‌افزاید؛ نه `6102` فروش خدمات؛ RV-LEDGER-28)، ضایعات آشپزخانه، مصرف کارکنان | واحدهای لیوان، گرم، میلی‌لیتر؛ دسته‌های نوشیدنی گرم/سرد، کیک، مواد اولیه، نیمه‌آماده؛ گروه ثبت `MENU` (`non_stock` با دستور پخت)، `RAW`، `SEMI`؛ محور `cup_size`؛ ترازوی وزنی پیشوند `21`؛ گروه شخص `STAFF` | انبارهای `STORE`، `BAR`، `KITCHEN` و پیش‌فرض مصرف شعبه؛ منفی `allow_warn`؛ دلایل تعدیل `waste_kitchen`، `staff_meal`، `spill`؛ قاعدهٔ پیش‌نویس «ساعت خوش» | pos: میز، modifier، چاپ آشپزخانه/بار، چیدمان کافه؛ داشبورد فروش ساعتی و «مصرف نظری در برابر واقعی» |
+| `retail_apparel` | افزونهٔ `ir.apparel`: درآمد و بهای تمام‌شده به تفکیک گروه کفش/پوشاک | محورهای `size`، `color`؛ ویژگی‌های `material`، `season`؛ قالب ویژگی «کفش» و «پوشاک»؛ واحد «جفت»؛ سری کد داخلی و بارکد داخلی پیشوند `04` | دامنهٔ استخر پیشنهادی `warehouse` برای چندشعبه (فقط پیش از اولین حرکت)؛ انتقال دومرحله‌ای بین شعب؛ قاعدهٔ پیش‌نویس «حراج پایان فصل» (دسته + بازه) | چاپ برچسب بارکد، ماتریس سایز/رنگ موجودی، گزارش فروش به تفکیک سایز/رنگ/فصل |
+| `retail_electrical` | افزونهٔ `ir.electrical`: درآمد خرده/عمده، ذخیرهٔ گارانتی (later) | واحدهای حلقه، متر، رول، کارتن، دستگاه؛ ویژگی‌های `voltage`، `power_w`، `brand_model`؛ دستهٔ «لوازم خانگی» با `track_serial` و گارانتی ۱۸ ماه (پیش‌پر)؛ گروه شخص `CONTRACTOR`، `RETAIL` | فهرست قیمت مشتق «همکار» (−۸٪، پیش‌نویس)؛ قاعدهٔ پلکانی پیش‌نویس برای کابل؛ کنترل اعتبار `warn` پیش‌فرض گروه `CONTRACTOR` | پیش‌فرض نوع ۱ صورتحساب برای خریدار حقوقی، چاپ کارت گارانتی (مدل `inventory.warranty_card`، قالب `inventory.warranty_card.basic`)، مبنای گارانتی «از فعال‌سازی» برای دستهٔ کولر و آبگرمکن (پیش‌پر)، گزارش سریال و گارانتی |
 
 همهٔ کدهای حساب و نرخ‌ها در این بسته‌ها **پیش‌نویس با `confidence`** هستند و انتشار تولیدی‌شان پس از بازبینی حسابدار رسمی (پنل مالک) است (C-L11 بخش ۰۳).
 
@@ -995,7 +1057,7 @@ uninstall:  feature flags و تنظیمات بسته خاموش؛ هر مصنو�
 | `stock_doc` | `draft → posted`؛ `draft → in_transit → posted` (دومرحله‌ای)؛ `in_transit/posted → cancelled`؛ پیش‌نویس حذف می‌شود؛ درج مستقیم ثبت‌شده فقط برای `origin ∈ {migration, offline_device, system}` | `stock_doc_guard`، `stock_doc_line_guard` |
 | `count_session` | `draft → counting → reviewing → posted`؛ `draft/counting/reviewing → cancelled` | `count_session_guard`، `count_line_guard`، `count_entry_guard` |
 | `periodic_close` | `draft → posted → reversed` | `periodic_close_guard` |
-| `serial` | `registered → in_stock ⇄ out` (فقط موتور) | `serial_guard`، `serial_move_before` |
+| `serial` | `registered → in_stock ⇄ out` (فقط موتور)؛ تاریخچهٔ مهاجرت: درج مستقیم `out` (`origin='migration'`)، حذف فقط بی‌حرکت؛ فعال‌سازی گارانتی یک‌باره روی `out` | `serial_guard`، `serial_move_before` |
 | `tracking_bundle` | `draft → posted → cancelled` | `bundle_guard` |
 | `stock_exception` | `open → acknowledged → resolved` (رو به جلو) | `stock_exception_guard` |
 | `repost_run` | `running → completed / failed` | CHECK + سرویس |
@@ -1024,7 +1086,7 @@ uninstall:  feature flags و تنظیمات بسته خاموش؛ هر مصنو�
 | `purchase.inbox.imported` | `batch_id`، `rows`، `unmatched` | core اعلان |
 | `packs.pack.installed` / `.upgraded` / `.uninstalled` | `tenant_pack_id`، `pack`، `version`، شمارش‌ها | platform (telemetry بدون داده) |
 
-مشترک‌ها: `parties.party.merged` ← سه مشترک inventory/sales/purchase ارجاع شخص بازنده را در **اسناد پیش‌نویس** به برنده منتقل می‌کنند (اسناد ثبت‌شده تغییر نمی‌کنند؛ گزارش‌ها از `parties.v_party_identity` می‌خوانند). `ledger.fiscal_year.closed`/`.reopened` ← `inventory.year_close` (حذف چهار صفر: لایهٔ `redenomination`، v2؛ بند پایین).
+مشترک‌ها: `parties.party.merged` ← سه مشترک inventory/sales/purchase ارجاع شخص بازنده را در **اسناد پیش‌نویس** به برنده منتقل می‌کنند (اسناد ثبت‌شده تغییر نمی‌کنند؛ گزارش‌ها شخص مؤثر را از `parties.v_party_canonical` و کد و نام دفتری را از `parties.v_party_ledger_identity` می‌خوانند؛ RV-X1-23). `ledger.fiscal_year.closed`/`.reopened` ← `inventory.year_close` (حذف چهار صفر: لایهٔ `redenomination`، v2؛ بند پایین).
 
 **مشترک‌های دیگر (بازبینی یکپارچه؛ RV-LEDGER-10، RV-TP-14، RV-X1-10):**
 - `ledger.fiscal_year.closed` و `ledger.fiscal_year.reopened` (نام منتشرشدهٔ ۰۳؛ fan-out تطبیق دقیق دارد) ← `inventory.year_close`: در سال تبدیل لایهٔ `redenomination` (v2، CR-C13) و با بازگشایی خنثی‌سازی آن. نام قدیمی `ledger.year.closed` هیچ‌گاه منتشر نمی‌شد و حذف شد.
@@ -1062,10 +1124,16 @@ uninstall:  feature flags و تنظیمات بسته خاموش؛ هر مصنو�
 | `HK_SALES_INSTALLMENTS` | `sales.installments.invalid` | 422 |
 | `HK_SALES_POS_LINE` | `sales.invoice.pos_line` (باگ آداپتر صندوق) | 422 |
 | `HK_SALES_BATCH_CLOSED`، `HK_SALES_BATCH_CANCEL_GL` | `sales.gl_batch.closed` | 409 |
+| `HK_APPROVAL_REQUIRED` (core؛ سند با درخواست تأیید باز یا ردشده قطعی نمی‌شود)، `HK_APPROVAL_NOT_FOUND`، FK `*_approval_subject_fk` | `core.approval.required` (با شناسهٔ درخواست)؛ درخواست سند دیگر ← `core.approval.not_found` | 409 / 422 |
+| `HK_SALES_TAX_DOC_RELINK` | `sales.invoice.tax_document_relink` (فقط از سند مؤدیان withdrawn به سند تازهٔ همین فاکتور؛ RV-X3-09) | 409 |
+| `HK_INV_SERIAL_WARRANTY` | `inventory.serial.warranty` (فعال‌سازی گارانتی فقط یک بار، پس از فروش، طول کالا؛ CR-C08) | 422 |
+| `HK_INV_SERIAL_IMMUTABLE` در حذف | `inventory.serial.history_locked` (فقط ردیف تاریخچهٔ مهاجرتِ بی‌حرکت حذف می‌شود؛ CR-MG26) | 409 |
+| `ledger.mapping_gaps` ناخالی پیش از شروع عملیات (D3-7) | `ledger.mapping.setup_required` با `SetupTask` (کلید، حساب پیشنهادی قالب، پیوند صفحهٔ نگاشت)؛ هرگز `HK_LEDGER_MAPPING_MISSING` هنگام ثبت | 409 |
 
 ### ۵-۱۵. مهاجرت، درون‌ریزی و صدور
 
 - **ورودی مهاجرت** (Q-G؛ آداپترهای هلو، سپیدار، حسابفا، Excel): `InventoryImportService.opening(company, as_of, rows, amount_unit)` (سند `opening`؛ ریال از حساب موجودی مبدأ، مقدار از جدول موجودی ابتدا؛ کنترل: Σ ارزش = ماندهٔ حساب موجودی مبدأ ± ۰، وگرنه گزارش مغایرت)، `SalesImportService.history(...)` و `PurchaseImportService.history(...)` (فاکتورهای تاریخی با `channel='migration'`، `price_source='migration'`، `origin='migration'`، `gl_mode='none'` اگر GL تاریخی از ledger می‌آید، و `stock_mode='none'` اگر کاردکس تاریخی وارد نمی‌شود). همه idempotent با lineage در `migration.id_map` (اصطلاح `job_id` بخش ۰۸؛ بند پایین).
+- **تاریخچهٔ سریال (CR-MG26، RV-MG-26؛ قالب T12b بخش ۰۸):** `InventoryImportService.serial_history(company, rows, source_ref)` برای هر سریال فروخته‌شدهٔ زیر گارانتی یک ردیف `inventory.serial` با `origin='migration'`، `status='out'`، `sold_to_party_id`، `history_sale_date`، `history_ref` (شمارهٔ فاکتور مبدأ)، `warranty_start/end` و `warranty_provider_party_id` می‌سازد؛ بی‌حرکت و بی‌GL؛ idempotent با lineage در `migration.id_map`؛ `cancel_serial_history` فقط ردیف بی‌حرکت را حذف می‌کند (D-C08؛ T65).
 - **صدور `.hkx`:** جدول‌ها با ترتیب ثبت‌شده. **درون‌ریزی:** پس از COPY جدول‌ها، `setval(inventory.posting_seq, max+1)` و `inventory.rebuild_derived(company)` برای هر شرکت؛ ناسازگاری ← رد درون‌ریزی (D-C26).
 - **مقادیر کنترلی** (`InventoryControlTotals`، `SalesControlTotals`، `PurchaseControlTotals`): شمار و Σ ارزش حرکت‌ها، Σ لایه‌ها برای هر حساب، شمار و Σ جمع فاکتورها به تفکیک نوع؛ قرارداد صحت انتقال (README §۳-۱).
 - **بازبینی یکپارچه (CR-MG01، CR-MG15، CR-MG16، RV-COM-12، RV-COM-25):** امضای ورود افتتاحیه `InventoryImportService.opening(company, as_of, rows, amount_unit, gl_effect: Literal['none','post'], lineage)` است؛ مهاجرت همیشه `gl_effect='none'` (سند `opening` با `gl_status='not_required'` و `origin='migration'`؛ GL از `opening_import` بخش ۰۸) و کلید idempotency = lineage در `migration.id_map` (اصطلاح `job_id`، نه `run_id`). `cancel_opening(lineage)` حرکت‌های افتتاحیه را برمی‌گرداند و افتتاحیهٔ دوباره ممکن است (یکتایی «زنده»). تاریخچهٔ فاکتور فروش: `SalesImportService.history(..., gl_mode)` — `per_document` در دورهٔ باز گذشته، `none` وقتی GL تاریخچه از ledger می‌آید (فقط `channel='migration'`؛ CHECK `invoice_gl_shape`) و `cancel_history(lineage)` برای بازگشت. معادل خرید: `channel='migration'` با `gl_status='not_required'` (CHECK `pinv_gl_not_required`) و `stock_mode='none'` مجاز.
@@ -1079,7 +1147,7 @@ uninstall:  feature flags و تنظیمات بسته خاموش؛ هر مصنو�
 
 ### ۵-۱۷. سطح دستیار هوشمند (Q-F)
 
-دستیار فقط از پرس‌وجوهای مجوزدار §۵-۳ می‌خواند (`StockQuery`، `KardexQuery`، `SalesQuery`، `MarginQuery`، `GrniQuery`) و ستون‌های بها برایش هم با `field_guard` پنهان‌اند. فقط **پیش‌نویس** می‌سازد: پیش‌فاکتور، سفارش خرید (از `inventory.stock.below_min`)، سند انبار پیش‌نویس، قاعدهٔ قیمت `draft`. هر `post`، `cancel`، `receive`، `override`، `install` بسته و ثبت انبارگردانی برای principal با `is_ai_assistant` پاسخ ۴۰۳ می‌گیرد (`assistant.write_forbidden`)، مانند ledger.
+دستیار فقط از پرس‌وجوهای مجوزدار §۵-۳ می‌خواند (`StockQuery`، `KardexQuery`، `SalesQuery`، `MarginQuery`، `GrniQuery`) و ستون‌های بها برایش هم با `field_guard` پنهان‌اند. در v1 تنها پیش‌نویسی که از دستیار به این بخش می‌رسد **پیش‌نویس سفارش خرید** است (`purchase_order_draft`؛ `purchase."order".origin='assistant'`، C-AS-12؛ پیشنهاد از `inventory.stock.below_min`) که کاربر انسانی با کلیک تحقق می‌دهد. پیش‌فاکتور، سند انبار پیش‌نویس و قاعدهٔ قیمت `draft` **در v1 نیستند** و فقط وقتی می‌آیند که بخش ۱۰ ردیف `proposal_kind` متناظر را منتشر کند (C-AS-22، RV-X1-21). هر `post`، `cancel`، `receive`، `override`، `install` بسته و ثبت انبارگردانی برای principal با `is_ai_assistant` پاسخ ۴۰۳ می‌گیرد (`assistant.principal.write_forbidden`؛ R-ERR، RV-X1-16)، مانند ledger؛ لایهٔ دوم پایگاه داده‌ای تریگر `"0_actor_via_guard"` روی جدول‌های ثبت قطعی است (C-AS-02؛ T39، T55).
 
 ## ۶. API
 
@@ -1098,6 +1166,8 @@ uninstall:  feature flags و تنظیمات بسته خاموش؛ هر مصنو�
 | PATCH | `/batches/{id}` | وضعیت (`blocked`، `recalled`)، یادداشت | `inventory.serial.manage` | اختیاری |
 | GET | `/serials?serial_no=&item_id=` | جست‌وجوی سریال با تاریخچه و گارانتی | `inventory.stock.read` | — |
 | POST | `/serials/register` | ثبت پیشاپیش سریال‌ها | `inventory.serial.manage` | اجباری |
+| POST | `/serials/{id}/activate-warranty` | ثبت تاریخ فعال‌سازی گارانتی (فقط مبنای `activation`؛ یک بار؛ CR-C08) | `inventory.serial.manage` | اجباری |
+| GET | `/serials/{id}/warranty-card?template_id=` | چاپ کارت گارانتی (مدل `inventory.warranty_card`؛ PDF) | `inventory.stock.read` | — |
 | GET، POST | `/stock-docs` | فهرست؛ پیش‌نویس انتقال، تعدیل، تولید، افتتاحیه | `inventory.stock.read` / `inventory.doc.create` | اختیاری |
 | GET، PUT، DELETE | `/stock-docs/{id}` | خواندن؛ ویرایش یا حذف پیش‌نویس | `inventory.stock.read` / `inventory.doc.create` | اختیاری |
 | POST | `/stock-docs/{id}/post` | ثبت (انتقال دومرحله‌ای ← در راه) | `inventory.doc.post` | اجباری |
@@ -1149,7 +1219,9 @@ uninstall:  feature flags و تنظیمات بسته خاموش؛ هر مصنو�
 | GET | `/invoices/{id}/returnable` | مقدار قابل‌برگشت هر سطر | `sales.invoice.read` | — |
 | POST | `/invoices/{id}/returns` | پیش‌نویس برگشت از سطرها | `sales.return.post` | اختیاری |
 | POST | `/invoices/{id}/corrections` | پیش‌نویس اصلاحی از نسخهٔ جاری | `sales.correction.post` | اختیاری |
-| POST | `/invoices/{id}/credit-override` | استثنای اعتبار با درخواست تأیید | `sales.credit.override` | اجباری |
+| POST | `/invoices/{id}/credit-override` | استثنای اعتبار با درخواست تأیید (`sales.credit_override`؛ ۲۰۲ تا تأیید، سپس ردیف `overridden`) | `sales.credit.override` | اجباری |
+| POST | `/invoices/{id}/reissue-tax-document` | ساخت دوبارهٔ سند مؤدیانِ ارسال‌نشده پس از withdraw (RV-X3-09) | `sales.invoice.post` | اجباری |
+| GET | `/invoices/{id}/print?paper=a4\|a5&template_id=` | چاپ فاکتور (مدل `sales.invoice`؛ قالب رسمی یا فروشگاهی؛ D-C32) | `sales.invoice.read` | — |
 | GET | `/parties/{party_id}/credit` | مواجهه و آخرین بررسی‌ها | `sales.invoice.read` | — |
 | GET، POST | `/gl-batches` | دسته‌های GL؛ باز کردن دستی | `sales.invoice.read` / `sales.invoice.post` | اختیاری |
 | POST | `/gl-batches/{id}/post` | ثبت سند تجمیعی | `sales.invoice.post` | اجباری |
@@ -1244,6 +1316,8 @@ uninstall:  feature flags و تنظیمات بسته خاموش؛ هر مصنو�
 | INV-INV-38 | برگشت از فروش به بهای خروج اصلی، از خروج فروش، نه پیش از آن و نه بیش از آن (**تجمعی**؛ خروجِ دارای برگشت زنده برنمی‌گردد) | `stock_move_before` (`HK_INV_COST_SOURCE_EXHAUSTED`، `HK_INV_REVERSAL_HAS_DEPENDENTS`) + `invoice_verify` (`HK_SALES_RETURN_COST`) | T21، T25، T35 |
 | INV-INV-39 | بازسازی مشتق‌ها همان موجودی و لایه‌ها را می‌سازد و دست‌کاری لایهٔ مشتق کشف می‌شود | `rebuild_derived` (`HK_INV_REBUILD_MISMATCH`) | T22 «rebuild reproduces balances and layers»، «consistent after rebuild»؛ T93 «tampered derived layer not detected» (منفی) |
 | INV-INV-40 | نقطهٔ بازیابی صف را کامل نگه می‌دارد؛ نقطه‌های پیش از کثیفی می‌مانند؛ بازپخش از نقطه = بازپخش کامل | `create_checkpoint` + `repost_pool` | T23 «checkpoint captures the FIFO queue»، «checkpoint before the dirty point survives»، «replay from checkpoint = full replay» |
+| INV-INV-41 | گارانتی سریال از `catalog.v_sku`: مبنای `sale_date` ← آغاز = تاریخ فروش و ثابت؛ مبنای `activation` ← خالی تا فعال‌سازیِ یک‌باره، نه پیش از فروش، با طول کالا؛ ضامن از کالا (CR-C08) | `serial_move_after` + `serial_guard` (`HK_INV_SERIAL_WARRANTY`) | T65 «activation-based warranty waits…»، «activation is never before the sale»، «keeps the item warranty length»، «only a sold serial is activated»، «activated once»، «sale-date warranty is fixed by the sale»؛ T10 |
+| INV-INV-42 | تاریخچهٔ سریال مهاجرت فقط سریال فروخته‌شدهٔ بی‌حرکت با تاریخ فروش است، هرگز موجودی و بی GL؛ شناسه و تاریخچه ثابت؛ فقط ردیف بی‌حرکتِ مهاجرت حذف می‌شود؛ خریدار ادغام‌شده نیست (CR-MG26) | `serial_guard` + CHECK `serial_history_shape` + `child_party_guard` | T65 «serial history adds no stock move and no GL»، «never stock»، «keeps its sale date»، «native serial is sold only through a sale move»، «history buyer is never a merged party»، «moved since is not removed»، «native serials are never deleted»، «cancel_serial_history removes…» |
 
 ### ۷-۲. فروش
 
@@ -1291,6 +1365,10 @@ uninstall:  feature flags و تنظیمات بسته خاموش؛ هر مصنو�
 | INV-SAL-40 | اقساط: Σ = کل فاکتور، سررسید از تاریخ فاکتور و غیرنزولی، Σ اضافه‌بها = سطرهای اضافه‌بها؛ اضافه‌بها در درآمد تحقق‌نیافته (RV-X3-03/04) | `invoice_verify` (`HK_SALES_INSTALLMENTS`) | T47 |
 | INV-SAL-41 | سند یا پیش‌نویس تازه به شخص ادغام‌شده اشاره نمی‌کند؛ سند ثبت‌شدهٔ بازنده قابل ابطال و برگشت با جانشین است (CR-06) | `parties.child_party_guard` روی سرسندها، سطرها، قواعد و حرکت‌ها | T44 |
 | INV-SAL-42 | ابطال حواله و فاکتور: حرکت‌ها برگشته و اسناد GL اصل برگشت خورده‌اند؛ حوالهٔ دائمی بهای تمام‌شده را ثبت می‌کند؛ رسید مرجوعی ≤ حوالهٔ اصلی (تجمعی) (RV-COM-02/05/22) | `delivery_verify` + CHECK `delivery_cancel_gl` | T42، T38 |
+| INV-SAL-43 | درخواست تأیید هر سند مال همان سند و همان نوع موضوع است و در قطعی‌شدن (یا تعویض درخواست) approved است؛ override اعتبار درخواست approved `sales.credit_override` همان سند را دارد (RV-CORE-26) | FK چهارستونی `*_approval_subject_fk` + `trg_approval_guard` (`core.approval_assert_approved`) + CHECK `credit_check_result` | T62 «cannot borrow the approval request of another document»، «another subject type»، «generated constant»، «pending approval request is not posted»، «requisition approved only after…»، «cannot swap in a pending request»؛ T39 «override without an approval request»، «waits for its approval request»، «another document cannot authorise» |
+| INV-SAL-44 | مواجههٔ اعتبار = AR + سفارش باز + چک برگشتیِ بیرون از AR (همیشه) + وصول‌نشده (فقط با تنظیم snapshot‌شده) + سند؛ خرج‌شدهٔ احتمالی فقط هشدار (RV-TP-22) | CHECK `credit_check_total` + `credit_check_uncleared_policy` | T39 «bounced cheques outside AR always count»، «uncleared cheques count only when…»، «endorsed (contingent) cheque is a warning only» |
+| INV-SAL-45 | فاکتور کانال `pos` ⇔ شمارهٔ دستگاه (رسید همان دستگاه)؛ `doc_no` هر فاکتور فروش = شمارهٔ صادرشده (تصمیم مالک D3-6) | CHECK `invoice_device_number` + `invoice_verify` (`HK_COMMERCE_NUMBER_LINK`) | T64، T46؛ 99 C4 «pos invoice rejects a server number»، «receipt number is the legal invoice number» |
+| INV-SAL-46 | فاکتور ثبت‌شده به سند مؤدیان همین فاکتور اشاره می‌کند و اشاره فقط از سند withdrawn (یا خالی) به سند زنده جابه‌جا می‌شود؛ هرگز پاک نمی‌شود (RV-X3-09) | FK چهارستونی `fk_invoice__tax_invoice` (99) + `invoice_tax_doc_guard` (`HK_SALES_TAX_DOC_RELINK`) + `posted_doc_guard('tax_document_id')` | T63؛ 99 C7 «cannot point at the tax document of another invoice» |
 
 ### ۷-۳. خرید
 
@@ -1336,6 +1414,8 @@ uninstall:  feature flags و تنظیمات بسته خاموش؛ هر مصنو�
 | INV-COM-05 | توابع definer RLS را دور نمی‌زنند (`NOBYPASSRLS`)، `search_path` ثابت دارند و در allowlist بازبینی‌اند | مالک `hk_inventory_definer` + توضیح `HK_DEFINER_REVIEWED` + CI | T90 «definer repost/verify/adjustment/checkpoint/rebuild cannot reach another tenant»؛ `tools/db/check_secdef_allowlist.py` |
 | INV-COM-06 | نخستین حرکت یا ثبت فروش/خرید کالا را قفل می‌کند (`catalog.item.usage_locked_at`؛ D-M18؛ RV-MD-01) | `stock_move_before`، `sales/purchase.invoice_verify` | T29 |
 | INV-COM-07 | وضعیت بهای هر حرکت از آخرین ارزیابی خود اوست؛ ارزش و وضعیت مستقل از ترتیب درج پس از بازارزیابی (RV-COM-01) | `move_cost_state` + `valuate` + `verify_pool_replay` | T24 (تفاضلی) |
+| INV-COM-08 | سرفصل پیش‌فرض همهٔ کلیدهای جریان‌های این بخش را نگاشت می‌کند؛ شکاف پیش از عملیات «کار راه‌اندازی» است، نه خطای ثبت (D3-7) | `ledger.mapping_gaps` + `mapping_required_verify` (۰۳) | T66 «default chart maps every posting key of the commerce flows»؛ 99 C0 «D3-7 …» |
+| INV-COM-09 | ثبت قطعی این بخش (حرکت، سریال، پورسانت، override اعتبار و هر گذار سند به غیرپیش‌نویس) در تراکنش دستیار رد می‌شود (C-AS-02) | `core.attach_actor_via_guard` و `"0_actor_via_guard"` روی سرسندها | T39 «assistant cannot record a credit check»، T55 |
 
 ## ۸. سناریوهای مرزی و خطا
 
@@ -1359,7 +1439,7 @@ uninstall:  feature flags و تنظیمات بسته خاموش؛ هر مصنو�
 | تخفیف دستی ۲۵٪ با سقف ۱۰٪ | ۲۰۲ با درخواست تأیید core؛ پس از تأیید با `approval_request_id` ثبت؛ ردپا `source='manual'` |
 | قاعدهٔ قیمت پس از اولین استفاده ویرایش شود | رد؛ «نسخهٔ تازه بسازید» (نسخهٔ قبلی تا امروز کوتاه و نسخهٔ تازه از فردا) |
 | فاکتور صندوق با `rule_set_version` قدیمی | مقدار دستگاه ثبت می‌شود (فاکتور قانونی صادرشده) و مغایرت قیمت در گزارش صندوق؛ نسخهٔ قاعده‌ها در `tax_snapshot`/`source_ref` نگهداری می‌شود |
-| گرد کردن نقدی که با قطع ارزش افزوده دقیق نمی‌شود | نزدیک‌ترین جمع بزرگ‌تر از هدف؛ تفاوت باقیمانده در دریافت صندوق (حساب گرد کردن treasury)، نه در فاکتور |
+| گرد کردن نقدی که با قطع ارزش افزوده دقیق نمی‌شود | طبق D-C30 و CR-C19 (پذیرفتهٔ ۰۶؛ RV-X2-14): اگر مشتری **کمتر** از جمع فاکتور می‌پردازد، تفاوت تخفیف فاکتوری `rounding` (ردپای `source='rounding'`) است؛ اگر **بیشتر** می‌پردازد، مازاد در دریافت صندوق به `treasury.cash_over_short` می‌رود. حساب «گرد کردن» دیگری نیست و تنها تنظیم `sales.cash_rounding.increment` است (`pos.cash_rounding_increment` حذف شد) |
 | خریدار نوع ۱ بدون کد ملی/اقتصادی | ثبت رد با `HK_SALES_MOADIAN_BUYER`؛ UI پیشنهاد نوع ۲ (اگر نقدی) را می‌دهد |
 | فاکتور ارزی | `currency_minor` ارز؛ CHECKهای فرمول با دقت ارز؛ `total_base` با نرخ؛ قیمت فهرست ارزی فقط با فهرست هم‌ارز (catalog نرخ نمی‌خواند) |
 | فاکتور تأمین‌کننده دوبار (یکی دستی، یکی از کارپوشه) | یکتای شماره یا taxid رد می‌کند؛ صندوق ورودی آن را با فاکتور موجود تطبیق می‌دهد |
@@ -1378,11 +1458,21 @@ uninstall:  feature flags و تنظیمات بسته خاموش؛ هر مصنو�
 | سریال برگشت‌خورده دوباره فروخته می‌شود | برگشت گارانتی و خریدار را پاک می‌کند؛ ابطال برگشت آن‌ها را از فروش اصلی بازمی‌گرداند؛ تعارض آفلاین خریدار قانونی را بازنویسی نمی‌کند (T10، T10b) |
 | تعویض کفش در صندوق | دو رسید (برگشت + فروش) و دو فاکتور/دو سند مؤدیان؛ تسویهٔ خالص در treasury (D-C27) |
 | قیمت گرد شامل مالیات که با هیچ fee صحیح برابر نمی‌شود | تخفیف `rounding` یا `treasury.cash_over_short`؛ بدنهٔ مؤدیان سازگار (D-C30) |
+| فاکتوری که درخواست تأییدش (تخفیف دستی بالای سقف، پس‌تاریخ) هنوز باز یا ردشده است ثبت می‌شود | رد با `HK_APPROVAL_REQUIRED`؛ درخواستِ سند دیگر یا نوع موضوع دیگر حتی پیش از ثبت با FK چهارستونی رد می‌شود (D-C31؛ T62) |
+| override اعتبار بدون درخواست تأیید همان سند | رد (`credit_check_result`/`HK_APPROVAL_REQUIRED`)؛ `override_by` و درخواست approved از نوع `sales.credit_override` با `subject_id` = شناسهٔ سند لازم است (T39) |
+| مشتری چک برگشتی دارد که هنوز در دریافتنی ننشسته | مبلغ در `exposure_bounced_cheques` همیشه جزء مواجهه است؛ چک وصول‌نشده فقط با تنظیم شخص؛ چک خرج‌شدهٔ احتمالی فقط هشدار (RV-TP-22؛ T39) |
+| سند مؤدیان فاکتور پیش از ارسال withdraw و دوباره ساخته می‌شود | `SalesInvoiceService.reissue_tax_document` در یک UoW سند قبلی را withdraw و سند تازه می‌سازد و `tax_document_id` را جابه‌جا می‌کند؛ هر جابه‌جایی دیگر یا پاک‌کردن اشاره `HK_SALES_TAX_DOC_RELINK` (RV-X3-09؛ T63) |
+| فاکتور صندوق با شمارهٔ سرور یا `doc_no` متفاوت از شمارهٔ صادرشده | CHECK `invoice_device_number` (کانال `pos` ⇔ شمارهٔ دستگاه) و `HK_COMMERCE_NUMBER_LINK` (D3-6؛ T64، C4) |
+| کولر با گارانتی «از فعال‌سازی» فروخته می‌شود | سریال `out` با خریدار و ضامن، بی‌تاریخ گارانتی؛ ثبت فعال‌سازی یک بار، نه پیش از فروش، طول = روزهای کالا (`HK_INV_SERIAL_WARRANTY`). برگشت آن را پاک می‌کند؛ ابطال برگشت فعال‌سازی را بازنمی‌گرداند (باید دوباره ثبت شود؛ T65) |
+| سریال‌های فروخته‌شدهٔ زیر گارانتی در نرم‌افزار قبلی (مهاجرت صنف برق) | ردیف `origin='migration'`، `status='out'` با تاریخ فروش و شمارهٔ فاکتور مبدأ، بی‌حرکت و بی‌GL؛ برگشت بعدی آن را به انبار می‌آورد؛ `cancel_serial_history` فقط ردیف بی‌حرکت را حذف می‌کند (CR-MG26؛ T65) |
+| حسابدار نگاشت کلید فروش را حذف یا حساب مقصد را غیرفعال کرده است | ledger آن تغییر را رد می‌کند (`mapping_required_verify`)؛ اگر شکافی هم باشد (کلید تازهٔ ماژول) فرم فاکتور پیش از شروع با `ledger.mapping.setup_required` و کار راه‌اندازی متوقف می‌شود، نه هنگام ثبت (D3-7) |
+| رسید مرجوعی صندوق که خالص سطرش با فرمول برگشت این بخش نمی‌خواند | `post_from_pos` مقدار رسید را دست نمی‌زند؛ `invoice_verify` با `HK_SALES_RETURN_DISCOUNT` رد می‌کند و رسید در `review` می‌ماند (درخواست به ۰۶ در §۱۳: دستگاه همان فرمول D-C16 را اجرا کند) |
 
 ## ۹. برنامهٔ آزمون
 
 - **پایگاه داده (موجود، سبز):** [`tests/30_commerce_test.sql`](sql/tests/30_commerce_test.sql) روی پایگاه تازه پس از `00 → 10 → 20 → 25 → 30`: fixture با نقش postgres (دو مستأجر، چهار شرکت با میانگین/FIFO/ادواری، هفت انبار، هفت کالا با سریال، بچ، دستور پخت و تولید، کدینگ `ir.general` و سال ۱۴۰۵، سری شماره‌ها)، سپس همهٔ ادعاها با `SET ROLE hk_app` در بلوک‌های DO: T01–T23 انبار، T30–T43 فروش، T50–T56 خرید، T90 جداسازی، T91 کاتالوگ و lint، T92 فقط‌خواندنی، T93 کشف دست‌کاری (با ROLLBACK). روی پایگاه یکپارچه با `40_treasury_pos.sql` و FKهای §۱۲ هم سبز است. در CI: `tests/db/test_sql_suites.py::test_30_commerce_suite`.
 - **بازبینی یکپارچه (آزمون‌های رگرسیون این دور):** fixture اکنون اسناد GL **واقعی** از کلیدهای ثبت می‌سازد (`c_jr`، `c_sales_jr`، `c_stock_jr`، `c_rev_jr`؛ سند فروش و سند موجودی جدا) نه سند ۱ ریالی؛ بُعد شخص، دستگاه صندوق و سری شمارهٔ رسید دستگاه دارد. آزمون‌های تازه: T10b (گارانتی سریال)، T24 (تفاضلی ترتیب درج: سناریوی بازبین + ۸ بذر × میانگین/FIFO با برگشت و انتقال؛ بدون رفع شکست می‌خورد)، T25 (مبدأ بهای تجمعی)، T26 (افتتاحیهٔ دوباره)، T27 (حساب GL روی حرکت)، T28 (فروش آفلاین)، T29 (قفل کالا)، T44 (شخص ادغام‌شده)، T45 (تاریخچهٔ مهاجرت)، T46 (شمارهٔ صندوق، حق سرویس، آفلاین/SKU)، T47 (اقساط)، T60 (کدهای بی‌آزمون پیشین)، T61 (INV-PCK روی `rules`)، T94 (همروندی دستهٔ GL با دو نشست dblink؛ بدون `FOR SHARE` شکست می‌خورد). ادعاهای منفی هر کدام **فقط یک کد** را می‌پذیرند و ورودی طوری ساخته شده که فقط نگهبان هدف بتواند رد کند (RV-COM-10).
+- **دور آشتی درخواست‌ها و تصمیم‌های دور سوم (آزمون‌های رگرسیون تازه):** T39 (بازنویسی: مواجههٔ چک RV-TP-22؛ override با درخواست تأیید همین سند RV-CORE-26؛ override در تراکنش دستیار C-AS-02)، T62 (FK چهارستونی و `approval_assert_approved` در فاکتور فروش و درخواست خرید؛ ستون تولیدی)، T63 (جابه‌جایی پیوند سند مؤدیان RV-X3-09؛ در پایگاه یکپارچه با NOTICE «SKIP» چون FK 99 و C7 همان را می‌سنجند)، T64 (D3-6: فاکتور صندوق بی‌شمارهٔ سرور، `doc_no` = شمارهٔ صادرشده)، T65 (گارانتی از `v_sku`، فعال‌سازی، تاریخچهٔ سریال مهاجرت CR-MG26)، T66 (مدل‌ها و قالب‌های چاپ RV-X3-05، مجوزهای `packs.*` RV-ARCH-11، تعریف `sales.service_charge` RV-IT2-03، نگاشت کامل D3-7)، T67 (شکستن سطر درآمد به تفکیک ویژگی کالا RV-MD-10). fixture کالای «AC» (سریال، گارانتی ۵۴۰ روزه از فعال‌سازی، ضامن S1) و کمک‌تابع `c_approval` دارد؛ T47 شمارهٔ چاپی واقعی می‌گیرد تا فقط نگهبان مبلغ GL را بیازماید.
 - **آزمون جهش (برنامه):** مانند ledger، هر `core.raise_hk(...)` در `30_commerce.sql` یکی‌یکی بی‌اثر می‌شود؛ هر جهش بازمانده یا آزمون تازه می‌خواهد یا حذف کد مرده. هدف (دروازهٔ CI؛ RV-COM-10): ۱۰۰٪ کشته‌شدن کدهای `HK_INV_*`، `HK_SALES_*`، `HK_PUR_*`.
 - **تفاضلی موتور (Hypothesis):** `property/test_costing.py` دنباله‌های تصادفی (ورود، خروج، برگشت، پس‌تاریخ، تعدیل ثابت، انتقال بین دو استخر، تولید) را روی پایگاه و `domain/costing_ref.py` اجرا و مقایسه می‌کند: ارزش هر حرکت، وضعیت استخر و صف؛ و پس از هر دنباله `verify_pool_replay = 0` و `verify_derived = ∅`. حالت‌ها: میانگین/FIFO × دامنهٔ شرکت/انبار × دقت ریال/ارز دودهی.
 - **قیمت و تخفیف:** بردارهای `testdata/pricing` (دست‌کم ۲۰۰ بردار: تقدم، انباشت، انحصار، پلکان، هدیه، زمان‌دار، تسهیم با تساوی، گرد کردن نقدی، ارز) در پایتون و TypeScript؛ property: جایگشت سطرها خروجی را عوض نمی‌کند (جز `line_no`)، Σ تسهیم دقیق است.
@@ -1427,6 +1517,13 @@ uninstall:  feature flags و تنظیمات بسته خاموش؛ هر مصنو�
 | گزارش food cost نظری در برابر واقعی (کافه) و منحنی سایز/sell-through (پوشاک) | v1 |
 | کالای امانی ورودی و خروجی (پوشاک؛ RV-X3-11: ماتریس صنف پژوهش ۰۶ آن را برای پوشاک مهم می‌داند، ولی همان پژوهش آن را در نقشهٔ راه V2-03 و ستون فاز «v2» گذاشته است؛ تا پاسخ Q-C10 در v2 می‌ماند و طراحی زیر بی‌مهاجرت شکننده افزودنی است): انبارهای «امانی» با `ownership` و `owner_party_id`، استخرهای بیرون از ارزش شرکت و زیردفتر، سند تسویهٔ امانی که مصرف‌شده را به فاکتور خرید تبدیل می‌کند؛ قلاب: حرکت‌ها و استخرها کلید انبار دارند، پس افزودن ستون مالکیت به `inventory.warehouse` مهاجرت داده نمی‌خواهد | v2 |
 | بدنهٔ ریالی فاکتور مؤدیان ارزی (صادرات، الگوی ۷) | v2 |
+| شمارهٔ رسید صندوق = شمارهٔ فاکتور در دفاتر و مؤدیان، سری بی‌فاصلهٔ پیشونددار هر دستگاه (تصمیم مالک D3-6؛ D-C27) | v1 |
+| سرفصل کامل: همهٔ جریان‌های این بخش بی‌تنظیم ثبت می‌شوند و شکاف نگاشت پیش از عملیات متوقف می‌شود (D3-7؛ D-C13) | v1 |
+| تسعیر اقلام باز ارزی فاکتورهای ارزی (در treasury و ledger؛ این بخش فقط `exchange_rate`/`total_base` ثبت را نگه می‌دارد؛ D3-4) | v1 |
+| درخواست تأیید فقط مال همین سند و approved در قطعی‌شدن (D-C31)؛ مواجههٔ چک در کنترل اعتبار (D-C18) | v1 |
+| مدل‌های چاپ `sales.invoice` (رسمی/فروشگاهی) و `inventory.warranty_card` (D-C32) | v1 |
+| گارانتی «از فعال‌سازی» و ضامن گارانتی؛ تاریخچهٔ سریال مهاجرت (D-C08؛ CR-C08، CR-MG26) | v1 |
+| پیش‌نویس پیش‌فاکتور، سند انبار و قاعدهٔ قیمت از دستیار (فقط با `proposal_kind` بخش ۱۰؛ C-AS-22) | v2 |
 | drop-ship | later |
 
 ## ۱۱. وابستگی‌ها و تصمیم‌های باز
@@ -1435,14 +1532,14 @@ uninstall:  feature flags و تنظیمات بسته خاموش؛ هر مصنو�
 
 | ماژول | آنچه این بخش استفاده می‌کند |
 |---|---|
-| `core` | `NumberingService` و `core.number_issued` (پیوند شماره در تریگر deferred)، گردش تأیید (`approval_request`)، `setting_def/setting_effective`، `custom_field_entity`، پیوست (`attachment`)، outbox، job، `export_table_registry`، `permission` و `role_template_permission`، `field_guard`، `device`، `event_subscriber`، `forbid_mutation`، `touch_row`، `raise_hk`، `security_lint` |
+| `core` | `NumberingService` و `core.number_issued` (پیوند شماره در تریگر deferred)، گردش تأیید (`approval_request` با قید `approval_request_subject_key` و `approval_assert_approved`؛ RV-CORE-26)، رجیستری چاپ (`print_model`، `print_template_def`، `print_template`؛ RV-X3-05)، `attach_actor_via_guard`، `setting_def/setting_effective`، `custom_field_entity`، پیوست (`attachment`)، outbox، job، `export_table_registry`، `permission` و `role_template_permission`، `field_guard`، `device`، `event_subscriber`، `forbid_mutation`، `touch_row`، `raise_hk`، `security_lint` |
 | `ref` | `ref.currency` (`minor_unit`) |
 | `rules` | مانیفست بستهٔ صنفی (CR-C01)، پارسر نسخه‌دار قالب Excel کارپوشه، نسخهٔ قواعد مؤدیان (از راه tax) |
 | `parties` | `party`، `party_role` (`credit_control`، سقف و ارز اعتبار، `credit_includes_uncleared_cheques`) از `PartyQuery.credit_settings`، `payment_term`، گروه‌ها، `PartyQuery.find_by_identifier/require_usable/moadian_profile/posting_attributes`، رویداد `parties.party.merged` |
-| `catalog` | `v_sku`، `item` (`warranty_days`)، `convert_qty`، `PriceQuery.applicable_lists/resolve`، `price_list`، `bom`، `CatalogQuery.posting_attributes/tax_profile/bom_for/require_sellable` |
-| `ledger` | `LedgerPostingService.post/reverse_by_source`، `posting_key`، `account`، `journal`، ویوی `v_journal_line`، `subledger_source`، `FiscalYearQuery`، قفل ماژول، `BalanceQuery.party_balance`، `MappingService.coverage` |
-| `treasury` (L4) | `OpenItemService.register/cancel`، `ReceiptService.record_and_allocate` (پیشخوان)، `ChequeQuery.party_exposure` / `v_party_cheque_exposure` |
-| `tax` (L4) | `TaxCalculator.compute`، `TaxDocumentService.create_for_sales/request_cancel`، اعتبار مالیاتی خرید از تطبیق صندوق ورودی |
+| `catalog` | `v_sku` (از جمله `warranty_days`، `warranty_basis`، `warranty_provider_party_id`؛ CR-C08)، `convert_qty`، `PriceQuery.applicable_lists/resolve`، `price_list`، `bom`، `CatalogQuery.posting_attributes/tax_profile/bom_for/require_sellable` |
+| `ledger` | `LedgerPostingService.post/reverse_by_source` (با `PostingLine.attributes`؛ RV-MD-10)، `posting_key`، `account`، `journal`، ویوی `v_journal_line`، `subledger_source`، `FiscalYearQuery`، قفل ماژول، `BalanceQuery.party_balance`، `MappingService.coverage/readiness` (`ledger.mapping_gaps`؛ D3-7)، `AccountService.apply_template/apply_extension` (Applier بسته؛ RV-LEDGER-09) |
+| `treasury` (L4) | `OpenItemService.register` (با `account_id` حساب کنترل) / `cancel_by_source(..., cancel_date)`، `AllocationService.reclass` (پیش‌دریافت؛ RV-IT2-04)، `ReceiptService.record_and_allocate` (پیشخوان)، `ChequeQuery.party_exposure` (`ChequeExposure`؛ RV-TP-22) |
+| `tax` (L4) | `TaxCalculator.compute`، `TaxDocumentService.create_for_sales(SalesTaxSnapshot با branch_id)/withdraw/request_cancel`، اعتبار مالیاتی خرید از تطبیق صندوق ورودی؛ پارامتر قواعد `tax.moadian.instruction_version` برای نسخهٔ چیدمان رسمی چاپ |
 | مصرف‌کننده‌ها | `pos` (`SalesInvoiceService.post_from_pos`، `StockQuery.availability`، `pricing/snapshot`)، `reports`، `migration`، `packs` |
 | (بازبینی یکپارچه) | ledger: `journal_line.posting_key` (سنجش مبالغ؛ درخواست افزودن به `v_journal_line` در §۱۳)، `is_reversed` در `v_journal_line`، قالب `ir.general` برای `sales.service_charge` و کلیدهای اقساط؛ parties: `child_party_guard`، `merged_into_id` (جانشین)؛ catalog: `usage_locked_at` (قفل در نخستین حرکت/ثبت)؛ treasury: قلم باز هر قسط (`source_line_key='inst:<n>'`) و `v_open_item` برای وضعیت پرداخت؛ tax: `TaxRegisterService.record_purchase`/`update_moadian_match` (CR-CMP-04) و `calc_snapshot`؛ pos: `PosTicketIn` با شمارهٔ رسید و شناسهٔ سطرها، تعویض دو-رسیدی، رویداد `pos.order.line_wasted`؛ core: `number_issued.device_id`، `forbid_actor_via` |
 
@@ -1457,7 +1554,17 @@ uninstall:  feature flags و تنظیمات بسته خاموش؛ هر مصنو�
 | Q-E شبکهٔ نمایندگی | مدل داده v1، پرتال در اولین به‌روزرسانی | اثر مستقیم ندارد |
 | Q-F دستیار هوشمند | در محصول؛ ارائه‌دهندهٔ مدل قابل تنظیم (API سازگار با OpenAI یا مدل داخلی)؛ فقط پیشنهاد، تأیید با کاربر | §۵-۱۷؛ پیش‌نویس سفارش خرید با `origin='assistant'` (C-AS-12)؛ ثبت قطعی در تراکنش دستیار رد می‌شود (`0_actor_via_guard`) |
 | Q-G نرم‌افزار مبدأ و دادهٔ نمونه | هلو، سپیدار، حسابفا، Excel و دفتر دستی؛ ابزار چهار مورد اول در v1؛ نمونه با رضایت مشتری از صاحب محصول | سرویس‌های ورود idempotent با lineage (§۵-۱۵)؛ تله‌های افتتاحیه (D-C12)؛ آزمون طلایی پس از دریافت نمونه‌ها |
-| Q-H مبنای قیمت‌گذاری اشتراک | در جدول تصمیم‌ها نیامده ⇒ **قابل تنظیم می‌ماند** | بسته‌ها `entitlement` در مانیفست دارند؛ هیچ قابلیت هسته‌ای این بخش پشت حق اشتراک قفل نمی‌شود مگر با پرچم core |
+| Q-H مبنای قیمت‌گذاری اشتراک | در جدول تصمیم‌ها نیامده ⇒ **قابل تنظیم می‌ماند** | بسته‌ها `entitlement` در مانیفست دارند (سنجش با `EntitlementGate`)؛ هیچ قابلیت هسته‌ای این بخش پشت حق اشتراک قفل نمی‌شود مگر با پرچم core |
+
+**دور سوم تصمیم‌ها (۲۸ آبان ۱۴۰۵؛ بر متن و رأی‌های پیشین مقدم):**
+
+| تصمیم | اثر در این بخش |
+|---|---|
+| D3-6 شمارهٔ رسید صندوق = شمارهٔ فاکتور در دفاتر و مؤدیان؛ سری جدای هر صندوق | اجبار در پایگاه داده: کانال `pos` ⇔ شمارهٔ دستگاه از رسید همان دستگاه، `doc_no` = شمارهٔ صادرشده (D-C27؛ INV-SAL-45؛ T64، C4) |
+| D3-7 سرفصل کامل؛ کمبود نگاشت پیشاپیش با راهنمای تنظیم | همهٔ کلیدهای این بخش در `ir.general` نگاشت دارند (T66)؛ هر سرویس پیش از عملیات `MappingService.readiness` را می‌پرسد (D-C13، §۵-۳، §۵-۷) |
+| D3-4 تسعیر ارز در v1 | این بخش ماندهٔ ارزی نگه نمی‌دارد؛ اقلام باز فاکتورهای ارزی را treasury و ledger تسعیر می‌کنند (D-C19) |
+| D3-3 شرکت آزمایشی انتقال داده | اثر مستقیم ندارد: فاکتورهای آن هرگز به مؤدیان نمی‌روند (تصمیم در `TaxDocumentService`، ۰۷) و قیدهای این بخش برایش یکسان است |
+| D3-1، D3-2، D3-5 | اثر مستقیم ندارند (مهاجرت، به‌روزرسانی قوانین نصبی، پیامک) |
 
 ### ۱۱-۳. تصمیم‌های باز (پرسش‌ها به زبان ساده)
 
@@ -1480,10 +1587,14 @@ uninstall:  feature flags و تنظیمات بسته خاموش؛ هر مصنو�
 **از جدول‌های این بخش به ماژول‌های بیرون از فایل‌های وابستگی** (ستون `uuid` بدون FK در `30_commerce.sql`):
 
 ```sql
--- sales.invoice.tax_document_id → سند مالیاتی ماژول tax (نام جدول را بخش tax قطعی می‌کند؛ کلید هدف باید (tenant_id, id) یکتا باشد)
+-- sales.invoice.tax_document_id → سند مؤدیانِ همین فاکتور (چهارستونی؛ RV-IT-SALESTAX، 07:CR-CMP-22، RV-X3-09):
+-- فاکتور فقط به سندی اشاره می‌کند که sales_invoice_id آن خود همین فاکتور است (کلید invoice_sales_link_key در 50_compliance)
 ALTER TABLE sales.invoice
-  ADD CONSTRAINT fk_invoice__tax_invoice FOREIGN KEY (tenant_id, tax_document_id) REFERENCES tax.invoice (tenant_id, id);
+  ADD CONSTRAINT fk_invoice__tax_invoice FOREIGN KEY (tenant_id, company_id, tax_document_id, id)
+  REFERENCES tax.invoice (tenant_id, company_id, id, sales_invoice_id);
 ```
+
+**درون فایل (به core که وابستگی این بخش است؛ RV-CORE-26):** `stock_doc_approval_subject_fk`، `order_approval_subject_fk`، `invoice_approval_subject_fk`، `credit_check_approval_subject_fk`، `po_approval_subject_fk`، `pinv_approval_subject_fk`: `(tenant_id, approval_request_id, approval_subject_type, id|doc_id) → core.approval_request (tenant_id, id, subject_type, subject_id)`.
 
 **از ماژول‌های دیگر به جدول‌های این بخش** (اعلام‌شده در بخش‌های ۰۲ و ۰۶؛ روی پایگاه یکپارچهٔ `00→10→20→25→30→40` اجرا و تأیید شد):
 
@@ -1516,13 +1627,13 @@ ALTER TABLE pos.ticket
 | شناسه | رأی | وضعیت |
 |---|---|---|
 | CR-C01 | پذیرفته | انجام‌شده (۰۷ جدول‌های بسته را در `rules` ساخت؛ ناوردایی‌های INV-PCK در T61 آزموده می‌شوند) |
-| CR-C02 | پذیرفته | باز (ماژول کدی `packs` و مجوزهای `packs.pack.*` در ۰۱/core) |
+| CR-C02 | پذیرفته | انجام‌شده (ماژول `packs` در L7 جدول ۰۱ §۵-۱؛ مجوزهای `packs.pack.read`/`packs.pack.manage` را این بخش در `core.permission` ثبت کرد؛ RV-ARCH-11، T66) |
 | CR-C03 | پذیرفته | انجام‌شده (`hk_inventory_definer` در پایه) |
 | CR-C04 | پذیرفته با بازبینی | باز (فهرست مجاز ۰۱)؛ این دور هیچ تابع definer تازه‌ای نیفزود |
 | CR-C05 | پذیرفته (CR-T04) | انجام‌شده |
 | CR-C06 | پذیرفته | باز (متن §۲ بخش ۰۳) |
 | CR-C07 | پذیرفته | FK در 99 انجام‌شده؛ قرارداد خواندن `number_issued` (با `device_id`) باز در متن ۰۲ |
-| CR-C08 | پذیرفته | باز (۰۴: `warranty_days` در `v_sku`) |
+| CR-C08 | پذیرفته | انجام‌شده (۰۴ `warranty_days`/`warranty_provider_party_id`/`warranty_basis` را به `v_sku` افزود؛ موتور سریال از آن می‌خواند؛ T65) |
 | CR-C09 | پذیرفته (CR-CMP-04) | انجام‌شده |
 | CR-C10 | پذیرفته | باز (۰۴) |
 | CR-C11 | پذیرفته | باز (۰۳)؛ بند (۲) با رأی CR-MG01 جایگزین شد: افتتاحیهٔ موجودی مهاجرت بی‌GL است |
@@ -1538,7 +1649,7 @@ ALTER TABLE pos.ticket
 |---|---|---|---|
 | CR-C15 | ledger (۰۳) | قرارداد دو سند (RV-IT2-01) | D-L15 بنویسد: سطر حساب کنترلی موجودی فقط از سند `source_module='inventory'` (همان `source_doc` سند تجاری) می‌آید؛ سند فاکتور فروش/خرید سطر موجودی و COGS ندارد؛ حساب `1401` همان `{inventory, migration}` بماند |
 | CR-C16 | ledger (۰۳) | `posting_key` در ویوی منتشرشده | ستون `posting_key` به `ledger.v_journal_line` افزوده شود (راستی‌آزمایی مبالغ این بخش اکنون `ledger.journal_line` را مستقیم می‌خواند) |
-| CR-C17 | ledger (۰۳) | قالب ir.general | (۱) حساب‌های اختصاصی «درآمد تحقق‌نیافتهٔ اقساط» (بدهی) و «درآمد فروش اقساطی» افزوده و نگاشت `sales.installment_unearned`/`sales.installment_income` را مالک شود (این بخش موقتاً `3301`/`6101` را نگاشت کرده)؛ (۲) `inventory.opening_stock` و نگاشت `7103` حذف شوند (بستن ادواری از حساب موجودی سطرها؛ RV-COM-09)؛ (۳) قالب `ir.cafe` حساب هزینهٔ `7104` «بهای تمام‌شدهٔ منو» داشته باشد |
+| CR-C17 | ledger (۰۳) | قالب ir.general | (۱) حساب‌های اختصاصی «درآمد تحقق‌نیافتهٔ اقساط» (بدهی) و «درآمد فروش اقساطی» افزوده و نگاشت `sales.installment_unearned`/`sales.installment_income` را مالک شود (**انجام‌شده** در 20_ledger: `3302`/`6106`؛ نگاشت موقت این بخش حذف شد)؛ (۲) `inventory.opening_stock` و نگاشت `7103` حذف شوند (بستن ادواری از حساب موجودی سطرها؛ RV-COM-09)؛ (۳) قالب `ir.cafe` حساب هزینهٔ `7104` «بهای تمام‌شدهٔ منو» داشته باشد |
 | CR-C18 | treasury/pos (۰۶) | قرارداد شمارهٔ صندوق و تعویض (RV-IT2-06، RV-X2-04) | `PosTicketIn` شمارهٔ رسید (`number_issued_id`، `ticket_no`) و شناسهٔ هر سطر را دارد؛ `pos` پیوند `ticket.sales_doc_id`/`number_issued_id` را بسنجد؛ تعویض = دو رسید (برگشت + فروش) با `exchange_ref` و تسویهٔ خالص؛ `post_from_pos(kind='return')` سطر اصلی را با `sales.invoice_line.pos_ticket_line_id` می‌یابد |
 | CR-C19 | treasury/pos (۰۶) | گرد کردن و حق سرویس (RV-X1-11، CR-T07) | `rounding_adjustment` ← تخفیف `rounding`؛ مازاد ← `treasury.cash_over_short`؛ تنظیم `pos.cash_rounding_increment` حذف و `sales.cash_rounding.increment` تنها تنظیم؛ «رسید بی‌تغییر به فاکتور» با الگوریتم D-C30 جایگزین شود؛ `service_charge` ← سطر `line_kind='service_charge'` |
 | CR-C20 | treasury/pos (۰۶) | اقلام باز اقساط و رویدادها (RV-X3-03، RV-X1-10) | یک قلم باز برای هر ردیف `sales.invoice_installment` (`source_line_key='inst:<seq>'`)؛ چک هر قسط به `cheque_ref`؛ ادعای مصرف `treasury.open_item.closed`/`gateway_payment.*` توسط sales/purchase از §۵ بخش ۰۶ حذف شود (وضعیت پرداخت از `v_open_item`)؛ `pos.order.line_wasted` محمولهٔ `order_line_id`، `bom_id` و تاریخ را داشته باشد |
@@ -1563,6 +1674,40 @@ ALTER TABLE pos.ticket
 | CR-C12 | core (صدور/درون‌ریزی `.hkx`) | مشتق‌های موجودی صادر نمی‌شوند | درون‌ریز `.hkx` پس از COPY قلاب `import_hook` هر ماژول را صدا بزند: `setval(inventory.posting_seq)` و `inventory.rebuild_derived(company)`؛ ناسازگاری ← رد درون‌ریزی |
 | CR-C13 | ledger (D-L18) | حذف چهار صفر در سال تبدیل | مشترک `inventory.year_close` روی `ledger.fiscal_year.closed` (نام منتشرشدهٔ ۰۳؛ و `.reopened` برای خنثی‌سازی) لایه‌های `redenomination` می‌سازد (v2)؛ ledger ترتیب «بستن سال ← تبدیل زیردفترها ← افتتاحیه» را تضمین کند |
 | CR-C14 | masterdata (بخش ۰۴) | lint امنیتی core روی `25_masterdata.sql` | روی پایگاه تازه پس از `25_masterdata.sql` هنوز ۳۹ یافتهٔ `tenant_table_not_in_export_registry` هست (catalog ۲۴، parties ۱۵)؛ ثبت آن‌ها در `core.export_table_registry` لازم است. برای inventory، sales و purchase صفر است |
+
+### ۱۳-۱. دور آشتی: درخواست‌های بخش‌های دیگر علیه این بخش و تصمیم‌های دور سوم
+
+| درخواست | از | نتیجه | انجام |
+|---|---|---|---|
+| RV-X1-16 (R-ERR، §۵-۱۴) | یکپارچه‌ساز | پذیرفته | کدهای §۵-۱۴ پیش‌تر به شکل R-ERR بودند (`inventory.stock.negative`، `sales.internal.inconsistency`، `<inventory\|sales\|purchase>.internal.link`، `purchase.invoice.duplicate_supplier_invoice`، `core.resource.not_found`)؛ مانده (`assistant.write_forbidden` در §۵-۱۷) به `assistant.principal.write_forbidden` اصلاح شد |
+| RV-IT2-01 / RV-IT2-06 / RV-IT2-09 (C0، C4، C7 بخش ۹۹) | یکپارچه‌ساز | بررسی‌شده؛ برطرف | قرارداد دو سندی (D-C13)، شمارهٔ دستگاه (D-C27) و سنجش مبالغ به تفکیک کلید پیش‌تر پیاده شده بود؛ روی پایگاه یکپارچهٔ تازه همهٔ بررسی‌های C0، C1، C2، C4، C5، C7 و B2.5/B2.7 سبزند (تنها شکست‌های باقی A1 و «C2.receivable drift» مال این بخش نیستند). D3-6 آن را سخت‌تر کرد (INV-SAL-45) |
+| RV-CORE-26 (تأیید + C-AS-02 + RV-IT-15) | core | پذیرفته | ستون تولیدی `approval_subject_type` و FK چهارستونی روی ۶ جدول؛ `trg_approval_guard` با `core.approval_assert_approved` در قطعی‌شدن؛ `core.attach_actor_via_guard` روی `stock_move`، `serial_move`، `commission_entry` و `credit_check` (سرسندهای دارای گذار همان تابع را با رویداد گسترده‌تر نگه می‌دارند، هم‌راستا با ۰۳)؛ بلوک ساخت نقش حذف و فقط assert ماند (D-C31؛ T39، T62) |
+| RV-X3-05 (مدل چاپ) | core | پذیرفته | `sales.invoice` (A4/A5) و `inventory.warranty_card` با قالب رسمی `is_official` کلیدخورده به `tax.moadian.instruction_version`؛ `reports.print_templates` بسته ← `core.print_template` با `source='pack'` (D-C32، §۵-۱۱؛ T66) |
+| RV-IT2-03 (`sales.service_charge`) | ledger | بررسی‌شده؛ از پیش برقرار | تعریف این فایل دقیقاً `('sales.service_charge','sales','{income}',false,'حق سرویس (رستوران)','1.0')` است و T66 برابری آن و نگاشت `6105` را می‌سنجد؛ نگاشت موقت کلیدهای اقساط حذف شد چون ledger مالک آن است (CR-C17) |
+| RV-MD-10 (ویژگی سطر) | ledger | پذیرفته | سطرهای درآمد/تخفیف/بهای تمام‌شده و معادل خرید با `PostingLine.attributes` (D-C13، §۵-۶، §۵-۷)؛ سازگاری با سنجش به تفکیک کلید در T67 |
+| RV-LEDGER-09 (افزونهٔ کدینگ) | ledger | پذیرفته | مانیفست فقط `coa_extension`؛ Applier ← `AccountService.apply_extension` / `ledger.apply_coa_extension` پس از `ir.general` (D-C24، §۵-۱۱) |
+| RV-MD-16 (BOM پس‌تاریخ در fixture) | masterdata | بررسی‌شده؛ از پیش برقرار | `set_config('hk.catalog_allow_backdate','on',true)` پیش از فعال‌سازی BOM در fixture هست و آزمون سبز است |
+| RV-X1-23 (`v_party_identity`) | masterdata | پذیرفته | §۵-۱۳ ← `parties.v_party_canonical` و `parties.v_party_ledger_identity` |
+| 05:CR-C08 (گارانتی از `v_sku`) | masterdata | پذیرفته | موتور سریال از `v_sku`؛ مبنای `activation` و ضامن؛ فعال‌سازی یک‌باره (D-C08؛ INV-INV-41؛ T65) |
+| RV-IT2-04 (CR-T19 ۱، ۲) | treasury_pos | پذیرفته | `account_id` حساب کنترل، `cancel_by_source(cancel_date)`، `AllocationService.reclass` برای پیش‌دریافت (D-C19، §۵-۷) |
+| RV-TP-22 (CR-T19 ۳) | treasury_pos | پذیرفته | مواجهه از `ChequeExposure`؛ ستون‌ها و CHECKهای `credit_check` (D-C18، §۵-۹؛ INV-SAL-44؛ T39) |
+| RV-TP-15 (CR-T19 ۴) | treasury_pos | پذیرفته با یک شرط | خالص و مالیات سطر مرجوعی رسید عیناً؛ نسیه فقط برای مشتری رسید؛ ردیابی و `tax_inty/tax_inp` (D-C27، §۵-۷). شرط: سقف INV-POS-09 لازم است ولی کافی نیست؛ دستگاه باید فرمول برگشت D-C16 را دقیقاً اجرا کند، وگرنه `invoice_verify` رد می‌کند (CR-C25) |
+| RV-X2-14 (گرد کردن در §۸) | treasury_pos | پذیرفته | سطر §۸ با D-C30/CR-C19 هم‌راستا شد |
+| شکست‌های هارنس (treasury و migration: C0، C1، C2، C4، C5، B2.5) | treasury_pos، migration | بررسی‌شده؛ برطرف | با `40_treasury_pos.sql` ثبت‌شده همه سبزند؛ شکست C4 در نسخهٔ در حال ویرایش 40 («column reference x is ambiguous» در ذخیرهٔ رسید) مال ۰۶ است |
+| RV-X3-09 (CR-CMP-25) | compliance | پذیرفته | `SalesTaxSnapshot.branch_id` (§۵-۷)؛ FK چهارستونی 99 پیوند را «همین فاکتور» نگه می‌دارد؛ جابه‌جایی فقط از سند withdrawn با `reissue_tax_document` (`invoice_tax_doc_guard`؛ INV-SAL-46؛ T63) |
+| RV-MG-26 (CR-MG26) | migration | پذیرفته | `serial_history`/`cancel_serial_history` با ستون‌های `origin`، `history_sale_date`، `history_ref` و نگهبان (D-C08؛ INV-INV-42؛ T65) |
+| RV-X1-21 (C-AS-22) | assistant | پذیرفته | §۵-۱۷: فقط `purchase_order_draft` در v1؛ بقیه با `proposal_kind` بخش ۱۰ (v2) |
+| RV-ARCH-11 (مجوز بسته، EntitlementGate) | architecture | پذیرفته | مجوزها در `30_commerce.sql`؛ ارجاع به `EntitlementGate` (§۵-۱۱؛ T66) |
+
+**تصمیم‌های دور سوم:** D3-6 (D-C27، INV-SAL-45)، D3-7 (D-C13، INV-COM-08)، D3-4 (D-C19)؛ D3-3 و D3-1/2/5 اثر مستقیم ندارند (§۱۱-۲).
+
+**درخواست‌های تازهٔ این دور:**
+
+| شناسه | به | موضوع | درخواست |
+|---|---|---|---|
+| CR-C25 | treasury/pos (۰۶) | فرمول برگشت صندوق (RV-TP-15) | دستگاه و `pos.ticket_line` سطر مرجوعی را با فرمول D-C16 بسازند: تخفیف برگشت = f(Qp+q) − f(Qp) با f(x) = D اگر x = Q وگرنه `trunc(D·x/Q)` (جدا برای تخفیف سطری و سهم تخفیف فاکتوری)، ناخالص = `trunc(q × fee)`، مالیات = `trunc(خالص × نرخ / 100)`؛ بردار مشترک در `testdata/pricing/returns`. سقف «≤ سهم نسبی گرد به بالا» (INV-POS-09) لازم ولی ناکافی است: مقدار دیگر را `post_from_pos` دست نمی‌زند و `invoice_verify` با `HK_SALES_RETURN_DISCOUNT` رد می‌کند |
+| CR-C26 | compliance (۰۷) | withdraw سند مؤدیان فروش (RV-X3-09) | `TaxDocumentService.withdraw` برای سند دارای `sales_invoice_id` فقط از راه `SalesInvoiceService.reissue_tax_document` یا ابطال فاکتور (در همان UoW) صدا زده شود تا اشارهٔ فاکتور هرگز به سند withdrawn نماند؛ نسخهٔ چیدمان رسمی چاپ از `tax.moadian.instruction_version` خوانده می‌شود (اگر چیدمان جدا نسخه می‌خورد، پارامتر جدا با همان کلید `rules_param_key`) |
+| CR-C27 | migration (۰۸) | نگاشت T12b (CR-MG26) | ردیف‌های T12b به `inventory.serial` با `origin='migration'`، `status='out'`، `company_id`، `sold_to_party_id`، `history_sale_date` (= `sale_date`)، `history_ref` (= `legacy_invoice_no`)، `warranty_start/end` و `warranty_provider_party_id` نوشته شوند؛ بازگشت فقط با `cancel_serial_history` و فقط برای ردیف بی‌حرکت |
 
 **DDL پیشنهادی CR-C01 (اسکیمای `rules`):**
 

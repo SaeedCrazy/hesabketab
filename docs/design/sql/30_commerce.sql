@@ -26,11 +26,12 @@ BEGIN
   END IF;
 END $$;
 
--- ---------- نقش مالک توابع definer موتور ارزیابی (NOLOGIN، NOBYPASSRLS؛ درخواست انتقال به foundation در §۱۳) ----------
+-- ---------- نقش مالک توابع definer موتور ارزیابی: فقط 00_foundation.sql آن را می‌سازد (R-ROLE؛ RV-IT-15، CR-C03) ----------
+-- این فایل هیچ نقشی نمی‌سازد؛ فقط وجود نقش (NOLOGIN، NOBYPASSRLS) را assert و دسترسی اسکیما را می‌دهد.
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'hk_inventory_definer') THEN
-    CREATE ROLE hk_inventory_definer NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'hk_inventory_definer' AND NOT rolcanlogin AND NOT rolbypassrls AND NOT rolsuper) THEN
+    RAISE EXCEPTION 'HK_PREREQ: 30_commerce.sql needs role hk_inventory_definer (NOLOGIN NOBYPASSRLS) from 00_foundation.sql';
   END IF;
 END $$;
 GRANT USAGE ON SCHEMA core, ref, ledger, catalog, parties, inventory TO hk_inventory_definer;
@@ -219,6 +220,11 @@ CREATE TABLE IF NOT EXISTS inventory.serial (
   warranty_end                date,
   warranty_provider_party_id  uuid,
   sold_to_party_id            uuid,
+  -- تاریخچهٔ مهاجرت (RV-MG-26، CR-MG26؛ InventoryImportService.serial_history): سریال فروخته‌شده در نرم‌افزار قبلی با status='out'،
+  -- بی‌حرکت انبار و بی‌GL؛ فروش و گارانتی از منبع. lineage در migration.id_map است (idempotency)؛ history_ref شمارهٔ فاکتور مبدأ
+  origin                      text NOT NULL DEFAULT 'native' CHECK (origin IN ('native','migration')),
+  history_sale_date           date,
+  history_ref                 text CHECK (char_length(history_ref) BETWEEN 1 AND 200),
   notes                       text CHECK (notes = core.fa_normalize_text(notes)),
   created_at                  timestamptz NOT NULL DEFAULT now(),
   updated_at                  timestamptz NOT NULL DEFAULT now(),
@@ -234,7 +240,9 @@ CREATE TABLE IF NOT EXISTS inventory.serial (
   FOREIGN KEY (tenant_id, sold_to_party_id) REFERENCES parties.party(tenant_id, id),
   CONSTRAINT serial_location_shape CHECK ((status = 'in_stock') = (warehouse_id IS NOT NULL)),
   CONSTRAINT serial_company_shape CHECK (warehouse_id IS NULL OR company_id IS NOT NULL),
-  CONSTRAINT serial_warranty_shape CHECK (warranty_end IS NULL OR (warranty_start IS NOT NULL AND warranty_end >= warranty_start))
+  CONSTRAINT serial_warranty_shape CHECK (warranty_end IS NULL OR (warranty_start IS NOT NULL AND warranty_end >= warranty_start)),
+  CONSTRAINT serial_history_shape CHECK ((origin = 'migration') = (history_sale_date IS NOT NULL)
+                                         AND (origin = 'migration' OR history_ref IS NULL))
 );
 SELECT core.enable_tenant_rls('inventory.serial');
 CREATE INDEX IF NOT EXISTS serial_location_idx ON inventory.serial (tenant_id, warehouse_id, variant_id) WHERE status = 'in_stock';
@@ -323,6 +331,7 @@ CREATE TABLE IF NOT EXISTS inventory.stock_doc (
   gl_receive_journal_id  uuid,
   cancel_journal_id      uuid,
   approval_request_id    uuid,
+  approval_subject_type  text GENERATED ALWAYS AS ('inventory.stock_doc') STORED,   -- نوع موضوع ثابت درخواست تأیید (RV-CORE-26)
   posted_by              uuid,
   posted_at              timestamptz,
   received_by            uuid,
@@ -348,7 +357,9 @@ CREATE TABLE IF NOT EXISTS inventory.stock_doc (
   FOREIGN KEY (tenant_id, company_id, gl_journal_id) REFERENCES ledger.journal(tenant_id, company_id, id),
   FOREIGN KEY (tenant_id, company_id, gl_receive_journal_id) REFERENCES ledger.journal(tenant_id, company_id, id),
   FOREIGN KEY (tenant_id, company_id, cancel_journal_id) REFERENCES ledger.journal(tenant_id, company_id, id),
-  FOREIGN KEY (tenant_id, approval_request_id) REFERENCES core.approval_request(tenant_id, id),
+  -- درخواست تأیید فقط «همین سند» (RV-CORE-26): FK چهارستونی روی approval_request_subject_key؛ approved در قطعی‌شدن
+  CONSTRAINT stock_doc_approval_subject_fk FOREIGN KEY (tenant_id, approval_request_id, approval_subject_type, id)
+    REFERENCES core.approval_request(tenant_id, id, subject_type, subject_id),
   FOREIGN KEY (tenant_id, posted_by) REFERENCES core.tenant_membership(tenant_id, user_id),
   FOREIGN KEY (tenant_id, received_by) REFERENCES core.tenant_membership(tenant_id, user_id),
   FOREIGN KEY (tenant_id, cancelled_by) REFERENCES core.tenant_membership(tenant_id, user_id),
@@ -983,10 +994,11 @@ BEGIN
 END $$;
 
 -- ستون‌های تغییرکرده بین دو نسخهٔ ردیف (برای نگهبان‌های تغییرناپذیری)
+-- ستون تولیدی STORED (approval_subject_type، name_search) در NEW تریگر BEFORE هنوز NULL است و تغییر کاربر نیست؛ شمرده نمی‌شود
 CREATE OR REPLACE FUNCTION inventory.changed_columns(p_old jsonb, p_new jsonb) RETURNS text[]
 LANGUAGE sql IMMUTABLE AS $$
   SELECT coalesce(array_agg(k ORDER BY k), '{}') FROM jsonb_object_keys(p_new) k
-   WHERE p_new -> k IS DISTINCT FROM p_old -> k
+   WHERE p_new -> k IS DISTINCT FROM p_old -> k AND k NOT IN ('approval_subject_type','name_search')
 $$;
 
 -- بدترین وضعیت بها
@@ -1542,23 +1554,58 @@ CREATE TRIGGER trg_immutable BEFORE UPDATE OR DELETE ON inventory.stock_move
 -- ---------- سریال ----------
 CREATE OR REPLACE FUNCTION inventory.serial_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
-DECLARE v_track boolean;
+DECLARE v_track boolean; v_days integer; v_basis text; v_sale date;
 BEGIN
+  IF TG_OP = 'DELETE' THEN
+    -- فقط بازگشت تاریخچهٔ مهاجرت (cancel_serial_history): ردیفی که هرگز در این سامانه جابه‌جا نشده است (CR-MG26)
+    IF OLD.origin <> 'migration' OR OLD.last_move_id IS NOT NULL THEN
+      PERFORM core.raise_hk('HK_INV_SERIAL_IMMUTABLE', 'only an unmoved migrated serial history row can be removed');
+    END IF;
+    RETURN OLD;
+  END IF;
   IF TG_OP = 'INSERT' THEN
     SELECT bool_or(s.track_serial) INTO v_track FROM catalog.v_sku s WHERE s.variant_id = NEW.variant_id AND s.item_id = NEW.item_id;
     IF NOT coalesce(v_track, false) THEN
       PERFORM core.raise_hk('HK_INV_SERIAL_NOT_TRACKED', 'item is not serial-tracked');
     END IF;
-    IF NEW.status <> 'registered' OR NEW.warehouse_id IS NOT NULL OR NEW.last_move_id IS NOT NULL THEN
+    IF NEW.origin = 'migration' THEN
+      -- تاریخچهٔ مهاجرت: سریال فروخته‌شدهٔ یک شرکت، بی‌حرکت و بی‌انبار؛ خریدار و گارانتی از منبع (RV-MG-26)
+      IF NEW.status <> 'out' OR NEW.warehouse_id IS NOT NULL OR NEW.last_move_id IS NOT NULL OR NEW.company_id IS NULL THEN
+        PERFORM core.raise_hk('HK_INV_SERIAL_STATE', 'a migrated serial history row is a sold (out) serial of one company without moves');
+      END IF;
+    ELSIF NEW.status <> 'registered' OR NEW.warehouse_id IS NOT NULL OR NEW.last_move_id IS NOT NULL
+          OR NEW.warranty_start IS NOT NULL OR NEW.sold_to_party_id IS NOT NULL THEN
       PERFORM core.raise_hk('HK_INV_SERIAL_STATE', 'a new serial starts as registered; its state changes only through moves');
     END IF;
-  ELSIF NEW.item_id <> OLD.item_id OR NEW.variant_id <> OLD.variant_id OR NEW.serial_no <> OLD.serial_no THEN
-    PERFORM core.raise_hk('HK_INV_SERIAL_IMMUTABLE', 'serial identity is immutable');
+    RETURN NEW;
+  END IF;
+  IF NEW.item_id <> OLD.item_id OR NEW.variant_id <> OLD.variant_id OR NEW.serial_no <> OLD.serial_no
+     OR NEW.origin <> OLD.origin OR NEW.history_sale_date IS DISTINCT FROM OLD.history_sale_date
+     OR NEW.history_ref IS DISTINCT FROM OLD.history_ref THEN
+    PERFORM core.raise_hk('HK_INV_SERIAL_IMMUTABLE', 'serial identity and migrated history are immutable');
+  END IF;
+  -- ثبت فعال‌سازی گارانتی (05:CR-C08): فقط کالای warranty_basis='activation'، فقط یک بار، روی سریال فروخته‌شده و نه پیش از فروش؛
+  -- پایان = آغاز + روزهای گارانتی کالا. موتور (هر تغییر last_move_id) از این مسیر نمی‌گذرد.
+  IF NEW.last_move_id IS NOT DISTINCT FROM OLD.last_move_id
+     AND (NEW.warranty_start, NEW.warranty_end) IS DISTINCT FROM (OLD.warranty_start, OLD.warranty_end) THEN
+    SELECT s.warranty_days, s.warranty_basis INTO v_days, v_basis FROM catalog.v_sku s
+     WHERE s.tenant_id = NEW.tenant_id AND s.variant_id = NEW.variant_id;
+    IF OLD.last_move_id IS NULL AND OLD.origin = 'migration' THEN
+      v_sale := OLD.history_sale_date;
+    ELSIF OLD.last_move_kind = 'sale_issue' THEN
+      SELECT m.move_date INTO v_sale FROM inventory.stock_move m WHERE m.tenant_id = OLD.tenant_id AND m.id = OLD.last_move_id;
+    END IF;
+    IF v_basis IS DISTINCT FROM 'activation' OR v_days IS NULL OR OLD.status <> 'out' OR v_sale IS NULL
+       OR OLD.warranty_start IS NOT NULL OR NEW.warranty_start IS NULL OR NEW.warranty_start < v_sale
+       OR NEW.warranty_end IS DISTINCT FROM NEW.warranty_start + v_days THEN
+      PERFORM core.raise_hk('HK_INV_SERIAL_WARRANTY',
+        'warranty dates are set by the sale; only an activation-based warranty of a sold serial is activated once, on or after the sale');
+    END IF;
   END IF;
   RETURN NEW;
 END $$;
 DROP TRIGGER IF EXISTS trg_serial_guard ON inventory.serial;
-CREATE TRIGGER trg_serial_guard BEFORE INSERT OR UPDATE ON inventory.serial
+CREATE TRIGGER trg_serial_guard BEFORE INSERT OR UPDATE OR DELETE ON inventory.serial
   FOR EACH ROW EXECUTE FUNCTION inventory.serial_guard();
 DROP TRIGGER IF EXISTS trg_touch ON inventory.serial;
 CREATE TRIGGER trg_touch BEFORE UPDATE ON inventory.serial FOR EACH ROW EXECUTE FUNCTION core.touch_row();
@@ -1582,7 +1629,8 @@ END $$;
 
 CREATE OR REPLACE FUNCTION inventory.serial_move_after() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
-DECLARE mv inventory.stock_move; s inventory.serial; v_ok boolean; v_wdays integer; orig inventory.stock_move; v_sale inventory.stock_move;
+DECLARE mv inventory.stock_move; s inventory.serial; v_ok boolean; v_wdays integer; v_wbasis text; v_wprov uuid;
+        orig inventory.stock_move; v_sale inventory.stock_move;
 BEGIN
   SELECT * INTO mv FROM inventory.stock_move x WHERE x.tenant_id = NEW.tenant_id AND x.id = NEW.move_id;
   SELECT * INTO s FROM inventory.serial x WHERE x.tenant_id = NEW.tenant_id AND x.id = NEW.serial_id FOR UPDATE;
@@ -1603,7 +1651,9 @@ BEGIN
                                'warranty_start_before', s.warranty_start, 'warranty_end_before', s.warranty_end,
                                'conflicting_party', mv.party_id));
   END IF;
-  SELECT i.warranty_days INTO v_wdays FROM catalog.item i WHERE i.tenant_id = NEW.tenant_id AND i.id = mv.item_id;
+  -- گارانتی از قرارداد خواندن catalog.v_sku (05:CR-C08): روزها، ضامن، و مبنا ('sale_date' ← از تاریخ فروش؛ 'activation' ← خالی تا ثبت فعال‌سازی)
+  SELECT k.warranty_days, k.warranty_basis, k.warranty_provider_party_id INTO v_wdays, v_wbasis, v_wprov
+    FROM catalog.v_sku k WHERE k.tenant_id = NEW.tenant_id AND k.variant_id = mv.variant_id;
   IF NEW.qty_sign > 0 THEN
     -- بازگشت کالای فروخته‌شده (برگشت از فروش یا ابطال فروش): گارانتی و خریدار پاک می‌شوند؛ تاریخچه در serial_move می‌ماند
     UPDATE inventory.serial SET status = 'in_stock', company_id = NEW.company_id, warehouse_id = NEW.warehouse_id,
@@ -1625,8 +1675,12 @@ BEGIN
       SELECT * INTO v_sale FROM inventory.stock_move x WHERE x.tenant_id = NEW.tenant_id AND x.id = orig.cost_source_move_id;
     END IF;
     UPDATE inventory.serial SET status = 'out', warehouse_id = NULL, last_move_id = NEW.move_id, last_move_kind = mv.move_kind,
-           warranty_start = CASE WHEN v_sale.id IS NOT NULL AND v_wdays IS NOT NULL THEN v_sale.move_date ELSE warranty_start END,
-           warranty_end   = CASE WHEN v_sale.id IS NOT NULL AND v_wdays IS NOT NULL THEN v_sale.move_date + v_wdays ELSE warranty_end END,
+           warranty_start = CASE WHEN v_sale.id IS NOT NULL AND v_wdays IS NOT NULL
+                                 THEN CASE WHEN v_wbasis = 'sale_date' THEN v_sale.move_date END ELSE warranty_start END,
+           warranty_end   = CASE WHEN v_sale.id IS NOT NULL AND v_wdays IS NOT NULL
+                                 THEN CASE WHEN v_wbasis = 'sale_date' THEN v_sale.move_date + v_wdays END ELSE warranty_end END,
+           warranty_provider_party_id = CASE WHEN v_sale.id IS NOT NULL AND v_wdays IS NOT NULL THEN v_wprov
+                                             ELSE warranty_provider_party_id END,
            sold_to_party_id = CASE WHEN v_sale.id IS NOT NULL THEN v_sale.party_id ELSE sold_to_party_id END
      WHERE id = s.id;
   END IF;
@@ -2524,6 +2578,7 @@ CREATE TABLE IF NOT EXISTS sales."order" (
   total_amount          core.amount NOT NULL DEFAULT 0 CHECK (total_amount >= 0),
   credit_check_id       uuid,
   approval_request_id   uuid,
+  approval_subject_type text GENERATED ALWAYS AS ('sales.order') STORED,   -- نوع موضوع ثابت درخواست تأیید (RV-CORE-26)
   notes                 text CHECK (notes = core.fa_normalize_text(notes)),
   custom                jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(custom) = 'object'),
   confirmed_by          uuid,
@@ -2546,7 +2601,9 @@ CREATE TABLE IF NOT EXISTS sales."order" (
   FOREIGN KEY (tenant_id, payment_term_id) REFERENCES parties.payment_term(tenant_id, id),
   FOREIGN KEY (tenant_id, salesperson_party_id) REFERENCES parties.party(tenant_id, id),
   FOREIGN KEY (tenant_id, company_id, warehouse_id) REFERENCES inventory.warehouse(tenant_id, company_id, id),
-  FOREIGN KEY (tenant_id, approval_request_id) REFERENCES core.approval_request(tenant_id, id),
+  -- درخواست تأیید فقط «همین سند» (RV-CORE-26): FK چهارستونی روی approval_request_subject_key؛ approved در قطعی‌شدن
+  CONSTRAINT order_approval_subject_fk FOREIGN KEY (tenant_id, approval_request_id, approval_subject_type, id)
+    REFERENCES core.approval_request(tenant_id, id, subject_type, subject_id),
   FOREIGN KEY (tenant_id, confirmed_by) REFERENCES core.tenant_membership(tenant_id, user_id),
   FOREIGN KEY (tenant_id, created_by) REFERENCES core.tenant_membership(tenant_id, user_id),
   CONSTRAINT order_kind_status CHECK (
@@ -2764,6 +2821,7 @@ CREATE TABLE IF NOT EXISTS sales.invoice (
   cancel_stock_journal_id  uuid,                  -- فقط فاکتور دسته‌ای که دسته‌اش پیش‌تر ثبت شده: سند موجودی حرکت‌های برگشت
   credit_check_id          uuid,
   approval_request_id      uuid,
+  approval_subject_type    text GENERATED ALWAYS AS ('sales.invoice') STORED,   -- نوع موضوع ثابت درخواست تأیید (RV-CORE-26)
   posted_by                uuid,
   posted_at                timestamptz,
   cancelled_by             uuid,
@@ -2795,7 +2853,9 @@ CREATE TABLE IF NOT EXISTS sales.invoice (
   FOREIGN KEY (tenant_id, company_id, gl_batch_id) REFERENCES sales.gl_batch(tenant_id, company_id, id),
   FOREIGN KEY (tenant_id, company_id, cancel_journal_id) REFERENCES ledger.journal(tenant_id, company_id, id),
   FOREIGN KEY (tenant_id, company_id, cancel_stock_journal_id) REFERENCES ledger.journal(tenant_id, company_id, id),
-  FOREIGN KEY (tenant_id, approval_request_id) REFERENCES core.approval_request(tenant_id, id),
+  -- درخواست تأیید فقط «همین سند» (RV-CORE-26): FK چهارستونی روی approval_request_subject_key؛ approved در قطعی‌شدن
+  CONSTRAINT invoice_approval_subject_fk FOREIGN KEY (tenant_id, approval_request_id, approval_subject_type, id)
+    REFERENCES core.approval_request(tenant_id, id, subject_type, subject_id),
   FOREIGN KEY (tenant_id, posted_by) REFERENCES core.tenant_membership(tenant_id, user_id),
   FOREIGN KEY (tenant_id, cancelled_by) REFERENCES core.tenant_membership(tenant_id, user_id),
   FOREIGN KEY (tenant_id, created_by) REFERENCES core.tenant_membership(tenant_id, user_id),
@@ -2803,10 +2863,11 @@ CREATE TABLE IF NOT EXISTS sales.invoice (
                                        AND (doc_kind = 'correction') = (supersedes_invoice_id IS NOT NULL)),
   CONSTRAINT invoice_number CHECK ((status <> 'draft') = (number_issued_id IS NOT NULL AND doc_no IS NOT NULL
                                                            AND posted_at IS NOT NULL AND issued_at IS NOT NULL)),
-  -- شمارهٔ دستگاه = شمارهٔ رسید صندوق (RV-IT2-06): فقط کانال pos، با دستگاه و رسید مبدأ
+  -- شمارهٔ دستگاه = شمارهٔ رسید صندوق (RV-IT2-06)، با دستگاه و رسید مبدأ. تصمیم مالک D3-6: شمارهٔ چاپ‌شده روی رسید صندوق
+  -- همان شمارهٔ فاکتور در دفاتر و مؤدیان است، پس هر فاکتور کانال pos شمارهٔ سری بی‌فاصلهٔ همان دستگاه را دارد و هرگز شمارهٔ سرور
   CONSTRAINT invoice_device_number CHECK ((number_source = 'device') = (device_id IS NOT NULL)
                                           AND (number_source = 'device') = (pos_ticket_id IS NOT NULL)
-                                          AND (number_source <> 'device' OR channel = 'pos')),
+                                          AND (number_source = 'device') = (channel = 'pos')),
   CONSTRAINT invoice_cancel CHECK ((status = 'cancelled') = (cancelled_at IS NOT NULL AND cancel_reason IS NOT NULL)),
   CONSTRAINT invoice_totals CHECK (net_amount = gross_amount - line_discount_total - invoice_discount_amount
                                    AND total_amount = net_amount + vat_amount + other_tax_amount + other_levy_amount),
@@ -2992,10 +3053,16 @@ CREATE TABLE IF NOT EXISTS sales.credit_check (
   exposure_receivable          core.amount NOT NULL,
   exposure_open_orders         core.amount NOT NULL CHECK (exposure_open_orders >= 0),
   exposure_uncleared_cheques   core.amount NOT NULL CHECK (exposure_uncleared_cheques >= 0),
+  -- ChequeQuery.party_exposure (RV-TP-22، CR-T19(3)): برگشتیِ بیرون از AR همیشه جزء مواجهه؛ وصول‌نشده فقط با تنظیم شخص؛
+  -- چک خرج‌شدهٔ احتمالاً برگشتی فقط هشدار (جزء جمع نیست). برگشتیِ داخل AR (bounce_target=party_receivable) در exposure_receivable است
+  includes_uncleared_cheques   boolean NOT NULL,                 -- snapshot «credit_includes_uncleared_cheques» شخص در لحظهٔ بررسی
+  exposure_bounced_cheques     core.amount NOT NULL DEFAULT 0 CHECK (exposure_bounced_cheques >= 0),
+  endorsed_contingent          core.amount NOT NULL DEFAULT 0 CHECK (endorsed_contingent >= 0),
   doc_amount                   core.amount NOT NULL CHECK (doc_amount >= 0),
   total_exposure               core.amount NOT NULL,
   result                       text NOT NULL CHECK (result IN ('ok','warn','blocked','overridden')),
   approval_request_id          uuid,
+  approval_subject_type        text GENERATED ALWAYS AS ('sales.credit_override') STORED,   -- نوع موضوع ثابت درخواست تأیید (RV-CORE-26)
   override_by                  uuid,
   checked_by                   uuid,
   checked_at                   timestamptz NOT NULL DEFAULT now(),
@@ -3003,16 +3070,21 @@ CREATE TABLE IF NOT EXISTS sales.credit_check (
   UNIQUE (tenant_id, id),
   FOREIGN KEY (tenant_id, company_id) REFERENCES core.company(tenant_id, id),
   FOREIGN KEY (tenant_id, party_id) REFERENCES parties.party(tenant_id, id),
-  FOREIGN KEY (tenant_id, approval_request_id) REFERENCES core.approval_request(tenant_id, id),
+  -- درخواست تأیید فقط «همین سند» (RV-CORE-26): FK چهارستونی روی approval_request_subject_key؛ approved در قطعی‌شدن
+  CONSTRAINT credit_check_approval_subject_fk FOREIGN KEY (tenant_id, approval_request_id, approval_subject_type, doc_id)
+    REFERENCES core.approval_request(tenant_id, id, subject_type, subject_id),
   FOREIGN KEY (tenant_id, override_by) REFERENCES core.tenant_membership(tenant_id, user_id),
   FOREIGN KEY (tenant_id, checked_by) REFERENCES core.tenant_membership(tenant_id, user_id),
-  CONSTRAINT credit_check_total CHECK (total_exposure = exposure_receivable + exposure_open_orders + exposure_uncleared_cheques + doc_amount),
+  CONSTRAINT credit_check_total CHECK (total_exposure = exposure_receivable + exposure_open_orders + exposure_uncleared_cheques
+                                                       + exposure_bounced_cheques + doc_amount),
+  CONSTRAINT credit_check_uncleared_policy CHECK (includes_uncleared_cheques OR exposure_uncleared_cheques = 0),
   CONSTRAINT credit_check_limit CHECK (policy = 'none' OR credit_limit IS NOT NULL),
   CONSTRAINT credit_check_result CHECK (
        (result = 'ok'         AND (policy = 'none' OR total_exposure <= credit_limit))
     OR (result = 'warn'       AND policy = 'warn' AND total_exposure > credit_limit)
     OR (result = 'blocked'    AND policy = 'block' AND total_exposure > credit_limit)
-    OR (result = 'overridden' AND policy = 'block' AND total_exposure > credit_limit AND override_by IS NOT NULL))
+    OR (result = 'overridden' AND policy = 'block' AND total_exposure > credit_limit AND override_by IS NOT NULL
+        AND approval_request_id IS NOT NULL))
 );
 SELECT core.enable_tenant_rls('sales.credit_check');
 DROP TRIGGER IF EXISTS trg_immutable ON sales.credit_check;
@@ -3302,10 +3374,44 @@ BEGIN
 END $$;
 DROP TRIGGER IF EXISTS trg_doc_guard ON sales.invoice;
 CREATE TRIGGER trg_doc_guard BEFORE INSERT OR UPDATE OR DELETE ON sales.invoice
-  FOR EACH ROW EXECUTE FUNCTION inventory.posted_doc_guard('');
+  FOR EACH ROW EXECUTE FUNCTION inventory.posted_doc_guard('tax_document_id');
 DROP TRIGGER IF EXISTS trg_invoice_cancel_guard ON sales.invoice;
 CREATE TRIGGER trg_invoice_cancel_guard BEFORE UPDATE ON sales.invoice
   FOR EACH ROW EXECUTE FUNCTION sales.invoice_cancel_guard();
+
+-- پیوند فاکتور ثبت‌شده به سند مؤدیان (RV-X3-09، 07:CR-CMP-25): FK چهارستونی 99 (fk_invoice__tax_invoice) تضمین می‌کند که
+-- tax_document_id همیشه سندی با sales_invoice_id همین فاکتور است. پس از ثبت، اشاره فقط در یک حالت جابه‌جا می‌شود:
+-- SalesInvoiceService.reissue_tax_document سند قبلی را withdraw و سند تازه را در همان UoW می‌سازد ← اشاره از سند withdrawn
+-- (یا خالی) به سندی زنده. هیچ جابه‌جایی دیگری، پاک‌کردن اشاره، یا جابه‌جایی پس از ابطال پذیرفته نیست (HK_SALES_TAX_DOC_RELINK).
+-- tax در لایهٔ پایین‌تر است ولی در ترتیب فایل‌ها پس از این فایل می‌آید؛ وضعیت سند با SQL پویا و فقط اگر tax.invoice نصب است خوانده می‌شود.
+CREATE OR REPLACE FUNCTION sales.invoice_tax_doc_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE v_old_status text; v_new_status text;
+BEGIN
+  IF OLD.status = 'draft' OR NEW.tax_document_id IS NOT DISTINCT FROM OLD.tax_document_id THEN RETURN NEW; END IF;
+  IF NEW.status <> 'posted' OR OLD.status <> 'posted' OR NEW.tax_document_id IS NULL THEN
+    PERFORM core.raise_hk('HK_SALES_TAX_DOC_RELINK', 'a posted invoice only moves to a new tax document of its own, never clears it');
+  END IF;
+  IF OLD.tax_document_id IS NOT NULL THEN
+    IF to_regclass('tax.invoice') IS NOT NULL THEN
+      EXECUTE 'SELECT status FROM tax.invoice WHERE tenant_id = $1 AND id = $2' INTO v_old_status USING OLD.tenant_id, OLD.tax_document_id;
+    END IF;
+    IF v_old_status IS DISTINCT FROM 'withdrawn' THEN
+      PERFORM core.raise_hk('HK_SALES_TAX_DOC_RELINK', format('tax document %s is %s; only a withdrawn tax document is replaced',
+                            OLD.tax_document_id, coalesce(v_old_status, 'unknown')));
+    END IF;
+  END IF;
+  IF to_regclass('tax.invoice') IS NOT NULL THEN
+    EXECUTE 'SELECT status FROM tax.invoice WHERE tenant_id = $1 AND id = $2' INTO v_new_status USING NEW.tenant_id, NEW.tax_document_id;
+    IF v_new_status = 'withdrawn' THEN
+      PERFORM core.raise_hk('HK_SALES_TAX_DOC_RELINK', 'the replacement tax document is itself withdrawn');
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS trg_tax_doc_guard ON sales.invoice;
+CREATE TRIGGER trg_tax_doc_guard BEFORE UPDATE OF tax_document_id ON sales.invoice
+  FOR EACH ROW EXECUTE FUNCTION sales.invoice_tax_doc_guard();
 
 -- رقم اعشار snapshot سند = رقم اعشار ارز در ref.currency؛ صورتحساب مؤدیان v1 فقط ریالی (مبالغ ریالی عدد صحیح؛ RV-COM-16)
 CREATE OR REPLACE FUNCTION inventory.doc_currency_guard() RETURNS trigger
@@ -3603,6 +3709,10 @@ BEGIN
     END IF;
   ELSE
     PERFORM inventory.assert_number_link(NEW.number_issued_id, 'sales.' || NEW.doc_kind, NEW.id);
+  END IF;
+  -- D3-6: شمارهٔ چاپ‌شده (رسید صندوق یا فاکتور) همان شمارهٔ صادرشده است؛ doc_no دفاتر و مؤدیان چیز دیگری نیست
+  IF NOT EXISTS (SELECT 1 FROM core.number_issued n WHERE n.id = NEW.number_issued_id AND n.formatted = NEW.doc_no) THEN
+    PERFORM core.raise_hk('HK_COMMERCE_NUMBER_LINK', format('doc_no %s is not the issued number %s', NEW.doc_no, NEW.number_issued_id));
   END IF;
   -- GL: سند فروش (مبالغ به تفکیک کلید) و سند موجودی جدا (RV-IT2-01، RV-IT2-09)
   IF NEW.gl_mode = 'per_document' THEN
@@ -3946,6 +4056,7 @@ CREATE TABLE IF NOT EXISTS purchase."order" (
   total_amount         core.amount NOT NULL DEFAULT 0 CHECK (total_amount >= 0),
   origin               text NOT NULL DEFAULT 'manual' CHECK (origin IN ('manual','api','assistant','migration','reorder')),   -- C-AS-12
   approval_request_id  uuid,
+  approval_subject_type text GENERATED ALWAYS AS ('purchase.order') STORED,   -- نوع موضوع ثابت درخواست تأیید (RV-CORE-26)
   notes                text CHECK (notes = core.fa_normalize_text(notes)),
   confirmed_at         timestamptz,
   closed_at            timestamptz,
@@ -3965,7 +4076,9 @@ CREATE TABLE IF NOT EXISTS purchase."order" (
   FOREIGN KEY (tenant_id, price_list_id) REFERENCES catalog.price_list(tenant_id, id),
   FOREIGN KEY (tenant_id, payment_term_id) REFERENCES parties.payment_term(tenant_id, id),
   FOREIGN KEY (tenant_id, company_id, warehouse_id) REFERENCES inventory.warehouse(tenant_id, company_id, id),
-  FOREIGN KEY (tenant_id, approval_request_id) REFERENCES core.approval_request(tenant_id, id),
+  -- درخواست تأیید فقط «همین سند» (RV-CORE-26): FK چهارستونی روی approval_request_subject_key؛ approved در قطعی‌شدن
+  CONSTRAINT po_approval_subject_fk FOREIGN KEY (tenant_id, approval_request_id, approval_subject_type, id)
+    REFERENCES core.approval_request(tenant_id, id, subject_type, subject_id),
   FOREIGN KEY (tenant_id, created_by) REFERENCES core.tenant_membership(tenant_id, user_id),
   CONSTRAINT po_kind_status CHECK (
        (kind = 'requisition' AND status IN ('draft','submitted','approved','closed','cancelled'))
@@ -4127,6 +4240,7 @@ CREATE TABLE IF NOT EXISTS purchase.invoice (
   stock_journal_id       uuid,                  -- سند موجودی حرکت‌های همین فاکتور (source_module='inventory'؛ RV-IT2-01)
   cancel_journal_id      uuid,
   approval_request_id    uuid,
+  approval_subject_type  text GENERATED ALWAYS AS ('purchase.invoice') STORED,   -- نوع موضوع ثابت درخواست تأیید (RV-CORE-26)
   posted_by              uuid,
   posted_at              timestamptz,
   cancelled_by           uuid,
@@ -4151,7 +4265,9 @@ CREATE TABLE IF NOT EXISTS purchase.invoice (
   FOREIGN KEY (tenant_id, company_id, gl_journal_id) REFERENCES ledger.journal(tenant_id, company_id, id),
   FOREIGN KEY (tenant_id, company_id, stock_journal_id) REFERENCES ledger.journal(tenant_id, company_id, id),
   FOREIGN KEY (tenant_id, company_id, cancel_journal_id) REFERENCES ledger.journal(tenant_id, company_id, id),
-  FOREIGN KEY (tenant_id, approval_request_id) REFERENCES core.approval_request(tenant_id, id),
+  -- درخواست تأیید فقط «همین سند» (RV-CORE-26): FK چهارستونی روی approval_request_subject_key؛ approved در قطعی‌شدن
+  CONSTRAINT pinv_approval_subject_fk FOREIGN KEY (tenant_id, approval_request_id, approval_subject_type, id)
+    REFERENCES core.approval_request(tenant_id, id, subject_type, subject_id),
   FOREIGN KEY (tenant_id, posted_by) REFERENCES core.tenant_membership(tenant_id, user_id),
   FOREIGN KEY (tenant_id, cancelled_by) REFERENCES core.tenant_membership(tenant_id, user_id),
   FOREIGN KEY (tenant_id, created_by) REFERENCES core.tenant_membership(tenant_id, user_id),
@@ -4749,7 +4865,8 @@ BEGIN
       ('sales','pricing_rule','party_id','not_retired'), ('sales','commission_assignment','party_id','insert'),
       ('sales','commission_entry','party_id','not_reversal'), ('sales','credit_check','party_id','insert'),
       ('purchase','moadian_inbox_invoice','supplier_party_id','changed'), ('inventory','batch','supplier_party_id','changed'),
-      ('inventory','serial','warranty_provider_party_id','changed'), ('inventory','stock_move','party_id','not_reversal')
+      ('inventory','serial','warranty_provider_party_id','changed_manual'), ('inventory','stock_move','party_id','not_reversal'),
+      ('inventory','serial','sold_to_party_id','insert')       -- خریدار تاریخچهٔ مهاجرت (CR-MG26)
     ) AS v(sch, tbl, col, mode) LOOP
     EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I.%I', 'trg_party_guard_' || r.col, r.sch, r.tbl);
     EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I.%I', 'trg_party_guard_upd_' || r.col, r.sch, r.tbl);
@@ -4757,12 +4874,15 @@ BEGIN
                    'trg_party_guard_' || r.col, r.sch, r.tbl,
                    CASE WHEN r.mode = 'not_reversal' AND r.tbl = 'stock_move' THEN 'WHEN (NEW.reversal_of_move_id IS NULL)'
                         WHEN r.mode = 'not_reversal' THEN 'WHEN (NEW.reversal_of_id IS NULL)' ELSE '' END, r.col);
-    IF r.mode IN ('draft','always','not_retired','changed') THEN
+    -- changed_manual: فقط تغییر دستی (نه موتور سریال که ضامن را از catalog.v_sku کپی می‌کند و کالا خودش نگهبان شخص ادغام‌شده را دارد)
+    IF r.mode IN ('draft','always','not_retired','changed','changed_manual') THEN
       EXECUTE format('CREATE TRIGGER %I BEFORE UPDATE ON %I.%I FOR EACH ROW %s EXECUTE FUNCTION parties.child_party_guard(%L)',
                      'trg_party_guard_upd_' || r.col, r.sch, r.tbl,
                      CASE r.mode WHEN 'draft' THEN 'WHEN (OLD.status = ''draft'')'
                                  WHEN 'not_retired' THEN 'WHEN (NEW.status <> ''retired'')'
                                  WHEN 'changed' THEN format('WHEN (NEW.%I IS DISTINCT FROM OLD.%I)', r.col, r.col)
+                                 WHEN 'changed_manual' THEN format('WHEN (NEW.%I IS DISTINCT FROM OLD.%I AND NEW.last_move_id IS NOT DISTINCT FROM OLD.last_move_id)',
+                                                                   r.col, r.col)
                                  ELSE '' END, r.col);
     END IF;
   END LOOP;
@@ -4770,13 +4890,15 @@ END $$;
 
 -- ---------- دفاع لایهٔ دوم دستیار (10:C-AS-02، C-AS-11): ثبت قطعی در تراکنش assistant/assistant_confirm رد می‌شود ----------
 -- پیش‌نویس (مثلاً سفارش خرید با origin='assistant') آزاد است؛ درج حرکت/پورسانت و هر گذار سند به غیرپیش‌نویس نه.
+-- جدول‌های فقط‌افزودنیِ ثبت قطعی با کمک‌تابع هسته core.attach_actor_via_guard (همان تریگر "0_actor_via_guard"؛ BEFORE INSERT).
+-- override کنترل اعتبار (sales.credit_check) هم ثبت قطعی است. سرسندهای دارای گذار وضعیت همان تابع را با رویداد گسترده‌تر نگه
+-- می‌دارند (کمک‌تابع فقط INSERT می‌گذارد و گذار پیش‌نویس ← ثبت‌شده را بی‌نگهبان می‌کرد؛ هم‌راستا با 20_ledger).
 DO $$
 DECLARE r record;
 BEGIN
-  IF to_regprocedure('core.forbid_actor_via()') IS NULL THEN RETURN; END IF;
-  FOR r IN SELECT * FROM (VALUES ('inventory.stock_move'), ('inventory.serial_move'), ('sales.commission_entry')) v(tbl) LOOP
-    EXECUTE format('DROP TRIGGER IF EXISTS "0_actor_via_guard" ON %s', r.tbl);
-    EXECUTE format('CREATE TRIGGER "0_actor_via_guard" BEFORE INSERT ON %s FOR EACH ROW EXECUTE FUNCTION core.forbid_actor_via()', r.tbl);
+  FOR r IN SELECT * FROM (VALUES ('inventory.stock_move'), ('inventory.serial_move'), ('sales.commission_entry'),
+                                 ('sales.credit_check')) v(tbl) LOOP
+    PERFORM core.attach_actor_via_guard(r.tbl::regclass);
   END LOOP;
   FOR r IN SELECT * FROM (VALUES ('inventory.stock_doc'), ('inventory.count_session'), ('inventory.periodic_close'), ('sales.delivery'),
                                  ('sales.invoice'), ('sales."order"'), ('sales.gl_batch'), ('purchase."order"'), ('purchase.receipt'),
@@ -4784,6 +4906,40 @@ BEGIN
     EXECUTE format('DROP TRIGGER IF EXISTS "0_actor_via_guard" ON %s', r.tbl);
     EXECUTE format('CREATE TRIGGER "0_actor_via_guard" BEFORE INSERT OR UPDATE ON %s FOR EACH ROW WHEN (NEW.status NOT IN (''draft'',''open'')) '
                    'EXECUTE FUNCTION core.forbid_actor_via()', r.tbl);
+  END LOOP;
+END $$;
+
+-- ---------- درخواست تأیید در لحظهٔ قطعی‌شدن (RV-CORE-26؛ قرارداد core.approval_assert_approved) ----------
+-- FK چهارستونی (approval_request_id, approval_subject_type, id) تضمین می‌کند درخواست مال «همین سند» است؛ این تریگر
+-- تضمین می‌کند اگر سندی درخواست تأیید دارد، در گذار به وضعیت قطعی (یا تعویض درخواست در همان وضعیت) آن درخواست approved است.
+-- TG_ARGV: [0] نوع موضوع، [1] ستون شناسهٔ موضوع، [2] ستون وضعیت، [3..] وضعیت‌های قطعی.
+CREATE OR REPLACE FUNCTION inventory.approval_finalize_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE n jsonb := to_jsonb(NEW); v_req uuid; v_state text;
+BEGIN
+  v_req := (n ->> 'approval_request_id')::uuid;
+  v_state := n ->> TG_ARGV[2];
+  IF v_req IS NULL OR NOT (v_state = ANY (TG_ARGV[3:TG_NARGS - 1])) THEN RETURN NEW; END IF;
+  IF TG_OP = 'UPDATE' AND (to_jsonb(OLD) ->> TG_ARGV[2]) IS NOT DISTINCT FROM v_state
+     AND (to_jsonb(OLD) ->> 'approval_request_id')::uuid IS NOT DISTINCT FROM v_req THEN
+    RETURN NEW;
+  END IF;
+  PERFORM core.approval_assert_approved(v_req, TG_ARGV[0], (n ->> TG_ARGV[1])::uuid);
+  RETURN NEW;
+END $$;
+DO $$
+DECLARE r record;
+BEGIN
+  FOR r IN SELECT * FROM (VALUES
+      ('inventory.stock_doc', 'INSERT OR UPDATE', '''inventory.stock_doc'', ''id'', ''status'', ''in_transit'', ''posted'''),
+      ('sales."order"',       'INSERT OR UPDATE', '''sales.order'', ''id'', ''status'', ''open'', ''confirmed'''),
+      ('sales.invoice',       'INSERT OR UPDATE', '''sales.invoice'', ''id'', ''status'', ''posted'''),
+      ('sales.credit_check',  'INSERT',           '''sales.credit_override'', ''doc_id'', ''result'', ''overridden'''),
+      ('purchase."order"',    'INSERT OR UPDATE', '''purchase.order'', ''id'', ''status'', ''approved'', ''confirmed'''),
+      ('purchase.invoice',    'INSERT OR UPDATE', '''purchase.invoice'', ''id'', ''status'', ''posted''')) v(tbl, ev, args) LOOP
+    EXECUTE format('DROP TRIGGER IF EXISTS trg_approval_guard ON %s', r.tbl);
+    EXECUTE format('CREATE TRIGGER trg_approval_guard BEFORE %s ON %s FOR EACH ROW EXECUTE FUNCTION inventory.approval_finalize_guard(%s)',
+                   r.ev, r.tbl, r.args);
   END LOOP;
 END $$;
 
@@ -4863,7 +5019,9 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON inventory.company_policy, inventory.ware
   inventory.reorder_rule, inventory.batch, inventory.tracking_bundle, inventory.tracking_bundle_entry, inventory.stock_doc,
   inventory.stock_doc_line, inventory.count_session, inventory.count_line, inventory.periodic_close, inventory.periodic_close_line TO hk_app;
 GRANT SELECT, INSERT ON inventory.stock_move, inventory.serial_move, inventory.count_entry, inventory.serial TO hk_app;
-GRANT UPDATE (notes, warranty_provider_party_id) ON inventory.serial TO hk_app;
+-- فعال‌سازی گارانتی (CR-C08) و بازگشت تاریخچهٔ مهاجرت (CR-MG26) فقط زیر نگهبان serial_guard
+GRANT UPDATE (notes, warranty_provider_party_id, warranty_start, warranty_end) ON inventory.serial TO hk_app;
+GRANT DELETE ON inventory.serial TO hk_app;
 GRANT SELECT, INSERT, UPDATE ON inventory.repost_run TO hk_app;
 GRANT SELECT ON inventory.valuation_layer, inventory.cost_pool, inventory.fifo_layer, inventory.pool_checkpoint,
   inventory.stock_balance, inventory.stock_exception, inventory.move_cost_state TO hk_app;
@@ -4877,7 +5035,7 @@ GRANT INSERT, UPDATE, DELETE ON inventory.cost_pool, inventory.fifo_layer, inven
 GRANT INSERT ON inventory.valuation_layer, inventory.stock_exception TO hk_inventory_definer;
 GRANT INSERT, UPDATE ON inventory.repost_run TO hk_inventory_definer;
 GRANT UPDATE ON inventory.serial TO hk_inventory_definer;
-GRANT SELECT ON core.company, ref.currency, catalog.item TO hk_inventory_definer;
+GRANT SELECT ON core.company, ref.currency, catalog.item, catalog.item_variant, catalog.item_category, catalog.v_sku TO hk_inventory_definer;
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON sales.pricing_rule, sales.pricing_rule_tier, sales."order", sales.order_line, sales.delivery,
   sales.delivery_line, sales.gl_batch, sales.invoice, sales.invoice_line, sales.invoice_line_discount, sales.invoice_salesperson,
@@ -4912,12 +5070,8 @@ INSERT INTO ledger.posting_key (key, owner_module, expected_account_types, is_re
   ('sales.installment_income',       'sales',     '{income}',           false, 'درآمد فروش اقساطی', '1.0')
 ON CONFLICT (key) DO NOTHING;
 
--- نگاشت پیش‌فرض موقت کلیدهای فروش اقساطی در قالب ir.general تا ledger حساب‌های اختصاصی (درآمد تحقق‌نیافتهٔ اقساط/درآمد فروش
--- اقساطی) را به قالب بیفزاید و این دو ردیف را مالک شود (درخواست §۱۳)؛ بی‌آن پوشش قالب (HK_LEDGER_TEMPLATE_COVERAGE) رد می‌شود.
-INSERT INTO ledger.coa_template_posting_rule (template_code, template_version, posting_key, account_code)
-SELECT 'ir.general', 1, x.k, x.a FROM (VALUES ('sales.installment_unearned', '3301'), ('sales.installment_income', '6101')) x(k, a)
- WHERE EXISTS (SELECT 1 FROM ledger.coa_template t WHERE t.code = 'ir.general' AND t.version = 1)
-   AND NOT EXISTS (SELECT 1 FROM ledger.coa_template_posting_rule r WHERE r.template_code = 'ir.general' AND r.template_version = 1 AND r.posting_key = x.k);
+-- نگاشت ir.general کلیدهای فروش اقساطی را ledger مالک است (3302/6106؛ 05:CR-C17(1) انجام‌شده در 20_ledger). نگاشت موقت 3301/6101
+-- این فایل حذف شد؛ چون 20 همیشه پیش از 30 اعمال می‌شود، کلیدهای این بخش بی‌تنظیم ثبت می‌شوند (D3-7).
 
 INSERT INTO ledger.subledger_source (subledger_kind, owner_module, balance_function, dim_slot, compare_txn, introduced_in)
 VALUES ('inventory', 'inventory', 'inventory.ledger_subledger_stock', NULL, false, '1.0')
@@ -4972,7 +5126,10 @@ INSERT INTO core.permission (code, module, scope_dimensions, risk, allow_service
   ('purchase.return.post',         'purchase',  '{company,branch}',            'sensitive', true,  false, 'perm.purchase.return.post', '1.0'),
   ('purchase.landed_cost.post',    'purchase',  '{company}',                   'sensitive', false, false, 'perm.purchase.landed_cost.post', '1.0'),
   ('purchase.inbox.import',        'purchase',  '{company}',                   'sensitive', true,  false, 'perm.purchase.inbox.import', '1.0'),
-  ('purchase.inbox.match',         'purchase',  '{company}',                   'normal',    true,  false, 'perm.purchase.inbox.match', '1.0')
+  ('purchase.inbox.match',         'purchase',  '{company}',                   'normal',    true,  false, 'perm.purchase.inbox.match', '1.0'),
+  -- ماژول کدی بی‌اسکیمای packs (05:CR-C02، 01 §۵-۱ L7؛ RV-ARCH-11): پیش‌نمایش/فهرست و نصب/ارتقا/حذف/ترمیم بستهٔ صنفی
+  ('packs.pack.read',              'packs',     '{company}',                   'normal',    true,  false, 'perm.packs.pack.read', '1.0'),
+  ('packs.pack.manage',            'packs',     '{company}',                   'critical',  false, false, 'perm.packs.pack.manage', '1.0')
 ON CONFLICT (code) DO NOTHING;
 
 INSERT INTO core.role_template_permission (template_code, permission_code)
@@ -4992,8 +5149,8 @@ UNION ALL SELECT 'accountant', code FROM core.permission WHERE module IN ('inven
    AND code NOT IN ('inventory.policy.manage','sales.credit.override','sales.invoice.cancel','purchase.invoice.cancel')
 UNION ALL SELECT 'auditor', code FROM core.permission WHERE code IN
   ('inventory.warehouse.read','inventory.stock.read','inventory.cost.read','sales.pricing.read','sales.invoice.read','sales.report.read',
-   'sales.commission.read','purchase.invoice.read')
-UNION ALL SELECT 'admin', code FROM core.permission WHERE module IN ('inventory','sales','purchase')
+   'sales.commission.read','purchase.invoice.read','packs.pack.read')
+UNION ALL SELECT 'admin', code FROM core.permission WHERE module IN ('inventory','sales','purchase','packs')
 ON CONFLICT DO NOTHING;
 
 INSERT INTO core.field_guard (resource, field, read_permission, write_permission, mask_style, is_secret) VALUES
@@ -5036,6 +5193,108 @@ INSERT INTO core.event_subscription (event_type, subscriber) VALUES
   ('ledger.fiscal_year.reopened','inventory.year_close'),
   ('pos.order.line_wasted',      'inventory.pos_waste')
 ON CONFLICT DO NOTHING;
+
+-- ---------- مدل‌های چاپ نوع‌دار این بخش (RV-X3-05؛ ModuleSpec.print_models، ۰۲ §قالب چاپ) ----------
+-- sales.invoice: فاکتور فروش A4/A5 (SalesPrintService مدل را از سرسند، سطرها، core.company و core.letterhead می‌سازد؛ مبالغ
+-- قالب‌بندی‌شده و QR صورتحساب به‌صورت data URI تا قالب html_v1 هیچ منبع بیرونی نداشته باشد). چیدمان رسمی صورتحساب الکترونیکی
+-- قالب is_official است که نسخه‌اش را پارامتر قواعد tax.moadian.instruction_version تعیین می‌کند (⚠ پیوست ۸ تاریخ‌دار؛ مستأجر آن را
+-- نسخه نمی‌زند، HK_PRINT_OFFICIAL). inventory.warranty_card: کارت گارانتی سریال فروخته‌شده (بستهٔ کالای برق).
+INSERT INTO core.print_model AS m (code, module, schema_version, json_schema, allowed_papers, read_permission, description_key)
+VALUES
+  ('sales.invoice', 'sales', 1, $js${
+    "type": "object", "additionalProperties": false,
+    "required": ["seller", "buyer", "header", "lines", "totals"],
+    "properties": {
+      "seller": {"type": "object", "additionalProperties": false, "required": ["name"],
+                 "properties": {"name": {"type": "string"}, "economic_code": {"type": ["string", "null"]},
+                                "national_id": {"type": ["string", "null"]}, "branch_code": {"type": ["string", "null"]},
+                                "address": {"type": ["string", "null"]}, "postal_code": {"type": ["string", "null"]},
+                                "phone": {"type": ["string", "null"]}, "registration_no": {"type": ["string", "null"]},
+                                "logo": {"type": ["string", "null"], "pattern": "^data:image/(png|svg\\+xml);base64,"}}},
+      "buyer": {"type": "object", "additionalProperties": false, "required": ["name"],
+                "properties": {"name": {"type": "string"}, "person_type": {"type": ["string", "null"]},
+                               "economic_code": {"type": ["string", "null"]}, "national_id": {"type": ["string", "null"]},
+                               "postal_code": {"type": ["string", "null"]}, "address": {"type": ["string", "null"]},
+                               "phone": {"type": ["string", "null"]}}},
+      "header": {"type": "object", "additionalProperties": false, "required": ["doc_no", "doc_date", "doc_kind"],
+                 "properties": {"doc_no": {"type": "string"}, "doc_date": {"type": "string"},
+                                "doc_kind": {"enum": ["invoice", "return", "correction"]},
+                                "original_doc_no": {"type": ["string", "null"]}, "taxid": {"type": ["string", "null"]},
+                                "moadian_type": {"type": ["integer", "null"]}, "moadian_pattern": {"type": ["integer", "null"]},
+                                "settlement": {"type": ["string", "null"]}, "currency": {"type": "string"},
+                                "notes": {"type": ["string", "null"]}}},
+      "lines": {"type": "array", "minItems": 1, "maxItems": 5000, "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["line_no", "description", "qty", "uom", "unit_price", "gross", "discount", "net", "vat", "line_total"],
+        "properties": {"line_no": {"type": "integer"}, "sstid": {"type": ["string", "null"]}, "description": {"type": "string"},
+                       "serials": {"type": "array", "items": {"type": "string"}},
+                       "qty": {"type": "string"}, "uom": {"type": "string"}, "unit_price": {"type": "string"},
+                       "gross": {"type": "string"}, "discount": {"type": "string"}, "net": {"type": "string"},
+                       "vat_rate": {"type": ["string", "null"]}, "vat": {"type": "string"},
+                       "other_tax": {"type": ["string", "null"]}, "line_total": {"type": "string"}}}},
+      "totals": {"type": "object", "additionalProperties": false, "required": ["gross", "discount", "net", "vat", "total", "total_text"],
+                 "properties": {"gross": {"type": "string"}, "discount": {"type": "string"}, "net": {"type": "string"},
+                                "vat": {"type": "string"}, "other_tax": {"type": ["string", "null"]}, "total": {"type": "string"},
+                                "total_text": {"type": "string"}, "cash": {"type": ["string", "null"]},
+                                "credit": {"type": ["string", "null"]}}},
+      "qr": {"type": ["string", "null"], "pattern": "^data:image/svg\\+xml;base64,"}}}$js$::jsonb,
+   '{a4,a5}', 'sales.invoice.read', 'print.sales.invoice'),
+  ('inventory.warranty_card', 'inventory', 1, $js${
+    "type": "object", "additionalProperties": false,
+    "required": ["seller", "item", "serial_no", "warranty"],
+    "properties": {
+      "seller": {"type": "object", "additionalProperties": false, "required": ["name"],
+                 "properties": {"name": {"type": "string"}, "address": {"type": ["string", "null"]},
+                                "phone": {"type": ["string", "null"]}}},
+      "item": {"type": "object", "additionalProperties": false, "required": ["name"],
+               "properties": {"name": {"type": "string"}, "sku_code": {"type": ["string", "null"]},
+                              "brand_model": {"type": ["string", "null"]}}},
+      "serial_no": {"type": "string"},
+      "buyer_name": {"type": ["string", "null"]},
+      "invoice_no": {"type": ["string", "null"]},
+      "warranty": {"type": "object", "additionalProperties": false, "required": ["days", "basis"],
+                   "properties": {"days": {"type": "integer", "minimum": 1}, "basis": {"enum": ["sale_date", "activation"]},
+                                  "start": {"type": ["string", "null"]}, "end": {"type": ["string", "null"]},
+                                  "provider": {"type": ["string", "null"]}, "terms": {"type": ["string", "null"]}}},
+      "barcode_image": {"type": ["string", "null"], "pattern": "^data:image/svg\\+xml;base64,"}}}$js$::jsonb,
+   '{card,a5,a4}', 'inventory.stock.read', 'print.inventory.warranty_card')
+ON CONFLICT (code) DO UPDATE
+  SET module = EXCLUDED.module, schema_version = EXCLUDED.schema_version, json_schema = EXCLUDED.json_schema,
+      allowed_papers = EXCLUDED.allowed_papers, read_permission = EXCLUDED.read_permission, description_key = EXCLUDED.description_key
+  WHERE (m.module, m.schema_version, m.json_schema, m.allowed_papers, m.read_permission, m.description_key)
+        IS DISTINCT FROM (EXCLUDED.module, EXCLUDED.schema_version, EXCLUDED.json_schema, EXCLUDED.allowed_papers,
+                          EXCLUDED.read_permission, EXCLUDED.description_key);
+
+INSERT INTO core.print_template_def AS d (code, model_code, paper, body, is_official, rules_param_key, introduced_in) VALUES
+  ('sales.invoice.official_a4', 'sales.invoice', 'a4', $b$<style>@page{size:A4;margin:10mm}body{direction:rtl;font-size:9pt}table{width:100%;border-collapse:collapse}td,th{border:1px solid #000;padding:2px}.h{font-weight:bold;text-align:center}</style>
+<div class="h">صورتحساب فروش کالا و خدمات</div>
+<table><tr><th colspan="4">مشخصات فروشنده</th></tr><tr><td>نام: {{ seller.name }}</td><td>شمارهٔ اقتصادی: {{ seller.economic_code }}</td><td>شناسهٔ ملی: {{ seller.national_id }}</td><td>کد شعبه: {{ seller.branch_code }}</td></tr><tr><td colspan="2">نشانی: {{ seller.address }}</td><td>کد پستی: {{ seller.postal_code }}</td><td>تلفن: {{ seller.phone }}</td></tr></table>
+<table><tr><th colspan="4">مشخصات خریدار</th></tr><tr><td>نام: {{ buyer.name }}</td><td>شمارهٔ اقتصادی: {{ buyer.economic_code }}</td><td>شناسهٔ ملی: {{ buyer.national_id }}</td><td>کد پستی: {{ buyer.postal_code }}</td></tr><tr><td colspan="4">نشانی: {{ buyer.address }}</td></tr></table>
+<table><tr><td>شماره: {{ header.doc_no }}</td><td>تاریخ: {{ header.doc_date }}</td><td>شمارهٔ منحصربه‌فرد مالیاتی: {{ header.taxid }}</td><td>روش تسویه: {{ header.settlement }}</td></tr></table>
+<table><tr><th>ردیف</th><th>شناسهٔ کالا/خدمت</th><th>شرح</th><th>مقدار</th><th>واحد</th><th>مبلغ واحد</th><th>مبلغ کل</th><th>تخفیف</th><th>پس از تخفیف</th><th>ارزش افزوده</th><th>جمع</th></tr>
+{% for l in lines %}<tr><td>{{ l.line_no }}</td><td>{{ l.sstid }}</td><td>{{ l.description }}</td><td>{{ l.qty }}</td><td>{{ l.uom }}</td><td>{{ l.unit_price }}</td><td>{{ l.gross }}</td><td>{{ l.discount }}</td><td>{{ l.net }}</td><td>{{ l.vat }}</td><td>{{ l.line_total }}</td></tr>{% endfor %}
+<tr><td colspan="6">جمع کل ({{ totals.total_text }})</td><td>{{ totals.gross }}</td><td>{{ totals.discount }}</td><td>{{ totals.net }}</td><td>{{ totals.vat }}</td><td>{{ totals.total }}</td></tr></table>
+{% if qr %}<img src="{{ qr }}" alt="QR" style="height:25mm">{% endif %}$b$,
+   true, 'tax.moadian.instruction_version', '1.0'),
+  ('sales.invoice.store_a5', 'sales.invoice', 'a5', $b$<style>@page{size:A5;margin:6mm}body{direction:rtl;font-size:8pt}table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid #999;padding:1px}</style>
+<div><b>{{ seller.name }}</b> — {{ seller.address }} — {{ seller.phone }}</div>
+<div>فاکتور {{ header.doc_no }} — {{ header.doc_date }} — خریدار: {{ buyer.name }}</div>
+<table><tr><th>شرح</th><th>مقدار</th><th>فی</th><th>تخفیف</th><th>مالیات</th><th>جمع</th></tr>
+{% for l in lines %}<tr><td>{{ l.description }}{% for s in l.serials %} [{{ s }}]{% endfor %}</td><td>{{ l.qty }} {{ l.uom }}</td><td>{{ l.unit_price }}</td><td>{{ l.discount }}</td><td>{{ l.vat }}</td><td>{{ l.line_total }}</td></tr>{% endfor %}</table>
+<div><b>جمع: {{ totals.total }}</b> ({{ totals.total_text }})</div>$b$,
+   false, NULL, '1.0'),
+  ('inventory.warranty_card.basic', 'inventory.warranty_card', 'card', $b$<style>@page{size:85mm 54mm;margin:3mm}body{direction:rtl;font-size:7pt}.t{font-weight:bold;text-align:center}img{height:8mm;max-width:75mm}</style>
+<div class="t">کارت گارانتی — {{ seller.name }}</div>
+<div>کالا: {{ item.name }} {{ item.brand_model }}</div><div>سریال: {{ serial_no }}</div>
+{% if barcode_image %}<img src="{{ barcode_image }}" alt="{{ serial_no }}">{% endif %}
+<div>خریدار: {{ buyer_name }} — فاکتور: {{ invoice_no }}</div>
+<div>گارانتی {{ warranty.days }} روز {% if warranty.start %}از {{ warranty.start }} تا {{ warranty.end }}{% else %}از تاریخ فعال‌سازی{% endif %}{% if warranty.provider %} — ضامن: {{ warranty.provider }}{% endif %}</div>$b$,
+   false, NULL, '1.0')
+ON CONFLICT (code) DO UPDATE
+  SET model_code = EXCLUDED.model_code, paper = EXCLUDED.paper, body = EXCLUDED.body,
+      is_official = EXCLUDED.is_official, rules_param_key = EXCLUDED.rules_param_key
+  WHERE (d.model_code, d.paper, d.body, d.is_official, d.rules_param_key)
+        IS DISTINCT FROM (EXCLUDED.model_code, EXCLUDED.paper, EXCLUDED.body, EXCLUDED.is_official, EXCLUDED.rules_param_key);
 
 INSERT INTO core.custom_field_entity (entity_type, module, table_name, json_column, max_fields, description_key) VALUES
   ('sales.invoice', 'sales', 'sales.invoice',   'custom', 50, 'custom_field.entity.sales.invoice'),

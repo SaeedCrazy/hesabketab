@@ -41,6 +41,8 @@ END $$;
 --   hk_dispatcher        برداشتن job/outbox از همهٔ مستأجرها با policy مختص (۰۱ §۴-۳)
 --   hk_audit_writer، hk_core_definer، hk_ledger_definer، hk_inventory_definer
 --                        مالک توابع SECURITY DEFINER فهرست مجاز (۰۱ D-32)؛ NOLOGIN همیشه
+--   hk_stats_reader      مالک core.tenant_write_drain (۰۱ §۴-۵-ج، RV-ARCH-07)؛ عضو pg_read_all_stats تا xact_start همهٔ
+--                        backendها را ببیند؛ NOLOGIN همیشه، بی هیچ GRANT جدولی
 DO $$
 DECLARE
   r record;
@@ -55,7 +57,8 @@ BEGIN
       ('hk_audit_writer',      false),
       ('hk_core_definer',      false),
       ('hk_ledger_definer',    false),
-      ('hk_inventory_definer', false)
+      ('hk_inventory_definer', false),
+      ('hk_stats_reader',      false)
     ) AS t(rolname, bypass)
   LOOP
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = r.rolname) THEN
@@ -76,20 +79,31 @@ BEGIN
 
   -- نقش‌های مالک definer هرگز ورود ندارند
   FOR r IN SELECT rolname FROM pg_roles
-            WHERE rolname IN ('hk_audit_writer','hk_core_definer','hk_ledger_definer','hk_inventory_definer')
+            WHERE rolname IN ('hk_audit_writer','hk_core_definer','hk_ledger_definer','hk_inventory_definer','hk_stats_reader')
               AND rolcanlogin
   LOOP
     EXECUTE format('ALTER ROLE %I NOLOGIN', r.rolname);
   END LOOP;
 
+  -- hk_stats_reader: فقط آمار (pg_stat_activity همهٔ backendها)؛ نه SET نه داده (RV-ARCH-07)
+  IF NOT EXISTS (SELECT FROM pg_auth_members m
+                   JOIN pg_roles g ON g.oid = m.roleid AND g.rolname = 'pg_read_all_stats'
+                   JOIN pg_roles u ON u.oid = m.member AND u.rolname = 'hk_stats_reader') THEN
+    GRANT pg_read_all_stats TO hk_stats_reader WITH INHERIT TRUE, SET FALSE;
+  END IF;
+
   -- مهلت‌ها (۰۱ C-02). روی نشستِ ورود اعمال می‌شوند، نه روی SET ROLE.
   -- jobهای طولانی (بستن سال، بازپخش موجودی، commit مهاجرت) با SET LOCAL statement_timeout خودشان را بالا می‌برند.
+  -- plan_cache_mode (RV-X4-07، ۰۱ R-07): backendها بین مستأجرها مشترک‌اند؛ طرح «عمومی» دستور آماده یا تابع PL/pgSQL که
+  -- برای مستأجر کوچک ساخته شده روی مستأجر بزرگ فاجعه است. پس طرح همیشه با مقدار واقعی پارامترها (tenant_id) ساخته می‌شود.
   FOR r IN
     SELECT * FROM (VALUES
       ('hk_app',     'statement_timeout',                   '30s'),
       ('hk_app',     'idle_in_transaction_session_timeout', '15s'),
+      ('hk_app',     'plan_cache_mode',                     'force_custom_plan'),
       ('hk_reports', 'statement_timeout',                   '300s'),
-      ('hk_reports', 'idle_in_transaction_session_timeout', '60s')
+      ('hk_reports', 'idle_in_transaction_session_timeout', '60s'),
+      ('hk_reports', 'plan_cache_mode',                     'force_custom_plan')
     ) AS t(rolname, guc, val)
   LOOP
     IF NOT EXISTS (SELECT FROM pg_db_role_setting s JOIN pg_roles ro ON ro.oid = s.setrole
@@ -150,8 +164,9 @@ END $$;
 
 -- ---------- نقشهٔ ماژول‌ها و DAG در پایگاه داده (INV-ARCH-09؛ R-XFK-5؛ RV-ARCH-08) ----------
 -- هر اسکیمای صفحهٔ داده = یک ماژول. depends_on دقیقاً ستون «وابستگی مجاز» جدول ۰۱ §۵-۱ است (فهرست کامل، نه بستار
--- گذرا) به‌اضافهٔ تصمیم‌های پذیرفتهٔ یکپارچه‌سازی: catalog → parties (04:CR-01) و assistant در L8 با وابستگی به
--- L0 تا L7 (10:C-AS-05). ماژول‌های بی‌اسکیما (kernel، contracts، integrations، edge) و platform (پایگاه جدا) این‌جا
+-- گذرا) به‌اضافهٔ تصمیم‌های پذیرفتهٔ یکپارچه‌سازی: catalog → parties (04:CR-01)، assistant در L8 با وابستگی به
+-- L0 تا L7 (10:C-AS-05) و treasury → tax هم‌لایه (06:CR-T21، RV-TP-10: ثبت ارزش افزودهٔ تنخواه در دفتر خرید مالیاتی؛ tax به
+-- treasury وابسته نیست، پس چرخه ندارد). ماژول‌های بی‌اسکیما (kernel، contracts، integrations، edge) و platform (پایگاه جدا) این‌جا
 -- نیستند. ModuleSpec.depends_on (پایتون) باید با همین برابر باشد (01 INV-ARCH-07)؛ هر تغییر DAG هر دو را با هم عوض می‌کند.
 CREATE OR REPLACE FUNCTION core.module_registry()
 RETURNS TABLE (module text, layer smallint, depends_on text[])
@@ -164,7 +179,7 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     ('catalog',   2, '{core,ref,rules,parties}'),                                        -- 04:CR-01
     ('ledger',    3, '{core,ref,rules,parties}'),
     ('inventory', 4, '{core,ref,rules,parties,catalog,ledger}'),
-    ('treasury',  4, '{core,ref,rules,parties,ledger}'),
+    ('treasury',  4, '{core,ref,rules,parties,ledger,tax}'),                               -- 06:CR-T21
     ('tax',       4, '{core,ref,rules,parties,catalog,ledger}'),
     ('assets',    4, '{core,ref,rules,parties,ledger}'),
     ('sales',     5, '{core,ref,rules,parties,catalog,ledger,inventory,treasury,tax}'),     -- L0..L4 جز assets
@@ -237,6 +252,11 @@ LANGUAGE sql STABLE PARALLEL SAFE AS
 $$ SELECT NULLIF(current_setting('app.user_id', true), '')::uuid $$;
 
 -- فعال‌سازی RLS استاندارد روی هر جدول مستأجری. هر جدول دارای tenant_id باید این را صدا بزند.
+-- حصار نوشتن مستأجر غیرفعال (۰۱ §۴-۵-ج، RV-ARCH-07): وقتی core.tenant_write_fence() هست (10_core آن را می‌سازد)، همین
+-- تابع تریگر سطح دستور trg_tenant_write_fence را هم می‌گذارد، تا هر جدول مستأجری که پس از 10_core ساخته می‌شود بی‌کار
+-- اضافه حصار بگیرد (جدول‌های پیش از آن را خود 10_core می‌پوشاند). معاف فقط جدول‌هایی است که apply_desired_state باید در هر
+-- وضعیتی بنویسد: core.tenant_desired_state و core.tenant_entitlement (core.tenant از این تابع استفاده نمی‌کند).
+-- security_lint جدول مستأجری بی‌حصار را با tenant_table_without_write_fence می‌گیرد (۰۲).
 CREATE OR REPLACE FUNCTION core.enable_tenant_rls(tbl regclass) RETURNS void
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -247,6 +267,13 @@ BEGIN
     'CREATE POLICY tenant_isolation ON %s AS PERMISSIVE FOR ALL '
     'USING (tenant_id = core.current_tenant_id()) '
     'WITH CHECK (tenant_id = core.current_tenant_id())', tbl);
+  IF to_regprocedure('core.tenant_write_fence()') IS NOT NULL
+     AND tbl NOT IN (to_regclass('core.tenant_desired_state'), to_regclass('core.tenant_entitlement'))
+     AND NOT EXISTS (SELECT FROM pg_catalog.pg_trigger t
+                      WHERE t.tgrelid = tbl AND t.tgname = 'trg_tenant_write_fence' AND NOT t.tgisinternal) THEN
+    EXECUTE format('CREATE TRIGGER trg_tenant_write_fence BEFORE INSERT OR UPDATE OR DELETE ON %s '
+                   'FOR EACH STATEMENT EXECUTE FUNCTION core.tenant_write_fence()', tbl);
+  END IF;
 END $$;
 
 -- تریگر عمومی: جلوگیری از UPDATE/DELETE روی جدول‌های فقط‌افزودنی (دفتر کل، ممیزی، ...)
@@ -314,6 +341,7 @@ CREATE TABLE IF NOT EXISTS core.tenant (
   display_name text NOT NULL,
   status       text NOT NULL DEFAULT 'active'
                CHECK (status IN ('provisioning','active','read_only','suspended','exporting','archived')),
+  status_since timestamptz NOT NULL DEFAULT now(),   -- آخرین تغییر status (RV-ARCH-07؛ تریگر trg_status_since)
   deployment   text NOT NULL DEFAULT 'saas_shared'
                CHECK (deployment IN ('saas_shared','saas_dedicated','onprem')),
   locale       text NOT NULL DEFAULT 'fa-IR',
@@ -322,6 +350,15 @@ CREATE TABLE IF NOT EXISTS core.tenant (
   updated_at   timestamptz NOT NULL DEFAULT now(),
   row_version  integer NOT NULL DEFAULT 1
 );
+-- پایگاه موجود (اجرای دوباره پس از نسخهٔ پیشین): ستون تازه
+ALTER TABLE core.tenant ADD COLUMN IF NOT EXISTS status_since timestamptz NOT NULL DEFAULT now();
+-- برچسب‌های رزرو زیر {APP_DOMAIN} (RV-ARCH-21، 09:CR-PLT-17): آینهٔ دقیق platform.tenant.tenant_slug_not_reserved در
+-- 70_platform.sql؛ میزبان‌های پلتفرم (billing.، activate.، partner.، ...) هرگز slug مستأجر نمی‌شوند، حتی در On-prem که
+-- مستأجر بی‌پنل مالک ساخته می‌شود. هر تغییر هر دو فایل را با هم عوض می‌کند (آزمون یکپارچه A9.tenant_slug_reserved_mirror).
+ALTER TABLE core.tenant DROP CONSTRAINT IF EXISTS tenant_slug_not_reserved;
+ALTER TABLE core.tenant ADD CONSTRAINT tenant_slug_not_reserved CHECK (
+  slug !~ '^(hk|xn)-' AND slug NOT IN ('activate','admin','api','app','assets','auth','billing','cdn','docs','help','internal',
+                                       'login','mail','ops','partner','smtp','sso','static','status','support','www'));
 ALTER TABLE core.tenant ENABLE ROW LEVEL SECURITY;
 ALTER TABLE core.tenant FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS tenant_self ON core.tenant;
@@ -339,6 +376,10 @@ CREATE TABLE IF NOT EXISTS core.company (
   national_id    text,          -- شناسهٔ ملی ۱۱ رقمی (حقوقی) یا کد ملی ۱۰ رقمی (حقیقی)
   economic_code  text,          -- کد اقتصادی ۱۱/۱۴ رقمی
   base_currency  char(3) NOT NULL DEFAULT 'IRR' REFERENCES ref.currency(code),
+  -- نوع شرکت (تصمیم مالک D3-3، 08:CR-MG14): rehearsal = شرکت آزمایشی تمرین انتقال داده؛ رایگان و بیرون از سقف پلن و صورتحساب،
+  -- پس از مدت نگهداری (تنظیم پلتفرم) خودکار پاک می‌شود و هرگز به سامانهٔ مؤدیان یا دفاتر الکترونیکی نمی‌رود. نوع پس از ساخت
+  -- تغییر نمی‌کند (trg_company_kind): شرکت آزمایشی هرگز زنده نمی‌شود و شرکت زنده آزمایشی نمی‌شود.
+  kind           text NOT NULL DEFAULT 'live' CHECK (kind IN ('live','rehearsal')),
   is_active      boolean NOT NULL DEFAULT true,
   created_at     timestamptz NOT NULL DEFAULT now(),
   updated_at     timestamptz NOT NULL DEFAULT now(),
@@ -348,6 +389,14 @@ CREATE TABLE IF NOT EXISTS core.company (
   UNIQUE (tenant_id, code)
 );
 SELECT core.enable_tenant_rls('core.company');
+-- پایگاه موجود (اجرای دوباره پس از نسخهٔ پیشین): ستون تازه
+ALTER TABLE core.company ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'live';
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid = 'core.company'::regclass AND conname = 'company_kind_check') THEN
+    ALTER TABLE core.company ADD CONSTRAINT company_kind_check CHECK (kind IN ('live','rehearsal'));
+  END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS core.branch (
   tenant_id    uuid NOT NULL,
@@ -376,8 +425,36 @@ END $$;
 
 DROP TRIGGER IF EXISTS trg_touch ON core.tenant;
 CREATE TRIGGER trg_touch BEFORE UPDATE ON core.tenant  FOR EACH ROW EXECUTE FUNCTION core.touch_row();
+
+-- status_since (RV-ARCH-07، RV-X2-09): لحظهٔ آخرین تغییر status، مرز «فرمان آفلاینی که پیش از خروج مستأجر از active رخ داده»
+-- (۰۱ §۴-۵-ج، ۰۶ pos.command.process). ساختاری است، نه وظیفهٔ هر نویسنده: درج و هر تغییر status آن را now() می‌کند و تغییر آن
+-- بدون تغییر status رد می‌شود. پس apply_desired_state یا مسیر دیگری نمی‌تواند آن را جا بیندازد یا جعل کند. فقط درون‌ریزی .hkx
+-- (replica، hk_migrator) مقدار صادرشده را نگه می‌دارد.
+CREATE OR REPLACE FUNCTION core.tenant_status_since() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'INSERT' OR NEW.status IS DISTINCT FROM OLD.status THEN
+    NEW.status_since := now();
+  ELSIF NEW.status_since IS DISTINCT FROM OLD.status_since THEN
+    RAISE EXCEPTION 'HK_TENANT_STATUS_SINCE: status_since changes only together with status' USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS trg_status_since ON core.tenant;
+CREATE TRIGGER trg_status_since BEFORE INSERT OR UPDATE ON core.tenant FOR EACH ROW EXECUTE FUNCTION core.tenant_status_since();
 DROP TRIGGER IF EXISTS trg_touch ON core.company;
 CREATE TRIGGER trg_touch BEFORE UPDATE ON core.company FOR EACH ROW EXECUTE FUNCTION core.touch_row();
+-- نوع شرکت ثابت است (D3-3): مرز «آزمایشی ⇒ هرگز مؤدیان/دفاتر/صورتحساب» نباید با یک UPDATE جابه‌جا شود.
+CREATE OR REPLACE FUNCTION core.company_kind_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.kind IS DISTINCT FROM OLD.kind THEN
+    RAISE EXCEPTION 'HK_TENANT_COMPANY_KIND: company kind % cannot change to %', OLD.kind, NEW.kind USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS trg_company_kind ON core.company;
+CREATE TRIGGER trg_company_kind BEFORE UPDATE OF kind ON core.company FOR EACH ROW EXECUTE FUNCTION core.company_kind_guard();
 DROP TRIGGER IF EXISTS trg_touch ON core.branch;
 CREATE TRIGGER trg_touch BEFORE UPDATE ON core.branch  FOR EACH ROW EXECUTE FUNCTION core.touch_row();
 
@@ -393,7 +470,7 @@ BEGIN
   FOR o IN SELECT p.oid::regprocedure AS fn FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
             WHERE n.nspname = 'core'
               AND p.proname IN ('current_tenant_id','current_user_id','enable_tenant_rls','forbid_mutation','make_append_only','touch_row',
-                                'module_registry','xfk_dag_violations')
+                                'module_registry','xfk_dag_violations','tenant_status_since','company_kind_guard')
               AND p.proowner <> (SELECT oid FROM pg_roles WHERE rolname = 'hk_migrator') LOOP
     EXECUTE format('ALTER FUNCTION %s OWNER TO hk_migrator', o.fn);
   END LOOP;
@@ -422,7 +499,9 @@ BEGIN
   END IF;
 END $$;
 
--- core.tenant: وضعیت، slug و نوع استقرار را فقط پنل مالک (از راه فرمان و hk_migrator) تغییر می‌دهد (۰۲ §۱۳ بند ۹)
+-- core.tenant: وضعیت، slug و نوع استقرار را فقط پنل مالک تغییر می‌دهد (۰۲ §۱۳ بند ۹، R-GRANT): در زمان اجرا تنها مسیر
+-- status تابع definer core.apply_desired_state است (RV-X2-10، RV-X4-03)؛ hk_app هیچ UPDATE روی status، status_since، slug و
+-- deployment ندارد (security_lint: app_can_update_tenant_control_column).
 GRANT SELECT, INSERT ON core.tenant TO hk_app;
 REVOKE UPDATE ON core.tenant FROM hk_app;
 GRANT UPDATE (display_name, locale, timezone) ON core.tenant TO hk_app;

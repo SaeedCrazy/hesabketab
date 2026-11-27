@@ -1,7 +1,7 @@
 # 06 — خزانه‌داری، بانک، چک صیادی، پرداخت، و صندوق فروشگاهی آفلاین
 
 > **بخش:** ۰۶ (مرحلهٔ ۲) · **اسکیماها:** `treasury` و `pos` · **SQL:** [`sql/40_treasury_pos.sql`](sql/40_treasury_pos.sql) · **آزمون پایگاه داده:** [`sql/tests/40_treasury_pos_test.sql`](sql/tests/40_treasury_pos_test.sql)
-> **پیش‌نیازها:** [01-architecture](01-architecture.md)، [02-core-platform](02-core-platform.md)، [03-ledger](03-ledger.md)، [04-masterdata](04-masterdata.md). **تاریخ:** ۲۶ آبان ۱۴۰۵ (2026-11-17).
+> **پیش‌نیازها:** [01-architecture](01-architecture.md)، [02-core-platform](02-core-platform.md)، [03-ledger](03-ledger.md)، [04-masterdata](04-masterdata.md). **تاریخ:** ۲۶ آبان ۱۴۰۵ (2026-11-17)؛ آشتی دور سوم ۳۰ آبان ۱۴۰۵ (2026-11-21).
 
 ## ۱. خلاصه
 
@@ -23,7 +23,7 @@
    - موتور تطبیق چهار مرحله دارد: کلید دقیق، قاعده، تقریبی، دستی.
    - صورت مغایرت قطعی، تطبیق‌های تا تاریخ خودش را قفل می‌کند.
 6. **کارتخوان:**
-   - حساب واسط هر پایانه با بُعد `pos_terminal` جدا می‌شود.
+   - حساب واسط هر پایانه با بُعد `card_terminal` جدا می‌شود (نام کاتالوگ ledger پس از CR-T10؛ تا تغییر نام ledger همان `pos_terminal` قدیمی، که treasury از کاتالوگ می‌خواند).
    - هر تراکنش کارتی RRN و STAN را به‌صورت رشته نگه می‌دارد.
    - تسویهٔ شاپرک (واریز تجمیعی) با مجموعهٔ تراکنش‌ها جفت می‌شود و جمع آن در commit سنجیده می‌شود.
    - هر تراکنش فقط یک بار تسویه می‌شود.
@@ -37,6 +37,8 @@
    - ارائه‌دهندهٔ مسدود (آیدی‌پی) قابل پیکربندی نیست.
 8. **صندوق:**
    - رسید (`pos.ticket`) تغییرناپذیر است و **فقط** از یک فرمان امضاشدهٔ ذخیره‌شده ساخته می‌شود (FK به `device_command`).
+   - **شمارهٔ چاپ‌شده روی رسید همان شمارهٔ قانونی فاکتور فروش در دفاتر و سامانهٔ مؤدیان است** (تصمیم مالک D3-6): از سری بی‌فاصله و پیشونددار همان دستگاه، و فاکتور صندوق همان `number_issued_id` را دارد (D-T35).
+   - تعویض دو رسید است: مرجوعی سپس فروش با `exchange_ref` مشترک و تسویهٔ خالص `exchange_credit`؛ هر کدام شماره، فاکتور و سند مؤدیان خودش را دارد (D-T36، CR-C18).
    - جمع‌ها، پرداخت‌ها، سقف مرجوعی و سقف تقسیم صورتحساب در commit سنجیده می‌شوند.
    - صندوق هرگز سند حسابداری نمی‌سازد. pos در DAG به ledger وابسته نیست (کد `pos` هرگز `ledger` را import نمی‌کند، INV-POS-14). تنها ارجاع پایگاه داده‌ای `pos.cash_movement.posting_key → ledger.posting_key` است که فقط وجود کد را در کاتالوگ سراسری تضمین می‌کند و استثنای برچسب‌دار R-XFK بند ۵ است (`fk_cash_movement__ledger_posting_key`، RV-ARCH-08).
    - فروش از راه سرویس فروش (`sales`) و دریافت از راه سرویس خزانه ثبت می‌شود. کسری و اضافهٔ صندوق را treasury ثبت می‌کند.
@@ -49,11 +51,13 @@
 10. **سقف آفلاین و مهلت مؤدیان:**
     - سقف آفلاین پیش‌فرض ۷۲ ساعت از شروع نشست آفلاین است، به‌اضافهٔ سقف مبلغ و نسیه. این‌ها روی دستگاه اجبار و به سرور گزارش می‌شوند.
     - مهلت ۷ روزهٔ مؤدیان پارامتر قواعد است. هشدار پیش از روز ششم هم روی دستگاه و هم در سرور (برای دستگاه همگام‌نشده) داده می‌شود.
+    - مستأجر فقط‌خواندنی یا معلق (RV-X2-09): فروش آفلاینی که پیش از `core.tenant.status_since` رخ داده همگام، ثبت و به مؤدیان فرستاده می‌شود؛ فرمان دیرتر تا بازگشت به `active` در review می‌ماند (D-T37).
+11. **دور سوم تصمیم‌های مالک:** تسعیر ارز در v1 (D3-4؛ D-T38)، سرفصل کامل و توقف پیشاپیش هر عملیات با «کار راه‌اندازی» (D3-7؛ D-T39)، شمارهٔ رسید = شمارهٔ فاکتور (D3-6؛ D-T35)، صندوق فعال ممنوع در شرکت آزمایشی انتقال داده (D3-3)، و توقف پیامک غیرامنیتی با پایان اعتبار (D3-5؛ §۵-۱۲).
 
 **اندازه:**
-- **SQL:** ۷۱ جدول (۶۴ مستأجری و ۷ کاتالوگ)، ۲ جدول مرجع `ref`، ۸۳ تابع، ۱۷۴ تریگر (با تریگرهای قید deferred) و ۵ ویو.
-- **ناوردایی‌ها:** ۱۰۰ ناوردایی شماره‌دار: ۷۸ با سد پایگاه داده‌ای و آزمون SQL سبز، یکی با `core.security_lint()`، و ۲۱ سرویسی، کلاینتی یا CI.
-- **آزمون پایگاه داده:** ۴۷۵ ادعا در ۳۵ گروه (T00 تا T24 و T30 تا T38، با همروندی واقعی دو نشستی در T34). هر کد خطای `HK_*` این فایل (۱۳۰ کد) دست‌کم یک آزمون منفی با الگوی دقیق دارد. آزمون روی PostgreSQL 18.7 سبز است و جهش‌های هدفمند را می‌کشد (§۹-۱).
+- **SQL:** ۷۱ جدول (۶۴ مستأجری و ۷ کاتالوگ)، ۲ جدول مرجع `ref`، ۸۹ تابع، ۱۹۶ تریگر (۱۷۷ تریگر خود بخش با تریگرهای قید deferred، به‌اضافهٔ ۱۹ نگهبان دستیار `"0_actor_via_guard"`؛ بی ۶۴ حصار نوشتن core) و ۵ ویو؛ دو مدل چاپ و سه قالب در `core.print_model`.
+- **ناوردایی‌ها:** ۱۰۸ ناوردایی شماره‌دار: ۸۶ با سد پایگاه داده‌ای و آزمون SQL سبز، یکی با `core.security_lint()`، و ۲۱ سرویسی، کلاینتی یا CI.
+- **آزمون پایگاه داده:** ۵۸۱ ادعا در ۳۸ گروه (T00 تا T24 و T30 تا T41، با همروندی واقعی دو نشستی در T34). هر کد خطای `HK_*` این فایل (۱۳۶ کد) دست‌کم یک آزمون منفی با الگوی دقیق دارد. آزمون روی PostgreSQL 18.7 در زنجیرهٔ مستقل و روی کپی پایگاه یکپارچه (`INTEGRATED_TESTS=1`) سبز است و گام جهش هارنس (`mutation:treasury_pos`) هر ۲۱۱ محل raise را می‌کشد (§۹-۱).
 
 ## ۲. دامنه
 
@@ -85,7 +89,7 @@
 | پل سخت‌افزار، `DeviceHub`، `LocalStore`، صف فرمان سمت کلاینت، پوسته‌ها | بخش ۰۱ (`packages/devices`، `packages/offline`، `packages/sync`). معنای فرمان‌ها مال همین بخش است |
 | آداپترهای درگاه، پیامک، استعلام، قالب فایل بانک | `integrations` (بی‌حالت؛ C-10 بخش ۰۱). پیکربندی و لاگ در treasury و core |
 | پرداخت اشتراک SaaS و کیف پول پیامک مستأجر | بخش پلتفرم مالک (پایگاه دادهٔ کنترل). از همین رابط `PaymentGateway` استفاده می‌کند |
-| پرداخت حقوق | بخش حقوق. دستور پرداخت از راه `MoneyDocumentService` ساخته می‌شود |
+| پرداخت حقوق | بخش حقوق (۰۷) مالک **فرمان** پرداخت است: `PayrollPaymentService.pay(run_id)` در یک UoW `MoneyDocumentService.create_and_post(direction='payment', origin='payroll', origin_ref=run_id)` این بخش را صدا می‌زند، با سطر طرف `party` (نقش `employee`، کلید `payroll.salary_payable`) و `allocate_to` = قلم باز خالص هر فیش (`source_module='payroll'`، `source_doc_type='payroll.payslip'`، `source_doc_id` = فیش). سند پرداخت و تخصیص مال این بخش است. سرویسی به نام `PaymentService` در قرارداد نیست (CR-CMP-23، RV-X2-08). یکتایی مبدأ (INV-TRS-11) یک سند زنده برای هر اجرا می‌گذارد؛ پرداخت دیرتر یک فیش با سند `manual` و تخصیص به همان قلم انجام می‌شود |
 | نگاشت چک‌ها و مانده‌ها از هلو، سپیدار و حسابفا | بخش مهاجرت. نقطهٔ ورود: `ChequeImportService` (§۵-۳) |
 | KDS، منوی QR و کیوسک، کانال‌های سفارش بیرونی از نوع اسنپ‌فود، کیف پول مشتری، باشگاه مشتریان و کارت هدیه | v2 (§۱۰، هم‌خوان با ۰۵ §۱۰ و پژوهش V2-05). مالک‌ها در §۱۰ آمده‌اند. «تخفیف عضویت» v1 از قاعدهٔ قیمت گروه مشتری بخش ۰۵ است، نه از این بخش |
 
@@ -119,7 +123,7 @@
 
 ### D-T03 — هر منبع وجه یک مقدار بُعد دفتر کل دارد؛ دفتر کل همان دفتر صندوق و بانک است
 - **تصمیم:**
-  - صندوق، حساب بانکی، تنخواه، پایانهٔ کارتخوان و حساب درگاه هر کدام یک `ledger.dimension_value` با `source_module='treasury'` دارند. انواع بُعد به ترتیب: `cash_box`، `bank_account`، `petty_cash`، `pos_terminal` و `payment_gateway`. نوع آخر در این فایل به کاتالوگ ledger افزوده شد.
+  - صندوق، حساب بانکی، تنخواه، پایانهٔ کارتخوان و حساب درگاه هر کدام یک `ledger.dimension_value` با `source_module='treasury'` دارند. انواع بُعد به ترتیب: `cash_box`، `bank_account`، `petty_cash`، `card_terminal` و `payment_gateway`. نوع آخر در این فایل به کاتالوگ ledger افزوده شد. کد پایانهٔ کارتخوان در ledger هنوز `pos_terminal` است و با بُعد دامنهٔ مجوز `pos_terminal` (ایستگاه صندوق) اشتباه می‌شود؛ ledger آن را پیش از انجماد v1 به `card_terminal` تغییر نام می‌دهد (CR-T10). treasury کد را با `treasury.card_terminal_dim_code()` از کاتالوگ ledger می‌خواند، پس تغییر نام ledger بی‌تغییر این بخش اعمال می‌شود.
   - تریگر `assert_fund_dimension` نوع و مالکیت مقدار را می‌سنجد.
   - جدول ماندهٔ جدا برای صندوق و بانک وجود ندارد. ماندهٔ هر منبع از سطرهای دفتر کل با بُعد آن محاسبه می‌شود. حساب GL با کلیدهای نگاشت (`treasury.cash`، `treasury.bank`، `treasury.card_clearing`، `treasury.gateway_clearing`، ...) و قواعد شرکت حل می‌شود.
 - **دلیل:**
@@ -339,7 +343,8 @@
   - `pos.terminal` پیکربندی فروش را روی یک `core.device` نگه می‌دارد. نام همان است که core انتظار دارد (`pos.terminal` در §۱۲ بخش ۰۲).
   - تریگر این‌ها را می‌سنجد:
     - دستگاه هم‌شرکت و هم‌شعبه است و از نوع صندوق‌پذیر.
-    - سری رسید از نوع `pos.ticket` است، `allocation='device'`، و متعلق به همان دستگاه.
+    - سری رسید از نوع `pos.ticket` است، `allocation='device'`، و متعلق به همان دستگاه. الگوی آن پیشونددار است (CHECK core؛ D3-6)، چون شمارهٔ رسید شمارهٔ قانونی فاکتور است (D-T35).
+    - شرکت آزمایشی تمرین انتقال داده (`core.company.kind='rehearsal'`) پایانهٔ فعال ندارد (`HK_POS_TERMINAL_REHEARSAL`): چنین شرکتی هرگز به مؤدیان نمی‌فرستد (D3-3) و شمارهٔ رسید شمارهٔ قانونی است (D3-6).
     - صندوق از نوع `pos_drawer` و در همان شعبه است.
     - مشتری عمومی، شخص ناشناس است.
   - هر دستگاه حداکثر یک پایانهٔ فعال دارد و هر کشو هم حداکثر یک پایانهٔ فعال.
@@ -376,6 +381,7 @@
   - پردازش در صف `sync` انجام می‌شود، با `concurrency_key = device_id` (core.job). پس پردازش یک دستگاه هم‌زمان نیست.
   - پردازش به ترتیب `device_seq` است (`HK_SYNC_OUT_OF_ORDER`). فرمان «review» یا «deferred» بقیه را مسدود نمی‌کند، به‌جز فرمان‌های وابسته (§۵-۱۷).
   - دستگاه فرمان را فقط پس از `accepted` پاک می‌کند (INV-DEV-04 بخش ۰۱). نتیجه (`applied/review/rejected`) را با `GET /pos/sync/outcomes` می‌گیرد.
+  - در مستأجر فقط‌خواندنی یا معلق، همین مسیر و همین کار در فهرست مجاز حصار نوشتن core هستند، با سد `occurred_at ≤ status_since` (D-T37).
 - **دلیل:** توصیهٔ بخش ۰۱ (§۸ ردیف ۱۴) برای هجوم پس از قطعی سراسری. پیام‌های ذخیره و پردازش هم جدا می‌شوند.
 - **ردشده:** پردازش هم‌زمان در درخواست push، که timeout و retry بی‌پایان می‌ساخت.
 
@@ -416,10 +422,11 @@
 ### D-T27 — رسید تغییرناپذیر؛ ثبت فروش از راه sales؛ صندوق هرگز سند حسابداری نمی‌سازد
 - **تصمیم:**
   - **ساخت رسید:** `pos.ticket` فقط از یک فرمان `*.completed` همان دستگاه ساخته می‌شود. FK به `device_command(cmd_id)` است و تریگر نوع فرمان را می‌سنجد.
-  - **شماره:** شمارهٔ رسید با `core.number_record_external` روی سری دستگاه ثبت می‌شود. FK `number_issued_id` یکتاست.
+  - **شماره:** شمارهٔ رسید با `core.number_record_external` روی سری دستگاه ثبت می‌شود. FK `number_issued_id` یکتاست. همین شماره شمارهٔ قانونی فاکتور فروش و سند مؤدیان است (D3-6؛ D-T35).
   - **تغییرناپذیری:** سطرها و پرداخت‌ها فقط در تراکنشِ ساخت رسید نوشته می‌شوند (`created_xact`). پس از آن فقط این ستون‌ها، یک‌بار، پر می‌شوند: `posting_status`، `sales_doc_id`، `money_document_id`، `tax_doc_id`، `posted_at`، و `card_txn_id` پرداخت.
   - **ثبت:**
-    - `SalesInvoiceService.post_from_pos` (بخش ۰۵) فاکتور فروش با `channel='pos'` و `number_source='device'`، مالیات و موجودی را می‌سازد.
+    - `SalesInvoiceService.post_from_pos` (بخش ۰۵) فاکتور فروش با `channel='pos'` و `number_source='device'`، مالیات و موجودی را می‌سازد. فاکتور همان `number_issued_id` رسید و `pos_ticket_id` = رسید را دارد و قید deferred `ticket_link_check` رسید (در commit، پس از FK فوری 99 و قید deferred فاکتور ۰۵) همین پیوند، وضعیت `posted` و سند مؤدیان مشترک را می‌سنجد (`HK_POS_TICKET_SALES_LINK`؛ CR-C18).
+    - پیوند رسید خزانه فقط به سند ثبت‌شده با `origin='pos'` و `origin_ref` = همین رسید یا شیفتش است (`HK_POS_TICKET_RECEIPT_LINK`).
     - `MoneyDocumentService` رسید خزانه را برای پرداخت‌ها می‌سازد و آن را به قلم باز سند فروش تخصیص می‌دهد.
     - کسری و اضافهٔ شیفت را `CashCountService` ثبت می‌کند.
     - pos خودش `LedgerPostingService` را صدا نمی‌زند، چون DAG بخش ۰۱ آن را مجاز نمی‌داند.
@@ -480,9 +487,54 @@
   - مبالغ `core.amount` و در پایتون `Decimal` هستند.
   - مبلغ درگاه و کارتخوان ریال صحیح است (CHECK `amount = trunc(amount)` در درگاه). تبدیل به تومان فقط در آداپتر انجام می‌شود و درج با واحد API ارائه‌دهنده سنجیده می‌شود.
   - هر ورودی بیرونی واحد صریح دارد: صورتحساب بانک (`amount_unit`)، سند API یا مهاجرت (`input_amount_unit`)، و فرمان صندوق (`payload.amount_unit`، v1 فقط IRR).
-  - ناخالص سطر رسید = `trunc(qty × price, minor_unit)`، همان قاعدهٔ RC_IITP (prdis) و همان CHECK `sales.invoice_line_gross` بخش ۰۵. پس رسید صندوق بی‌تغییر به فاکتور فروش تبدیل می‌شود. ستون `line_rounding` فقط `truncate` می‌پذیرد و حالت‌های دیگر رزرو است.
+  - ناخالص سطر رسید = `trunc(qty × price, minor_unit)`، همان قاعدهٔ RC_IITP (prdis) و همان CHECK `sales.invoice_line_gross` بخش ۰۵. ستون `line_rounding` فقط `truncate` می‌پذیرد و حالت‌های دیگر رزرو است.
+  - رسید با **الگوریتم یکتای ۰۵ D-C30** به فاکتور تبدیل می‌شود، نه «بی‌تغییر» (CR-C19، RV-X1-11): برای قیمت شامل مالیات `fee = floor(P × 100 / (100 + r))` به ریال صحیح و `vam = trunc(adis × r / 100)`؛ کمتر پرداخت‌شدهٔ گرد کردن = تخفیف فاکتوری `rounding`، بیشتر پرداخت‌شده = `treasury.cash_over_short` در رسید خزانه؛ حق سرویس = سطر `line_kind='service_charge'` (CR-T07، D-C28). دستگاه همان کتابخانه را اجرا می‌کند، پس مبالغ رسید و فاکتور برابرند و اختلاف به گزارش مغایرت صندوق می‌رود.
 - **مرجع:** [۰۱ D-29](01-architecture.md#d-29--پول-در-کل-پشته)
 
+
+### D-T35 — شمارهٔ رسید صندوق = شمارهٔ قانونی فاکتور (تصمیم مالک D3-6)
+- **تصمیم:**
+  - شمارهٔ چاپ‌شده روی رسید همان شمارهٔ فاکتور فروش در دفاتر و همان شمارهٔ سند در سامانهٔ مؤدیان است. هر صندوق (دستگاه) سری بی‌فاصله و پیشونددار خودش را دارد (`core.number_series` با `scope='device'`، `allocation='device'`؛ الگوی پیشونددار را CHECK core اجبار می‌کند).
+  - درج رسید فقط با شماره‌ای که روی سری `pos.ticket` همان دستگاه و همان شرکت، برای **همین رسید** (`doc_id`) و با همان متن (`formatted = ticket_no`) ثبت شده پذیرفته است (`HK_POS_TICKET_NUMBER`). شمارهٔ سوخته با `receipt.number_voided` و `core.number_void` اعلام می‌شود، پس سری بی‌فاصله می‌ماند.
+  - فاکتور صندوق `number_source='device'` و همان `number_issued_id` رسید را دارد (CHECK و تریگر ۰۵، `HK_COMMERCE_NUMBER_LINK`) و رسید هنگام ثبت همین پیوند را از سوی خودش با قید deferred `ticket_link_check` می‌سنجد (`HK_POS_TICKET_SALES_LINK`). مرجوعی صندوق هم رسید و شمارهٔ خودش را دارد.
+  - `sales` هیچ شمارهٔ سروری برای فاکتور صندوق مصرف نمی‌کند (99 C4).
+- **دلیل:** صورتحساب نوع ۲ مؤدیان در لحظهٔ فروش و آفلاین صادر می‌شود؛ شمارهٔ دیگری برای همان فاکتور در دفاتر، تطبیق GL با مؤدیان و حسابرسی را می‌شکند.
+- **ردشده:** شمارهٔ سروری فاکتور پس از همگام‌سازی (دو شمارهٔ قانونی برای یک فروش).
+
+### D-T36 — تعویض = دو رسید پیوسته (CR-C18، RV-X2-04)
+- **تصمیم:**
+  - دستگاه تعویض را دو فرمان می‌فرستد: `return.completed` سپس `sale.completed` با `exchange_ref` مشترک. نوع رسید `exchange` و نوع فرمان `exchange.completed` حذف شدند.
+  - تسویهٔ خالص با پرداخت `exchange_credit`: منفی در رسید مرجوعی و مثبت در رسید فروش. رسید فروش از همان دستگاه، با دنبالهٔ بزرگ‌تر و برای همان مشتری مؤثر است و دقیقاً اعتبار مرجوعی را مصرف می‌کند؛ باقی با ابزارهای عادی (نقد، کارت) پرداخت یا پس داده می‌شود (`HK_POS_EXCHANGE`، deferred). هر تعویض حداکثر یک مرجوعی و یک فروش دارد (`ticket_exchange_uq`).
+  - هر رسید شماره، فاکتور (برگشت از فروش یا فروش) و سند مؤدیان خودش را دارد (۰۷: یک صدور `ins=4` و یک `ins=1`؛ CR-C21). treasury برای `exchange_credit` پول جابه‌جا نمی‌کند: قلم بستانکار فاکتور مرجوعی را با `AllocationService.allocate(..., source='pos')` به قلم بدهکار فاکتور فروش تخصیص می‌دهد.
+- **ردشده:** رسید یک‌تکهٔ مختلط (یک شماره برای دو سند قانونی؛ مؤدیان برگشت و فروش را جدا می‌خواهد).
+
+### D-T37 — مستأجر فقط‌خواندنی یا معلق: فروش آفلاین پیش از توقف از دست نمی‌رود (RV-X2-09؛ 01 §5-6)
+- **تصمیم:**
+  - `POST /api/v1/pos/sync/push` (route `pos.sync.push`) و کار `pos.command.process` در فهرست مجاز `core.tenant_write_allowlist` برای `read_only` و `suspended` هستند؛ حصار نوشتن core هر نوشتن دیگری را با `HK_TENANT_READ_ONLY` (25006) رد می‌کند.
+  - فقط فرمانی پردازش و ثبت می‌شود که `occurred_at ≤ core.tenant.status_since` دارد، یعنی پیش از خروج مستأجر از `active` روی دستگاه رخ داده است: رسید، فاکتور فروش، سند مؤدیان با `taxid` ساخت دستگاه و دریافت خزانه در **یک** UoW، و سند مؤدیان در مهلت قانونی فرستاده می‌شود (کار `tax.moadian.%` مجاز است).
+  - فرمان دیرتر با کد `pos.tenant_read_only` به `review` می‌رود. پایگاه داده ساخت رسید، ثبت رسید و `applied` آن را رد می‌کند (`HK_POS_TENANT_READ_ONLY`، `pos.assert_tenant_accepts`). پس از بازگشت به `active`، همین review بی‌داور به `pending` برمی‌گردد و به ترتیب دستگاه پردازش می‌شود.
+  - مستأجر `exporting` یا `archived`: حتی push حصار می‌خورد و API پاسخ `423` می‌دهد؛ دستگاه صفش را نگه می‌دارد (هیچ فرمانی پیش از ack پاک نمی‌شود).
+- **دلیل:** فروش آفلاین «رخ داده» است (D-T23) و صورتحساب نوع ۲ آن قانونی است؛ مستأجری که برای بدهی محدود شده نباید فروش‌های پیش از محدودیت را از دست بدهد یا دیر به مؤدیان بفرستد، ولی فروش تازه پس از محدودیت نباید ثبت شود.
+
+### D-T38 — تسعیر ارز در v1 (تصمیم مالک D3-4)
+- **تصمیم:**
+  - حساب‌های بانک و صندوق ارزی با `revalue_fx` در کدینگ، در پایان هر دوره با `ledger.fx_revaluation_preview` و سند `fx_revaluation` (برگشت خودکار روز بعد) تسعیر می‌شوند. treasury جدول مانده ندارد (D-T03)، پس چیزی جدا تسعیر نمی‌کند؛ مجوز و آمادگی کلیدهای `ledger.fx.unrealized_*` در جریان `treasury.fx_revaluation` (D-T39) آمده است.
+  - سطر تسعیر `base_adjustment` است (`debit_txn = credit_txn = 0`)، پس مانده و مغایرت‌گیری بانک که به ارز حساب‌اند دست نمی‌خورند و آن سطر هرگز قلم تطبیق نمی‌شود (`recon_match_item.amount ≠ 0`).
+  - اقلام باز ارزی پایهٔ تاریخ سند را نگه می‌دارند. سند تسعیر و برگشتش در تطبیق زیردفتر با GL کنار گذاشته می‌شوند (`excluded_from_subledger_check`)، پس `treasury.subledger_party` و زیردفتر چک برابر GL می‌مانند (آزمون T39). سود و زیان **تحقق‌یافته** هنگام تخصیص با کلیدهای `ledger.fx.realized_*` ثبت می‌شود (INV-TRS-19).
+- **ردشده:** تسعیر خود اقلام باز (تغییر `amount_base` قلم): سود و زیان تحقق‌یافته را دوبار می‌شمرد.
+
+### D-T39 — سرفصل کامل و آمادگی جریان‌ها پیش از شروع عملیات (تصمیم مالک D3-7)
+- **تصمیم:**
+  - هر عملیات treasury و pos جریانی با فهرست کلید ثبت دارد (`treasury.posting_flows()`: دریافت، پرداخت، انتقال، شمارش، تنخواه، چک دریافتی و پرداختی، ضمانت، تسویهٔ کارتخوان، درگاه، صورتحساب بانک، تخصیص، سوخت، تسعیر، رسید صندوق و بستن شیفت).
+  - سرویس پیش از شروع عملیات `treasury.flow_setup_tasks(company, flows, on)` را می‌خواند (روی `ledger.mapping_gaps`). اگر کلیدی نگاشت پیش‌فرض قابل‌ثبت ندارد، عملیات با پاسخ `409 ledger.mapping.setup_required` و فهرست «کار راه‌اندازی» متوقف می‌شود؛ هرگز هنگام ثبت شکست نمی‌خورد. با سرفصل پیش‌فرض `ir.general` همهٔ جریان‌ها بی‌تنظیم آماده‌اند (آزمون T39)، از جمله چک برگشتی، کسری و اضافهٔ صندوق، انعام و سود و زیان تسعیر.
+  - حسابدار می‌تواند سرفصل را عوض کند؛ نگهبان ledger هر تغییری را که کلید ماژول فعال را بی‌نگاشت بگذارد رد می‌کند (`HK_LEDGER_MAPPING_REQUIRED`).
+  - فرمان آفلاین صندوق رد نمی‌شود (D-T23): اگر شرکت هنوز آماده نیست، فرمان با کد `ledger.mapping.setup_required` به review می‌رود و دستگاه هنگام bootstrap همان کار راه‌اندازی را نشان می‌دهد.
+
+### D-T40 — تأیید «همین سند» و نگهبان دستیار روی ثبت قطعی (RV-CORE-26)
+- **تصمیم:**
+  - سند دریافت/پرداخت و صورت‌خرج تنخواه با FK چهارستونی `(tenant_id, approval_request_id, approval_subject, id)` فقط به درخواست تأیید همان سند اشاره می‌کنند (`approval_subject` ثابت: `treasury.money_document` و `treasury.petty_cash_claim`؛ سوخت مطالبات از پیش `treasury.write_off`). ورود به وضعیت قطعی (`posted`؛ برای تنخواه `approved` و `posted`) با درخواست غیر approved رد می‌شود (`core.approval_assert_approved`؛ `HK_APPROVAL_REQUIRED`).
+  - جدول‌های ثبت قطعی treasury و pos نگهبان `core.forbid_actor_via` دارند: درج ردیف قطعی (اقلام باز، تخصیص، سوخت، رویداد چک، تراکنش و بستن روز کارتخوان، رخداد درگاه، تطبیق بانک، رسید، جابه‌جایی نقد، شمارش شیفت، فرمان دستگاه) و گذار پیش‌نویس به وضعیت قطعی (سند دریافت/پرداخت، انتقال، شمارش نقد، تنخواه، تسویهٔ کارتخوان، قطعی کردن صورتحساب و صورت مغایرت) در تراکنش `actor_via` دستیار رد می‌شود (`HK_CORE_ACTOR_VIA`؛ INV-POSSEC-06). پیش‌نویس نگهبان ندارد؛ v1 هیچ پیش‌نویس خزانه‌ای از دستیار ندارد (§۵-۲۷).
+  - مدل‌های چاپ `pos.receipt` (`receipt_80`، `receipt_58`؛ شمارهٔ قانونی فاکتور، `taxid` و QR) و `treasury.statement` (صورت‌حساب شخص؛ A4/A5) در `core.print_model` منتشر می‌شوند؛ قالب چک همان قالب میلی‌متری D-T11 است.
 
 ## ۴. مدل داده
 
@@ -572,7 +624,7 @@ erDiagram
 
 | جدول | توضیح |
 |---|---|
-| `treasury.money_document` | سند دریافت یا پرداخت. ستون‌ها:<br>• **هویت:** جهت، تاریخ، شخص اصلی (اختیاری)، ارز، `total_amount > 0`، شعبه.<br>• **وضعیت:** draft/posted/cancelled.<br>• **شماره:** `number_issued_id` (یکتا) و `doc_no`.<br>• **اسناد حسابداری:** `journal_id` و `cancel_journal_id` (FK سه‌ستونی به `ledger.journal`).<br>• **مبدأ:** `origin` (manual، pos، gateway، statement، migration، payroll، api، petty_cash، assistant)، `origin_ref` و `input_amount_unit` (برای api و migration اجباری).<br>• `approval_request_id`.<br><br>CHECKها: ستون‌های ثبت و لغو با وضعیت؛ برای مبدأ خودکار `origin_ref` اجباری. ایندکس یکتای `(origin, origin_ref)` روی اسناد زنده. تریگر `money_document_guard`: پیش‌نویس آزاد است (لغو ممنوع، حذف مجاز). ثبت‌شده فقط ← لغو و بقیهٔ ستون‌ها ثابت. لغوشده نهایی. قید deferred `money_document_check`: سند ثبت‌شده ≥۱ ابزار و ≥۱ طرف دارد، جمع هر دو = مبلغ، و ابزار چک به رکورد چک اشاره دارد |
+| `treasury.money_document` | سند دریافت یا پرداخت. ستون‌ها:<br>• **هویت:** جهت، تاریخ، شخص اصلی (اختیاری)، ارز، `total_amount > 0`، شعبه.<br>• **وضعیت:** draft/posted/cancelled.<br>• **شماره:** `number_issued_id` (یکتا) و `doc_no`.<br>• **اسناد حسابداری:** `journal_id` و `cancel_journal_id` (FK سه‌ستونی به `ledger.journal`).<br>• **تأیید (RV-CORE-26):** `approval_request_id` با FK چهارستونی (`approval_subject` = `treasury.money_document`) به درخواست تأیید همین سند؛ ثبت فقط با درخواست approved (`trg_approval`).<br>• **مبدأ:** `origin` (manual، pos، gateway، statement، migration، payroll، api، petty_cash، assistant؛ مقدار assistant در v1 هیچ سندی نمی‌سازد، §۵-۲۷)، `origin_ref` و `input_amount_unit` (برای api و migration اجباری).<br>• `approval_request_id`.<br><br>CHECKها: ستون‌های ثبت و لغو با وضعیت؛ برای مبدأ خودکار `origin_ref` اجباری. ایندکس یکتای `(origin, origin_ref)` روی اسناد زنده. تریگر `money_document_guard`: پیش‌نویس آزاد است (لغو ممنوع، حذف مجاز). ثبت‌شده فقط ← لغو و بقیهٔ ستون‌ها ثابت. لغوشده نهایی. قید deferred `money_document_check`: سند ثبت‌شده ≥۱ ابزار و ≥۱ طرف دارد، جمع هر دو = مبلغ، و ابزار چک به رکورد چک اشاره دارد |
 | `treasury.money_instrument` | ابزار. ستون‌ها:<br>• `company_id` (از سند؛ تریگر) و همهٔ FKهای منبع وجه سه‌ستونی «همان شرکت» (RV-TP-07).<br>• `kind`.<br>• **یکی از** `cash_box_id`، `bank_account_id`، `card_terminal_id`، `gateway_payment_id`، `cheque_id`/`cheque_draft` یا `petty_cash_fund_id` (CHECK `instrument_shape`).<br>• `transfer_method`: پایا، ساتنا، پل، داخلی یا کارت‌به‌کارت.<br>• کد رهگیری، RRN و STAN (رشته)، کارت ماسک.<br>• شبا و کارت ماسک طرف.<br>• `card_txn_id`، کارمزد انتقال.<br><br>تریگر `money_line_guard`: فقط در پیش‌نویس. نوع ابزار با جهت سند بخواند: دریافت بدون تنخواه و خرج چک؛ پرداخت بدون کارتخوان و درگاه. درگاه فقط با پرداخت verify‌شدهٔ هم‌مبلغ و هم‌شرکت. چک با مبلغ، شرکت و جهت درست. ارز منبع وجه = ارز سند (`HK_TRS_CURRENCY_MISMATCH`). هر پرداخت درگاه حداکثر یک ابزار در سند **زنده** (سند لغوشده جای رسید اصلاحی را نمی‌گیرد؛ RV-TP-17). متن آزاد (مرجع، شرح، کد رهگیری) شمارهٔ کارت کامل نمی‌پذیرد (`treasury.contains_pan`؛ INV-TRS-02) |
 | `treasury.money_counter_line` | طرف دیگر سند. ستون‌ها:<br>• `kind`: `party` (حساب طبق نقش: customer → `sales.receivable`، supplier → `purchase.payable`، employee → `payroll.salary_payable`، other → `treasury.other_*` طبق قاعده)، `party_advance` (پیش‌دریافت یا پیش‌پرداخت)، `account` (کلید یا حساب صریح) ، `bounced_cheque` (تسویهٔ چک برگشتی یا برگشت‌خورده از دست سوم؛ RV-TP-23) . همهٔ سطرها مثبت‌اند؛ اضافهٔ گرد کردن نقدی صندوق سطر `account` با `treasury.cash_over_short` است (۰۵ D-C30؛ RV-X2-14).<br>• `company_id` از سند؛ حساب و چک «همان شرکت».<br>• مرکز هزینه و پروژه.<br><br>CHECK شکل |
 | `treasury.open_item` | قلم باز. ستون‌ها:<br>• شرکت، شعبه، شخص، نقش، `account_class`، `direction`.<br>• **مبدأ:** ماژول، نوع و شناسهٔ سند، شماره، `source_line_key` (برای قسط).<br>• تاریخ سند و سررسید (≥ تاریخ سند).<br>• ارز، مبلغ، مبلغ پایه، `allocated_amount`، وضعیت (open، closed، cancelled)، `journal_id`.<br>• `account_id`: حساب کنترل (همان شرکت) که سند مبدأ برای این شخص ثبت کرده؛ اگر ندهند تریگر از سند حل می‌کند (RV-IT2-04).<br>• `cancel_date`: تاریخ دفتری ابطال برای زیردفتر در تاریخ.<br><br>یکتا: یک قلم زنده به ازای هر سطر مبدأ. تریگر `open_item_guard`: هویت و مبلغ ثابت؛ وضعیت open/closed از تخصیص مشتق؛ لغو فقط بدون تخصیص؛ لغو نهایی. قید deferred `open_item_check`: `allocated_amount` = جمع تخصیص‌های فعال؛ و سند مبدأ حساب قلم را برای همان شخص و سمت ثبت کرده است (`HK_TRS_OPEN_ITEM_ACCOUNT`) |
@@ -650,10 +702,10 @@ erDiagram
 |---|---|
 | `pos.open_order` | سفارش باز. ستون‌ها: نوع (سالن با میز، بیرون‌بر، پیک با اطلاعات، نگه‌داشته)، وضعیت (open، paid، voided با دلیل)، مهمان، مشتری، گارسون، `version` (هر تغییر +۱؛ تریگر)، آخرین فرمان |
 | `pos.open_order_line` | سطر سفارش. ستون‌ها: SKU و واحد (FK «همان کالا»)، مقدار، قیمت، والد (modifier)، کورس، صندلی، ایستگاه، یادداشت، وضعیت، زمان ارسال، `voided_after_send` (مشتق)، دلیل باطل، `billed_qty` (شمارندهٔ صورتحساب تقسیمی زیر قفل ردیف؛ ≤ مقدار؛ RV-TP-02) |
-| `pos.ticket` | رسید. ستون‌ها:<br>• پایانه، شیفت، روز، دستگاه، `cmd_id` (FK به فرمان؛ یکتا)، `created_xact`.<br>• نوع (sale، return، exchange)، نوع سفارش، سفارش و میز.<br>• شماره و `number_issued_id` (یکتا)، رسید اصلی (برای تعویض اجباری، برای فروش ممنوع).<br>• مشتری، فهرست قیمت و نسخهٔ snapshot، قیمت با مالیات.<br>• ارز، روش گرد کردن.<br>• **جمع‌ها (علامت‌دار):** جمع خالص، تخفیف، حق سرویس و نرخ، مالیات، گرد کردن، انعام، کل.<br>• **مالیات:** نسخهٔ قاعدهٔ مالیات، `taxid` (یکتا)، `tax_indatim_ms`، `tax_inty` (نوع ۱/۲/۳) و `tax_inp` (الگو) — همه با هم (RV-X2-16)، حافظه و سند مالیاتی (§۱۲).<br>• زمان‌ها، آفلاین (با نشست)، صندوقدار.<br>• **ثبت:** وضعیت ثبت، سند فروش (§۱۲)، سند دریافت، زمان ثبت.<br><br>CHECK علامت (فروش ≥ ۰، مرجوعی ≤ ۰). ایندکس‌ها برای صف ثبت |
+| `pos.ticket` | رسید. ستون‌ها:<br>• پایانه، شیفت، روز، دستگاه، `cmd_id` (FK به فرمان؛ یکتا)، `created_xact`.<br>• نوع (sale، return)، نوع سفارش، سفارش و میز؛ `exchange_ref` مشترک دو رسید یک تعویض (یکتا با نوع؛ CR-C18).<br>• شماره و `number_issued_id` (یکتا) = شمارهٔ قانونی فاکتور از سری پیشونددار همان دستگاه (`HK_POS_TICKET_NUMBER`؛ D3-6)، رسید اصلی (برای فروش ممنوع).<br>• مشتری، فهرست قیمت و نسخهٔ snapshot، قیمت با مالیات.<br>• ارز، روش گرد کردن.<br>• **جمع‌ها (علامت‌دار):** جمع خالص، تخفیف، حق سرویس و نرخ، مالیات، گرد کردن، انعام، کل.<br>• **مالیات:** نسخهٔ قاعدهٔ مالیات، `taxid` (یکتا)، `tax_indatim_ms`، `tax_inty` (نوع ۱/۲/۳) و `tax_inp` (الگو) — همه با هم (RV-X2-16)، حافظه و سند مالیاتی (§۱۲).<br>• زمان‌ها، آفلاین (با نشست)، صندوقدار.<br>• **ثبت:** وضعیت ثبت، سند فروش (§۱۲)، سند دریافت، زمان ثبت.<br><br>CHECK علامت (فروش ≥ ۰، مرجوعی ≤ ۰). ایندکس‌ها برای صف ثبت |
 | `pos.ticket_line` | سطر رسید. ستون‌ها:<br>• جهت (فروش یا برگشت)، SKU و واحد، مقدار > ۰، قیمت.<br>• منبع قیمت (فهرست، دستی، قیمت باز، modifier، صفر)، قیمت فهرست دستگاه و سرور (برای اختلاف قیمت).<br>• ناخالص، تخفیف، خالص (= ناخالص − تخفیف)، مالیات، دستهٔ مالیاتی.<br>• والد، کورس، صندلی، ایستگاه، سطر سفارش، سطر اصلی (فقط برگشت).<br>• شمارنده‌های مرجوعی سطر فروش: `returned_qty`، `returned_net`، `returned_tax` (فقط تریگر، فقط افزایش؛ ≤ فروش؛ RV-TP-02، RV-TP-15) |
 | `pos.ticket_line_tracking` | سریال و دستهٔ سطر رسید (RV-TP-09): سطر، ترتیب، `serial_no` یا `batch_no`، تاریخ انقضا، مقدار (سریال = ۱). فقط با رسید نوشته می‌شود؛ `post_from_pos` از آن `inventory.tracking_bundle` می‌سازد |
-| `pos.ticket_payment` | پرداخت. ستون‌ها:<br>• روش: نقد، کارتخوان، کارت‌به‌کارت، انتقال، نسیه.<br>• مبلغ علامت‌دار، دریافتی و باقی (نقد: مبلغ = دریافتی − باقی).<br>• پایانه و نتیجهٔ کارت (کارتی ⇔ هر دو)، RRN، STAN و ماسک (فقط کارتی و کارت‌به‌کارت).<br>• حساب بانک (کارت‌به‌کارت و انتقال ⇔)، کد رهگیری، شخص (نسیه ⇔)، تراکنش کارتی (یک‌بار).<br><br>CHECK: پرداخت کارتی همیشه مثبت (بازپرداخت کارتی در صندوق ممنوع) |
+| `pos.ticket_payment` | پرداخت. ستون‌ها:<br>• روش: نقد، کارتخوان، کارت‌به‌کارت، انتقال، نسیه، `exchange_credit` (اعتبار مرجوعی همان تعویض: منفی در مرجوعی، مثبت در فروش؛ CR-C18).<br>• مبلغ علامت‌دار، دریافتی و باقی (نقد: مبلغ = دریافتی − باقی).<br>• پایانه و نتیجهٔ کارت (کارتی ⇔ هر دو)، RRN، STAN و ماسک (فقط کارتی و کارت‌به‌کارت).<br>• حساب بانک (کارت‌به‌کارت و انتقال ⇔)، کد رهگیری، شخص (نسیه ⇔)، تراکنش کارتی (یک‌بار).<br><br>CHECK: پرداخت کارتی همیشه مثبت (بازپرداخت کارتی در صندوق ممنوع) |
 
 ### ۴-۱۱. ویوها و توابع منتشرشده
 
@@ -675,6 +727,11 @@ erDiagram
 | `pos.genesis_hash(device)` | hash آغاز زنجیره |
 | `pos.verify_device_chain(device)` | راستی‌آزمایی مستقل. خروجی خالی = سالم |
 | `pos.bump_stream(stream, scope)` | گام نسخهٔ جریان |
+| `pos.ticket_link_check()` | قید deferred پیوندهای ثبت رسید: فاکتور صندوق با همان شماره، وضعیت `posted` و سند مؤدیان؛ رسید خزانهٔ `origin='pos'` (CR-C18؛ `HK_POS_TICKET_SALES_LINK`، `HK_POS_TICKET_RECEIPT_LINK`) |
+| `pos.assert_tenant_accepts(tenant, occurred_at)` | قاعدهٔ مستأجر فقط‌خواندنی: فرمان پس از `status_since` پردازش و ثبت نمی‌شود (D-T37؛ `HK_POS_TENANT_READ_ONLY`) |
+| `treasury.posting_flows()`، `treasury.flow_setup_tasks(company, flows, on)` | جریان‌های ثبت treasury و pos و «کار راه‌اندازی» پیشاپیش هر عملیات روی `ledger.mapping_gaps` (D3-7؛ D-T39) |
+| `treasury.card_terminal_dim_code()` | کد نوع بُعد پایانهٔ کارتخوان از کاتالوگ ledger (`card_terminal`، تا تغییر نام ledger `pos_terminal`؛ CR-T10) |
+| `treasury.approval_post_guard()` | تریگر تأیید همین سند در لحظهٔ قطعی شدن (`core.approval_assert_approved`؛ RV-CORE-26) |
 
 ### ۴-۱۲. ثبت در کاتالوگ‌های ماژول‌های دیگر (در همین فایل، idempotent)
 
@@ -686,6 +743,8 @@ erDiagram
 - **`core.setting_def`:** ۲۱ تنظیم (§۵-۲۸). تنظیم قدیمی `pos.cash_rounding_increment` حذف شد؛ گام گرد کردن `sales.cash_rounding.increment` بخش ۰۵ است (CR-C19).
 - **`core.notification_category`:** ۵ دسته.
 - **`core.event_subscriber` و `core.event_subscription`:** §۵-۲۵.
+- **`core.print_model` و `core.print_template_def`:** مدل‌های چاپ `pos.receipt` (قالب‌های `pos.receipt.r80` و `pos.receipt.r58`) و `treasury.statement` (قالب `treasury.statement.a4`) (RV-CORE-26؛ D-T40).
+- **نگهبان دستیار:** تریگر `"0_actor_via_guard"` (`core.forbid_actor_via`) روی ۱۲ جدول درج قطعی و ۷ جدول گذار قطعی (D-T40).
 - **`core.export_table_registry`:** همهٔ ۶۴ جدول مستأجری (با `receivable_write_off` و `ticket_line_tracking`). ستون‌های راز در `secret_columns` (R-GRANT؛ RV-IT2-11).
   - `gateway_account` با `hook`، برای مهروموم دوباره با KEK مقصد.
   - سه جدول جریان با `skip` (مشتق؛ دستگاه‌ها پس از جابه‌جایی مستأجر از نو bootstrap می‌کنند).
@@ -1000,7 +1059,11 @@ class ChequeExposure(BaseModel, frozen=True):          # از treasury.v_party_c
 
 ```
 post(doc):                                                            # یک تراکنش، داخل UoW
+  0  آمادگی (D3-7؛ D-T39): treasury.flow_setup_tasks(company, ['treasury.receipt'|'treasury.payment' + جریان چک/درگاه ابزارها], doc_date)
+     شکاف → 409 ledger.mapping.setup_required با فهرست «کار راه‌اندازی»، پیش از هر نوشتن (هرگز HK_LEDGER_MAPPING_MISSING هنگام ثبت)
   1  authz: treasury.document.post با دامنهٔ شرکت/شعبه/صندوق هر ابزار؛ SoD با core.sod_rule (ایجادکننده≠ثبت‌کننده اگر قاعده)
+     اگر سیاست تأیید (core.approval_policy با subject 'treasury.money_document') سند را می‌گیرد: approval_request_id = درخواست همین سند
+     (FK چهارستونی)؛ ثبت فقط با درخواست approved (trg_approval → core.approval_assert_approved؛ 409 core.approval.required) (RV-CORE-26)
   2  قفل سند (row_version)، status = draft
   3  برای هر ابزار cheque (دریافت): ChequeService._create(draft, origin='receipt') → چک با state=in_hand (یا held اگر ضمانت نیست مجاز نیست)
      برای ابزار cheque (پرداخت): برگ unused قفل؛ چک با state=issued
@@ -1009,7 +1072,7 @@ post(doc):                                                            # یک ت�
   4  number ← core.number_next(series(direction, company), 'fy:'+fy, template, 'treasury.receipt|payment', doc.id)
   5  PostingRequest(source_module='treasury', source_doc_type='treasury.receipt|payment', source_doc_id=doc.id, journal_date=doc_date):
        برای هر ابزار (دریافت: بدهکار؛ پرداخت: بستانکار):
-         cash → treasury.cash [cash_box]            card_pos → treasury.card_clearing [pos_terminal]
+         cash → treasury.cash [cash_box]            card_pos → treasury.card_clearing [card_terminal]
          bank_transfer/card_to_card → treasury.bank [bank_account] (+ fee: treasury.bank_fee در پرداخت)
          gateway → treasury.gateway_clearing [payment_gateway]
          cheque (دریافت) → @holding = treasury.cheque_receivable یا _lt (اگر due − doc_date > long_term_months) [party:from]
@@ -1170,6 +1233,11 @@ transition(cmd):
 ```
 register(reg): INSERT open_item ON CONFLICT (کلید مبدأ زنده) → اگر موجود و برابر: برگرداندن id (idempotent)؛ اگر نابرابر: 409 treasury.open_item.source_conflict
      reg.account_id = حساب کنترل سطر شخص در PostingResult مبدأ (اگر ندهد، تریگر از سند مبدأ حل می‌کند؛ RV-IT2-04)
+     فاکتور اقساطی (CR-C20، RV-X3-03): sales برای هر ردیف sales.invoice_installment یک ثبت می‌فرستد: source_line_key='inst:<seq>'،
+     due_date = سررسید همان قسط، amount = مبلغ قسط (Σ = کل فاکتور = سطر دریافتنی سند؛ زیردفتر = GL، آزمون T39). چک هر قسط که در همان UoW
+     گرفته می‌شود: ReceiptService.record_and_allocate با ابزار چک و allocate_to = قلم inst:<seq>؛ شناسهٔ چک به sales برمی‌گردد و
+     sales.invoice_installment.cheque_ref (ارجاع نرم) پیش از قطعی شدن فاکتور پر می‌شود
+     وضعیت پرداخت فاکتور را sales و purchase از treasury.v_open_item (outstanding) می‌خوانند، نه از رویداد (RV-X1-10)
 cancel_by_source(src, cancel_date): قلم‌های بی‌تخصیص مبدأ → cancelled با cancel_date = تاریخ سند برگشت
 auto_allocate(company, party, 'fifo_due'):
   credits ← اقلام credit باز شخص مؤثر (به ترتیب doc_date, id) ؛ debits ← اقلام debit باز (به ترتیب due_date, doc_date, id)
@@ -1184,9 +1252,10 @@ reclass(advance_item, invoice_item, amount): دو حساب کنترل (پیش‌
 - ماندهٔ هر قلم در تاریخ = مبلغ − تخصیص‌های تا آن تاریخ (پایه: `amount_base` − پایهٔ مصرف‌شده)، بدهکار مثبت و بستانکار منفی؛ قلم باطل‌شده تا `cancel_date` و تخصیص برگشت‌خورده تا `reverse_date` شمرده می‌شوند.
 - هر قلم `account_id` دارد و قید deferred می‌سنجد که سند مبدأ همان حساب را برای همان شخص و سمت ثبت کرده است (`HK_TRS_OPEN_ITEM_ACCOUNT`).
 - تخصیص عادی دو قلم یک حساب اثر خالص ندارد؛ تهاتر، طبقه‌بندی و تفاوت تسعیر سند خودشان را دارند. پس سند دستی روی دریافتنی بی‌قلم باز، یا قلم بی‌سند، کشف می‌شود (آزمون T37).
-- درخواست به ۰۳: `allowed_source_modules` حساب‌های 1201 و 3101 در بسته‌های v1 به ماژول‌های صاحب قلم باز محدود شود (§۱۳).
+- سند دستی (`source_module='ledger'`) روی 1201 و 3101 پیش از ثبت رد می‌شود (`HK_LEDGER_CONTROL_ACCOUNT`؛ CR-T18 پذیرفته در ۰۳): حساب‌ها `subledger_only` برای `sales`، `purchase`، `treasury`، `payroll` و `migration` هستند. پس رانش فقط از باگ یکی از این ماژول‌ها ممکن است و `check_control_accounts` آن را می‌یابد (آزمون‌های T37 و T39).
+- **تسعیر پایان دوره (D3-4؛ D-T38):** سند `fx_revaluation` و برگشتش در تطبیق کنار گذاشته می‌شوند؛ قلم باز پایهٔ تاریخ سند را نگه می‌دارد و زیردفتر برابر GL می‌ماند (آزمون T39).
 
-**تسعیر تحقق‌یافته در تسویه (RV-X3-01؛ v1).** ۰۳ سود و زیان تحقق‌یافته را v1 و کار زیردفتر می‌داند (03 §۵ و §۱۰). هر تخصیص پایهٔ مصرف‌شدهٔ هر قلم را ثبت می‌کند: ارز پایه = همان مبلغ؛ ارز دیگر = به نسبت مبلغ (گرد به واحد خرد ارز پایه)، و تخصیصی که قلم را می‌بندد باقی‌ماندهٔ پایه را می‌گیرد. `fx_diff_base = credit_base − debit_base`. اگر ≠ ۰، تخصیص بدون سند `treasury.allocation/<id>` ثبت نمی‌شود (`HK_TRS_ALLOC_FX_JOURNAL`): مثبت → بدهکار حساب کنترل [شخص] / بستانکار `ledger.fx.realized_gain`؛ منفی → بدهکار `ledger.fx.realized_loss` / بستانکار حساب کنترل. برگشت تخصیص سنددار سند برگشت می‌خواهد (`allocation_reverse_journal`). تسعیر پایان دوره (unrealized) همچنان پرسش باز صاحب محصول دربارهٔ ۰۳ است (C-L15) و به این بخش مربوط نیست.
+**تسعیر تحقق‌یافته در تسویه (RV-X3-01؛ v1).** ۰۳ سود و زیان تحقق‌یافته را v1 و کار زیردفتر می‌داند (03 §۵ و §۱۰). هر تخصیص پایهٔ مصرف‌شدهٔ هر قلم را ثبت می‌کند: ارز پایه = همان مبلغ؛ ارز دیگر = به نسبت مبلغ (گرد به واحد خرد ارز پایه)، و تخصیصی که قلم را می‌بندد باقی‌ماندهٔ پایه را می‌گیرد. `fx_diff_base = credit_base − debit_base`. اگر ≠ ۰، تخصیص بدون سند `treasury.allocation/<id>` ثبت نمی‌شود (`HK_TRS_ALLOC_FX_JOURNAL`): مثبت → بدهکار حساب کنترل [شخص] / بستانکار `ledger.fx.realized_gain`؛ منفی → بدهکار `ledger.fx.realized_loss` / بستانکار حساب کنترل. برگشت تخصیص سنددار سند برگشت می‌خواهد (`allocation_reverse_journal`). تسعیر پایان دوره (unrealized) در v1 است (تصمیم مالک D3-4): سند ۰۳ با برگشت خودکار روز بعد؛ چون برگشت در روز بعد انجام می‌شود، سود و زیان تحقق‌یافتهٔ تخصیص همیشه نسبت به پایهٔ تاریخ سند حساب می‌شود و دوبار شمرده نمی‌شود (D-T38).
 
 **سوخت مطالبات (RV-X2-06؛ v1).** `WriteOffService.post(party, receivable_item, amount, reason)`:
 1. مجوز `treasury.write_off.post` (critical) و درخواست تأیید با `subject_type='treasury.write_off'` که پیش از ثبت approved باشد (`core.approval_assert_approved`؛ FK چهارستونی RV-CORE-26).
@@ -1359,6 +1428,12 @@ class SmsRouter:                                     # core.notification آن ر
     # failover: خطای ارتباطی/۵xx/محدودیت → ارائه‌دهندهٔ بعدی (حداکثر ۲)، با همان dedupe_key ؛ OTP: fallback صوتی کاوه‌نگار
     # قالب: template_key → کد الگوی هر ارائه‌دهنده (notification_template_def.sms_pattern) ؛ OTP فقط الگو
 
+# پایان اعتبار پیامک مستأجر (تصمیم مالک D3-5): پیامک غیرامنیتی خط پلتفرم این بخش (یادآور سررسید چک، یادآور ثبت صیاد،
+# پیامک یادآوری بدهی PartyReminderService، اعلان درگاه) با کد treasury.sms.credit_exhausted متوقف و پیش از تمام شدن اعتبار هشدار
+# داده می‌شود؛ پیام امنیتی (OTP، هشدار ورود) همیشه می‌رود. دروازه در core.notification و SmsRouter است و این بخش فقط دسته را
+# غیرامنیتی اعلام می‌کند (core.notification_category: treasury.cheque، treasury.gateway، pos.tax_deadline). یادآور مهلت مؤدیان
+# (pos.tax_deadline) در برنامه همیشه درون‌برنامه‌ای هم هست، پس پایان اعتبار هشدار قانونی را بی‌اثر نمی‌کند.
+
 class InquiryProvider(Protocol):                     # finnotech, jibit
     async def iban_owner(self, iban: str, *, track_id: str) -> IbanOwnerResult: ...   # همیشه پس از ref.is_valid_sheba
     async def card_to_iban(self, masked_or_full_card: str, *, track_id: str) -> CardToIbanResult: ...   # کارت کامل فقط در حافظه؛ ذخیره نمی‌شود
@@ -1388,6 +1463,7 @@ class InquiryProvider(Protocol):                     # finnotech, jibit
 TerminalService.provision(company, branch, device_id, cash_box?, ...):
   1  اگر cash_box داده نشده: FundService.create_cash_box(kind=pos_drawer, branch) + بُعد
   2  core.number_series(scope=device, allocation=device, doc_type='pos.ticket', pattern='{branch}-{device}-{jy}-{seq:6}', reset=jalali_year)
+     الگوی پیشونددار (CHECK core): همین شماره شمارهٔ قانونی فاکتور و سند مؤدیان است (D3-6؛ D-T35)
   3  tax_mode=reserved_range: TaxOfflineService.ensure_series(memory_ref) (مالک tax) ؛ device_memory: memory_ref از tax
   4  INSERT pos.terminal (تریگر §۴-۸) ؛ INSERT pos.device_sync_state(last_seq=0, last_hash=genesis(device))
   5  Outbox pos.terminal.provisioned → جریان settings/layout
@@ -1395,7 +1471,11 @@ bootstrap (GET /pos/sync/bootstrap با توکن دستگاه):
   terminal config + offline_policy مؤثر (setting_effective + overrides) + نسخهٔ جریان‌ها و نشانی snapshotها
   + سری رسید (آخرین شمارهٔ ثبت‌شده در سرور برای بازیابی) + رزرو سریال مالیاتی فعال (range) + زمان سرور
   + اعضای مجاز با PIN verifier آفلاین (از core §۵.۲) ؛ امضاشده با کلید سلول (Ed25519) تا دستگاه دستکاری را تشخیص دهد
+  + آمادگی نگاشت: treasury.flow_setup_tasks(company, ['pos.ticket','pos.shift_close']) ← اگر خالی نیست، صندوق «کار راه‌اندازی»
+    را نشان می‌دهد و فروش را آغاز نمی‌کند (D3-7؛ D-T39)
 ```
+
+**نشست PIN روی دستگاه (قاعدهٔ core، RV-CORE-26):** نشست `core.user_session` با `device_id` فقط با `app.tenant_id` برابر مستأجر همان دستگاه و فقط برای دستگاه `active` ساخته می‌شود. ابطال یا گم شدن دستگاه نشست‌ها و توکن‌های همان دستگاه را خودکار باطل می‌کند؛ پس push از دستگاه باطل‌شده بسته است و فروش‌های پیش از ابطال فقط از مسیر بازیابی (§۵-۱۵) می‌آیند.
 
 **ذخیره‌ساز محلی** (روی `LocalStore` بخش ۰۱؛ جدول‌های این بخش):
 - **دادهٔ مرجع:** `catalog_items`، `prices`، `parties`، `tax_profile`، `layout`، `tables`، `staff_pins` (verifier).
@@ -1432,7 +1512,8 @@ bootstrap (GET /pos/sync/bootstrap با توکن دستگاه):
 POST /api/v1/pos/sync/push     (Idempotency-Key = client_batch_id ؛ توکن دستگاه ؛ نرخ: کلاس sync هر دستگاه)
 { "batch_id": uuid, "device_sent_at": ts, "commands": [ {"body": "<jcs text>", "sig": "<base64>", "sig_alg": "ed25519"} … ≤1000, ≤4 MiB ],
   "edge": {"edge_node_id": …, "sig": …} | null }
-SyncIngestService.push (یک تراکنش):
+SyncIngestService.push (یک تراکنش؛ route pos.sync.push در فهرست مجاز حصار نوشتن برای read_only و suspended؛ exporting/archived → 423
+                         و دستگاه صفش را نگه می‌دارد؛ D-T37):
   1  device ← principal (توکن ۱ ساعته) ؛ via edge: امضای پاکت با کلید لبه + هر فرمان با کلید پایانهٔ خودش
   2  INSERT sync_batch (seq بازهٔ اعلام‌شده) ← تکرار batch_id: پاسخ ذخیره‌شدهٔ idempotency
   3  برای هر فرمان به ترتیب seq:
@@ -1455,6 +1536,9 @@ SyncIngestService.push (یک تراکنش):
 loop:
   o ← کوچک‌ترین outcome pending (یا deferred با next_attempt_at ≤ now) دستگاه ؛ FOR UPDATE SKIP LOCKED
   cmd ← device_command
+  مستأجر read_only/suspended و cmd.occurred_at > core.tenant.status_since → outcome review با کد pos.tenant_read_only (بی handler؛
+     پایگاه داده رسید، ثبت و applied آن را رد می‌کند: HK_POS_TENANT_READ_ONLY) ؛ پس از بازگشت به active کار pos.sync.requeue_read_only
+     همین reviewها را بی‌داور pending می‌کند (D-T37)
   savepoint ; handler(cmd.type).apply(uow, cmd)  ← سرویس‌های sales/treasury/inventory/tax در همین تراکنش
      موفق → outcome applied (produced: ticket_id, sales_doc_id, money_document_id, …)
      ConflictReview(code, detail) → outcome review (سند ساخته نمی‌شود؛ رسید با posting_status=review اگر داده ذخیره‌شدنی است)
@@ -1487,9 +1571,9 @@ loop:
 | `shift.opened` | shift_id، terminal_id، business_date، opening_float، counts[]، opened_by | `ShiftService.open` |
 | `shift.closed` | shift_id، counts[]، counted_cash، card_totals[{card_terminal_id, total, count}]، closed_by | `ShiftService.close`. سرور expected را محاسبه می‌کند. `CashCountService.post_shift_close` و `CardService.close_day` |
 | `cash.moved` | movement_id، kind، amount، reason، posting_key یا target_cash_box_id | `ShiftService.cash_move` + سند پرداخت متفرقه یا `fund_transfer(pos_drop)` |
-| `sale.completed`، `return.completed`، `exchange.completed` | `ticket_id`، `subtotal`، `tax_total`، `tip_amount`، `total` (رشتهٔ دهدهی؛ پایگاه داده با رسید می‌سنجد)، ticket (بقیهٔ §۴-۱۰)، `lines[]` (با `tracking[]` سریال و دسته)، `payments[]` (هر کدام `amount` رشتهٔ دهدهی)، open_order_ref، customer (id یا client_id)، prices_snapshot_version، tax {taxid, indatim_ms, memory_ref, serial, inty, inp}، offline_session_id، amount_unit='IRR' | `TicketService.ingest` (§۵-۲۰) |
+| `sale.completed`، `return.completed` (تعویض = این دو با `exchange_ref` مشترک؛ `exchange.completed` حذف شد، CR-C18) | `ticket_id`، `ticket_no` و `number_value` (شمارهٔ قانونی از سری دستگاه؛ D3-6)، `exchange_ref`، `subtotal`، `tax_total`، `tip_amount`، `total` (رشتهٔ دهدهی؛ پایگاه داده با رسید می‌سنجد)، ticket (بقیهٔ §۴-۱۰)، `lines[]` (هر سطر `ticket_line_id` ساخت دستگاه، با `tracking[]` سریال و دسته)، `payments[]` (هر کدام `amount` رشتهٔ دهدهی)، open_order_ref، customer (id یا client_id)، prices_snapshot_version، tax {taxid, indatim_ms, memory_ref, serial, inty, inp}، offline_session_id، amount_unit='IRR' | `TicketService.ingest` (§۵-۲۰) |
 | `order.upserted` | order (کامل با lines)، base_version | `OrderService.upsert`. نسخهٔ پایه ≠ نسخهٔ سرور → ادغام سطرمحور، و اگر ناسازگار باشد review (`pos.order.conflict`) |
-| `order.voided` | order_id، reason، voided_lines[] | ضایعات برای سطرهای ارسال‌شده (رویداد برای inventory) |
+| `order.voided` | order_id، reason، voided_lines[] | ضایعات برای سطرهای ارسال‌شده (رویداد `pos.order.line_wasted` برای inventory، §۵-۲۱) |
 | `kitchen.sent` | order_id، line_ids[]، course_no، station_id | سطرها sent می‌شوند. چاپ محلی است و فرمان فقط ثبت است |
 | `card.payment_started` / `card.payment_resolved` | sale_ref، amount، card_terminal_id / result، rrn، stan، masked_pan | ممیزی حل unknown (INV-DEV-01) |
 | `customer.created` | client_id، party fields | `PartyService.create(id=client_id)`. کد ملی تکراری → `client_id_alias(duplicate_national_id)` |
@@ -1524,6 +1608,11 @@ loop:
 | سقف آفلاین (ساعت، مبلغ یا نسیه) شکسته | پذیرش با پرچم نشست | applied + `limit_exceeded` + اعلان مدیر |
 | شیفت بسته‌شده در سرور پیش از رسیدن فروش (`force_close`) | پذیرش در همان شیفت. اختلاف شمارش دوباره محاسبه و تعدیل جدا ثبت می‌شود | applied + `pos.shift.late_ticket` |
 | شمارهٔ رسید تکراری (دستگاه بازگردانی‌شده) | رد ساختاری (یکتایی) → بررسی | `review: pos.ticket.duplicate_number` |
+| شمارهٔ رسید نه از سری همان دستگاه، یا متن آن ≠ شمارهٔ ثبت‌شده | رد ساختاری → بررسی (D3-6) | `review: pos.ticket.number_invalid` (سد DB `HK_POS_TICKET_NUMBER`) |
+| مستأجر `read_only` یا `suspended` و `occurred_at > status_since` | بررسی تا بازگشت به `active`، سپس دوباره pending (D-T37) | `review: pos.tenant_read_only` (سد DB `HK_POS_TENANT_READ_ONLY`) |
+| مستأجر `exporting` یا `archived` | push رد (۴۲۳)؛ دستگاه صف را نگه می‌دارد | حصار نوشتن core (`HK_TENANT_READ_ONLY`) |
+| فروشِ تعویض بی رسید مرجوعی همان تعویض، یا با اعتبار نابرابر | بررسی (هر دو رسید از همان دستگاه و به ترتیب دنباله می‌آیند، پس نبود مرجوعی یعنی باگ دستگاه) | `review: pos.exchange.mismatch` (سد DB `HK_POS_EXCHANGE`) |
+| کلید ثبت جریان صندوق بی‌نگاشت (کدینگ ناقص) | بررسی تا تنظیم کدینگ (D3-7) | `review: ledger.mapping.setup_required` |
 
 ### ۵-۱۸. سقف آفلاین، ساعت، مهلت مؤدیان
 
@@ -1572,13 +1661,19 @@ pos.stream.snapshot (روزانه یا پس از ۱۰۰۰۰ تغییر): ساخ�
 
 ```python
 class PosTicketIn(BaseModel, frozen=True):            # در hesabketab.contracts (DTO مشترک)؛ نام هم‌خوان با بخش ۰۵
-    ticket_id: UUID; company_id: UUID; branch_id: UUID; warehouse_id: UUID | None
-    kind: Literal["sale", "return", "exchange"]; business_date: date; occurred_at: datetime
+    ticket_id: UUID; company_id: UUID; branch_id: UUID; warehouse_id: UUID | None; device_id: UUID
+    kind: Literal["sale", "return"]; business_date: date; occurred_at: datetime
+    number_issued_id: UUID; ticket_no: str             # شمارهٔ قانونی فاکتور = شمارهٔ رسید از سری دستگاه (D3-6؛ CR-C18)
+    exchange_ref: UUID | None                          # تعویض = دو رسید (مرجوعی سپس فروش) با همین شناسه (CR-C18، RV-X2-04)
     customer_party_id: UUID; original_sales_doc_id: UUID | None
-    lines: tuple[PosTicketLineIn, ...]                 # variant, uom, qty, unit_price, line_gross=trunc(qty×price), discount, line_net, tax_amount,
-                                                       # tax_category, parent_line_no (modifier), direction, original_line_ref,
-                                                       # tracking: tuple[{serial_no | batch_no, expiry_date, qty}] (RV-TP-09)
-    order_discount: Amount; service_charge: Amount; tip_amount: Amount; rounding_adjustment: Amount; total: Amount
+    lines: tuple[PosTicketLineIn, ...]                 # ticket_line_id (شناسهٔ سطر رسید ← sales.invoice_line.pos_ticket_line_id)،
+                                                       # variant, uom, qty, unit_price, line_gross=trunc(qty×price), discount, line_net, tax_amount,
+                                                       # tax_category, parent_line_no (modifier), direction, original_ticket_line_id (برگشت؛
+                                                       # post_from_pos(kind='return') سطر فاکتور اصل را با sales.invoice_line.pos_ticket_line_id
+                                                       # می‌یابد)، tracking: tuple[{serial_no | batch_no, expiry_date, qty}] (RV-TP-09)
+    order_discount: Amount; tip_amount: Amount; total: Amount
+    service_charge: Amount                             # ← سطر فاکتور line_kind='service_charge' روی کالای خدمت (CR-T07، D-C28)
+    rounding_adjustment: Amount                        # ← تخفیف فاکتوری 'rounding' اگر کمتر پرداخت شده؛ بیشتر ← treasury.cash_over_short (D-C30)
     prices_include_tax: bool; tax_rule_version: str
     tax: PosTaxData | None                             # taxid, indatim_ms, memory_ref, serial, inty, inp (اگر آفلاین ساخته شده؛ RV-X2-16)
     gl_mode: Literal["per_document", "batched"]        # همان مقدارهای sales.invoice.gl_mode؛ batched فقط با per_shift
@@ -1587,17 +1682,19 @@ class PosTicketIn(BaseModel, frozen=True):            # در hesabketab.contract
 
 class SalesInvoiceService(Protocol):                   # بخش ۰۵ (§۵-۳ آن) تعریف و پیاده می‌کند؛ اینجا فقط بخش مصرفی
     async def post_from_pos(self, uow, ticket: PosTicketIn) -> InvoiceOut: ...
-    # origin='offline_device'، number_source='device'، channel='pos'. هرگز به دلیل موجودی منفی رد نمی‌کند (بخش ۰۵ §۵-۷)
+    # origin='offline_device'، number_source='device' (number_issued_id و doc_no = همان رسید، pos_ticket_id = ticket_id)، channel='pos'.
+    # مبالغ با الگوریتم D-C30 (نه «رسید بی‌تغییر»). هرگز به دلیل موجودی منفی رد نمی‌کند (بخش ۰۵ §۵-۷)
     # InvoiceOut: invoice_id، open_item_id (قلم بدهکار مشتری = total)، tax_doc_id، inventory_doc_ids
     async def post_shift_batch(self, uow, company_id: UUID, branch_id: UUID, shift_id: UUID) -> UUID: ...   # درخواست CR-T06؛ فقط per_shift؛ sales.gl_batch(pos_shift)
 ```
 
 **`TicketService.ingest(cmd)`** — یک تراکنش، داخل پردازش فرمان:
 
+0. آمادگی: مستأجر فقط‌خواندنی و فرمان دیرتر از `status_since` → review (D-T37)؛ `treasury.flow_setup_tasks(company, ['pos.ticket'])` ناخالی → review `ledger.mapping.setup_required` (D-T39).
 1. مشتری حل می‌شود: alias، ادغام، یا مشتری عمومی پایانه. پرداخت نسیه فقط به نام همین مشتری نام‌دار است (INV-POS-16). نوع صورتحساب مؤدیان دستگاه (`inty`) با تسویه و هویت خریدار می‌خواند (INV-POS-17).
-2. شمارهٔ رسید: `core.number_record_external(series_dev, period, value, formatted, 'pos.ticket', ticket_id, device)`.
+2. شمارهٔ رسید: `core.number_record_external(series_dev, period, value, formatted, 'pos.ticket', ticket_id, device)`. همین شماره شمارهٔ قانونی فاکتور است و تریگر رسید آن را با سری دستگاه و متن چاپ‌شده می‌سنجد (`HK_POS_TICKET_NUMBER`؛ D3-6).
 3. درج `pos.ticket` همراه با سطرها و پرداخت‌ها. قید deferred جمع‌ها و پرداخت‌ها را در commit می‌سنجد.
-4. `SalesInvoiceService.post_from_pos` اجرا می‌شود: سند فروش، کسر موجودی و دستور پخت (inventory)، و سند مالیاتی (tax). سند GL فروش و بهای تمام‌شده را خود sales ثبت می‌کند.
+4. `SalesInvoiceService.post_from_pos` اجرا می‌شود: سند فروش، کسر موجودی و دستور پخت (inventory)، و سند مالیاتی (tax) با `source_doc_no` = شمارهٔ رسید. سند GL فروش و بهای تمام‌شده را خود sales ثبت می‌کند. فاکتور `number_issued_id` و `pos_ticket_id` همین رسید را دارد و هر سطرش `pos_ticket_line_id` سطر رسید را.
 5. `ReceiptService.record_and_allocate` (نمای `MoneyDocumentService.create_and_post` با `allocate_to`) رسید خزانه را برای پرداخت‌های غیرنسیه می‌سازد:
    - `origin='pos'` و `origin_ref=ticket_id`.
    - ابزارها: نقد → کشوی پایانه؛ کارتخوان → پایانهٔ کارتخوان، با `CardService.record_txn(source='pos', rrn, stan)`؛ کارت‌به‌کارت یا انتقال → بانک.
@@ -1607,10 +1704,10 @@ class SalesInvoiceService(Protocol):                   # بخش ۰۵ (§۵-۳ آ
    - باقی پول نقد در خود ابزار خالص شده است (مبلغ = دریافتی − باقی).
 6. پرداخت نسیه سند خزانه ندارد. قلم باز فروش باز می‌ماند و بعداً تسویه می‌شود.
 7. مرجوعی و تعویض:
-   - sales سند برگشت از فروش و قلم بستانکار مشتری را می‌سازد.
+   - sales سند برگشت از فروش و قلم بستانکار مشتری را می‌سازد. سطر فاکتور اصل با `sales.invoice_line.pos_ticket_line_id` = `original_ticket_line_id` یافته می‌شود و خالص و مالیات برگشت همان سهم نسبی سطر رسید است (INV-POS-09).
    - پرداخت منفی (بازپرداخت نقدی) سند «پرداخت» خزانه می‌سازد: بستانکار کشو / بدهکار مشتری، با تخصیص به قلم بستانکار برگشتی.
-   - تعویض: خالص دو طرف در یک سند.
-8. رسید: `posting_status='posted'` و پیوندها، یا `review` با کد.
+   - **تعویض = دو رسید** (CR-C18، RV-X2-04؛ D-T36): رسید مرجوعی (فرمان `return.completed`) سپس رسید فروش (`sale.completed`) با `exchange_ref` مشترک. هر کدام شماره، فاکتور و سند مؤدیان خودش را دارد (مرجوعی: برگشت از فروش؛ فروش: فاکتور تازه). تسویهٔ خالص با پرداخت `exchange_credit`: پولی جابه‌جا نمی‌شود و `AllocationService.allocate(credit_item_of_return, debit_item_of_sale, credit, source='pos')` دو قلم باز را جفت می‌کند؛ مابه‌التفاوت با ابزار عادی (نقد یا کارت) پرداخت یا پس داده می‌شود. رسید یک‌تکهٔ مختلط دیگر نیست.
+8. رسید: `posting_status='posted'` و پیوندها (قید deferred `ticket_link_check` پیوند فاکتور، شمارهٔ مشترک و سند مؤدیان مشترک را در commit می‌سنجد: `HK_POS_TICKET_SALES_LINK`؛ رسید خزانه فقط با `origin='pos'` همین رسید یا شیفت: `HK_POS_TICKET_RECEIPT_LINK`)، یا `review` با کد.
 
 **مد `per_shift`** (اختیاری؛ همان سازوکار `sales.gl_batch` بخش ۰۵):
 - گام‌های ۴ و ۵ با `gl_mode='batched'` اجرا می‌شوند: سند فروش بدون سند GL جدا ساخته و به `sales.gl_batch(source_kind='pos_shift', source_ref=shift_id)` باز همان شیفت وصل می‌شود.
@@ -1633,10 +1730,10 @@ class SalesInvoiceService(Protocol):                   # بخش ۰۵ (§۵-۳ آ
   - بر اساس قلم یا صندلی: هر رسید سطرهای `open_order_line_id` خودش را دارد. سقف ساختاری در §۴-۱۰ آمده است.
   - بر اساس مبلغ (مساوی): یک رسید با چند پرداخت از چند نفر.
 - **حق سرویس و انعام:**
-  - حق سرویس درصدی از جمع خالص است (تنظیم `pos.service_charge.percent`). در فاکتور یک «خط هزینه» می‌شود و کلید آن را sales تعیین می‌کند (CR-T07). بر آن مالیات تعلق می‌گیرد (`tax_total`).
+  - حق سرویس درصدی از جمع خالص است (تنظیم `pos.service_charge.percent`). در فاکتور سطر `line_kind='service_charge'` روی کالای خدمت «حق سرویس» می‌شود با کلید `sales.service_charge` (CR-T07، D-C28 بخش ۰۵). بر آن مالیات تعلق می‌گیرد (`tax_total`) و در سند مؤدیان شناسهٔ خدمت دارد.
   - انعام درآمد نیست. بستانکار `pos.tips_payable` است و بعداً از راه سند پرداخت به کارکنان (شخص کارمند) تسویه می‌شود.
 - **بیرون‌بر و پیک:** `order_type` به‌اضافهٔ `delivery_info` (نشانی، پیک، هزینهٔ ارسال به‌عنوان SKU خدمت).
-- **ضایعات:** سطر `voided_after_send` به رویداد `pos.order.line_wasted` تبدیل می‌شود. inventory مصرف مواد را ضایعات ثبت می‌کند و گزارش «food cost نظری و واقعی» از آن ساخته می‌شود (بخش ۰۵).
+- **ضایعات:** سطر `voided_after_send` به رویداد `pos.order.line_wasted` تبدیل می‌شود. محمولهٔ آن همهٔ داده‌ای است که مشترک `inventory.pos_waste` بخش ۰۵ لازم دارد (CR-C20، RV-TP-14): `order_line_id`، `order_id`، `terminal_id`، `branch_id`، `warehouse_id` (انبار پایانه)، `item_id`، `variant_id`، `uom_id`، `qty`، `bom_id` (دستور پخت فعال در تاریخ ضایعات که pos هنگام انتشار حل می‌کند؛ `null` برای کالای انباری بی دستور)، `waste_date` (`business_date` روز کاری)، `occurred_at`، `void_reason`، `cmd_id`. inventory مصرف مواد را ضایعات ثبت می‌کند و گزارش «food cost نظری و واقعی» از آن ساخته می‌شود.
 
 ### ۵-۲۲. شیفت و روز کاری
 
@@ -1664,7 +1761,7 @@ BusinessDayService.close: همهٔ شیفت‌ها بسته (تریگر؛ باز
 
 ### ۵-۲۳. سرور لبه (v2؛ اسکیمای v1)
 
-- **جفت شدن:** `POST /api/v1/edge/nodes` (بخش ۰۱) ردیف `pos.edge_node(pending)` با hash کد جفت‌شدن می‌سازد. لبه کلید Ed25519 خودش را می‌سازد و فعال می‌شود.
+- **جفت شدن:** `POST /api/v1/pos/edge-nodes` (همین بخش، §۶-۶؛ RV-X1-19) ردیف `pos.edge_node(pending)` با hash کد جفت‌شدن می‌سازد. لبه کلید Ed25519 خودش را می‌سازد و فعال می‌شود. پیکربندی لبه با `GET`/`PUT /api/v1/pos/edge-nodes/{id}/config`. بخش ۰۱ مسیر لبه‌ای تعریف نمی‌کند.
 - **پایین‌دست:** لبه همهٔ جریان‌های شعبه را pull می‌کند و به پایانه‌های LAN می‌دهد.
 - **بالادست:**
   - پایانه فرمان را به لبه می‌فرستد. لبه آن را در Postgres محلی ذخیره و ack محلی می‌دهد، ولی پایانه فقط پس از `acked_by_cloud` پاک می‌کند (INV-POSEDGE-03).
@@ -1689,12 +1786,12 @@ BusinessDayService.close: همهٔ شیفت‌ها بسته (تریگر؛ باز
 |---|---|---|
 | `treasury.money_document.posted` / `.cancelled` | doc_id، direction، party_id، total، instruments[kind,amount] | reports، uplink (شمار)، webhooks |
 | `treasury.cheque.received`، `.deposited`، `.collected`، `.bounced`، `.endorsed`، `.settled`، `.issued`، `.cleared`، `.cancelled` | cheque_id، direction، amount، due_date، party_id، state | notify (bounced اجباری)، sales (اعتبار)، reports |
-| `treasury.open_item.closed` | open_item_id، source_doc | sales و purchase (وضعیت پرداخت فاکتور) |
-| `treasury.gateway_payment.verified` / `.reversed` | payment_id، order_id، amount، open_item_id | sales (وضعیت فاکتور)، notify |
+| `treasury.open_item.closed` | open_item_id، source_doc | reports، webhooks. sales و purchase مشترک این رویداد نیستند؛ وضعیت پرداخت فاکتور را از `treasury.v_open_item` (`outstanding`) می‌خوانند (RV-X1-10، CR-C20) |
+| `treasury.gateway_payment.verified` / `.reversed` | payment_id، order_id، amount، open_item_id | notify، webhooks (وضعیت فاکتور از `v_open_item`؛ RV-X1-10) |
 | `treasury.statement.committed` | import_id، lines، breaks | recon auto_match |
 | `pos.ticket.ingested` / `.posted` / `.review` | ticket_id، terminal_id، total، posting_status | reports، SSE `pos.tables`، دستیار |
 | `pos.shift.closed` | shift_id، over_short | notify (کسری بزرگ) |
-| `pos.order.line_wasted` | order_line_id، variant_id، qty | inventory |
+| `pos.order.line_wasted` | order_line_id، order_id، terminal_id، branch_id، warehouse_id، item_id، variant_id، uom_id، qty، bom_id، waste_date، occurred_at، void_reason، cmd_id (RV-TP-14) | `inventory.pos_waste` (بخش ۰۵) |
 | `pos.sync.review_required` | device_id، seq، error_code | notify (`pos.sync`) |
 | `pos.terminal.provisioned` / `.updated` | terminal_id | `pos.sync_streams` |
 
@@ -1759,6 +1856,13 @@ BusinessDayService.close: همهٔ شیفت‌ها بسته (تریگر؛ باز
 | `HK_GW_DUPLICATE_RECEIPT` | `treasury.gateway.receipt_exists` | 409 |
 | `HK_CRD_SETTLEMENT_STATE` | `treasury.card.settlement_closed` | 409 |
 | `HK_CHQ_UNDO_DEPENDENT` / `HK_CHQ_CONVERSION` | `treasury.cheque.undo_not_allowed` / `treasury.cheque.conversion_invalid` | 409 / 422 |
+| `HK_POS_TICKET_NUMBER` (شماره نه از سری همان دستگاه یا متن نابرابر؛ D3-6) / `HK_POS_TICKET_SALES_LINK` / `HK_POS_TICKET_RECEIPT_LINK` / `HK_POS_EXCHANGE` | (پردازش فرمان) outcome `review` با `pos.ticket.number_invalid` / `pos.ticket.sales_link` / `pos.ticket.receipt_link` / `pos.exchange.mismatch`؛ پیوند نادرست در سرویس = `core.internal.invariant` | — / 500 |
+| `HK_POS_TENANT_READ_ONLY` (RV-X2-09) | (پردازش فرمان) outcome `review` با `pos.tenant_read_only` | — |
+| `HK_TENANT_READ_ONLY` (حصار نوشتن core؛ 25006) | `core.tenant.read_only` (۴۰۹) یا برای push در exporting و archived `core.tenant.locked` | 409 / 423 |
+| `HK_POS_TERMINAL_REHEARSAL` (D3-3) | `pos.terminal.rehearsal_company` | 422 |
+| `HK_APPROVAL_NOT_FOUND` / `HK_APPROVAL_REQUIRED` (از core؛ RV-CORE-26) | `core.approval.not_found` / `core.approval.required` | 409 |
+| `HK_CORE_ACTOR_VIA` (از core؛ نگهبان دستیار) | `core.internal.invariant` (باگ سرویس: مسیر ثبت در تراکنش دستیار) | 500 |
+| شکاف نگاشت پیش از عملیات (`treasury.flow_setup_tasks`؛ D3-7) | `ledger.mapping.setup_required` با فهرست کار راه‌اندازی | 409 |
 
 ### ۵-۲۷. سطح دستیار هوشمند (Q-F)
 
@@ -1768,12 +1872,9 @@ BusinessDayService.close: همهٔ شیفت‌ها بسته (تریگر؛ باز
 - `ReconQuery.unmatched`
 - `PosReportQuery.daily`
 
-دستیار فقط **پیش‌نویس** می‌سازد:
-- `MoneyDocumentService.create_draft` با `origin='assistant'`.
-- پیشنهاد تطبیق (`ReconciliationService` در حالت پیشنهاد).
-- پیشنهاد تخصیص (`auto_allocate` در حالت پیش‌نمایش).
+تنها نوع پیشنهاد v1 خزانه `payment_reminder_sms` است (`human_send`؛ ابزار `treasury.propose_payment_reminder` روی `PartyReminderService.preview`، و ارسال با کلیک انسان از `PartyReminderService.send`؛ C-AS-09، C-AS-22). این پیشنهاد هیچ سند دریافت/پرداخت یا ردیف treasury نمی‌سازد. **نه در v1** (فقط با ردیف تازهٔ `assistant.proposal_kind` بخش ۱۰): پیش‌نویس `MoneyDocumentService.create_draft` با `origin='assistant'`، پیشنهاد تطبیق بانک و پیشنهاد تخصیص. مقدار `assistant` ستون `money_document.origin` برای همان نسخهٔ بعدی رزرو است.
 
-دستیار هرگز `post`، گذار چک، تطبیق قطعی یا ثبت فرمان صندوق انجام نمی‌دهد. principal دستیار (`is_ai_assistant`؛ C-L17 بخش ۰۳) در مسیرهای post خطای `403` می‌گیرد. خاموشی یا خطای دستیار اثری بر این ماژول ندارد.
+دستیار هرگز `post`، گذار چک، تطبیق قطعی یا ثبت فرمان صندوق انجام نمی‌دهد؛ پایگاه داده هم درج ردیف قطعی و گذار به وضعیت قطعی را در تراکنش `actor_via` دستیار رد می‌کند (`core.forbid_actor_via`؛ INV-POSSEC-06، D-T40). principal دستیار (`is_ai_assistant`؛ C-L17 بخش ۰۳) در مسیرهای post خطای `403` می‌گیرد. خاموشی یا خطای دستیار اثری بر این ماژول ندارد.
 
 ### ۵-۲۸. تنظیم‌ها (`core.setting_def`)
 
@@ -1944,19 +2045,23 @@ BusinessDayService.close: همهٔ شیفت‌ها بسته (تریگر؛ باز
 | POST | `/pos/devices/{device_id}/recovery-upload` | بارگذاری خروجی امضاشدهٔ صف فرمان دستگاه باطل با نشست مدیر؛ فرمان‌ها تا سقف ذخیره و همه `review` می‌شوند (RV-X4-04) | `pos.sync.recover` | اجباری |
 | GET | `/pos/sync/health` | `v_device_sync_health`: سر زنجیره، اختلاف ساعت، صف‌ها، سن آخرین دریافت | `pos.terminal.read` | — |
 | GET | `/pos/reports/x`، `/z`، `/daily`، `/offline-variance`، `/waste` | گزارش‌های X، Z، روزانه، اختلاف قیمت آفلاین و ضایعات | `pos.report.read` | — |
-| GET، POST | `/pos/edge-nodes` | فهرست و جفت کردن لبه (v2؛ مسیر جفت شدن در بخش ۰۱) | `pos.edge.read` / `pos.edge.manage` | اجباری |
+| GET، POST | `/pos/edge-nodes` | فهرست و جفت کردن لبه (v2): POST ردیف `pos.edge_node(pending)` با hash کد جفت‌شدن می‌سازد. مالک یگانهٔ جفت شدن و پیکربندی لبه همین بخش است (RV-X1-19) | `pos.edge.read` / `pos.edge.manage` | اجباری (POST) |
+| GET، PUT | `/pos/edge-nodes/{id}/config` | پیکربندی لبه: شعبه، پایانه‌های LAN، جریان‌های pull، نسخهٔ نرم‌افزار (v2) | `pos.edge.read` / `pos.edge.manage` | — (If-Match) |
+| POST | `/pos/edge-nodes/{id}/revoke` | ابطال لبه (کلید و کد جفت‌شدن) | `pos.edge.manage` | اجباری |
 
 ### ۶-۷. همگام‌سازی صندوق (توکن دستگاه)
 
 | روش | مسیر | کار | احراز | Idempotency |
 |---|---|---|---|---|
 | GET | `/pos/sync/bootstrap` | پیکربندی امضاشدهٔ پایانه، سیاست آفلاین، نسخهٔ جریان‌ها، شمارهٔ آخر سری، زمان سرور (§۵-۱۴) | توکن دستگاه | — |
-| POST | `/pos/sync/push` | دستهٔ فرمان‌های امضاشده؛ ≤ ۱۰۰۰ فرمان یا ۴ MiB؛ پاسخ ۲۰۲ (§۵-۱۵) | توکن دستگاه (+ امضای لبه) | اجباری: `Idempotency-Key = batch_id` |
+| POST | `/pos/sync/push` | دستهٔ فرمان‌های امضاشده؛ ≤ ۱۰۰۰ فرمان یا ۴ MiB؛ پاسخ ۲۰۲ (§۵-۱۵). در مستأجر `read_only` و `suspended` هم پذیرفته است (route `pos.sync.push` در فهرست مجاز)؛ `exporting` و `archived` → `423 core.tenant.locked` و دستگاه صفش را نگه می‌دارد (D-T37) | توکن دستگاه (+ امضای لبه) | اجباری: `Idempotency-Key = batch_id` |
 | GET | `/pos/sync/outcomes?since_seq=` | نتیجهٔ پردازش فرمان‌ها | توکن دستگاه | — |
 | GET | `/pos/sync/pull?stream=&scope=&since=` | دلتا یا ارجاع به snapshot (§۵-۱۹) | توکن دستگاه | — |
 | GET | `/pos/sync/snapshots/{id}` | دانلود snapshot (URL امضاشدهٔ کوتاه‌عمر) | توکن دستگاه | — |
 | GET | `/pos/sync/time` | زمان سرور برای محاسبهٔ `clock_offset_ms` | توکن دستگاه | — |
 | GET | `/events?channels=pos.sync,pos.tables` (SSE) | اعلان outcome، تغییر جریان و وضعیت میزها (بخش ۰۱) | توکن دستگاه یا نشست | — |
+
+**مستأجر فقط‌خواندنی (RV-X2-09):** `pos.sync.push` و کار `pos.command.process` در `core.tenant_write_allowlist` برای `read_only` و `suspended` هستند. فقط فرمان با `occurred_at ≤ core.tenant.status_since` پردازش می‌شود (رسید ← فاکتور فروش ← سند مؤدیان ← رسید خزانه در یک UoW)، فرمان دیرتر به `review` با `pos.tenant_read_only` می‌رود و پس از بازگشت به `active` دوباره pending می‌شود. `GET /pos/sync/outcomes` و `bootstrap` (خواندنی) در همهٔ وضعیت‌ها جز `archived` در دسترس‌اند.
 
 **قاعدهٔ مسیر واحد:** صندوق در حالت برخط هم فرمان می‌سازد و push می‌کند. در برخط، push بلافاصله پس از ثبت محلی است و پاسخ outcome با SSE در کمتر از یک ثانیه می‌رسد. پس صندوق API جدا برای «فروش برخط» ندارد و منطق برخورد یک مسیر دارد.
 
@@ -1970,7 +2075,7 @@ BusinessDayService.close: همهٔ شیفت‌ها بسته (تریگر؛ باز
 |---|---|---|---|
 | **INV-TRS-01** | شبای هر حساب بانکی شرکت mod-97 معتبر است و کد بانک آن با بانک حساب می‌خواند. شبای بانک ادغام‌شده روی بانک جانشین پذیرفته می‌شود | CHECK `ref.is_valid_sheba`؛ تریگر `bank_account_guard` (`HK_TRS_SHEBA_BANK_MISMATCH`) با `ref.bank.merged_into` | `T02 INV-TRS-01 invalid mod-97 SHEBA`، `SHEBA of Parsian on a Mellat account`، `old Ghavamin SHEBA accepted on its merge successor (Sepah)` |
 | **INV-TRS-02** | هیچ شمارهٔ کارت کامل (PAN) در هیچ جدولی ذخیره نمی‌شود، نه در ستون کارت و نه در متن آزاد (شرح و طرف صورتحساب، مرجع و یادداشت ابزار، یادداشت‌ها و دلیل‌ها). فقط قالب ماسک ۶+۶ ستاره+۴. «کارت» = هر رشتهٔ ۱۶ رقمی جدا (ارقام فارسی هم، با جداکنندهٔ اختیاری) که از Luhn بگذرد؛ نرمال‌ساز و سرویس‌ها با `treasury.mask_pans` پیش از ذخیره ماسک می‌کنند. ستون «شمارهٔ کارت مبدأ» صورتحساب به `counterparty_card_masked` می‌رود. `deposit_id` کلید تطبیق است و ماسک نمی‌شود | CHECK `treasury.is_masked_pan` / `all_masked_pans` روی ستون‌های کارت؛ CHECK `NOT treasury.contains_pan(col)` (`*_no_pan`) روی ۳۱ ستون متن آزاد treasury و pos (RV-TP-08) | `T02 INV-TRS-02 full card number rejected`، `T12 INV-TRS-02 no full PAN on card transactions`، `T31 RV-TP-08 statement description with a full PAN rejected` (و counterparty، مرجع و یادداشت ابزار، یادداشت رسید)، `T31 mask_pans masks to the masked-PAN shape` |
-| **INV-TRS-03** | هر منبع وجه یک مقدار بُعد اختصاصی از نوع درست دارد (`bank_account`، `cash_box`، `petty_cash`، `pos_terminal`، `payment_gateway`) و آن مقدار به منبع دیگری داده نمی‌شود | تریگر `assert_fund_dimension` (`HK_TRS_FUND_DIMENSION`)؛ UNIQUE روی ستون بُعد | `T02 INV-TRS-03 bank account with a cash-box dimension`، `cash box with another cash box dimension` |
+| **INV-TRS-03** | هر منبع وجه یک مقدار بُعد اختصاصی از نوع درست دارد (`bank_account`، `cash_box`، `petty_cash`، `card_terminal` (کد کاتالوگ ledger؛ تا تغییر نام `pos_terminal`؛ CR-T10)، `payment_gateway`) و آن مقدار به منبع دیگری داده نمی‌شود | تریگر `assert_fund_dimension` (`HK_TRS_FUND_DIMENSION`)؛ `treasury.card_terminal_dim_code()`؛ UNIQUE روی ستون بُعد | `T39 CR-T10 a card terminal uses the card terminal dimension type only`، `T02 INV-TRS-03 bank account with a cash-box dimension`، `cash box with another cash box dimension` |
 | **INV-TRS-04** | سند ثبت‌شده تراز است: Σ ابزارها = Σ سطرهای طرف = مبلغ سند. پس از ثبت، سند و سطرهایش تغییرناپذیرند | قید deferred `money_document_check` (`HK_TRS_DOC_UNBALANCED`)؛ تریگرهای guard (`HK_TRS_DOC_IMMUTABLE`) | `T03 INV-TRS-04 posted document must balance`، `posted document immutable`، `no lines after posting` |
 | **INV-TRS-05** | شکل هر ابزار با نوع و جهتش می‌خواند: نقد ↔ صندوق، کارتخوان ↔ پایانه و RRN، تنخواه فقط در پرداخت، روش انتقال فقط برای انتقال، سطر «چک برگشتی» فقط با چک برگشتی. منبع وجه، چک، تراکنش کارت، پرداخت درگاه و حساب سطر طرف از **همان شرکتِ** سند و با **همان ارز** سندند؛ همین برای رویداد چک، جابه‌جایی نقد و پرداخت رسید صندوق (RV-TP-07) | CHECKهای `money_instrument`؛ ستون `company_id` (از والد با تریگر) و FK سه‌ستونی `(tenant_id, company_id, x)`؛ تریگر (`HK_TRS_INSTRUMENT_DIRECTION`، `HK_TRS_COUNTER_CHEQUE`، `HK_TRS_INSTRUMENT_CURRENCY`) | `T03 INV-TRS-05 cash needs a cash box`، `rrn only on card instruments`، `petty cash is not a receipt instrument`، `T03 card_to_card method`، `T24 bounced-cheque settlement needs a bounced cheque`، `T35 RV-TP-07 a cash box of another company never funds a document`، `… a USD bank account never funds an IRR document`، `… company of a line is the company of its document` |
 | **INV-TRS-17** | هر مبلغ پولی treasury و pos (قلم باز، تخصیص، سند و سطرها، چک و رویداد، تراکنش کارت، تسویه، شمارش نقد، انتقال، تنخواه، رسید صندوق و سطر و پرداخت، شیفت، جابه‌جایی نقد) با `minor_unit` ارز خودش گرد است؛ مبلغ پایه با ارز پایهٔ شرکت. همان قاعدهٔ سطر سند ledger (RV-TP-20) | تریگر `treasury.minor_unit_guard` (`HK_TRS_MINOR_UNIT`) | `T35 RV-TP-20 fractional rial on a document` (و قلم باز، تراکنش کارت، شمارش نقد، رسید صندوق) |
@@ -1987,6 +2092,9 @@ BusinessDayService.close: همهٔ شیفت‌ها بسته (تریگر؛ باز
 | **INV-TRS-18** | زیردفتر اشخاص = دفتر کل (INV-LED-34): برای هر حساب کنترل `party` (1201، 3101)، شخص مؤثر و ارز، در هر تاریخ، Σ ماندهٔ اقلام باز (قلم باطل تا `cancel_date` و تخصیص برگشتی تا `reverse_date`) = ماندهٔ GL. هر قلم حساب کنترلی را دارد که سند مبدأ برای همان شخص و سمت ثبت کرده؛ سند بی‌قلم روی حساب کنترل کشف می‌شود. تخصیص بین دو حساب کنترل (پیش‌دریافت ↔ دریافتنی) فقط با سند طبقه‌بندی (RV-IT2-04، RV-X3-02) | `treasury.subledger_party` در `ledger.subledger_source` + `ledger.check_control_accounts`؛ قید deferred `open_item_check` (`HK_TRS_OPEN_ITEM_ACCOUNT`)؛ `allocation_guard` (`HK_TRS_ALLOC_ACCOUNT`) | `T37 RV-IT2-04 treasury registers the party subledger`، `open item account must be the account its journal posted`، `receivables subledger (open items) = GL by party`، `party subledger as of a date`، `RV-X3-02 a receivable posting without an open item is detected by check_control_accounts`، `allocating an advance to an invoice needs a reclassification journal`، `party subledger = GL after a dated cancellation` |
 | **INV-TRS-19** | هر تخصیص پایهٔ مصرف‌شدهٔ هر دو قلم را ثبت می‌کند (به نسبت مبلغ؛ تخصیص بستن‌کننده باقی‌مانده را می‌گیرد) و `fx_diff_base` ≠ ۰ بدون سند تسعیر تحقق‌یافتهٔ `treasury.allocation/<id>` ثبت نمی‌شود. برگشت تخصیص سنددار سند برگشت می‌خواهد. پس ماندهٔ پایهٔ ارزی زیردفتر = GL (RV-X3-01) | تریگر `allocation_guard` (`HK_TRS_ALLOC_FX_JOURNAL`)؛ ستون تولیدی `fx_diff_base` | `T37 RV-X3-01 settling foreign-currency items at another rate needs the realized FX journal`، `partial settlement consumes base pro rata and books the realized difference`، `reversing an allocation with a journal needs its reversal journal`، `foreign-currency outstanding base is net of the base consumed by allocations` |
 | **INV-TRS-20** | سوخت مطالبه فقط با درخواست تأیید approved همان سوخت، حداکثر به ماندهٔ دریافتنیِ همان شخص و ارز، با سند `treasury.write_off/<id>`، قلم بستانکار و تخصیص `write_off` ثبت می‌شود. ثبت‌شده تغییرناپذیر است و فقط یک‌بار برگشت می‌خورد؛ برگشت تخصیص را برمی‌گرداند و قلم بستانکار را باطل می‌کند (RV-X2-06) | تریگر `write_off_guard` و قید deferred `write_off_check` (`HK_TRS_WRITE_OFF_ITEM`، `_JOURNAL`، `_IMMUTABLE`)؛ FK چهارستونی تأیید و `core.approval_assert_approved` | `T37 RV-X2-06 a write-off needs an approved request for this very write-off`، `never exceeds the outstanding receivable`، `owns its credit item and write_off allocation`، `after a write-off aging (open items) = GL by party`، `a reversed write-off reopens the receivable` |
+| **INV-TRS-21** | سند دریافت/پرداخت و صورت‌خرج تنخواه فقط به درخواست تأیید **همین** سند اشاره می‌کنند و با درخواست غیر approved به وضعیت قطعی نمی‌روند (RV-CORE-26) | FK چهارستونی `(approval_request_id, approval_subject, id)`؛ تریگر `trg_approval` (`core.approval_assert_approved`: `HK_APPROVAL_REQUIRED`، `HK_APPROVAL_NOT_FOUND`) | `T39 RV-CORE-26 a document links only the approval request of this very document (4-column FK)`، `… a document with a pending approval request is not posted`، `… posted once its request is approved`، `… a petty cash claim links only its own approval request`، `… is approved only after its approval request` |
+| **INV-TRS-22** | هر عملیات treasury و pos پیش از شروع کلیدهای جریانش را می‌سنجد؛ با سرفصل پیش‌فرض همهٔ جریان‌ها بی‌تنظیم آماده‌اند و کمبود نگاشت «کار راه‌اندازی» پیشاپیش است، نه شکست هنگام ثبت (D3-7) | `treasury.posting_flows()`، `treasury.flow_setup_tasks()` روی `ledger.mapping_gaps`؛ نگهبان ۰۳ `mapping_required_verify` | `T39 D3-7 every treasury/pos flow key is a catalogued posting key`، `… every treasury and POS flow posts out of the box`، `… a company without a chart gets one setup task per missing POS key before any posting`، `… an unknown flow is reported` |
+| **INV-TRS-23** | اقلام باز فاکتور اقساطی یک قلم برای هر قسط (`inst:<seq>`، سررسید همان قسط) دارند و با GL دریافتنی برابرند؛ تسعیر پایان دوره زیردفتر اشخاص را از GL جدا نمی‌کند (RV-X3-03، D3-4) | ایندکس یکتای مبدأ؛ `treasury.subledger_party` + `excluded_from_subledger_check` ۰۳ | `T39 RV-X3-03 installment open items of one invoice reconcile with the receivable GL`، `… each installment item carries its own due date`، `… one live open item per installment key`، `T39 D3-4 period-end FX revaluation of the party control account keeps open items = GL` |
 | **INV-TRS-16** | سند GL هر سند خزانه برای هر ابزار سطری با همان مبلغ، همان حساب کلید ابزار و همان بُعد منبع وجه دارد (`source_line_ref = inst:<n>`). پس ماندهٔ هر منبع از GL = جمع اسناد آن | سرویس (`domain/posting.py`) + `ledger.check_control_accounts` | `tests/integration/treasury/test_money_document_posting.py::test_gl_lines_match_instruments`، `::test_fund_balance_equals_documents` |
 
 ### ۷-۲. چک (CHQ)
@@ -2004,9 +2112,9 @@ BusinessDayService.close: همهٔ شیفت‌ها بسته (تریگر؛ باز
 | **INV-CHQ-09** | چک صادره در وجه حامل نیست: ذی‌نفع اجباری است | CHECK `cheque_no_bearer` | `T11 INV-CHQ-09 bearer cheque forbidden` |
 | **INV-CHQ-10** | رنگ اعتباری فقط از استعلام ثبت‌شده و از کاتالوگ داده‌ای می‌آید. استعلام قدیمی‌تر رنگ تازه‌تر را بازنویسی نمی‌کند. استعلام فقط برای چک دریافتی است | FK به `ref.sayad_credit_status`؛ تریگر (`HK_CHQ_SAYAD_COLOR`، `HK_CHQ_SAYAD_INQUIRY`) | `T11 INV-CHQ-10 colour only from a recorded inquiry`، `colour from the data-driven catalog`، `T11 older inquiry does not override`، `inquiry only for received cheques` |
 | **INV-CHQ-11** | وضعیت صیاد هر جهت فقط رو به جلو و در مجموعهٔ همان جهت است. وضعیت حقوقی هم فقط رو به جلو است | تریگر (`HK_CHQ_SAYAD_TRANSITION`، `HK_CHQ_LEGAL_TRANSITION`) | `T11 INV-CHQ-11 sayad state forward only`، `sayad states per direction`، `T11 legal status forward only` |
-| **INV-CHQ-12** | ستون‌های ثابت چک (مبلغ، سررسید، جهت، کاربرد، شناسهٔ صیاد، صادرکننده، برگ) پس از ثبت تغییرناپذیرند | تریگر `freeze_columns` (`HK_TRS_IMMUTABLE_FIELD`) | `T09 INV-CHQ-12 amount immutable`، `due date immutable` |
+| **INV-CHQ-12** | ستون‌های ثابت چک (مبلغ، سررسید، جهت، کاربرد، شناسهٔ صیاد، صادرکننده، برگ) پس از ثبت تغییرناپذیرند | تریگر `cheque_before_write` (فهرست `k_frozen`؛ `HK_TRS_IMMUTABLE_FIELD`) | `T09 INV-CHQ-12 amount immutable`، `due date immutable` |
 | **INV-CHQ-13** | قالب سند هر گذار از نظر توکن مبلغ تراز است و فقط کلیدهای ثبت‌شده و نمادهای مجاز را دارد | CHECK کاتالوگ + آزمون ساختاری | `T01 INV-CHQ-13 every journal template balances by amount tokens`، `template keys exist` |
-| **INV-CHQ-14** | در هر وضعیت «نزد ما»، رویداد آخر حساب و بُعد محل نگهداری را با مبلغ = مانده ثبت می‌کند. زیردفتر چک (`cheque_holdings`) در هر تاریخ با GL حساب‌های کنترل برابر است. سند GL بدون رویداد چک کشف می‌شود | `cheque_event_guard` (`HK_CHQ_HOLDING`، `HK_CHQ_AFTER_VALUES`)؛ `ledger.subledger_source` + `ledger.check_control_accounts` | `T09 INV-CHQ-14 holding state records its holding account`، `T10 INV-CHQ-14 holding amount = outstanding after partial collection`، `T22 INV-CHQ-14 cheque subledger = GL as of 2026-04-15 (in hand)`، `... 2026-04-30 (deposited)`، `GL posting without a cheque event is detected` |
+| **INV-CHQ-14** | در هر وضعیت «نزد ما»، رویداد آخر حساب و بُعد محل نگهداری را با مبلغ = مانده ثبت می‌کند و سند گذار سطر همان حساب را در سمت ماهیت آن دارد (بدهکار برای 1202، 1203، 1204 و 2501؛ بستانکار برای اسناد پرداختنی 3102 و 4103؛ RV-TP-24). زیردفتر چک (`cheque_holdings`، با علامت GL: پرداختنی منفی) در هر تاریخ با GL حساب‌های کنترل برابر است، از جمله چک برگشتی، دریافتنی بلندمدت و پرداختنی جاری و بلندمدت. سند GL بدون رویداد چک کشف می‌شود | `cheque_event_guard` (`HK_CHQ_HOLDING`، `HK_CHQ_AFTER_VALUES`، `HK_CHQ_JOURNAL_SOURCE`)؛ `ledger.subledger_source` + `ledger.check_control_accounts` | `T09 INV-CHQ-14 holding state records its holding account`، `T10 INV-CHQ-14 holding amount = outstanding after partial collection`، `T22 INV-CHQ-14 cheque subledger = GL as of 2026-04-15 (in hand)`، `... 2026-04-30 (deposited)`، `GL posting without a cheque event is detected`، `T22 RV-TP-24 INV-CHQ-14 bounced, long-term and payable cheques = GL as of …`، `T22 RV-TP-24 the issue journal credits the notes payable holding account (its normal side)`، `T22 RV-TP-24 GL postings on 1204 and 4103 without a cheque event are both detected` |
 | **INV-CHQ-15** | چک واردشده از مهاجرت فقط با گذار `IMP_*` و بدون سند ثبت می‌شود (مانده از سند افتتاحیه است). گذار import برای چک غیرمهاجرتی ممنوع است | `cheque_event_guard` (`HK_CHQ_IMPORT_ORIGIN`) | `T11 INV-CHQ-15 imported cheque has no new journal (balance comes from opening)`، `T11 import transitions only for migrated cheques`، `import event describes the registered cheque` |
 | **INV-CHQ-16** | با `sayad_accept_required = block`، واگذاری و خرج چک دریافتیِ غیر `accepted` فقط با مجوز `treasury.cheque.override_sayad` و ممیزی ممکن است. با `warn` هشدار در پاسخ می‌آید | سرویس `ChequeService.transition` | `tests/unit/treasury/test_cheque_service.py::test_sayad_gate_off_warn_block`، `::test_sayad_override_audited` |
 | **INV-CHQ-18** | هر گذار چک که ارزش را به حساب کنترل اشخاص می‌برد (برگشت به دریافتنی، باقی‌ماندهٔ وصول بخشی، هزینهٔ واخواست، تسویه و تعویض برگشتی، برگشت از ثالث، عودت، برگشت چک ما، خرج) برای هر سطر آن حساب قلم بازِ همان حساب، شخص، سمت و مبلغ پایه دارد (منبع `treasury.cheque`، کلید `lower(code):seq[:n]`). undo اقلام همان گذار را باطل می‌کند و ابطال ثبت چک همهٔ اقلامش را (RV-TP-11، RV-X2-01) | قید deferred `cheque_event_open_items_check` (`HK_CHQ_OPEN_ITEM`) | `T37 RV-TP-11 a cheque bounce to the party receivable registers its open item`، `undo of a transition cancels the open items it registered`، `cancelling a cheque registration cancels its open items` |
@@ -2064,6 +2172,9 @@ BusinessDayService.close: همهٔ شیفت‌ها بسته (تریگر؛ باز
 | **INV-POS-16** | پرداخت نسیهٔ رسید فقط به نام مشتری همان رسید است و هرگز مشتری عمومی بی‌نام (RV-TP-16) | قید deferred (`HK_POS_ON_ACCOUNT_PARTY`) | `T33 RV-TP-16 on-account to the anonymous walk-in party rejected`، `… to a third party rejected`، `on-account to the named ticket customer accepted` |
 | **INV-POS-17** | taxid صادرشدهٔ دستگاه نوع (`tax_inty`) و الگوی (`tax_inp`) صورتحساب را دارد. نوع ۲ هرگز نسیه نیست (INV-SAL-15). نوع ۱ خریدار شناخته‌شده دارد (RV-X2-16) | CHECK `ticket_tax_pair`؛ قید deferred (`HK_POS_TYPE2_CASH_ONLY`، `HK_POS_TYPE1_BUYER`) | `T33 RV-X2-16 a type-2 Moadian invoice is never on account`، `… a type-1 Moadian invoice needs an identified buyer`، `… a device taxid records its invoice type and pattern` |
 | **INV-POS-18** | سطر کالای سریالی یا دسته‌ای سریال و دسته‌اش را در `ticket_line_tracking` دارد: یک سریال = یک واحد، جمع مقدار ردیابی = مقدار سطر، و فقط با رسید نوشته می‌شود (RV-TP-09) | CHECK `tracking_serial_unit`؛ قید deferred (`HK_POS_TRACKING_QTY`)؛ `ticket_child_guard` | `T33 RV-TP-09 serial/batch quantities add up to the line quantity`، `T33 one serial number is one unit`، `T33 RV-TP-09 a serialized sale stores its serial numbers`، `T33 tracking rows are written only with their ticket` |
+| **INV-POS-19** | شمارهٔ رسید همان شمارهٔ قانونی فاکتور است: روی سری `pos.ticket` «دستگاهی» و پیشونددار همان دستگاه و شرکت، برای همین رسید و با همان متن ثبت شده است؛ فاکتور صندوقی که رسید به آن ثبت می‌شود همان `number_issued_id` و `pos_ticket_id` = رسید و همان سند مؤدیان را دارد و `posted` است؛ رسید خزانهٔ پیوسته سند ثبت‌شده با `origin='pos'` همین رسید یا شیفتش است (D3-6، CR-C18) | تریگر `ticket_guard` (`HK_POS_TICKET_NUMBER`)؛ قید deferred `ticket_link_check` (`HK_POS_TICKET_SALES_LINK`، `HK_POS_TICKET_RECEIPT_LINK`)؛ CHECK و تریگر ۰۵ (`HK_COMMERCE_NUMBER_LINK`)؛ CHECK پیشوند core | `T39 D3-6 printed receipt number equals the legal number issued to the ticket`، `… a device number issued to another document cannot be reused by a ticket`، `T39 CR-C18 a ticket cannot be posted to an invoice that does not exist`، `T39 D3-6 the POS invoice carries the receipt number (same number_issued_id)`، `T39 CR-C18 a ticket is posted only to a posted invoice`، `… the ticket Moadian document is the one of its invoice`، `… a ticket links only a treasury document of origin pos`؛ 99 C4 |
+| **INV-POS-20** | تعویض دو رسید است (مرجوعی سپس فروش) با `exchange_ref` مشترک؛ `exchange_credit` فقط در تعویض، منفی در مرجوعی و مثبت در فروش، و فروش دقیقاً اعتبار مرجوعیِ همان دستگاه و مشتری را با دنبالهٔ بزرگ‌تر مصرف می‌کند؛ هر تعویض حداکثر یک مرجوعی و یک فروش دارد (CR-C18، RV-X2-04) | قید deferred `ticket_check` (`HK_POS_EXCHANGE`)؛ CHECK نوع رسید؛ ایندکس یکتای `ticket_exchange_uq` | `T39 RV-X2-04 an exchange return settles through exchange_credit`، `… the sale uses exactly the credit of its return (net settlement)`، `… an exchange is two tickets, each with its own legal number`، `… one return and one sale per exchange` |
+| **INV-POS-21** | شرکت آزمایشی تمرین انتقال داده پایانهٔ صندوق فعال ندارد (D3-3، D3-6) | تریگر `terminal_guard` (`HK_POS_TERMINAL_REHEARSAL`) | `T39 D3-3 a migration rehearsal company never runs an active POS terminal` |
 | **INV-POS-15** | پایانه‌ای با صورتحساب مالیاتی ارسال‌نشده، پیش از گذشتن `مهلت − warn_before_deadline_h`، روی دستگاه بنر مسدودکننده و در سرور اعلان اجباری مدیر دارد. مهلت فقط از پارامتر تاریخ‌دار قواعد خوانده می‌شود | دستگاه + job `pos.tax.deadline_watch` | `packages/pos-core/test/offline-limits.test.ts::deadline_banner`، `tests/integration/pos/test_tax_deadline_watch.py::test_alert_before_deadline`، `::test_reads_rule_param` |
 
 ### ۷-۶. همگام‌سازی (SYNC) و لبه (EDGE)
@@ -2085,6 +2196,7 @@ BusinessDayService.close: همهٔ شیفت‌ها بسته (تریگر؛ باز
 | **INV-SYNC-13** | در نشست آفلاین، فروش پس از `max_hours` یا با گذر از سقف مبلغ یا نسیه روی دستگاه مسدود است. سرور نشستِ گذرکرده را `limit_exceeded` علامت می‌زند و اعلان می‌دهد | دستگاه + `pos.offline_session` | `packages/pos-core/test/offline-limits.test.ts`، `tests/integration/pos/test_offline_session.py::test_limit_exceeded_flagged` |
 | **INV-SYNC-14** | فرمان فروش با امضای معتبر هرگز دور ریخته نمی‌شود: نتیجهٔ آن `applied`، `review` یا `deferred` است. `rejected` فقط برای کدهای امنیتی (ابطال دستگاه، امضا) است و داده‌اش در `device_command` می‌ماند | سرویس `SyncProcessService` + جدول سیاست §۵-۱۷ | `tests/property/pos/test_conflict_policy.py::test_signed_sale_never_lost` (hypothesis: SKU، قیمت، موجودی، دوره، اعتبار تصادفی) |
 | **INV-SYNC-15** | پردازش دوباره یا موازی یک فرمان سند تکراری نمی‌سازد (یکتایی `origin`، `cmd_id` رسید، `number_issued_id`) | سرویس + INV-TRS-11 و INV-POS-06 | `tests/property/pos/test_sync_processor_stateful.py::SyncMachine` (hypothesis stateful: push تکراری، crash میان پردازش، دو worker) |
+| **INV-SYNC-16** | در مستأجر `read_only` یا `suspended` فقط push و پردازش فرمان می‌نویسند؛ فرمانی با `occurred_at > core.tenant.status_since` نه رسید می‌سازد، نه ثبت و نه `applied` می‌شود و در review با `pos.tenant_read_only` می‌ماند تا مستأجر `active` شود؛ `exporting` و `archived` حتی push را رد می‌کنند (RV-X2-09) | حصار نوشتن core + فهرست مجاز؛ `pos.assert_tenant_accepts` در `ticket_guard` و `command_outcome_guard` (`HK_POS_TENANT_READ_ONLY`، `HK_SYNC_OUTCOME`) | `T40 RV-X2-09 …` (۱۱ ادعا: حصار بیرون از فهرست، push در read_only، claim کار، رسید و applied پیش از status_since، رد رسید، applied و ثبت پس از آن، requeue فقط پس از active، exporting) |
 | **INV-POSEDGE-01** | لبه هیچ سند حسابداری، فروش یا خزانه نمی‌سازد. فقط ذخیره و رله می‌کند و فرمان‌های سفارش خودش را با زنجیرهٔ جدا امضا می‌کند | نقش پایگاه دادهٔ لبه بدون دسترسی نوشتن به این اسکیماها؛ کد لبه بدون این سرویس‌ها | `tests/edge/test_edge_scope.py::test_edge_never_posts` |
 | **INV-POSEDGE-02** | ابر هم امضای پاکت لبه و هم امضای هر فرمان با کلید پایانهٔ خودش را می‌سنجد. لبه نمی‌تواند فرمان پایانه را بسازد یا تغییر دهد | سرویس `SyncIngestService.push` | `tests/unit/pos/test_sync_ingest.py::test_edge_relay_verifies_both_signatures`، `::test_edge_cannot_forge_terminal_command` |
 | **INV-POSEDGE-03** | پایانه فرمان را فقط پس از `acked_by_cloud` پاک می‌کند، حتی اگر لبه ack محلی داده باشد | `packages/sync` | `packages/sync/test/edge-ack.test.ts::deletes_only_after_cloud_ack` |
@@ -2097,7 +2209,8 @@ BusinessDayService.close: همهٔ شیفت‌ها بسته (تریگر؛ باز
 | **INV-POSSEC-02** | `hk_readonly` (و `hk_reports`) همه را می‌خواند به‌جز ستون‌های راز `gateway_account.credentials_sealed`، `gateway_payment.link_token_hash` و `card_hash` (HMAC کلیددار) و `edge_node.enrollment_code_hash`، و چیزی نمی‌نویسد. هر ستون راز در `export_table_registry.secret_columns` اعلام شده است و در خروجی ساده نمی‌آید (RV-IT2-11) | GRANT ستونی از روی رجیستری | `T21 readonly sees tenant rows`، `readonly cannot read sealed credentials`، `T21 RV-IT2-11 readonly cannot read edge enrollment hash` (و link token hash، card hash)، `T30 RV-IT2-11 every secret hash column is declared in the export registry`، `readonly cannot write` |
 | **INV-POSSEC-03** | هر جدول مستأجری این بخش RLS اجباری دارد، در `core.export_table_registry` ثبت است (راز با `hook`)، و GRANTهایش حداقلی است (فقط‌افزودنی: `SELECT, INSERT`؛ کاتالوگ: `SELECT`) | `core.security_lint()` | `tests/db/test_security_lint.py::test_no_findings_for_module[treasury]` و `[pos]` (اجرا شد: ۰ یافته) |
 | **INV-POSSEC-04** | اعتبارنامهٔ درگاه فقط مهروموم‌شده (envelope با کلید مستأجر) ذخیره می‌شود و هرگز در پاسخ API، لاگ، رخدادنگار یا خروجی ساده دیده نمی‌شود | `KeyManager.seal`؛ فیلتر redaction لاگ؛ hook خروجی | `tests/unit/treasury/test_gateway_credentials.py::test_never_returned`، `::test_redacted_in_logs`، `tests/integration/core/test_export.py::test_gateway_credentials_resealed` |
-| **INV-POSSEC-05** | principal دستیار هوشمند فقط می‌خواند و پیش‌نویس می‌سازد. هر مسیر ثبت، گذار چک، تطبیق، تسویه، لینک پرداخت و فرمان صندوق برای او ۴۰۳ است | وابستگی FastAPI `forbid_ai_principal` روی routerها (C-L17 بخش ۰۳) | `tests/integration/assistant/test_assistant_scope.py::test_post_endpoints_forbidden[treasury]` و `[pos]`، `::test_draft_allowed` |
+| **INV-POSSEC-05** | principal دستیار هوشمند فقط می‌خواند و (در نسخه‌های بعد) پیش‌نویس می‌سازد؛ v1 هیچ پیش‌نویس خزانه ندارد (§۵-۲۷). هر مسیر ثبت، گذار چک، تطبیق، تسویه، لینک پرداخت و فرمان صندوق برای او ۴۰۳ است | وابستگی FastAPI `forbid_ai_principal` روی routerها (C-L17 بخش ۰۳) | `tests/integration/assistant/test_assistant_scope.py::test_post_endpoints_forbidden[treasury]` و `[pos]` |
+| **INV-POSSEC-06** | در تراکنشی که `app.actor_via` آن دستیار یا ناشناخته است، هیچ ردیف قطعی treasury و pos درج نمی‌شود و هیچ سندی به وضعیت قطعی نمی‌رود (لایهٔ دوم INV-POSSEC-05؛ 10:C-AS-02) | تریگر `"0_actor_via_guard"` (`core.forbid_actor_via`) روی ۱۹ جدول (`HK_CORE_ACTOR_VIA`) | `T39 RV-CORE-26 every final posting table of treasury and pos carries the assistant guard`، `… cannot settle open items`، `… cannot move a cheque`، `… cannot store a POS ticket`، `… cannot write a posted document`، `… cannot post a petty cash claim`، `… drafts are not posting rows` |
 
 **جمع:** ۱۰۰ ناوردایی: TRS ۲۰، CHQ ۱۸، CRD ۳، GW ۸، BNK ۱۰، POS ۱۸، SYNC ۱۵، POSEDGE ۳ و POSSEC ۵ (۷۸ با سد پایگاه داده‌ای و آزمون SQL، یکی با `core.security_lint()`، ۲۱ سرویسی، کلاینتی یا CI).
 - ۷۸ مورد سد پایگاه داده‌ای دارند و در فایل آزمون SQL سبزند.
@@ -2113,9 +2226,13 @@ BusinessDayService.close: همهٔ شیفت‌ها بسته (تریگر؛ باز
 | دو کاربر هم‌زمان یک پیش‌نویس را ثبت می‌کنند | `If-Match` و قفل ردیف. دومی `412` می‌گیرد. idempotency همان کلید پاسخ ذخیره‌شده را برمی‌گرداند |
 | ثبت سند با تاریخ در دورهٔ بسته، بستهٔ نرم، قفل ماژول یا قطعی | ledger یکی از `ledger.period.closed`، `ledger.period.soft_closed`، `ledger.period.module_locked` یا `ledger.period.finalized` (همه ۴۰۹؛ 03:1039، R-ERR) را برمی‌گرداند. treasury و pos هر چهار را می‌گیرند و سند پیش‌نویس (یا رسید صندوق `review`) می‌ماند؛ پاسخ API همان کد ledger است |
 | رسید بیش از ماندهٔ فاکتور (پیش‌دریافت) | مازاد به سطر `party_advance` یا قلم بستانکار باز می‌رود. UI پیشنهاد تخصیص بعدی می‌دهد |
-| ارز خارجی | v1: سند ارزی با نرخ ثبت‌شدهٔ ledger. تخصیص فقط بین اقلام هم‌ارز است. تفاوت پایهٔ مصرف‌شدهٔ دو قلم (نرخ فاکتور ≠ نرخ دریافت) سود یا زیان تسعیر تحقق‌یافته است و در همان تراکنش با سند `treasury.allocation/<id>` ثبت می‌شود؛ بدون آن `HK_TRS_ALLOC_FX_JOURNAL` (INV-TRS-19، RV-X3-01). تسعیر پایان دوره (unrealized) پرسش باز صاحب محصول دربارهٔ ۰۳ است (C-L15) |
+| ارز خارجی | v1: سند ارزی با نرخ ثبت‌شدهٔ ledger. تخصیص فقط بین اقلام هم‌ارز است. تفاوت پایهٔ مصرف‌شدهٔ دو قلم (نرخ فاکتور ≠ نرخ دریافت) سود یا زیان تسعیر تحقق‌یافته است و در همان تراکنش با سند `treasury.allocation/<id>` ثبت می‌شود؛ بدون آن `HK_TRS_ALLOC_FX_JOURNAL` (INV-TRS-19، RV-X3-01). تسعیر پایان دوره (unrealized) در v1 است (D3-4؛ D-T38): حساب بانک و صندوق ارزی و حساب‌های کنترل اشخاص با سند `fx_revaluation` ۰۳ و برگشت روز بعد؛ زیردفترها و مغایرت‌گیری بانک (به ارز حساب) دست نمی‌خورند |
+| حساب نگاشتی که عملیات لازم دارد حذف یا تعریف‌نشده است (D3-7) | عملیات پیش از هر نوشتن با `409 ledger.mapping.setup_required` و فهرست «کار راه‌اندازی» (`treasury.flow_setup_tasks`) متوقف می‌شود؛ هرگز شکست هنگام ثبت نیست. فرمان صندوق به review می‌رود (D-T39) |
+| سند دریافت/پرداخت با درخواست تأیید در انتظار یا ردشده | ثبت رد می‌شود (`409 core.approval.required`)؛ پیش‌نویس می‌ماند. درخواست سند دیگر قابل پیوند نیست (FK چهارستونی؛ RV-CORE-26) |
+| پرداخت حقوق یک اجرا در دو نوبت | سند اول `origin='payroll'`، `origin_ref` = اجرا؛ نوبت بعدی (مثلاً کارمند غایب) سند `manual` با تخصیص به قلم باز همان فیش (یکتایی مبدأ، INV-TRS-11؛ CR-CMP-23) |
+| فاکتور اقساطی با چک برای هر قسط | یک قلم باز برای هر قسط (`inst:<seq>`، سررسید قسط)؛ رسید با ابزار چک برای هر قسط و تخصیص به همان قلم؛ `cheque_ref` قسط در sales (RV-X3-03) |
 | مطالبهٔ وصول‌نشدنی | `WriteOffService` با تأیید (critical): سند هزینه، قلم بستانکار و تخصیص `write_off`؛ گزارش سنی آن را نشان نمی‌دهد و زیردفتر = GL می‌ماند. وصول بعدی: اول برگشت سوخت (INV-TRS-20)، سپس دریافت عادی |
-| سند دستی روی دریافتنی یا پرداختنی تجاری بی‌قلم باز | `ledger.check_control_accounts` اختلاف زیردفتر `party` را نشان می‌دهد (INV-TRS-18). ۰۳ باید `allowed_source_modules` این حساب‌ها را به ماژول‌های صاحب قلم باز محدود کند (§۱۳) |
+| سند دستی روی دریافتنی یا پرداختنی تجاری بی‌قلم باز | پیش از ثبت رد می‌شود (`HK_LEDGER_CONTROL_ACCOUNT`؛ 1201 و 3101 فقط از `sales`، `purchase`، `treasury`، `payroll` و `migration`؛ CR-T18). باگ یکی از این ماژول‌ها را `ledger.check_control_accounts` به‌صورت اختلاف زیردفتر `party` نشان می‌دهد (INV-TRS-18) |
 | لغو فاکتوری که تسویه شده | sales `OpenItemService.cancel_by_source` را صدا می‌زند و `HK_TRS_OPEN_ITEM_ALLOCATED` (۴۰۹ `treasury.document.allocated`) می‌گیرد. اول تخصیص‌ها برگشت می‌خورند |
 | ادغام دو شخص با اقلام باز | اقلام قطعی دست‌نخورده می‌مانند. تخصیص بین اقلام بازنده و جانشین مجاز است (INV-TRS-08). گزارش‌ها با `canonical_party` جمع می‌زنند |
 | کسری صندوق بیش از آستانه | `approval_request`. تا تأیید، شمارش ثبت‌نشده می‌ماند. شیفت بسته می‌شود ولی سند کسری در صف است |
@@ -2190,6 +2307,14 @@ BusinessDayService.close: همهٔ شیفت‌ها بسته (تریگر؛ باز
 | کالایی که در سرور حذف شده آفلاین فروخته شد | پذیرش و گزارش «فروش کالای غیرفعال» |
 | مشتری تازهٔ آفلاین با کد ملی موجود | پیوند خودکار با `client_id_alias` |
 | فروش نسیه آفلاین بیش از سقف اعتبار | پذیرش، توقیف پیشنهادی و اعلان |
+| مستأجر به‌خاطر بدهی `read_only` شد و کافه هنوز فروش آفلاین همگام‌نشده دارد | push پذیرفته است. فروش پیش از `status_since` رسید، فاکتور، سند مؤدیان و رسید خزانه می‌گیرد و سند مؤدیان در مهلت فرستاده می‌شود؛ فروش پس از آن در review (`pos.tenant_read_only`) تا بازگشت به `active` (D-T37، INV-SYNC-16) |
+| مستأجر `exporting` یا `archived` | push با ۴۲۳ رد می‌شود؛ دستگاه صف را نگه می‌دارد و پس از بازگشت می‌فرستد |
+| شمارهٔ رسید دستگاه با شمارهٔ ثبت‌شده نمی‌خواند (باگ یا دستکاری) | رسید ساخته نمی‌شود (`HK_POS_TICKET_NUMBER`) و فرمان review می‌شود؛ شمارهٔ قانونی دوم ساخته نمی‌شود (D3-6) |
+| تعویض: رسید مرجوعی رسید ولی فروش آن هرگز نیامد (دستگاه از دست رفت) | قلم بستانکار مرجوعی باز می‌ماند (اعتبار مشتری)؛ گزارش «تعویض ناتمام» با `exchange_ref` |
+| تعویض که مبلغ فروش از اعتبار کمتر است | اعتبار کامل مصرف و مابه‌التفاوت با پرداخت نقدی منفی در رسید فروش پس داده می‌شود |
+| ضایعات سطر ارسال‌شده | رویداد `pos.order.line_wasted` با `bom_id`، انبار و تاریخ ضایعات؛ inventory مصرف مواد را ضایعات ثبت می‌کند (RV-TP-14) |
+| صندوق در شرکت آزمایشی انتقال داده | پایانهٔ فعال رد می‌شود (`HK_POS_TERMINAL_REHEARSAL`؛ D3-3) |
+| اعتبار پیامک مستأجر تمام شد | یادآور چک و پیامک یادآوری بدهی متوقف و پیش‌تر هشدار داده می‌شود؛ هشدار مهلت مؤدیان درون‌برنامه‌ای می‌ماند (D3-5) |
 
 ## ۹. برنامهٔ آزمون
 
@@ -2201,11 +2326,17 @@ BusinessDayService.close: همهٔ شیفت‌ها بسته (تریگر؛ باز
   - بخش ۲ با `SET ROLE hk_app` اجرا می‌شود (نه مالک، NOBYPASSRLS). موارد deferred درون زیرتراکنش `tp_expect` با `SET CONSTRAINTS ALL IMMEDIATE` آزموده می‌شوند.
   - بخش ۳: جداسازی مستأجر (T20)، `hk_readonly` (T21) و زیردفتر چک = GL (T22).
   - گروه‌های T30 تا T38 آزمون‌های بازگشت یافته‌های بازبینی‌اند (برچسب هر ادعا شناسهٔ یافته را دارد): T30 قراردادهای کاتالوگ، T31 شمارهٔ کارت در متن آزاد، T32 رسید = payload امضاشده، T33 قیدهای رسید، **T34 همروندی واقعی با دو نشست `dblink`** (سقف مرجوعی و تقسیم، بستن روز در برابر باز کردن شیفت)، T35 کارت/شرکت/ارز/مغایرت/درگاه/واحد خرد، T36 چک، T37 زیردفتر اشخاص، اثر چک، سوخت، تسعیر و تنخواه، T38 جهش‌های بازماندهٔ بازبینی.
-- **پوشش:** ۴۷۵ ادعا (۱۱۱ `tp_assert`، ۳۵۲ `tp_expect` و ۱۲ `tp_ok`) در ۳۵ گروه. هر کد خطای `HK_*` فایل (۱۳۰ کد، با دو کد پیش‌شرط `HK_ENCODING` و `HK_PREREQ` در سرآیند) دست‌کم یک آزمون منفی با الگوی دقیق دارد.
+  - **T39** (دور سوم و درخواست‌های بین‌بخشی): یال برچسب‌دار pos → ledger (RV-ARCH-08)؛ شمارهٔ رسید = شمارهٔ قانونی فاکتور و پیوند فاکتور، سند مؤدیان و رسید خزانه (D3-6، CR-C18؛ در زنجیرهٔ مستقل با جدول خُرد `sales.invoice` که پایان گروه حذف می‌شود، و روی کپی یکپارچه فقط مورد منفی، چون مثبت را 99 C4 می‌سنجد)؛ تعویض دو رسیدی (RV-X2-04)؛ FK چهارستونی تأیید و `approval_assert_approved`، نگهبان دستیار روی ۱۹ جدول و مدل‌های چاپ (RV-CORE-26)؛ کد بُعد کارتخوان (CR-T10)؛ شرکت آزمایشی (D3-3)؛ آمادگی جریان‌ها (D3-7)؛ اقلام باز اقساط (RV-X3-03)؛ رد سند دستی روی دریافتنی (RV-IT2-04)؛ تسعیر و زیردفتر اشخاص (D3-4).
+  - **T22 (افزوده، RV-TP-24):** زیردفتر چک = GL برای چک برگشتی (1204)، دریافتنی بلندمدت (2501) و پرداختنی بلندمدت و جاری (4103 و 3102 با P7) در چهار تاریخ؛ سند گذار پرداختنی سطر بستانکار نگهداری دارد.
+  - **T40 (RV-X2-09):** مستأجر B `read_only`: حصار نوشتن، push، claim کار `pos.command.process`، رسید و applied فرمان پیش از `status_since`، رد رسید، ثبت و applied فرمان پس از آن، review با `pos.tenant_read_only` و requeue فقط پس از `active`، و رد push در `exporting`.
+  - **T41 (RV-TP-12، گام `mutation:treasury_pos`):** ۳۶ ادعای منفی که متن پیام همان محل raise را می‌خوانند، نه فقط کد، برای محل‌هایی که لایهٔ دیگری (FK، UNIQUE، GRANT یا محل دیگری با همان کد) پیش‌تر همان خطا را می‌داد: شرکت منبع وجه و ارائه‌دهندهٔ حساب درگاه، ابطال پیش‌نویس و جابه‌جایی سطر سند، تخصیص غیرفعال، حذف شمارش و تنخواه ثبت‌شده، پیوند جبران یک‌بار، برگ تازه، `last_event_seq` تازه، نخستین رویداد، منبع وجه و مقادیر «پس از» گذار، برگ چک تبدیل‌شده، RRN، تسویهٔ کارت، وضعیت آغازین درگاه، سطر صورتحساب و قلم تطبیق، هویت روز کاری و سفارش و سطر آن، شمارندهٔ صورتحساب، رسید ثبت‌شده در درج، همگام‌سازی، نتیجهٔ فرمان، و `stream_change` با postgres (لایهٔ دوم پشت GRANT). همهٔ آماده‌سازی‌ها برمی‌گردند.
+  - **قابل‌حمل بودن (RV-X2-08):** fixture رسید ثبت‌شدهٔ T18 روی کپی یکپارچه، که شناسهٔ فاکتورش ساختگی است، فقط همان یک نوشتن را با `session_replication_role = replica` انجام می‌دهد؛ همهٔ ادعاها دست‌نخورده‌اند.
+- **پوشش:** ۵۸۱ ادعا (۱۴۲ `tp_assert`، ۴۲۵ `tp_expect` و ۱۴ `tp_ok`) در ۳۸ گروه. هر کد خطای `HK_*` فایل (۱۳۶ کد، با دو کد پیش‌شرط `HK_ENCODING` و `HK_PREREQ` در سرآیند) دست‌کم یک آزمون منفی با الگوی دقیق دارد.
 - **آزمون جهش (R-QUALITY، RV-TP-12):** هر جهش یک شرط تریگر یا قید را حذف یا تضعیف می‌کند؛ اجرا: پایگاه تازه، اعمال فایل جهش‌یافته، اجرای کامل آزمون.
   - ۵۵ جهش هدفمند بازبین: ۴۶ کشته؛ ۷ بی‌موضوع چون آن کد بازنویسی شد (نسخهٔ بازهدف‌شدهٔ هر ۷ روی کد تازه کشته شد)؛ ۲ هم‌ارز.
   - ۶۲ جهش روی کد تازه یا بازنویسی‌شدهٔ همین دور: همه کشته جز یک هم‌ارز.
   - سه جهش **هم‌ارز** رفتار را عوض نمی‌کنند: `crd_foreign_terminal_ok` (پایانهٔ شرکت دیگر پیش‌تر با FK سه‌ستونی و `card_txn_guard` رد می‌شود و `terminal_id` منجمد است)، `gw_irt_fraction_ok` (`api_amount` ستون عدد صحیح است) و `leaf_void_active` (برگ unused با چک فعال با `cheque_leaf_sync` دست‌نیافتنی است).
+  - گام `mutation:treasury_pos` هارنس (هر `PERFORM core.raise_hk(` با تابع بی‌اثر؛ آشتی دور سوم): ۱۰ محل تازه یا تغییریافتهٔ این دور (`HK_POS_TENANT_READ_ONLY`، `HK_POS_TICKET_NUMBER`، `HK_POS_TICKET_SALES_LINK`، `HK_POS_TICKET_RECEIPT_LINK`، دو `HK_POS_EXCHANGE`، `HK_POS_TERMINAL_REHEARSAL`، `HK_CHQ_JOURNAL_SOURCE`، `HK_SYNC_OUTCOME`، `HK_TRS_FUND_DIMENSION`) همه کشته شدند. اجرای کامل گام پیش از T41، ۳۷ بازماندهٔ پیشین (موجود در HEAD) نشان داد: یکی کد مردهٔ `treasury.freeze_columns` بود (بی تریگر؛ برداشته شد، CR-T12) و ۳۶ محل دیگر را T41 می‌کشد. فهرست مجاز `MUT_ALLOW` برای این بخش خالی است و گام بی‌استثنا سبز است.
 - **اجرا:** فرمان‌ها در سرآیند فایل‌اند. خروجی موفق `ALL 40_treasury_pos TESTS PASSED` است.
 - **CI:** `pytest tests/db/test_sql_suites.py::test_treasury_pos_sql_suite` روی PostgreSQL 18 واقعی.
 - **ادغام:** FKهای بین‌ماژولی §۱۲ روی `inventory.warehouse` و `sales.invoice` واقعی (`30_commerce.sql`) و stub برای `tax` در تراکنش برگشتی سنجیده شدند.
@@ -2252,12 +2383,17 @@ BusinessDayService.close: همهٔ شیفت‌ها بسته (تریگر؛ باز
 - `tests/integration/pos/test_sync_end_to_end.py`: دستگاه شبیه‌سازی‌شده ⇒ push ⇒ پردازش ⇒ سند فروش (sales جعلی یا واقعی) + رسید خزانه + کسری شیفت.
 - `tests/integration/pos/test_offline_session.py`، `test_tax_deadline_watch.py`، `test_sync_durability.py` (kill کارگر میان تراکنش).
 - `tests/contract/payments/test_adapter_mapping.py`: جدول نگاشت کد هر آداپتر.
-- `tests/contract/sales_pos/test_post_from_pos.py`: قرارداد `SalesInvoiceService.post_from_pos` با پیاده‌سازی بخش ۰۵ (رسید آزمون ⇒ فاکتور بدون نقض CHECKهای `sales.invoice_line`).
+- `tests/contract/sales_pos/test_post_from_pos.py`: قرارداد `SalesInvoiceService.post_from_pos` با پیاده‌سازی بخش ۰۵ (رسید آزمون ⇒ فاکتور بدون نقض CHECKهای `sales.invoice_line`)؛ `::test_invoice_number_is_receipt_number` (D3-6)، `::test_return_finds_original_line_by_pos_ticket_line_id` و `::test_exchange_is_two_invoices_with_net_settlement` (CR-C18)، `::test_rounding_and_service_charge_d_c30` (CR-C19).
+- `tests/integration/pos/test_read_only_tenant.py` (RV-X2-09، سرتاسری روی پایگاه یکپارچه): مستأجر `read_only` می‌شود ⇒ دستگاه فروش آفلاین پیش از `status_since` را push می‌کند ⇒ `pos.command.process` رسید، فاکتور فروش، سند مؤدیان (taxid دستگاه) و رسید خزانه را در یک UoW می‌سازد ⇒ کار `tax.moadian.send` سند را می‌فرستد (sandbox) و وضعیت `sent` می‌گیرد؛ فروش پس از `status_since` در review می‌ماند و پس از `active` پردازش می‌شود؛ `exporting` ⇒ ۴۲۳ و صف دستگاه دست‌نخورده. سدهای پایگاه داده‌ای همین جریان در T40 سبزند.
+- `tests/integration/treasury/test_flow_readiness.py` (D3-7): شرکت تازه با `ir.general` ⇒ همهٔ جریان‌ها آماده؛ نگاشت حذف‌شده (در ماژول غیرفعال) ⇒ `409 ledger.mapping.setup_required` پیش از هر نوشتن.
+- `tests/integration/treasury/test_fx_revaluation.py` (D3-4): بانک و صندوق دلاری و دریافتنی دلاری ⇒ تسعیر پایان دوره ⇒ مانده‌های پایه به نرخ پایانی؛ زیردفترها و صورت مغایرت دست‌نخورده؛ تخصیص بعدی سود/زیان تحقق‌یافته را نسبت به پایهٔ تاریخ سند ثبت می‌کند.
 
 ### ۹-۵. E2E (Playwright) و آشوب
 
 - **صندوق کافه:** باز کردن روز و شیفت، فروش با modifier، تقسیم صورتحساب، انعام، بستن شیفت با شمارش. پس از اتصال: گزارش Z = اسناد.
-- **آفلاین:** قطع شبکه (`context.setOffline`) ۲ ساعت شبیه‌سازی‌شده با ساعت جعلی، ۵۰۰ فروش، اتصال. همه `applied`، رسیدها با شمارهٔ پیوسته، اختلاف قیمت گزارش‌شده.
+- **آفلاین:** قطع شبکه (`context.setOffline`) ۲ ساعت شبیه‌سازی‌شده با ساعت جعلی، ۵۰۰ فروش، اتصال. همه `applied`، رسیدها با شمارهٔ پیوسته، اختلاف قیمت گزارش‌شده. شمارهٔ چاپ‌شدهٔ هر رسید = شمارهٔ فاکتور در گزارش فروش و در سند مؤدیان (D3-6).
+- **مستأجر محدودشده:** فروش آفلاین، سپس `read_only` کردن مستأجر از پنل مالک، سپس اتصال ⇒ فروش‌های پیش از محدودیت ثبت و به مؤدیان فرستاده می‌شوند (RV-X2-09).
+- **تعویض:** مرجوعی یک کالا و فروش کالای گران‌تر با پرداخت مابه‌التفاوت ⇒ دو رسید با دو شماره، دو فاکتور و دو سند مؤدیان؛ قلم‌های باز تسویه‌شده (CR-C18).
 - **سقف ۷۲ ساعت:** ساعت جعلی + ۷۲ ساعت ⇒ مسدود. بنر مهلت مؤدیان.
 - **چک:** دریافت چک در رسید، واگذاری گروهی، ورود صورتحساب، وصول خودکار با تطبیق، برگشت یکی، تسویهٔ نقدی برگشتی.
 - **درگاه:** لینک پرداخت روی فاکتور ⇒ sandbox ⇒ رسید و بسته شدن قلم باز.
@@ -2279,7 +2415,7 @@ BusinessDayService.close: همهٔ شیفت‌ها بسته (تریگر؛ باز
 
 | فاز | محتوا |
 |---|---|
-| **v1** | **خزانه:** همهٔ منابع وجه؛ سند دریافت و پرداخت چندابزاری؛ اقلام باز و زیردفتر اشخاص تطبیق‌پذیر با GL، تخصیص دستی و خودکار، تهاتر و طبقه‌بندی پیش‌دریافت؛ **تسعیر تحقق‌یافته در تسویهٔ ارزی** (RV-X3-01، هم‌خوان با ۰۳ §۱۰)؛ **سوخت مطالبات با تأیید و برگشت در وصول بعدی** (RV-X2-06)؛ ارزش افزودهٔ تنخواه با دفتر خرید مالیاتی؛ انتقال با وجوه در راه؛ شمارش نقد؛ تنخواه با صورت‌خرج و SoD؛ چک کامل (همهٔ گذارها، undo، ابطال، صیاد دستی، استعلام دستی، وضعیت حقوقی، چاپ، یادآور، گزارش‌ها، ورود مهاجرت از هلو، سپیدار و حسابفا طبق Q-G)؛ ورود صورتحساب با پروفایل عمومی و پروفایل‌های بانک‌های پایلوت؛ مغایرت‌گیری چهارمرحله‌ای و صورت مغایرت؛ کارتخوان با تسویهٔ بازه‌ای؛ درگاه برای زرین‌پال، زیبال و ملت؛ رابط پیامک با دو ارائه‌دهنده.<br>**صندوق:** پایانه، روز و شیفت، فروش، مرجوعی، تعویض، hold؛ رستوران بدون لبه (میز، کورس، modifier، ایستگاه، تقسیم، حق سرویس، انعام، بیرون‌بر)؛ پروتکل کامل آفلاین؛ سقف‌ها؛ مهلت مؤدیان؛ جریان‌ها؛ چاپ رسید و ایستگاه، کشو، بارکد و کارتخوان PSP از پل سخت‌افزار. صنف‌ها طبق Q-A: کافه و رستوران، کفش و پوشاک، لوازم برقی و SME عمومی |
+| **v1** | **خزانه:** همهٔ منابع وجه؛ سند دریافت و پرداخت چندابزاری؛ اقلام باز و زیردفتر اشخاص تطبیق‌پذیر با GL، تخصیص دستی و خودکار، تهاتر و طبقه‌بندی پیش‌دریافت؛ **تسعیر تحقق‌یافته در تسویهٔ ارزی** (RV-X3-01، هم‌خوان با ۰۳ §۱۰) و **تسعیر پایان دورهٔ بانک، صندوق و اشخاص ارزی** با سند ۰۳ (D3-4؛ D-T38)؛ آمادگی نگاشت پیش از هر عملیات با سرفصل کامل پیش‌فرض (D3-7؛ D-T39)؛ تأیید همین سند با FK چهارستونی (RV-CORE-26)؛ اقلام باز هر قسط فاکتور اقساطی (RV-X3-03)؛ **سوخت مطالبات با تأیید و برگشت در وصول بعدی** (RV-X2-06)؛ ارزش افزودهٔ تنخواه با دفتر خرید مالیاتی؛ انتقال با وجوه در راه؛ شمارش نقد؛ تنخواه با صورت‌خرج و SoD؛ چک کامل (همهٔ گذارها، undo، ابطال، صیاد دستی، استعلام دستی، وضعیت حقوقی، چاپ، یادآور، گزارش‌ها، ورود مهاجرت از هلو، سپیدار و حسابفا طبق Q-G)؛ ورود صورتحساب با پروفایل عمومی و پروفایل‌های بانک‌های پایلوت؛ مغایرت‌گیری چهارمرحله‌ای و صورت مغایرت؛ کارتخوان با تسویهٔ بازه‌ای؛ درگاه برای زرین‌پال، زیبال و ملت؛ رابط پیامک با دو ارائه‌دهنده.<br>**صندوق:** پایانه، روز و شیفت، فروش، مرجوعی، تعویض دو رسیدی (CR-C18)، hold؛ شمارهٔ رسید = شمارهٔ قانونی فاکتور (D3-6)؛ ادامهٔ همگام‌سازی فروش پیش از محدودیت در مستأجر فقط‌خواندنی (RV-X2-09)؛ رستوران بدون لبه (میز، کورس، modifier، ایستگاه، تقسیم، حق سرویس، انعام، بیرون‌بر)؛ پروتکل کامل آفلاین؛ سقف‌ها؛ مهلت مؤدیان؛ جریان‌ها؛ چاپ رسید و ایستگاه، کشو، بارکد و کارتخوان PSP از پل سخت‌افزار. صنف‌ها طبق Q-A: کافه و رستوران، کفش و پوشاک، لوازم برقی و SME عمومی |
 | **v1.1** | استعلام صیاد و شبا با ارائه‌دهنده (فینوتک یا جیبیت)؛ فایل پنل PSP برای تسویهٔ دقیق با RRN؛ درگاه‌های سامان، پی‌پینگ، نکست‌پی، وندار، سداد و جیبیت؛ قاعده‌های مغایرت پیشرفته؛ پرتال نمایندگان برای مشاهدهٔ سلامت همگام‌سازی مشتری (Q-E)؛ مد `per_shift` |
 | **v2** | سرور لبه (اسکیما در v1 آماده است)؛ ترازو؛ تسویهٔ تسهیمی کارتخوان؛ پرداخت حقوق گروهی با فایل پایا/ساتنا (همراه payroll، Q-D)؛ پیش‌بینی نقد با سناریو؛ ذخیرهٔ مطالبات مشکوک‌الوصول (روش ذخیره)؛ `import_cheque_history` برای بازپخش رویداد چک مهاجرت (CR-MG02).<br>**رستوران و خرده‌فروشی (پژوهش V2-05؛ RV-X3-10):**<br>• **KDS** (نمایشگر آشپزخانه): مالک این بخش (`pos.station` و مسیر ایستگاه از v1 هست؛ v2 جریان وضعیت آماده‌سازی را اضافه می‌کند).<br>• **منوی QR و کیوسک:** سفارش مشتری به `pos.open_order` با فرمان امضاشدهٔ دستگاه کیوسک یا سفارش وب؛ مالک این بخش، قیمت از ۰۵.<br>• **کانال سفارش بیرونی (اسنپ‌فود و مشابه):** سفارش کانال در ۰۵ (`sales`، `attr:channel`)، تحویل در صندوق از این بخش، و تسویهٔ کانال با کسر کمیسیون مثل تسویهٔ کارتخوان (`card_settlement`-مانند؛ کارمزد کانال) در treasury.<br>• **کیف پول مشتری و کارت هدیه:** بدهی به مشتری است؛ مانده و تراکنش‌ها در treasury (قلم باز `party_advance` روی حساب پیش‌دریافت)، فروش و مصرف کارت از ۰۵.<br>• **باشگاه مشتریان (امتیاز) و کوپن:** موتور قیمت ۰۵ (هم‌خوان با ۰۵ §۱۰)؛ ارزش امتیاز، اگر بدهی شود، از ۰۳ کلید می‌گیرد |
 | **بعد** | open banking در صورت ایجاد چارچوب قانونی (اتصال مستقیم صورتحساب)؛ ثبت چک در صیاد از API بانکی رسمی در صورت امکان؛ صنف‌های دیگر به‌صورت بسته |
@@ -2312,10 +2448,17 @@ BusinessDayService.close: همهٔ شیفت‌ها بسته (تریگر؛ باز
 | Q-G، Q-G2 | آداپترهای هلو، سپیدار، حسابفا و Excel در v1؛ مالک نمونهٔ پشتیبان می‌دهد | `ChequeImportService` و fixtureها؛ نمونهٔ صورتحساب بانک‌ها هم از همین مسیر درخواست می‌شود |
 | Q-H | مبنای قیمت‌گذاری پلن پیکربندی‌پذیر می‌ماند | هیچ قیمت یا سقفی در این بخش ثابت نیست: هزینهٔ استعلام و پیامک از کیف پول با نرخ پیکربندی‌پذیر پلتفرم؛ شمار پایانه و دستگاه فقط از `core` و پلن خوانده می‌شود |
 | رأی یکپارچه‌سازی CR-T06 | مد `per_shift` و `post_shift_batch` در v1.1 | پاسخ Q-T7 پیشین: مد ثبت صندوق در v1 فقط `per_ticket` است |
+| D3-1 | حداقل ویندوز ابزار انتقال داده | به این بخش مربوط نیست (پوستهٔ ویندوزی صندوق تابع بخش ۰۱ است) |
+| D3-2 | بستهٔ قوانین برای همهٔ نصب‌های on-prem | پارامترهای تاریخ‌دار این بخش (مهلت مؤدیان، `inty`/`inp` رسید، نرخ‌ها) از همان بسته می‌آیند؛ این بخش عددی ثابت ندارد |
+| D3-3 | شرکت آزمایشی انتقال داده رایگان، خودکار پاک، هرگز به مؤدیان | پایانهٔ صندوق فعال در شرکت آزمایشی ممنوع (`HK_POS_TERMINAL_REHEARSAL`؛ INV-POS-21)؛ مهاجرت چک و اقلام باز همان مسیر بی‌سند `TreasuryImportService` را دارد |
+| D3-4 | تسعیر ارز در v1 | D-T38: بانک و صندوق ارزی با سند تسعیر ۰۳؛ زیردفترها و صورت مغایرت دست‌نخورده؛ تحقق‌یافته در تخصیص (آزمون T39) |
+| D3-5 | پایان اعتبار پیامک: غیرامنیتی متوقف، امنیتی همیشه | یادآور چک، صیاد و پیامک یادآوری بدهی غیرامنیتی‌اند و متوقف می‌شوند؛ هشدار مهلت مؤدیان درون‌برنامه‌ای می‌ماند (§۵-۱۲) |
+| D3-6 | شمارهٔ رسید صندوق = شمارهٔ فاکتور در دفاتر و مؤدیان؛ سری جدا برای هر صندوق | D-T35: سری پیشونددار دستگاه، `HK_POS_TICKET_NUMBER` و پیوند فاکتور `HK_POS_TICKET_SALES_LINK` (INV-POS-19؛ T39 و 99 C4) |
+| D3-7 | سرفصل کامل؛ کمبود نگاشت = توقف پیشاپیش با راهنمای تنظیم | D-T39: `treasury.posting_flows()` و `flow_setup_tasks()` پیش از هر عملیات؛ همهٔ جریان‌ها با `ir.general` بی‌تنظیم آماده (INV-TRS-22؛ T39) |
 
 ### ۱۱-۳. پرسش‌های باز این بخش
 
-این‌ها پرسش‌های خود این بخش‌اند و صاحب محصول هنوز به آن‌ها پاسخ نداده است (در `docs/00-decisions.md` نیستند). تا پاسخ، پیش‌فرض ستون آخر اجرا می‌شود و همه با تنظیم قابل تغییرند. پرسش باز ۰۳ دربارهٔ زمان فعال‌سازی «تسعیر پایان دوره» (C-L15) به تسعیر **تحقق‌یافته** این بخش ربطی ندارد؛ آن در v1 است.
+این‌ها پرسش‌های خود این بخش‌اند و صاحب محصول هنوز به آن‌ها پاسخ نداده است (در `docs/00-decisions.md` نیستند). تا پاسخ، پیش‌فرض ستون آخر اجرا می‌شود و همه با تنظیم قابل تغییرند. پرسش پیشین ۰۳ دربارهٔ «تسعیر پایان دوره» (C-L15) با تصمیم مالک D3-4 بسته شد: هر دو تسعیر تحقق‌یافته و پایان دوره در v1 هستند (D-T38).
 
 | شناسه | پرسش | پیش‌فرض تا پاسخ |
 |---|---|---|
@@ -2350,6 +2493,11 @@ ALTER TABLE pos.ticket ADD CONSTRAINT fk_ticket__tax_invoice
 ALTER TABLE treasury.petty_cash_claim_line ADD CONSTRAINT fk_petty_cash_claim_line__tax_purchase_entry
   FOREIGN KEY (tenant_id, tax_purchase_entry_id) REFERENCES tax.purchase_entry (tenant_id, id);
 
+-- pos → ledger (استثنای برچسب‌دار DAG، R-XFK بند ۵؛ RV-ARCH-08). درون‌خطی در 40_treasury_pos.sql با همین نام ساخته می‌شود و 99 همان را
+-- «هم‌ارز» می‌شناسد و HK_DAG_EXCEPTION برچسب می‌زند؛ کاتالوگ سراسری کد (بی tenant_id ⇒ تک‌ستونی، R-XFK بند ۲):
+-- ALTER TABLE pos.cash_movement ADD CONSTRAINT fk_cash_movement__ledger_posting_key
+--   FOREIGN KEY (posting_key) REFERENCES ledger.posting_key (key);
+
 -- core → treasury, pos (مالک: بخش ۰۲ §۱۲؛ خلاف DAG با برچسب R-XFK بند ۵؛ دوستونی چون company_id انتساب ممکن است NULL باشد)
 ALTER TABLE core.role_assignment_scope ADD CONSTRAINT fk_role_assignment_scope__treasury_cash_box
   FOREIGN KEY (tenant_id, cash_box_id) REFERENCES treasury.cash_box (tenant_id, id);
@@ -2357,10 +2505,16 @@ ALTER TABLE core.role_assignment_scope ADD CONSTRAINT fk_role_assignment_scope__
   FOREIGN KEY (tenant_id, pos_terminal_id) REFERENCES pos.terminal (tenant_id, id);
 ```
 
-**استثنای DAG درون‌فایلی:** `pos.cash_movement.posting_key → ledger.posting_key` (کاتالوگ سراسری کد، تک‌ستونی) در همین فایل ساخته می‌شود و 99 آن را با نام `fk_cash_movement__ledger_posting_key` و برچسب استثنای R-XFK بند ۵ «هم‌ارز» می‌پذیرد (RV-ARCH-08). کد `pos` هرگز `ledger` را import نمی‌کند (INV-POS-14).
+| FK | از | به | نوع | برچسب |
+|---|---|---|---|---|
+| `fk_cash_movement__ledger_posting_key` | `pos.cash_movement (posting_key)` | `ledger.posting_key (key)` | تک‌ستونی، کاتالوگ سراسری کد | **استثنای DAG** (L6 pos → L3 ledger بیرون از `pos.depends_on`؛ R-XFK بند ۵؛ `HK_DAG_EXCEPTION` در 99؛ RV-ARCH-08). درون‌خطی با همین نام (R-XFK بند ۳) در 40 ساخته و 99 آن را «هم‌ارز» برچسب می‌زند؛ آزمون `T39 RV-ARCH-08 …` |
+
+کد `pos` هیچ import از `ledger` ندارد (INV-POS-14) و تنها یال پایگاه داده‌ای pos به ledger همین FK به کاتالوگ سراسری است؛ treasury سند ورود و خروج نقد را ثبت می‌کند.
 
 **ارجاع‌های نرم** (عمداً بدون FK):
 - `sales.gl_batch.source_ref` به `pos.shift`: جهت pos → sales است و sales نمی‌تواند به pos وابسته باشد.
+- `sales.invoice.pos_ticket_id` و `sales.invoice_line.pos_ticket_line_id` به رسید و سطر رسید (مالک ۰۵): همان دلیل؛ درستی پیوند را از سوی pos قید deferred `ticket_link_check` (فاکتور همان شماره و سند مؤدیان را دارد) و از سوی sales تریگر ۰۵ (`HK_COMMERCE_NUMBER_LINK`) می‌سنجند.
+- `sales.invoice_installment.cheque_ref` به چک treasury (مالک ۰۵؛ CR-C20).
 - `ledger.journal.source_doc_id` اسناد خزانه: قرارداد ledger.
 - `treasury.open_item.source_doc_id`: چندمبدأ است، و یکتایی مبدأ با ایندکس تضمین می‌شود.
 
@@ -2373,27 +2527,30 @@ ALTER TABLE core.role_assignment_scope ADD CONSTRAINT fk_role_assignment_scope__
 | شناسه | به بخش | موضوع | پیشنهاد | رأی یکپارچه‌سازی (change-requests.md) و وضعیت |
 |---|---|---|---|---|
 | **CR-T01** | شرح کار (اطلاع) | شرح کار فقط Ed25519 برای کلید دستگاه گفته بود | `core.device.key_alg` در بخش ۰۲ از قبل `ed25519` و `ecdsa_p256` را دارد و این بخش از همان پیروی می‌کند (D-T33)، چون WebCrypto در برخی مرورگرها Ed25519 غیرقابل‌استخراج ندارد. تغییری در فایل‌ها لازم نیست؛ فقط ثبت انحراف از شرح کار | پذیرفته؛ **انجام‌شده** |
-| **CR-T02** | ۰۳ دفتر کل | ده کلید ثبت تازه (`treasury.cheque_bounced`، `cheque_receivable_lt`، `cheque_payable_lt`، `cheque_protest_cost`، `gateway_clearing`، `cash_in_transit`، `cash_over_short`، `bank_interest_income`، `unidentified_receipt`، `pos.tips_payable`) در این فایل ثبت شدند ولی حساب قالب COA و قاعدهٔ نگاشت پیش‌فرض ندارند | افزودن حساب‌های قالب (مثلاً «چک‌های برگشتی» زیر دریافتنی‌ها، «اسناد دریافتنی بلندمدت»، «واسط درگاه»، «وجوه در راه»، «کسری و اضافهٔ صندوق»، «سود سپرده»، «واریزهای نامشخص»، «انعام پرداختنی») و `posting_rule` پیش‌فرض. همچنین شرط‌های `attr:party_role=other` و `attr:cheque_purpose` در قواعد | پذیرفته؛ **باز** (مسئول ۰۳). کلید سوخت مطالبات (CR-T17) هم به همین فهرست افزوده شد |
+| **CR-T02** | ۰۳ دفتر کل | ده کلید ثبت تازه (`treasury.cheque_bounced`، `cheque_receivable_lt`، `cheque_payable_lt`، `cheque_protest_cost`، `gateway_clearing`، `cash_in_transit`، `cash_over_short`، `bank_interest_income`، `unidentified_receipt`، `pos.tips_payable`) در این فایل ثبت شدند ولی حساب قالب COA و قاعدهٔ نگاشت پیش‌فرض ندارند | افزودن حساب‌های قالب (مثلاً «چک‌های برگشتی» زیر دریافتنی‌ها، «اسناد دریافتنی بلندمدت»، «واسط درگاه»، «وجوه در راه»، «کسری و اضافهٔ صندوق»، «سود سپرده»، «واریزهای نامشخص»، «انعام پرداختنی») و `posting_rule` پیش‌فرض. همچنین شرط‌های `attr:party_role=other` و `attr:cheque_purpose` در قواعد | پذیرفته؛ **انجام‌شده** در ۰۳ (همهٔ کلیدها در `ir.general` نگاشت دارند؛ 99 C0 و D3-7). کلید سوخت مطالبات (CR-T17) هم به همین فهرست افزوده شد |
 | **CR-T03** | ۰۲ هسته | لبه برای فرمان‌های سفارش خودش زنجیرهٔ دستگاه لازم دارد | افزودن `'edge'` به `core.device.kind` (v2). تا آن زمان `pos.edge_node` کلید خودش را دارد | پذیرفته برای v2؛ **به تعویق (v2)** |
 | **CR-T04** | ۰۵ تجارت (پاسخ به CR-C05) | بخش ۰۵ گفته بود `line_rounding` پیش‌فرض `half_up` رسید با قاعدهٔ RC_IITP و CHECK `sales.invoice_line_gross` (`trunc`) ناسازگار است، و هدف `sales_doc_id` را `sales.document` نوشته بودیم | **اعمال شد:** `pos.ticket.line_rounding` فقط `truncate` می‌پذیرد و `ticket_check` ناخالص سطر را با `trunc(qty × unit_price, minor)` می‌سنجد. پس pos در SQL دیگر به `ledger.round_amount` وابسته نیست. توضیح ستون `sales_doc_id` به `sales.invoice` اصلاح و FK سه‌ستونی شد (§۱۲). نرخ و `tax_rounding` مالیات از snapshot ماشین‌حساب مالیات به دستگاه می‌رسد (جریان `tax_profile`) | پذیرفته (پاسخ CR-C05)؛ **انجام‌شده** |
 | **CR-T05** | ۰۲ هسته | مجوزهای خزانه بُعد دامنهٔ `bank_account` ندارند (مثلاً «فقط حساب‌های شعبه X») | افزودن `bank_account` به `core.permission.scope_dimensions` و `role_assignment_scope` (v1.1). تا آن زمان دامنهٔ شرکت و شعبه | پذیرفته برای v1.1؛ **به تعویق (v1.1)** |
 | **CR-T06** | ۰۵ تجارت | قرارداد ثبت رسید صندوق (§۵-۲۰) | نام‌ها با بخش ۰۵ یکی شد: `SalesInvoiceService.post_from_pos(PosTicketIn)` و `treasury.ReceiptService.record_and_allocate`. درخواست باقی‌مانده: (۱) متد `post_shift_batch(shift_id)` برای مد `per_shift` که همان `sales.gl_batch(source_kind='pos_shift')` و `gl_mode='batched'` است؛ (۲) پیشنهاد بخش ۰۵ برای FK معکوس `pos.shift.gl_batch_id → sales.gl_batch` پذیرفته است و همراه مد `per_shift` در v1.1 به `pos.shift` و §۱۲ اضافه می‌شود | پذیرفته؛ **به تعویق (v1.1)**. Q-T7 با همین رأی بسته شد (§۱۱-۲) |
-| **CR-T07** | ۰۵ و ۰۳ | حق سرویس رستوران کلید ثبت ندارد | افزودن کلید `sales.service_charge` (درآمد) و قاعدهٔ پیش‌فرض | پذیرفته؛ **باز** (مسئول ۰۵ و ۰۳) |
+| **CR-T07** | ۰۵ و ۰۳ | حق سرویس رستوران کلید ثبت ندارد | افزودن کلید `sales.service_charge` (درآمد) و قاعدهٔ پیش‌فرض | پذیرفته؛ **انجام‌شده** (کلید `sales.service_charge` در ۰۳ و سطر `line_kind='service_charge'` در ۰۵، D-C28) |
 | **CR-T08** | ۰۵ و payroll | زیردفتر اقلام باز در treasury است | sales، purchase و payroll در تراکنش ثبت خود `OpenItemService.register` را صدا بزنند. بخش ۰۵ این را پذیرفته است (یادداشت‌های `30_commerce.sql`). `OpenItemService.cancel` در متن بخش ۰۵ همان `cancel_by_source` این بخش است. payroll هم برای `payroll.salary_payable` همین کار را بکند | پذیرفته؛ **انجام‌شده** (۰۵ و ۰۷). قرارداد تکمیلی در CR-T19 |
 | **CR-T09** | مالیات (مرحلهٔ ۳) | این بخش به `tax.memory`، `tax.invoice`، `TaxOfflineService.ensure_series` و `void_serial` و پارامتر قواعد `tax.moadian.send_deadline_days` (۷ روز، تاریخ‌دار؛ نام نهایی طبق CR-CMP-05) تکیه دارد | تعریف این‌ها با همین نام‌ها، یا اطلاع برای اصلاح §۱۲ | پذیرفته؛ نام پارامتر = `tax.moadian.send_deadline_days`. **انجام‌شده در این دور** (§۵-۱۸؛ RV-IT-11) |
-| **CR-T10** | ۰۳ دفتر کل | نوع بُعد `pos_terminal` در ledger «پایانهٔ کارتخوان» است، ولی بُعد دامنهٔ مجوز `pos_terminal` در core به `pos.terminal` (صندوق) اشاره می‌کند. این نام‌گذاری مبهم است | تغییر نام کد بُعد ledger به `card_terminal` پیش از انجماد v1. تا آن زمان این بخش `pos_terminal` ledger را فقط برای `treasury.card_terminal` به کار می‌برد | پذیرفته؛ **باز** (مسئول ۰۳ و ۰۶؛ پیش از انجماد v1). این بخش پس از تغییر نام ۰۳ کد بُعد را عوض می‌کند |
+| **CR-T10** | ۰۳ دفتر کل | نوع بُعد `pos_terminal` در ledger «پایانهٔ کارتخوان» است، ولی بُعد دامنهٔ مجوز `pos_terminal` در core به `pos.terminal` (صندوق) اشاره می‌کند. این نام‌گذاری مبهم است | تغییر نام کد بُعد ledger به `card_terminal` پیش از انجماد v1. تا آن زمان این بخش `pos_terminal` ledger را فقط برای `treasury.card_terminal` به کار می‌برد | پذیرفته؛ **سهم ۰۶ انجام‌شده، سهم ۰۳ باز** (پیش از انجماد v1): treasury دیگر کد را ثابت نمی‌نویسد؛ `fund_guard('card_terminal')` نوع را با `treasury.card_terminal_dim_code()` از `ledger.dimension_type_catalog` می‌خواند (`card_terminal` اگر هست، وگرنه `pos_terminal`؛ آزمون `T39 CR-T10 …`). پس ۰۳ در یک گام و بی‌هماهنگی دوباره نام را عوض می‌کند: ردیف کاتالوگ، سیاست بُعد حساب 1303 و آزمون T00 خودش (CR-T23) |
 | **CR-T11** | ۰۴ (اطلاع) | جدول‌های `ref.sayad_credit_status` و `ref.psp` طبق CR-02 بخش ۰۴ در این فایل ساخته شدند | یکپارچه‌ساز در صورت تمایل آن‌ها را به فایل `ref` منتقل کند. GRANT فقط SELECT است | به تعویق؛ R-REF: مالکیت با ۰۶ می‌ماند. **انجام‌شده (قاعده)** |
-| **CR-T12** | ۰۲ (قرارداد مشترک) | ستون `GENERATED ... STORED` در تریگر BEFORE مقدار NULL دارد. پس مقایسهٔ `to_jsonb(OLD)` و `to_jsonb(NEW)` برای «تغییرناپذیری» روی جدول با ستون مولد خطای کاذب می‌دهد | ثبت در قراردادهای مشترک و انتقال `treasury.freeze_columns` (که ستون‌های مولد را حذف می‌کند) به `core` برای استفادهٔ همه | پذیرفته؛ **باز** (مسئول ۰۲) |
+| **CR-T12** | ۰۲ (قرارداد مشترک) | ستون `GENERATED ... STORED` در تریگر BEFORE مقدار NULL دارد. پس مقایسهٔ `to_jsonb(OLD)` و `to_jsonb(NEW)` برای «تغییرناپذیری» روی جدول با ستون مولد خطای کاذب می‌دهد | ثبت در قراردادهای مشترک و انتقال `treasury.freeze_columns` (که ستون‌های مولد را حذف می‌کند) به `core` برای استفادهٔ همه | پذیرفته؛ **انجام‌شده** در ۰۲ (`core.freeze_columns`)؛ نسخهٔ بی‌تریگر `treasury.freeze_columns` از 40 برداشته شد |
 | **CR-T13** | شرح کار (اطلاع) | شرح کار یکتایی سراسری `(provider, provider_ref)` خواسته بود | پیاده‌سازی در هر مستأجر است (INV-GW-02)، چون RLS یکتایی بین مستأجرها را بی‌معنا و نشت‌زا می‌کند. مسیر callback `tenant_slug` و `order_id` را دارد (§۶-۵)، پس یکتایی سراسری لازم نیست | پذیرفته؛ **انجام‌شده** |
 | **CR-T14** | شرح کار (اطلاع) | شرح کار «۱۴ گذار دریافتی و ۷ پرداختی» گفته بود | ردیف‌های پژوهش ۰۵ عیناً پیاده شدند: ۱۶ کد دریافتی (با R3' و R5'؛ R13 به ازای هر وضعیت مبدأ یک ردیف) و ۵ کد پرداختی در سطح چک (P5 و P6 در سطح برگ‌اند)، به‌اضافهٔ گذارهای ضمانت و ورود (۱۲ ردیف، آن‌ها هم از پژوهش) و ۱۳ افزودهٔ مستند (از جمله R7P و R7PB برای تسویهٔ قسطی چک برگشتی که در جدول پژوهش نبود). جمع کاتالوگ ۵۱ ردیف بود و پس از بازبینی ۵۵ ردیف است | پذیرفته (اطلاعی)؛ **انجام‌شده**. پس از بازبینی کاتالوگ ۵۵ ردیف است (R2B، R2C، R2D، R7PC) |
 | **CR-T15** | ۰۴ (مشاهده) | `core.security_lint()` روی پایگاه دادهٔ یکپارچه ۳۹ جدول `parties` و `catalog` را بیرون از `export_table_registry` گزارش می‌کند | یافتهٔ موجود مرحلهٔ ۱؛ برای treasury و pos صفر یافته. فقط یادآوری به یکپارچه‌ساز | پذیرفته؛ **باز** (مسئول ۰۴؛ RV-IT-01) |
 | **CR-T16** | یکپارچه‌ساز (۰۵ و ۰۶ §۱۲) | §۱۲ بخش ۰۵ هم FK `pos.terminal → inventory.warehouse` (دوستونی) و `pos.ticket → sales.invoice` (سه‌ستونی) را دارد | یک نسخه در `99_cross_fk.sql` بماند. پیشنهاد: FK سه‌ستونی هم‌شرکت این بخش برای انبار پایانه `(tenant_id, company_id, warehouse_id)`، چون انبار شرکت دیگر برای پایانه بی‌معناست. هر دو روی پایگاه دادهٔ یکپارچه آزموده شدند | پذیرفته (R-XFK بند ۱: سه‌ستونی)؛ **انجام‌شده** در 99 |
-| **CR-T17** | ۰۳ دفتر کل | سوخت مطالبات (RV-X2-06) کلید ثبت ندارد. کلید تازه بدون نگاشت `ir.general` دروازهٔ پوشش قالب (`ledger.posting_key_coverage`) را می‌شکند، پس این بخش نمی‌تواند خودش آن را ثبت کند | ثبت کلید `treasury.bad_debt_expense` (هزینه) با حساب قالب «هزینهٔ مطالبات سوخت‌شده» زیر 72 و نگاشت `ir.general`. در v2 کلید `treasury.doubtful_debt_allowance` (ذخیرهٔ مطالبات مشکوک‌الوصول، کاهندهٔ دریافتنی). تا آن زمان `WriteOffService` حساب هزینه را صریح (`account_id`) می‌گیرد و پایگاه داده فقط منبع سند و حساب کنترل را می‌سنجد | تازه (این دور) |
-| **CR-T18** | ۰۳ دفتر کل | سند دستی روی دریافتنی و پرداختنی تجاری (1201، 3101) زیردفتر `party` را از GL جدا می‌کند. `check_control_accounts` آن را کشف می‌کند ولی جلویش را نمی‌گیرد | محدود کردن `allowed_source_modules` حساب‌های `subledger_kind='party'` در بسته‌های قالب v1 به ماژول‌هایی که قلم باز ثبت می‌کنند (`sales`، `purchase`، `treasury`، `payroll`، `migration`) | تازه (این دور) |
+| **CR-T17** | ۰۳ دفتر کل | سوخت مطالبات (RV-X2-06) کلید ثبت ندارد. کلید تازه بدون نگاشت `ir.general` دروازهٔ پوشش قالب (`ledger.posting_key_coverage`) را می‌شکند، پس این بخش نمی‌تواند خودش آن را ثبت کند | ثبت کلید `treasury.bad_debt_expense` (هزینه) با حساب قالب «هزینهٔ مطالبات سوخت‌شده» زیر 72 و نگاشت `ir.general`. در v2 کلید `treasury.doubtful_debt_allowance` (ذخیرهٔ مطالبات مشکوک‌الوصول، کاهندهٔ دریافتنی). تا آن زمان `WriteOffService` حساب هزینه را صریح (`account_id`) می‌گیرد و پایگاه داده فقط منبع سند و حساب کنترل را می‌سنجد | **انجام‌شده** در ۰۳ (`treasury.bad_debt_expense` با نگاشت `ir.general`) |
+| **CR-T18** | ۰۳ دفتر کل | سند دستی روی دریافتنی و پرداختنی تجاری (1201، 3101) زیردفتر `party` را از GL جدا می‌کند. `check_control_accounts` آن را کشف می‌کند ولی جلویش را نمی‌گیرد | محدود کردن `allowed_source_modules` حساب‌های `subledger_kind='party'` در بسته‌های قالب v1 به ماژول‌هایی که قلم باز ثبت می‌کنند (`sales`، `purchase`، `treasury`، `payroll`، `migration`) | پذیرفته؛ **انجام‌شده** در ۰۳ (1201 و 3101 `subledger_only`؛ آزمون `T39 RV-IT2-04 a manual journal cannot post the party control account`). پیامد: بررسی C2 «رانش بی قلم باز» در 99 باید سند را از ماژول مجاز بی قلم باز بسازد (CR-T24) |
 | **CR-T19** | ۰۵ تجارت | قرارداد اقلام باز، صندوق و اعتبار پس از بازبینی | (۱) `OpenItemRegistration.account_id` = حساب کنترل سطر شخص در `PostingResult` و `cancel_by_source(..., cancel_date)` با تاریخ سند برگشت (RV-IT2-04)؛ (۲) تخصیص پیش‌دریافت به فاکتور با `AllocationService.reclass` (دو حساب کنترل؛ سند طبقه‌بندی)؛ (۳) کنترل اعتبار از `ChequeExposure` با جمع `uncleared` (طبق تنظیم) و همیشه `bounced_outside_ar` (RV-TP-22)؛ (۴) `post_from_pos`: خالص و مالیات سطر برگشتی رسید (که پایگاه داده آن را ≤ سهم نسبی سطر فروش اصل نگه می‌دارد، INV-POS-09) عیناً به برگشت از فروش می‌رود، نه قیمت دلخواه؛ نسیه فقط برای `customer_party_id` رسید؛ سطرهای سریال و دسته (`ticket_line_tracking`) و نوع صورتحساب (`tax_inty`، `tax_inp`) (RV-TP-15، RV-TP-16، RV-TP-09، RV-X2-16) | تازه (این دور) |
 | **CR-T20** | ۰۷ انطباق | ارزش افزودهٔ تنخواه و رسید آفلاین | (۱) `TaxRegisterService.record_purchase` منبع `treasury` / `treasury.petty_cash_claim` را بپذیرد و شناسهٔ ورودی را برگرداند تا `petty_cash_claim_line.tax_purchase_entry_id` پر شود (RV-TP-10)؛ (۲) قاعدهٔ تاریخ‌دار انتخاب `inty`/`inp` رسید صندوق (نوع ۲ بدون شناسهٔ خریدار؛ نسیهٔ رسمی با شناسهٔ خریدار؛ RV-X2-16)؛ (۳) دستهٔ توضیح `pos_late_ticket` در تطبیق GL با مؤدیان و اظهارنامهٔ ارزش افزوده، برای رسید دیررسی که در سال قفل با `prior_period_adjustment` ثبت می‌شود و سند مؤدیانش تاریخ دستگاه را دارد (§۵-۱۷؛ RV-X2-13) | تازه (این دور) |
 | **CR-T21** | یکپارچه‌ساز (`99_cross_fk.sql`) | FK تازهٔ §۱۲ | `fk_petty_cash_claim_line__tax_purchase_entry`: `treasury.petty_cash_claim_line (tenant_id, tax_purchase_entry_id) → tax.purchase_entry (tenant_id, id)` (دوستونی؛ دلیل در §۱۲) | تازه (این دور) |
 | **CR-T22** | ۰۳ دفتر کل | بستن دوره (نه فقط سال) پیش از رسیدن فرمان‌های آفلاین آن دوره (RV-X2-13) | قلاب `PeriodCloseHook` هم‌شکل `YearEndHook` (03 §۵-۷) که `FiscalCalendarService.set_period_status(..., to=closed|soft_closed)` و `lock_module` پیش از تغییر وضعیت صدا بزنند؛ pos `pos.close_blockers(company_id, from, to)` را برای هر دو ثبت می‌کند. عبور فقط با `ledger.period.close` و دلیل | تازه (این دور) |
+| **CR-T23** | ۰۳ دفتر کل | گام ۰۳ تغییر نام CR-T10 | در `20_ledger.sql`: ردیف `('pos_terminal', 1, 'treasury', …)` کاتالوگ بُعد → `card_terminal`؛ سیاست بُعد حساب `1303` (`{"pos_terminal":"required"}` → `{"card_terminal":"required"}`)؛ شمارش انواع بُعد در آزمون T00 خود ۰۳. treasury بی‌تغییر دنبال می‌کند (`card_terminal_dim_code`) | تازه (این دور) |
+| **CR-T24** | یکپارچه‌ساز (`tests/99_integration_test.sql`) | بررسی C2 «receivable drift without an open item» | با CR-T18 سند دستی (`source_module='ledger'`) روی 1201 پیش از ثبت رد می‌شود (`HK_LEDGER_CONTROL_ACCOUNT`)، که سد قوی‌تری است. بررسی باید سند را از ماژول مجاز بی قلم باز بسازد (مثلاً `it_jr('A', …, 'sales', 'sales.invoice', …)` بی `OpenItemService.register`) و اختلاف `party` را بخواهد، و جدا رد شدن سند `ledger` را بپذیرد (هم‌شکل T37 و T39 این بخش) | تازه (این دور) |
+| **CR-T25** | ۰۵ تجارت (اطلاع؛ پاسخ CR-C18) | قرارداد `PosTicketIn` | `number_issued_id`، `ticket_no`، `device_id`، `exchange_ref` و `ticket_line_id` هر سطر در DTO آمد (§۵-۲۰)؛ رسید پیوند فاکتور را با قید deferred `ticket_link_check` می‌سنجد (پس از FK فوری 99 و پس از قید deferred فاکتور ۰۵ در صف commit). `post_from_pos(kind='return')` سطر اصل را با `pos_ticket_line_id` می‌یابد | تازه (این دور) |
 
 ### ۱۳-۱. رأی‌های یکپارچه‌سازی خطاب به این بخش (پیروی‌شده)
 
@@ -2403,7 +2560,20 @@ ALTER TABLE core.role_assignment_scope ADD CONSTRAINT fk_role_assignment_scope__
 | 10:C-AS-09 | `PartyReminderService` و مجوز `treasury.reminder.send` | **انجام‌شده:** امضا در §۵-۳؛ مجوز (sensitive، فقط با رضایت ثبت‌شدهٔ شخص) در `core.permission` و قالب نقش accountant؛ آزمون `T30 C-AS-09 permissions registered in core.permission` |
 | 08:CR-MG02 | `source_module='migration'` بی‌سند؛ `TreasuryImportService.*`؛ `import_cheque_history` (v2) | **انجام‌شده:** CHECK `source_module` از پیش `migration` را می‌پذیرد؛ امضاهای `TreasuryImportService` در §۵-۳؛ `import_cheque_history` در §۱۰ (v2) |
 | 06:CR-T09 (RV-IT-11) | نام پارامتر مهلت = `tax.moadian.send_deadline_days` | **انجام‌شده** (§۵-۱۸) |
-| RV-ARCH-08 | FK `pos.cash_movement.posting_key` استثنای برچسب‌دار R-XFK بند ۵ | **انجام‌شده** در متن (§۱ بند ۸ و §۱۲). نام اختیاری `fk_cash_movement__ledger_posting_key` در 40 اعمال نشد چون 99 قید موجود را «هم‌ارز» برچسب می‌زند |
+| RV-ARCH-08 | FK `pos.cash_movement.posting_key` استثنای برچسب‌دار R-XFK بند ۵ | **انجام‌شده:** متن §۱ بند ۸، ردیف استثنای DAG در جدول §۱۲، و نام R-XFK-3 `fk_cash_movement__ledger_posting_key` روی قید درون‌خطی 40 (آزمون `T39 RV-ARCH-08 …`) |
 | R-ERR (RV-LEDGER-23) | کد خطای دورهٔ بسته از ۰۳ | **انجام‌شده:** هر چهار کد `ledger.period.*` (۴۰۹) در §۸-۱ و §۵-۲۶ |
 | 05:CR-C19 / D-C30 (RV-X2-14) | گرد کردن نقدی: کمتر پرداخت‌شده = تخفیف `rounding` فاکتور؛ بیشتر = `treasury.cash_over_short`؛ تنظیم واحد `sales.cash_rounding.increment` | **انجام‌شده:** §۵-۲۰ گام ۵؛ سطر طرف منفی حذف و `pos.cash_rounding_increment` برداشته شد؛ آزمون `T33 RV-X2-14 receipt = invoice item + cash over/short` |
 | R-GRANT (RV-IT2-11) | ستون راز در `export_table_registry.secret_columns` و پنهان از نقش‌های فقط‌خواندنی | **انجام‌شده:** `edge_node.enrollment_code_hash` و `gateway_payment.card_hash` افزوده شد؛ آزمون T30 |
+| RV-X1-16 (R-ERR) | `ledger.period.closed` (۴۰۹) به‌جای `ledger.period_closed` (۴۲۲) | **از پیش انجام‌شده** (§۸-۱ و §۵-۱۷؛ چهار کد `ledger.period.*`). `core.internal.invariant` برای باگ سرویس می‌ماند |
+| RV-IT2-04/05/10/11 | بررسی‌های 99: C0 زیردفتر برای هر نوع، C2 رانش، C3 `source_event` چک، C7 سند خارجی رویداد چک، A8 ستون راز | C0، C3، C7، A8 و C2 «open items = GL» **سبز**. C2 «drift» به‌خاطر CR-T18 (سد قوی‌تر ۰۳) قرمز است و اصلاح آزمون 99 (CR-T24) لازم است؛ سد و کشف در T37 و T39 این بخش آزموده شده است |
+| RV-LEDGER-13 | ثبت `ledger.subledger_source` برای `party` | **از پیش انجام‌شده** (`treasury.subledger_party`؛ 99 C0 سبز) |
+| RV-TP-24 (۰۳) | INV-CHQ-14 برای چک برگشتی و بلندمدت؛ 1204/2501 دریافتنی و 4103 پرداختنی | **انجام‌شده:** آزمون T22 افزوده (۴ تاریخ). باگ پیدا و رفع شد: سند گذار چک پرداختی (ماهیت بستانکار) با `HK_CHQ_JOURNAL_SOURCE` رد می‌شد و زیردفتر پرداختنی علامت GL نداشت؛ اکنون سطر نگهداری در سمت ماهیت حساب سنجیده و مانده با علامت GL برگردانده می‌شود (INV-CHQ-14) |
+| RV-CORE-26 (۰۲) | FK چهارستونی تأیید + `approval_assert_approved`؛ `attach_actor_via_guard`؛ مدل‌های چاپ؛ قاعدهٔ نشست PIN دستگاه | **انجام‌شده:** `money_document` و `petty_cash_claim` با `approval_subject` و `trg_approval`؛ نگهبان روی ۱۹ جدول؛ `pos.receipt` و `treasury.statement`؛ §۵-۱۴ (D-T40، INV-TRS-21، INV-POSSEC-06؛ آزمون T39) |
+| CR-T10 (۰۳) | تغییر نام هماهنگ `pos_terminal` → `card_terminal` | **سهم ۰۶ انجام‌شده** با خواندن کد از کاتالوگ؛ گام ۰۳ در CR-T23 |
+| 05:CR-C18 (RV-IT2-06، RV-X2-04) | `PosTicketIn` با شماره و شناسهٔ سطر؛ سنجش پیوند فاکتور ↔ شماره؛ تعویض دو رسیدی | **انجام‌شده:** §۵-۲۰؛ `ticket_link_check` (deferred)؛ نوع `exchange` و فرمان `exchange.completed` حذف، `exchange_ref` و `exchange_credit` (D-T36، INV-POS-19/20؛ آزمون T39؛ 99 C4 سبز) |
+| 05:CR-C19 (RV-X1-11) | گرد کردن و حق سرویس طبق D-C30 | **انجام‌شده:** D-T34 و §۵-۲۰ («بی‌تغییر» حذف؛ الگوریتم D-C30؛ `service_charge` ← `line_kind='service_charge'`) |
+| 05:CR-C20 (RV-X3-03، RV-X1-10، RV-TP-14) | قلم باز هر قسط و `cheque_ref`؛ حذف ادعای مصرف رویداد؛ محمولهٔ ضایعات | **انجام‌شده:** §۵-۷ (آزمون T39)، §۵-۲۵ و §۵-۲۱ |
+| 07:CR-CMP-23 (RV-X2-08) | پرداخت حقوق با `MoneyDocumentService.create_and_post(origin='payroll')`؛ fixture قابل‌حمل | **انجام‌شده:** §۲-۲ و §۸-۱؛ fixture T18 روی کپی یکپارچه (`INTEGRATED_TESTS=1`) سبز |
+| 10:C-AS-22 (RV-X1-21) | فقط `payment_reminder_sms` در v1 | **انجام‌شده:** §۵-۲۷ («نه در v1» برای پیش‌نویس سند، تطبیق و تخصیص) |
+| 01 (RV-X1-19) | مسیر لبه فقط `/api/v1/pos/edge-nodes` و `/{id}/config` | **انجام‌شده:** §۵-۲۳ و §۶-۶ |
+| 01 (RV-X2-09) | قاعدهٔ مستأجر فقط‌خواندنی و آزمون سرتاسری | **انجام‌شده:** D-T37، §۵-۱۵، §۶-۷، INV-SYNC-16؛ سدهای پایگاه داده‌ای در T40؛ سرتاسری در §۹-۴ (`test_read_only_tenant.py`) |

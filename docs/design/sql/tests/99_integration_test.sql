@@ -29,10 +29,10 @@
 --   ترتیب فایل: ۰ → A → B.1 → C → B.2 → گزارش (B.2 پس از C می‌آید تا روی دادهٔ واقعی جریان‌ها اجرا شود).
 --
 -- سیاست شکست: هر بررسی در public.it_result ثبت می‌شود (PASS/FAIL + شناسهٔ یافته + مسئول). وقتی یک جریان به‌خاطر
--- ناهمخوانی قرارداد بین دو بخش اجرا نمی‌شود، تلاش مستند در زیرتراکنش برگشتی انجام و یافته ثبت می‌شود؛ جریان POS (C4)
--- همان‌جا متوقف می‌شود. برای سه ناهمخوانی که جریان‌های پایین‌دست را قفل می‌کنند (RV-IT2-01 حساب کنترلی موجودی،
--- RV-IT2-05 قالب source_event چک) یک «راه گریز» صریح و برچسب‌دار به کار می‌رود تا جریان‌های بعدی (خرید، فروش، چک،
--- ابطال، تراز) همچنان اجرا شوند؛ این راه گریز قرارداد نیست و یافته FAIL می‌ماند.
+-- ناهمخوانی قرارداد بین دو بخش اجرا نمی‌شود، تلاش مستند در زیرتراکنش برگشتی انجام و یافته ثبت می‌شود. هیچ «راه گریزی»
+-- نمانده است: جریان‌ها قرارداد فعلی بخش‌ها را دقیقاً دنبال می‌کنند — دو سند فروش/خرید و موجودی (CR-C23، RV-IT2-01)،
+-- source_event چک lower(code):seq (RV-IT2-05)، payload امضاشدهٔ رسید (RV-TP-21) و شمارهٔ رسید = شمارهٔ فاکتور (D3-6، RV-IT2-06).
+-- کاوش‌های منفی کد خطای دقیق را می‌سنجند (R-QUALITY).
 -- در پایان جدول کامل چاپ می‌شود؛ اگر حتی یک FAIL باشد «TEST FAILED» و کد خروج ≠ ۰. هیچ allowlistی برای یافته‌ها
 -- نیست: هارنس تا رفع آن‌ها قرمز می‌ماند (همان سیاست RV-IT-01 در بخش ۱).
 -- خروجی موفق: «ALL 99_integration TESTS PASSED».
@@ -131,6 +131,15 @@ LANGUAGE sql STABLE AS $$
    WHERE c.relkind IN ('r','p') AND NOT c.relispartition
      AND EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped)
 $$;
+-- بخش مسئول هر اسکیما (برای ستون owner گزارش)
+CREATE OR REPLACE FUNCTION public.it_owner(p_schema text) RETURNS text
+LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE p_schema WHEN 'core' THEN 'core' WHEN 'ledger' THEN 'ledger' WHEN 'parties' THEN 'masterdata' WHEN 'catalog' THEN 'masterdata'
+         WHEN 'ref' THEN 'masterdata' WHEN 'inventory' THEN 'commerce' WHEN 'sales' THEN 'commerce' WHEN 'purchase' THEN 'commerce'
+         WHEN 'treasury' THEN 'treasury_pos' WHEN 'pos' THEN 'treasury_pos' WHEN 'tax' THEN 'compliance' WHEN 'payroll' THEN 'compliance'
+         WHEN 'assets' THEN 'compliance' WHEN 'rules' THEN 'compliance' WHEN 'migration' THEN 'migration' WHEN 'assistant' THEN 'assistant'
+         ELSE 'integration' END
+$$;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO hk_app, hk_readonly;
 
 -- =====================================================================
@@ -192,6 +201,8 @@ BEGIN
     ('core.field_guard', 'کاتالوگ'), ('core.setting_def', 'کاتالوگ'), ('core.custom_field_entity', 'کاتالوگ'),
     ('core.notification_category', 'کاتالوگ'), ('core.notification_template_def', 'کاتالوگ'),
     ('core.export_table_registry', 'کاتالوگ'), ('core.retention_class', 'کاتالوگ'),
+    ('core.outbox_claim_cursor', '02 RV-X4-03: مکان‌نمای برداشت outbox، فقط hk_dispatcher؛ بدون دادهٔ مستأجر'),
+    ('core.print_model', 'کاتالوگ کدمحور (02 قالب چاپ)'), ('core.print_template_def', 'کاتالوگ کدمحور (02 قالب چاپ)'),
     ('ledger.journal_type', 'کاتالوگ'), ('ledger.posting_key', 'کاتالوگ'), ('ledger.dimension_type_catalog', 'کاتالوگ'),
     ('ledger.coa_template', 'دادهٔ استاندارد R-STDDATA'), ('ledger.coa_template_account', 'R-STDDATA'),
     ('ledger.coa_template_posting_rule', 'R-STDDATA'), ('ledger.subledger_source', 'کاتالوگ'),
@@ -377,9 +388,33 @@ BEGIN
 
   SELECT string_agg(r.rolname, ', ') INTO v FROM pg_roles r
    WHERE r.rolname IN ('hk_app','hk_readonly','hk_reports','hk_dispatcher','hk_audit_writer','hk_core_definer',
-                       'hk_ledger_definer','hk_inventory_definer')
+                       'hk_ledger_definer','hk_inventory_definer','hk_stats_reader')
      AND (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication);
   PERFORM it_rec('A', 'A3.runtime_roles_unprivileged', v IS NULL, 'runtime/definer roles with SUPERUSER/BYPASSRLS/CREATE*: ' || v);
+  -- نقش‌های مالک definer هرگز ورود ندارند (R-ROLE)
+  SELECT string_agg(r.rolname, ', ' ORDER BY r.rolname) INTO v FROM pg_roles r
+   WHERE r.rolname IN ('hk_audit_writer','hk_core_definer','hk_ledger_definer','hk_inventory_definer','hk_stats_reader') AND r.rolcanlogin;
+  PERFORM it_rec('A', 'A3.definer_owner_roles_nologin', v IS NULL, 'definer-owner roles that can log in: ' || v);
+  -- hk_stats_reader (RV-ARCH-07): عضو pg_read_all_stats (برای core.tenant_write_drain) و هیچ امتیاز جدولی روی اسکیماهای صفحهٔ داده
+  SELECT concat_ws('; ',
+           CASE WHEN NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'hk_stats_reader') THEN 'role missing' END,
+           CASE WHEN NOT pg_has_role('hk_stats_reader', 'pg_read_all_stats', 'USAGE') THEN 'not a member of pg_read_all_stats' END,
+           (SELECT 'table privileges: ' || string_agg(c.oid::regclass::text, ', ' ORDER BY 1)
+              FROM pg_class c JOIN public.it_dp_schemas() s ON s.oid = c.relnamespace
+             WHERE c.relkind IN ('r','p','v')
+               AND (has_table_privilege('hk_stats_reader', c.oid, 'SELECT') OR has_table_privilege('hk_stats_reader', c.oid, 'INSERT')
+                    OR has_any_column_privilege('hk_stats_reader', c.oid, 'UPDATE') OR has_table_privilege('hk_stats_reader', c.oid, 'DELETE'))))
+    INTO v;
+  PERFORM it_rec('A', 'A3.stats_reader_reads_stats_only', coalesce(v, '') = '', v, 'RV-ARCH-07', 'integration');
+  -- plan_cache_mode = force_custom_plan و مهلت‌ها روی نقش‌های ورود زمان اجرا (RV-X4-07، ۰۱ C-02)
+  SELECT string_agg(x.rolname || ':' || x.cfg, ', ' ORDER BY 1) INTO v FROM (VALUES
+      ('hk_app', 'plan_cache_mode=force_custom_plan'), ('hk_app', 'statement_timeout=30s'),
+      ('hk_app', 'idle_in_transaction_session_timeout=15s'),
+      ('hk_reports', 'plan_cache_mode=force_custom_plan'), ('hk_reports', 'statement_timeout=300s'),
+      ('hk_reports', 'idle_in_transaction_session_timeout=60s')) x(rolname, cfg)
+   WHERE NOT EXISTS (SELECT 1 FROM pg_db_role_setting st JOIN pg_roles ro ON ro.oid = st.setrole
+                      WHERE ro.rolname = x.rolname AND st.setdatabase = 0 AND x.cfg = ANY (st.setconfig));
+  PERFORM it_rec('A', 'A3.runtime_role_settings', v IS NULL, 'missing ALTER ROLE ... SET: ' || v, 'RV-X4-07', 'integration');
 
   -- بدون TRUNCATE، REFERENCES یا TRIGGER روی هیچ جدول (این‌ها از RLS عبور می‌کنند یا کد اجرا می‌کنند)
   SELECT string_agg(c.oid::regclass || ':' || r.rolname || ':' || pr.p, ', ' ORDER BY 1) INTO v
@@ -471,22 +506,34 @@ BEGIN
 END $$;
 
 -- ---------- A5: SECURITY DEFINER فقط از فهرست مجاز مستند و با پنج شرط D-32 ----------
--- فهرست مجاز از متن طراحی (deploy/ci/secdef-allowlist.toml هنوز نیست):
---   02 §4-3/D-02: core.audit_seal (hk_audit_writer)، core.auth_resolve_login/api_key/token (hk_core_definer)
---   03 D-L24: ledger.bucket_from_lines، compact_balance_buckets، rebuild_balance_buckets (hk_ledger_definer)
+-- شرط ۴ D-32 («tenant_id را خودش با core.current_tenant_id() مقایسه کند») صریح است: تکیه بر RLS جدول‌ها کافی نیست، چون مالک
+-- definer روی جدول‌های دیگر policy «definer_read USING (true)» دارد و هر بازنویسی تابع ممکن است بی‌صدا از آن عبور کند.
+-- فهرست مجاز = «فهرست مجاز v1» در 01 D-32 (آینهٔ deploy/ci/secdef-allowlist.toml که هنوز فایلی در مخزن نیست):
+--   02 §4-3/D-02 (hk_core_definer): auth_resolve_login/api_key/token، member_invite، device_revoke_sessions، number_next،
+--      number_reserve_range، number_record_external، number_void، number_void_range، number_close_reservation،
+--      apply_desired_state، provision_tenant (RV-X4-03)، tenant_write_fence (01 §4-5-ج؛ هنوز ساخته نشده)
+--   02 (hk_audit_writer): audit_seal، audit_checkpoint_create؛ 01 §4-5-ج (hk_stats_reader): tenant_write_drain (هنوز ساخته نشده)
+--   03 D-L24 (hk_ledger_definer): bucket_from_lines، compact_balance_buckets، rebuild_balance_buckets، fiscal_period_history
 --   05 D-C02/CR-C04: ده تابع inventory (hk_inventory_definer)
 --   06، 07 (D-CMP «هیچ»)، 08، 10 (§4 «هیچ»): هیچ
 DO $$
-DECLARE v text;
+DECLARE v text; rr record;
 BEGIN
   CREATE TEMP TABLE it_secdef_allow (fn text PRIMARY KEY, owner text NOT NULL, tenant_free boolean NOT NULL) ON COMMIT DROP;
   INSERT INTO it_secdef_allow VALUES
-    ('core.audit_seal', 'hk_audit_writer', false),
+    ('core.audit_seal', 'hk_audit_writer', false), ('core.audit_checkpoint_create', 'hk_audit_writer', false),
     ('core.auth_resolve_login', 'hk_core_definer', true),     -- پیش از تعیین مستأجر (ورود)؛ فقط شناسه برمی‌گرداند
     ('core.auth_resolve_api_key', 'hk_core_definer', true),
     ('core.auth_resolve_token', 'hk_core_definer', true),
+    ('core.member_invite', 'hk_core_definer', false), ('core.device_revoke_sessions', 'hk_core_definer', false),
+    ('core.number_next', 'hk_core_definer', false), ('core.number_reserve_range', 'hk_core_definer', false),
+    ('core.number_record_external', 'hk_core_definer', false), ('core.number_void', 'hk_core_definer', false),
+    ('core.number_void_range', 'hk_core_definer', false), ('core.number_close_reservation', 'hk_core_definer', false),
+    ('core.apply_desired_state', 'hk_core_definer', false), ('core.provision_tenant', 'hk_core_definer', false),
+    ('core.tenant_write_fence', 'hk_core_definer', false),   -- تابع تریگر (شرط مستأجر روی تریگر سنجیده نمی‌شود)
+    ('core.tenant_write_drain', 'hk_stats_reader', true),    -- فقط backendها را می‌شمارد و boolean برمی‌گرداند
     ('ledger.bucket_from_lines', 'hk_ledger_definer', false), ('ledger.compact_balance_buckets', 'hk_ledger_definer', false),
-    ('ledger.rebuild_balance_buckets', 'hk_ledger_definer', false),
+    ('ledger.rebuild_balance_buckets', 'hk_ledger_definer', false), ('ledger.fiscal_period_history', 'hk_ledger_definer', false),
     ('inventory.pool_acquire', 'hk_inventory_definer', false), ('inventory.fifo_take', 'hk_inventory_definer', false),
     ('inventory.valuate', 'hk_inventory_definer', false), ('inventory.stock_move_after', 'hk_inventory_definer', false),
     ('inventory.serial_move_after', 'hk_inventory_definer', false), ('inventory.add_cost_adjustment', 'hk_inventory_definer', false),
@@ -496,7 +543,7 @@ BEGIN
     FROM pg_proc p JOIN public.it_dp_schemas() s ON s.oid = p.pronamespace
    WHERE p.prosecdef AND (s.nspname || '.' || p.proname) NOT IN (SELECT fn FROM it_secdef_allow);
   PERFORM it_rec('A', 'A5.secdef_only_allowlisted', v IS NULL, 'SECURITY DEFINER functions not on the documented allowlist: ' || v);
-  SELECT string_agg(p.oid::regprocedure || ' [' ||
+  FOR rr IN SELECT public.it_owner(n.nspname) AS owner, string_agg(p.oid::regprocedure || ' [' ||
            concat_ws(',', CASE WHEN r.rolname <> a.owner THEN 'owner=' || r.rolname END,
                           CASE WHEN r.rolcanlogin OR r.rolbypassrls OR r.rolsuper THEN 'owner LOGIN/BYPASSRLS' END,
                           CASE WHEN coalesce(p.proconfig, '{}') <> ARRAY['search_path=pg_catalog, pg_temp'] THEN 'search_path=' || coalesce(array_to_string(p.proconfig, ';'), 'none') END,
@@ -506,7 +553,7 @@ BEGIN
                                     AND has_function_privilege('hk_app', p.oid, 'EXECUTE')
                                     AND pg_get_functiondef(p.oid) !~ '(current_tenant_id|require_tenant|assert_tenant)' THEN 'no tenant check' END,
                           CASE WHEN pg_get_functiondef(p.oid) ~* '\mEXECUTE\s+(format|''|\$|[a-z_]+\s*(\|\||;))' THEN 'dynamic SQL' END)
-           || ']', ', ' ORDER BY 1) INTO v
+           || ']', ', ' ORDER BY p.oid::regprocedure::text) AS v
     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace JOIN pg_roles r ON r.oid = p.proowner
     JOIN it_secdef_allow a ON a.fn = n.nspname || '.' || p.proname
    WHERE p.prosecdef
@@ -516,8 +563,13 @@ BEGIN
           OR coalesce(obj_description(p.oid, 'pg_proc'), '') NOT LIKE 'HK_DEFINER_REVIEWED:%'
           OR (NOT a.tenant_free AND p.prorettype <> 'trigger'::regtype AND has_function_privilege('hk_app', p.oid, 'EXECUTE')
               AND pg_get_functiondef(p.oid) !~ '(current_tenant_id|require_tenant|assert_tenant)')
-          OR pg_get_functiondef(p.oid) ~* '\mEXECUTE\s+(format|''|\$|[a-z_]+\s*(\|\||;))');
-  PERFORM it_rec('A', 'A5.secdef_d32_conditions', v IS NULL, 'allowlisted SECURITY DEFINER functions breaking a D-32 condition: ' || v);
+          OR pg_get_functiondef(p.oid) ~* '\mEXECUTE\s+(format|''|\$|[a-z_]+\s*(\|\||;))')
+            GROUP BY 1 ORDER BY 1 LOOP
+    PERFORM it_rec('A', 'A5.secdef_d32_conditions[' || rr.owner || ']', false,
+                   'allowlisted SECURITY DEFINER functions breaking a D-32 condition: ' || rr.v, 'D-32', rr.owner);
+  END LOOP;
+  IF NOT FOUND THEN PERFORM it_rec('A', 'A5.secdef_d32_conditions', true); END IF;
+
   -- توابع definer داخلی که p_tenant می‌گیرند برای hk_app قابل اجرا نیستند (۰۵ CR-C04)
   SELECT string_agg(p.oid::regprocedure::text, ', ') INTO v
     FROM pg_proc p JOIN public.it_dp_schemas() s ON s.oid = p.pronamespace
@@ -543,6 +595,16 @@ BEGIN
      AND NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = to_regclass(quote_ident(r.schema_name) || '.' || quote_ident(r.table_name))
                        AND a.attname = c AND NOT a.attisdropped);
   PERFORM it_rec('A', 'A6.export_registry_columns_exist', v IS NULL, 'secret/pii columns in the registry that do not exist: ' || v);
+  -- فیلد سفارشی (RV-IT-CUSTOM): parties.party و catalog.item ثبت شده‌اند (اکنون در 25، نه 99) و هر موجودیت ثبت‌شده هر دو تریگر
+  -- اعتبارسنجی و نمایهٔ core.attach_custom_fields را دارد
+  SELECT string_agg(x, ', ' ORDER BY x) INTO v FROM (
+    SELECT 'not registered: ' || e AS x FROM unnest(ARRAY['parties.party','catalog.item']) e
+     WHERE NOT EXISTS (SELECT 1 FROM core.custom_field_entity c WHERE c.entity_type = e)
+    UNION ALL
+    SELECT c.entity_type || ' without ' || t FROM core.custom_field_entity c CROSS JOIN unnest(ARRAY['trg_custom_fields_check','trg_custom_fields_index']) t
+     WHERE to_regclass(c.table_name) IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM pg_trigger g WHERE g.tgrelid = to_regclass(c.table_name) AND g.tgname = t AND NOT g.tgisinternal)) q;
+  PERFORM it_rec('A', 'A6.custom_field_entities_attached', v IS NULL, v, 'RV-IT-CUSTOM', 'masterdata');
 END $$;
 
 -- ---------- A7: core.security_lint() خالی ----------
@@ -551,24 +613,31 @@ DECLARE v text; n int;
 BEGIN
   SELECT count(*), string_agg(object || '|' || problem, ', ' ORDER BY 1) INTO n, v FROM core.security_lint();
   PERFORM it_rec('A', 'A7.core_security_lint_empty', n = 0, n || ' rows: ' || left(v, 3000), 'RV-IT-01', 'masterdata');
-  -- security_lint فهرست ثابت اسکیما دارد؛ هر اسکیمای صفحهٔ داده باید در آن باشد (C-AS-04 / RV-IT-05)
-  SELECT string_agg(s.nspname, ', ') INTO v FROM public.it_dp_schemas() s
-   WHERE pg_get_functiondef('core.security_lint'::regproc) !~ ('''' || s.nspname || '''');
-  PERFORM it_rec('A', 'A7.security_lint_covers_all_schemas', v IS NULL, 'schemas not linted by core.security_lint(): ' || v,
+  -- security_lint اسکیماها را از کاتالوگ می‌خواند (core.data_plane_schemas()؛ C-AS-04 / RV-IT-05). کاوش رفتاری: جدول مستأجری
+  -- بی‌RLS در اسکیمایی که هیچ فایل و هیچ فهرستی نامش را نمی‌شناسد باید گزارش شود (زیرتراکنش برگشتی؛ همتای T20 در 10_core_test).
+  -- همچنین هر اسکیمای واقعی صفحهٔ داده در data_plane_schemas() است.
+  v := NULL;
+  BEGIN
+    CREATE SCHEMA it_lint_probe;
+    CREATE TABLE it_lint_probe.t (tenant_id uuid NOT NULL, id uuid NOT NULL, note text);
+    SELECT string_agg(problem, ',' ORDER BY problem) INTO v FROM core.security_lint() WHERE object = 'it_lint_probe.t';
+    RAISE EXCEPTION 'IT_LINT_PROBE_DONE';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'IT_LINT_PROBE_DONE' THEN v := 'probe error: ' || SQLSTATE || ' ' || SQLERRM; END IF;
+  END;
+  PERFORM it_rec('A', 'A7.security_lint_covers_unknown_schema',
+                 v IS NOT NULL AND v NOT LIKE 'probe error:%' AND v LIKE '%rls_not_enabled_or_forced%' AND v LIKE '%rls_no_policy%',
+                 'unsecured tenant table in a new schema it_lint_probe: core.security_lint() reported ' || coalesce(v, '<nothing>'),
+                 'RV-IT-05', 'core');
+  SELECT string_agg(s.nspname, ', ' ORDER BY s.nspname) INTO v FROM public.it_dp_schemas() s
+   WHERE NOT EXISTS (SELECT 1 FROM core.data_plane_schemas() d WHERE d.nspname = s.nspname);
+  PERFORM it_rec('A', 'A7.security_lint_covers_all_schemas', v IS NULL, 'schemas missing from core.data_plane_schemas(): ' || v,
                  'RV-IT-05', 'core');
 END $$;
 
 -- ---------- A8: hk_readonly/hk_reports ستون‌های راز را نمی‌خوانند ----------
 -- مرجع راز: export_table_registry.secret_columns + هر ستون با الگوی نام راز (hash رمز/PIN/توکن/کد، کلید خصوصی، مُهرشده)
 -- 02 INV-IAM-11 و R-GRANT. hash زنجیره/محتوا (row_hash، request_hash، …) راز نیست و در الگو نمی‌آید.
-CREATE OR REPLACE FUNCTION public.it_owner(p_schema text) RETURNS text
-LANGUAGE sql IMMUTABLE AS $$
-  SELECT CASE p_schema WHEN 'core' THEN 'core' WHEN 'ledger' THEN 'ledger' WHEN 'parties' THEN 'masterdata' WHEN 'catalog' THEN 'masterdata'
-         WHEN 'ref' THEN 'masterdata' WHEN 'inventory' THEN 'commerce' WHEN 'sales' THEN 'commerce' WHEN 'purchase' THEN 'commerce'
-         WHEN 'treasury' THEN 'treasury_pos' WHEN 'pos' THEN 'treasury_pos' WHEN 'tax' THEN 'compliance' WHEN 'payroll' THEN 'compliance'
-         WHEN 'assets' THEN 'compliance' WHEN 'rules' THEN 'compliance' WHEN 'migration' THEN 'migration' WHEN 'assistant' THEN 'assistant'
-         ELSE 'integration' END
-$$;
 CREATE OR REPLACE FUNCTION public.it_secret_columns() RETURNS TABLE (rel regclass, nspname name, relname name, col name)
 LANGUAGE sql STABLE AS $$
   SELECT c.oid::regclass, s.nspname, c.relname, a.attname
@@ -581,7 +650,7 @@ LANGUAGE sql STABLE AS $$
     FROM core.export_table_registry e CROSS JOIN LATERAL unnest(e.secret_columns) x
    WHERE to_regclass(quote_ident(e.schema_name) || '.' || quote_ident(e.table_name)) IS NOT NULL
 $$;
-GRANT EXECUTE ON FUNCTION public.it_owner(text), public.it_secret_columns() TO hk_app, hk_readonly;
+GRANT EXECUTE ON FUNCTION public.it_secret_columns() TO hk_app, hk_readonly;
 DO $$
 DECLARE r record;
 BEGIN
@@ -608,6 +677,129 @@ BEGIN
                    CASE r.owner WHEN 'treasury_pos' THEN 'RV-IT2-11' WHEN 'core' THEN 'RV-IT2-12' END, r.owner);
   END LOOP;
   IF NOT FOUND THEN PERFORM it_rec('A', 'A8.secret_columns_registered', true); END IF;
+END $$;
+
+-- ---------- A9: قراردادهای پایه (00_foundation) که بخش‌های دیگر به آن تکیه دارند ----------
+-- (۱) slug رزرو (RV-ARCH-21، 09:CR-PLT-17): CHECK روی core.tenant.slug آینهٔ دقیق platform.tenant.tenant_slug_not_reserved است.
+--     پایگاه کنترل جداست، پس فهرست پلتفرم از متن 70_platform.sql خوانده می‌شود (همان الگوی فایل بردار در آزمون‌های دیگر).
+\if :{?plt_sql_file}
+\else
+  \set plt_sql_file docs/design/sql/70_platform.sql
+\endif
+\set plt_slug_ddl `sed -n '/ADD CONSTRAINT tenant_slug_not_reserved/,/;$/p' :plt_sql_file`
+SELECT set_config('it.plt_slug_ddl', :'plt_slug_ddl', false) IS NOT NULL AS loaded \gset
+DO $$
+DECLARE v_plt text[]; v_core text[]; v_ddl text := current_setting('it.plt_slug_ddl'); v_bad text; w text; v_err text;
+BEGIN
+  SELECT array_agg(DISTINCT m[1] ORDER BY m[1]) INTO v_plt FROM regexp_matches(v_ddl, '''([^'']+)''', 'g') m;
+  SELECT array_agg(DISTINCT m[1] ORDER BY m[1]) INTO v_core
+    FROM pg_constraint c, regexp_matches(pg_get_constraintdef(c.oid), '''([^'']+)''', 'g') m
+   WHERE c.conrelid = 'core.tenant'::regclass AND c.conname = 'tenant_slug_not_reserved';
+  PERFORM it_rec('A', 'A9.tenant_slug_reserved_mirror',
+                 v_plt IS NOT NULL AND cardinality(v_plt) > 10 AND v_core = v_plt AND '^(hk|xn)-' = ANY (v_core),
+                 format('core.tenant %s <> platform.tenant %s', v_core, v_plt), 'RV-ARCH-21', 'integration');
+  -- رفتار: هر برچسب رزرو و هر پیشوند hk-/xn- رد می‌شود؛ slug معمولی پذیرفته (زیرتراکنش برگشتی)
+  FOREACH w IN ARRAY coalesce(array_remove(v_plt, '^(hk|xn)-'), '{}') || ARRAY['hk-shop','xn-shop'] LOOP
+    v_err := it_try_rollback(format('INSERT INTO core.tenant (slug, display_name) VALUES (%L, %L)', w, 'probe'));
+    IF v_err IS NULL OR v_err NOT LIKE '23514:%tenant_slug_not_reserved%' THEN v_bad := concat_ws(', ', v_bad, w || '=' || coalesce(v_err, 'accepted')); END IF;
+  END LOOP;
+  v_err := it_try_rollback($q$INSERT INTO core.tenant (slug, display_name) VALUES ('billing-shop', 'probe')$q$);
+  IF v_err IS NOT NULL THEN v_bad := concat_ws(', ', v_bad, 'billing-shop rejected: ' || v_err); END IF;
+  PERFORM it_rec('A', 'A9.tenant_slug_reserved_rejected', v_bad IS NULL, v_bad, 'RV-ARCH-21', 'integration');
+END $$;
+
+-- (۲) core.tenant.status_since (RV-ARCH-07، RV-X2-09): با هر تغییر status خودکار now() می‌شود؛ تنها تغییرش ممنوع است؛ hk_app
+--     هیچ UPDATE روی ستون‌های کنترلی ندارد. (۳) حصار نوشتن: core.enable_tenant_rls() وقتی core.tenant_write_fence() هست تریگر
+--     سطح دستور trg_tenant_write_fence را می‌گذارد (idempotent؛ معاف: tenant_desired_state و tenant_entitlement)، و اگر حصار ساخته
+--     شده باشد روی هر جدول مستأجری دیگر هست.
+DO $$
+DECLARE v text; v_err text; v_t uuid := uuidv7(); v_since timestamptz; v_ok boolean; v_n int;
+BEGIN
+  -- درج: مقدار داده‌شده نادیده و now() گذاشته می‌شود؛ تغییر تنهای status_since ← HK_TENANT_STATUS_SINCE
+  BEGIN
+    INSERT INTO core.tenant (id, slug, display_name, status, status_since) VALUES (v_t, 'it-status-probe', 'probe', 'provisioning', timestamptz '2020-01-01');
+    SELECT status_since INTO v_since FROM core.tenant WHERE id = v_t;
+    UPDATE core.tenant SET status_since = timestamptz '2020-01-01' WHERE id = v_t;
+    RAISE EXCEPTION 'IT_NO_ERROR';
+  EXCEPTION WHEN OTHERS THEN v_err := SQLERRM;
+  END;
+  PERFORM it_rec('A', 'A9.tenant_status_since_not_forgeable', v_err LIKE 'HK_TENANT_STATUS_SINCE:%' AND v_since = now(),
+                 format('insert kept status_since=%s; changing it alone gave: %s', v_since, v_err), 'RV-ARCH-07', 'integration');
+  -- ردیف درون‌ریزی‌شده (replica) با status_since گذشته: تغییر بی‌ربط آن را دست نمی‌زند؛ تغییر status ← now()
+  BEGIN
+    SET LOCAL session_replication_role = replica;
+    INSERT INTO core.tenant (id, slug, display_name, status, status_since) VALUES (v_t, 'it-status-probe', 'probe', 'active', timestamptz '2020-01-01');
+    SET LOCAL session_replication_role = origin;
+    UPDATE core.tenant SET display_name = 'probe2' WHERE id = v_t;
+    SELECT status_since INTO v_since FROM core.tenant WHERE id = v_t;
+    v_ok := v_since = timestamptz '2020-01-01';
+    UPDATE core.tenant SET status = 'read_only' WHERE id = v_t;
+    SELECT status_since INTO v_since FROM core.tenant WHERE id = v_t;
+    v_ok := v_ok AND v_since = now();
+    RAISE EXCEPTION 'IT_UNDO';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'IT_UNDO' THEN v_ok := false; v := SQLERRM; END IF;
+  END;
+  PERFORM it_rec('A', 'A9.tenant_status_since_follows_status', v_ok IS TRUE
+                 AND (SELECT attnotnull FROM pg_attribute WHERE attrelid = 'core.tenant'::regclass AND attname = 'status_since'),
+                 coalesce(v, 'status_since did not move to now() on a status change (or moved on another change)'), 'RV-ARCH-07', 'integration');
+  SELECT string_agg(c, ', ') INTO v FROM unnest(ARRAY['status','status_since','slug','deployment']) c
+   WHERE has_column_privilege('hk_app', 'core.tenant', c, 'UPDATE');
+  PERFORM it_rec('A', 'A9.app_cannot_update_tenant_control_columns', v IS NULL, 'hk_app holds UPDATE on core.tenant.' || v, 'R-GRANT', 'integration');
+
+  -- (۴) نوع شرکت (D3-3، 08:CR-MG14): live پیش‌فرض، rehearsal مجاز، مقدار دیگر رد، و پس از ساخت تغییرناپذیر
+  v := NULL;
+  BEGIN
+    SET LOCAL session_replication_role = replica;
+    INSERT INTO core.tenant (id, slug, display_name) VALUES (v_t, 'it-kind-probe', 'probe');
+    SET LOCAL session_replication_role = origin;
+    INSERT INTO core.company (tenant_id, id, code, name) VALUES (v_t, v_t, 'IT-K1', 'probe');
+    INSERT INTO core.company (tenant_id, code, name, kind) VALUES (v_t, 'IT-K2', 'probe', 'rehearsal');
+    v := concat_ws('; ', v,
+           CASE WHEN (SELECT kind FROM core.company WHERE id = v_t) <> 'live' THEN 'default kind is not live' END,
+           CASE WHEN coalesce(it_try_rollback(format('INSERT INTO core.company (tenant_id, code, name, kind) VALUES (%L, %L, %L, %L)', v_t, 'IT-K3', 'p', 'demo')), '')
+                     NOT LIKE '23514:%company_kind_check%' THEN 'kind outside (live, rehearsal) accepted' END,
+           CASE WHEN coalesce(it_try_rollback(format('UPDATE core.company SET kind = %L WHERE id = %L', 'rehearsal', v_t)), '')
+                     NOT LIKE 'P0001: HK_TENANT_COMPANY_KIND:%' THEN 'live company turned rehearsal' END,
+           CASE WHEN coalesce(it_try_rollback(format('UPDATE core.company SET kind = %L WHERE tenant_id = %L AND code = %L', 'live', v_t, 'IT-K2')), '')
+                     NOT LIKE 'P0001: HK_TENANT_COMPANY_KIND:%' THEN 'rehearsal company turned live' END);
+    RAISE EXCEPTION 'IT_UNDO';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'IT_UNDO' THEN v := concat_ws('; ', v, 'probe error: ' || SQLSTATE || ' ' || SQLERRM); END IF;
+  END;
+  PERFORM it_rec('A', 'A9.company_kind_fixed_at_creation (D3-3)', coalesce(v, '') = '', v, 'D3-3', 'integration');
+
+  -- (۳) کاوش نصب حصار در زیرتراکنش برگشتی؛ اگر 10_core هنوز تابع را نساخته، تابع ساختگی جایش می‌نشیند
+  v := NULL;
+  BEGIN
+    IF to_regprocedure('core.tenant_write_fence()') IS NULL THEN
+      EXECUTE $f$CREATE FUNCTION core.tenant_write_fence() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END'$f$;
+    END IF;
+    CREATE TABLE public.it_fence_probe (tenant_id uuid NOT NULL, id uuid NOT NULL);
+    PERFORM core.enable_tenant_rls('public.it_fence_probe');
+    PERFORM core.enable_tenant_rls('public.it_fence_probe');        -- دوباره: idempotent (بدون تریگر تکراری یا خطا)
+    PERFORM core.enable_tenant_rls('core.tenant_desired_state');   -- معاف
+    SELECT count(*) INTO v_n FROM pg_trigger t
+     WHERE t.tgrelid = 'public.it_fence_probe'::regclass AND t.tgname = 'trg_tenant_write_fence' AND NOT t.tgisinternal
+       AND t.tgfoid = 'core.tenant_write_fence()'::regprocedure
+       AND (t.tgtype & 1) = 0 AND (t.tgtype & 2) = 2 AND (t.tgtype & (4|8|16)) = (4|8|16);   -- STATEMENT، BEFORE، INSERT|DELETE|UPDATE
+    v := CASE WHEN v_n <> 1 THEN 'probe table has ' || v_n || ' fence triggers (expected 1 BEFORE INSERT/UPDATE/DELETE FOR EACH STATEMENT)' END;
+    IF EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid = 'core.tenant_desired_state'::regclass AND t.tgname = 'trg_tenant_write_fence') THEN
+      v := concat_ws('; ', v, 'exempt core.tenant_desired_state got the fence');
+    END IF;
+    RAISE EXCEPTION 'IT_UNDO';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'IT_UNDO' THEN v := 'probe error: ' || SQLSTATE || ' ' || SQLERRM; END IF;
+  END;
+  PERFORM it_rec('A', 'A9.enable_tenant_rls_installs_write_fence', v IS NULL, v, 'RV-ARCH-07', 'integration');
+  IF to_regprocedure('core.tenant_write_fence()') IS NOT NULL THEN
+    SELECT string_agg(t.rel::text, ', ' ORDER BY t.rel::text) INTO v FROM public.it_tenant_tables() t
+     WHERE t.rel NOT IN ('core.tenant_desired_state'::regclass, 'core.tenant_entitlement'::regclass)
+       AND NOT EXISTS (SELECT 1 FROM pg_trigger g WHERE g.tgrelid = t.rel AND NOT g.tgisinternal
+                         AND g.tgfoid = 'core.tenant_write_fence()'::regprocedure AND (g.tgtype & 1) = 0);
+    PERFORM it_rec('A', 'A9.write_fence_on_every_tenant_table', v IS NULL, 'tenant tables without trg_tenant_write_fence: ' || v,
+                   'RV-ARCH-07', 'core');
+  END IF;
 END $$;
 
 -- =====================================================================
@@ -666,15 +858,20 @@ RESET ROLE;
 
 -- ثبت سند حسابداری مثل LedgerPostingService.post (۰۳ §۵-۴): حساب از کلید با ledger.resolve_account (یا account_id صریح)،
 -- بُعد شخص از ledger.dimension_value(party_id)، شمارهٔ عطف از core.number_next(سری ledger.journal، 'fy:'+سال)،
--- سرسند با مقادیر کنترلی، سپس سطرها در یک دستور. سطرها: [{"key"|"acct", "dr"|"cr", "party", "dim1", "attrs"}]
+-- سرسند با مقادیر کنترلی، سپس سطرها در یک دستور. سطرها: [{"key"|"acct", "dr"|"cr", "party", "dim1", "attrs"}].
+-- مانند PostingRequest: مبلغ خالص هر سطر (dr − cr) منفی به طرف دیگر می‌رود و سطر صفر حذف می‌شود (CHECK journal_line_check3)؛
+-- اگر هیچ سطری نماند سندی ساخته نمی‌شود (NULL).
 CREATE OR REPLACE FUNCTION public.it_jr(p_x text, p_date date, p_module text, p_doc_type text, p_doc_id uuid, p_event text,
                                         p_lines jsonb, p_type text DEFAULT 'module') RETURNS uuid
 LANGUAGE plpgsql AS $$
 DECLARE v_id uuid := uuidv7(); v_co uuid := it_k(p_x || '.CO'); v_fy uuid; n record; v_tot numeric; v_cnt int;
 BEGIN
+  SELECT coalesce(sum(greatest(x.amt, 0)), 0), count(*) INTO v_tot, v_cnt
+    FROM (SELECT coalesce((l->>'dr')::numeric, 0) - coalesce((l->>'cr')::numeric, 0) AS amt FROM jsonb_array_elements(p_lines) l) x
+   WHERE x.amt <> 0;
+  IF v_cnt = 0 THEN RETURN NULL; END IF;
   SELECT f.id INTO v_fy FROM ledger.fiscal_year f WHERE f.company_id = v_co AND p_date BETWEEN f.start_date AND f.end_date;
   SELECT * INTO n FROM core.number_next(it_k(p_x || '.NS.JRN'), 'fy:' || v_fy, '{seq}', 'ledger.journal', v_id);
-  SELECT coalesce(sum((l->>'dr')::numeric), 0), count(*) INTO v_tot, v_cnt FROM jsonb_array_elements(p_lines) l;
   INSERT INTO ledger.journal (tenant_id, id, company_id, fiscal_year_id, journal_date, journal_type, status, reference_no, reference_text,
                               number_issued_id, source_module, source_doc_type, source_doc_id, source_event, base_currency, line_count,
                               total_debit_base, total_credit_base, description)
@@ -682,18 +879,55 @@ BEGIN
           p_module, p_doc_type, p_doc_id, p_event, 'IRR', v_cnt, v_tot, v_tot, 'آزمون یکپارچه: ' || p_doc_type);
   INSERT INTO ledger.journal_line (tenant_id, journal_id, line_no, account_id, branch_id, dim1_id, currency, exchange_rate,
                                    debit_txn, credit_txn, debit_base, credit_base, posting_key)
-  SELECT core.current_tenant_id(), v_id, o.ord::int, a.id,
+  SELECT core.current_tenant_id(), v_id, row_number() OVER (ORDER BY q.ord)::int, a.id,
          CASE WHEN a.branch_rule <> 'forbidden' THEN it_k(p_x || '.BR') END,
-         coalesce((o.l->>'dim1')::uuid,
-                  (SELECT dv.id FROM ledger.dimension_value dv WHERE dv.party_id = (o.l->>'party')::uuid AND dv.merged_into_id IS NULL)),
-         'IRR', 1,
-         coalesce((o.l->>'dr')::numeric, 0), coalesce((o.l->>'cr')::numeric, 0),
-         coalesce((o.l->>'dr')::numeric, 0), coalesce((o.l->>'cr')::numeric, 0),
-         o.l->>'key'
-    FROM jsonb_array_elements(p_lines) WITH ORDINALITY o(l, ord)
-    JOIN ledger.account a ON a.id = coalesce((o.l->>'acct')::uuid,
-           (SELECT r.account_id FROM ledger.resolve_account(v_co, o.l->>'key', p_date, coalesce(o.l->'attrs', '{}'::jsonb)) r));
+         coalesce((q.l->>'dim1')::uuid,
+                  (SELECT dv.id FROM ledger.dimension_value dv WHERE dv.party_id = (q.l->>'party')::uuid AND dv.merged_into_id IS NULL)),
+         'IRR', 1, greatest(q.amt, 0), greatest(-q.amt, 0), greatest(q.amt, 0), greatest(-q.amt, 0), q.l->>'key'
+    FROM (SELECT o.ord, o.l, coalesce((o.l->>'dr')::numeric, 0) - coalesce((o.l->>'cr')::numeric, 0) AS amt
+            FROM jsonb_array_elements(p_lines) WITH ORDINALITY o(l, ord)) q
+    JOIN ledger.account a ON a.id = coalesce((q.l->>'acct')::uuid,
+           (SELECT r.account_id FROM ledger.resolve_account(v_co, q.l->>'key', p_date, coalesce(q.l->'attrs', '{}'::jsonb)) r))
+   WHERE q.amt <> 0;
   RETURN v_id;
+END $$;
+
+-- سند موجودی جدا (قرارداد دو سندی CR-C23 / RV-IT2-01؛ ۰۵ §۵-۶، D-C13): StockPostingService از حرکت‌های زندهٔ همان سند با
+-- source_module='inventory' و همان source_doc_type/source_doc_id سند مبدأ ثبت می‌کند: برای هر حساب موجودی (asset_account_id حرکت)
+-- ارزش لایه‌های move/تسویه، و طرف مقابل با contra_posting_key حرکت (receipt ← purchase.grni، sale_issue ← inventory.cogs).
+-- p_reversals: سند حرکت‌های برگشت. حساب کنترلی موجودی (1401، subledger_only) فقط از inventory و migration سند می‌پذیرد.
+CREATE OR REPLACE FUNCTION public.it_stock_jr(p_x text, p_date date, p_doc_type text, p_doc_id uuid, p_reversals boolean DEFAULT false,
+                                              p_event text DEFAULT 'post') RETURNS uuid
+LANGUAGE plpgsql AS $$
+DECLARE v_lines jsonb;
+BEGIN
+  SELECT jsonb_agg(q.x ORDER BY q.ord, q.k) INTO v_lines FROM (
+    SELECT 1 AS ord, m.asset_account_id::text AS k,
+           jsonb_build_object('acct', m.asset_account_id, 'key', 'inventory.asset', 'dr', sum(l.value)) AS x
+      FROM inventory.stock_move m
+      JOIN inventory.valuation_layer l ON l.tenant_id = m.tenant_id AND l.move_id = m.id AND l.reason IN ('move','negative_settlement')
+     WHERE m.source_doc_id = p_doc_id AND m.asset_account_id IS NOT NULL AND (m.reversal_of_move_id IS NOT NULL) = p_reversals
+     GROUP BY m.asset_account_id
+    UNION ALL
+    SELECT 2, m.contra_posting_key, jsonb_build_object('key', m.contra_posting_key, 'cr', sum(l.value))
+      FROM inventory.stock_move m
+      JOIN inventory.valuation_layer l ON l.tenant_id = m.tenant_id AND l.move_id = m.id AND l.reason IN ('move','negative_settlement')
+     WHERE m.source_doc_id = p_doc_id AND m.asset_account_id IS NOT NULL AND (m.reversal_of_move_id IS NOT NULL) = p_reversals
+     GROUP BY m.contra_posting_key) q;
+  IF v_lines IS NULL THEN RETURN NULL; END IF;
+  RETURN public.it_jr(p_x, p_date, 'inventory', p_doc_type, p_doc_id, p_event, v_lines);
+END $$;
+
+-- برگشت یک سند GL (LedgerPostingService.reverse_by_source → ledger.reverse_journal) با شمارهٔ عطف تازه
+CREATE OR REPLACE FUNCTION public.it_rev(p_x text, p_journal uuid, p_date date, p_event text DEFAULT 'cancel') RETURNS uuid
+LANGUAGE plpgsql AS $$
+DECLARE v_rev uuid := uuidv7(); n record; v_fy uuid;
+BEGIN
+  IF p_journal IS NULL THEN RETURN NULL; END IF;
+  SELECT f.id INTO v_fy FROM ledger.fiscal_year f WHERE f.company_id = it_k(p_x || '.CO') AND p_date BETWEEN f.start_date AND f.end_date;
+  SELECT * INTO n FROM core.number_next(it_k(p_x || '.NS.JRN'), 'fy:' || v_fy, '{seq}', 'ledger.journal', v_rev);
+  PERFORM ledger.reverse_journal(p_journal, v_rev, p_date, n.value, n.formatted, NULL, p_event, false, n.number_id);
+  RETURN v_rev;
 END $$;
 
 CREATE OR REPLACE FUNCTION public.it_acct(p_x text, p_key text, p_date date DEFAULT DATE '2026-05-01', p_attrs jsonb DEFAULT '{}')
@@ -805,20 +1039,41 @@ BEGIN
                    'ir.general v1 has no posting rule for: ' || r.keys, 'RV-IT2-03', 'ledger');
   END LOOP;
   IF NOT FOUND THEN PERFORM it_rec('C', 'C0.default_chart_maps_every_posting_key', true); END IF;
-  -- (۲) سند GL فاکتور خرید/فروش با سطر موجودی در همان PostingRequest (۰۵ §۵-۶، §۵-۷ گام ۵؛ D-C13) را ledger می‌پذیرد
-  v_err := it_try_rollback($q$SELECT it_jr('A', DATE '2026-05-01', 'purchase', 'purchase.invoice', uuidv7(), 'post',
-             jsonb_build_array(jsonb_build_object('key','inventory.asset','dr',1000), jsonb_build_object('key','tax.vat_receivable','dr',100),
-                               jsonb_build_object('key','purchase.payable','cr',1100,'party',it_k('A.SUP'))))$q$);
-  PERFORM it_rec('C', 'C0.ledger_accepts_purchase_journal_with_inventory_line', v_err IS NULL,
-                 'documented purchase-invoice journal (Dr inventory.asset / Dr tax.vat_receivable / Cr purchase.payable, source_module=purchase) rejected: ' || v_err,
+  -- (۱-ب) تصمیم مالک D3-7: سرفصل پیش‌فرض کامل عرضه می‌شود و همهٔ جریان‌های نسخهٔ ۱ بی‌تنظیم ثبت می‌شوند. کلیدهای جریان‌هایی که مالک
+  --       نام برده باید در کاتالوگ باشند (حذف کلید از کاتالوگ بررسی (۱) را بی‌صدا سبز می‌کرد) و در ir.general نگاشت بی‌شرط داشته باشند.
+  SELECT string_agg(k || coalesce(' (' || it_resolve_err(it_k('A.CO'), k) || ')', CASE WHEN NOT EXISTS
+           (SELECT 1 FROM ledger.posting_key pk WHERE pk.key = k) THEN ' (not in ledger.posting_key)' END), ', ' ORDER BY k) INTO v
+    FROM unnest(ARRAY[
+      'purchase.grni','purchase.payable','purchase.purchases',                                   -- خرید با GRNI و موجودی ادواری
+      'treasury.cheque_bounced','treasury.cheque_receivable','treasury.cheque_in_collection',    -- چک برگشتی
+      'treasury.cash_over_short','pos.tips_payable',                                             -- کسری و اضافهٔ صندوق، انعام
+      'payroll.eidi_provision','payroll.eidi_expense','payroll.severance_provision','payroll.severance_expense',
+      'payroll.leave_provision','payroll.leave_expense',                                         -- ذخیرهٔ عیدی، سنوات، مرخصی
+      'tax.vat_settlement','tax.vat_payable','tax.vat_receivable',                               -- تسویهٔ ارزش افزوده
+      'assets.disposal_clearing','assets.disposal_gain','assets.disposal_loss',                  -- فروش و کنارگذاری دارایی
+      'ledger.fx.unrealized_gain','ledger.fx.unrealized_loss','ledger.fx.realized_gain','ledger.fx.realized_loss'  -- تسعیر (D3-4)
+    ]) k
+   WHERE NOT EXISTS (SELECT 1 FROM ledger.posting_key pk WHERE pk.key = k) OR it_resolve_err(it_k('A.CO'), k) IS NOT NULL;
+  PERFORM it_rec('C', 'C0.D3-7 default chart maps every owner-listed v1 flow', v IS NULL,
+                 'owner decision D3-7 flows not ready on a fresh company with ir.general: ' || v, 'D3-7', 'ledger');
+  SELECT string_agg(c.posting_key, ', ' ORDER BY c.posting_key) INTO v FROM ledger.posting_key_coverage('ir.general', 1, NULL) c;
+  PERFORM it_rec('C', 'C0.D3-7 ir.general template covers every catalogued posting key', v IS NULL,
+                 'ledger.posting_key_coverage(ir.general, 1, all modules) lists unmapped keys: ' || v, 'D3-7', 'ledger');
+  -- (۲) قرارداد دو سندی (CR-C23، RV-IT2-01؛ ۰۵ §۵-۶، D-C13): سطرهای موجودی و بهای تمام‌شده در سند جدای inventory می‌آیند.
+  --     حساب کنترلی موجودی (subledger_only، فقط inventory و migration) سند موجودی را می‌پذیرد و سند sales/purchase را رد می‌کند.
+  v_err := it_try_rollback($q$SELECT it_jr('A', DATE '2026-05-01', 'inventory', 'purchase.invoice', uuidv7(), 'post',
+             jsonb_build_array(jsonb_build_object('acct', it_acct('A', 'inventory.asset', DATE '2026-05-01',
+                                                                  jsonb_build_object('item_posting_group', 'GOODS', 'warehouse', 'W1')),
+                                                  'key', 'inventory.asset', 'dr', 1000),
+                               jsonb_build_object('key', 'purchase.grni', 'cr', 1000)))$q$);
+  PERFORM it_rec('C', 'C0.inventory_journal_posts_with_source_module_inventory', v_err IS NULL,
+                 'documented inventory journal (Dr inventory.asset / Cr purchase.grni, source_module=inventory) rejected: ' || v_err,
                  'RV-IT2-01', 'commerce');
   v_err := it_try_rollback($q$SELECT it_jr('A', DATE '2026-05-01', 'sales', 'sales.invoice', uuidv7(), 'post',
-             jsonb_build_array(jsonb_build_object('key','sales.receivable','dr',1100,'party',it_k('A.CUST')),
-                               jsonb_build_object('key','sales.revenue','cr',1000), jsonb_build_object('key','tax.vat_payable','cr',100),
-                               jsonb_build_object('key','inventory.cogs','dr',600), jsonb_build_object('key','inventory.asset','cr',600)))$q$);
-  PERFORM it_rec('C', 'C0.ledger_accepts_sales_journal_with_cogs_lines', v_err IS NULL,
-                 'documented sales-invoice journal with COGS / inventory lines (source_module=sales) rejected: ' || v_err,
-                 'RV-IT2-01', 'commerce');
+             jsonb_build_array(jsonb_build_object('key', 'inventory.cogs', 'dr', 600), jsonb_build_object('key', 'inventory.asset', 'cr', 600)))$q$);
+  PERFORM it_rec('C', 'C0.inventory_control_account_rejects_other_modules', v_err LIKE '%HK_LEDGER_CONTROL_ACCOUNT%',
+                 'a sales journal that touches the inventory control account must fail with HK_LEDGER_CONTROL_ACCOUNT, got: '
+                 || coalesce(v_err, 'accepted'), 'RV-IT2-01', 'ledger');
   -- (۳) هر subledger_kind که کدینگ روی حساب کنترلی گذاشته در ledger.subledger_source ثبت شده (وگرنه check_control_accounts آن را
   --     بی‌صدا رد می‌کند؛ ۰۳ §۵-۱۴ «party: sales، purchase، parties»، ۰۶ D-T01 «زیردفتر اقلام باز مال treasury»)
   SELECT string_agg(DISTINCT a.subledger_kind || ' (' || a.code || ')', ', ') INTO v FROM ledger.account a
@@ -828,34 +1083,14 @@ BEGIN
                  'control accounts whose subledger_kind has no ledger.subledger_source row (never reconciled): ' || v, 'RV-IT2-04', 'treasury_pos');
 END $$;
 
--- راه گریز برای ادامهٔ جریان‌های پایین‌دست (نه قرارداد مستند): پیکربندی مستأجر حساب کنترلی موجودی را برای ماژول‌های sales و
--- purchase باز می‌کند تا سند مستند ۰۵ §۵-۶ ثبت شود (پیشنهاد رفع RV-IT2-01 گزینهٔ «داده»). اگر hk_app این حق را ندارد، یافته است.
-DO $$
-DECLARE x text; v_err text;
-BEGIN
-  PERFORM it_ctx('A');
-  v_err := it_try($q$UPDATE ledger.account SET allowed_source_modules = allowed_source_modules || ARRAY['sales','purchase']
-                      WHERE company_id = it_k('A.CO') AND posting_policy = 'subledger_only' AND subledger_kind = 'inventory'
-                        AND NOT ('sales' = ANY (allowed_source_modules))$q$);
-  PERFORM it_rec('C', 'C0.workaround_inventory_account_open_to_commerce[A]', v_err IS NULL, v_err);
-END $$;
-DO $$
-DECLARE v_err text;
-BEGIN
-  PERFORM it_ctx('B');
-  v_err := it_try($q$UPDATE ledger.account SET allowed_source_modules = allowed_source_modules || ARRAY['sales','purchase']
-                      WHERE company_id = it_k('B.CO') AND posting_policy = 'subledger_only' AND subledger_kind = 'inventory'
-                        AND NOT ('sales' = ANY (allowed_source_modules))$q$);
-  PERFORM it_rec('C', 'C0.workaround_inventory_account_open_to_commerce[B]', v_err IS NULL, v_err);
-END $$;
-
 -- ---------- C1: فاکتور خرید مستقیم کالا ثبت → ورود انبار + GL + قلم باز تأمین‌کننده (۰۵ §۵-۶ «فاکتور خرید مستقیم کالا»، §۵-۱۰؛ ۰۶ D-T01) ----------
 -- PurchaseInvoiceService.post: شماره (core.number_next) ← حرکت انبار receipt با بهای ورودی و asset_account_id حل‌شده (D-C13)
--- ← LedgerPostingService.post (یک سند: بد موجودی / بد مالیات خرید / بس پرداختنی [شخص]) ← OpenItemService.register ← وضعیت posted.
+-- ← LedgerPostingService.post سند خرید (بد GRNI / بد مالیات خرید / بس پرداختنی [شخص]) ← StockPostingService سند موجودی جدا
+-- (source_module='inventory': بد موجودی / بس GRNI؛ CR-C23) ← OpenItemService.register ← وضعیت posted.
 RESET ROLE;
 CREATE OR REPLACE FUNCTION public.it_c1_purchase(x text, p_qty numeric, p_unit numeric, p_date date) RETURNS uuid
 LANGUAGE plpgsql AS $$
-DECLARE v_inv uuid := uuidv7(); v_line uuid := uuidv7(); v_move uuid := uuidv7(); n record; v_j uuid; v_acct uuid;
+DECLARE v_inv uuid := uuidv7(); v_line uuid := uuidv7(); v_move uuid := uuidv7(); n record; v_j uuid; v_sj uuid; v_acct uuid;
         v_net numeric := p_qty * p_unit; v_vat numeric := trunc(p_qty * p_unit * 10 / 100); v_co uuid := it_k(x || '.CO');
 BEGIN
   INSERT INTO purchase.invoice (tenant_id, id, company_id, branch_id, doc_kind, doc_date, supplier_party_id, supplier_invoice_no,
@@ -877,23 +1112,27 @@ BEGIN
           'receipt', p_qty, it_k(x || '.UOM'), p_qty, 'input', v_net, 'known', it_k(x || '.SUP'), v_acct,
           'purchase', 'purchase.invoice', v_inv, v_line, 'online');
   v_j := it_jr(x, p_date, 'purchase', 'purchase.invoice', v_inv, 'post', jsonb_build_array(
-           jsonb_build_object('acct', v_acct, 'key', 'inventory.asset', 'dr', v_net),
+           jsonb_build_object('key', 'purchase.grni', 'dr', v_net),
            jsonb_build_object('key', 'tax.vat_receivable', 'dr', v_vat),
            jsonb_build_object('key', 'purchase.payable', 'cr', v_net + v_vat, 'party', it_k(x || '.SUP'))));
+  v_sj := it_stock_jr(x, p_date, 'purchase.invoice', v_inv);
   INSERT INTO treasury.open_item (tenant_id, company_id, branch_id, party_id, party_role, account_class, direction, source_module, source_doc_type,
                                   source_doc_id, source_doc_no, doc_date, due_date, currency, amount, amount_base, journal_id)
   VALUES (core.current_tenant_id(), v_co, it_k(x || '.BR'), it_k(x || '.SUP'), 'supplier', 'payable', 'credit', 'purchase', 'purchase.invoice',
           v_inv, n.formatted, p_date, p_date + 30, 'IRR', v_net + v_vat, v_net + v_vat, v_j);
   UPDATE purchase.invoice SET status = 'posted', posted_at = now(), number_issued_id = n.number_id, doc_no = n.formatted,
-         gl_status = 'posted', gl_journal_id = v_j WHERE id = v_inv;
+         gl_status = 'posted', gl_journal_id = v_j, stock_journal_id = v_sj WHERE id = v_inv;
   INSERT INTO public.it_key VALUES (x || '.PINV1', v_inv) ON CONFLICT (name) DO UPDATE SET id = EXCLUDED.id;
   RETURN v_inv;
 END $$;
 
 -- ---------- C2: فاکتور فروش با ارزش افزوده ثبت → درآمد/مالیات/دریافتنی + بهای تمام‌شده + خروج انبار + سند مؤدیان (۰۵ §۵-۷) ----------
+-- SalesInvoiceService.post: شماره ← حرکت sale_issue ← سند فروش (بد دریافتنی [شخص] / بس درآمد / بس مالیات فروش؛ مبالغ =
+-- sales.invoice_gl_expected) ← سند موجودی جدا (بد بهای تمام‌شده / بس موجودی؛ CR-C23) ← قلم باز ← سند مؤدیان ← posted.
+-- p_opts فقط برای کاوش‌های منفی C7: gl=one_rial (سند فروش ۱ ریالی)، tax_doc_of (سند مؤدیانِ فاکتور دیگر).
 CREATE OR REPLACE FUNCTION public.it_c2_sales(x text, p_qty numeric, p_price numeric, p_date date, p_key text, p_opts jsonb DEFAULT '{}') RETURNS uuid
 LANGUAGE plpgsql AS $$
-DECLARE v_inv uuid := uuidv7(); v_line uuid := uuidv7(); v_move uuid := uuidv7(); n record; v_j uuid; v_acct uuid; v_cogs numeric;
+DECLARE v_inv uuid := uuidv7(); v_line uuid := uuidv7(); v_move uuid := uuidv7(); n record; v_j uuid; v_sj uuid; v_acct uuid;
         v_gross numeric := trunc(p_qty * p_price); v_vat numeric := trunc(trunc(p_qty * p_price) * 10 / 100);
         v_co uuid := it_k(x || '.CO'); v_tax uuid := uuidv7();
 BEGIN
@@ -921,19 +1160,17 @@ BEGIN
                                     source_doc_id, source_line_id, origin)
   VALUES (core.current_tenant_id(), v_move, v_co, it_k(x || '.BR'), it_k(x || '.WH'), it_k(x || '.ITEM'), it_k(x || '.VAR'), p_date,
           'sale_issue', -p_qty, it_k(x || '.UOM'), p_qty, 'pool_out', it_k(x || '.CUST'), v_acct, 'sales', 'sales.invoice', v_inv, v_line, 'online');
-  SELECT -coalesce(sum(value), 0) INTO v_cogs FROM inventory.valuation_layer WHERE move_id = v_move;
-  -- (۵) GL: بد دریافتنی (کل) / بس درآمد (ناخالص) / بس مالیات فروش / بد بهای تمام‌شده / بس موجودی (ارزش خروج) — ۰۵ §۵-۶
+  -- (۵) GL: سند فروش (بد دریافتنی / بس درآمد / بس مالیات فروش) و سند موجودی جدا (بد بهای تمام‌شده / بس موجودی)
   IF p_opts->>'gl' = 'one_rial' THEN   -- فقط کاوش C7: سند همان مبدأ با مبلغ نادرست (مثل c_journal در 30_commerce_test)
     v_j := it_jr(x, p_date, 'sales', 'sales.invoice', v_inv, 'post', jsonb_build_array(
              jsonb_build_object('key', 'sales.receivable', 'dr', 1, 'party', it_k(x || '.CUST')), jsonb_build_object('key', 'sales.revenue', 'cr', 1)));
   ELSE
-  v_j := it_jr(x, p_date, 'sales', 'sales.invoice', v_inv, 'post', jsonb_build_array(
-           jsonb_build_object('key', 'sales.receivable', 'dr', v_gross + v_vat, 'party', it_k(x || '.CUST')),
-           jsonb_build_object('key', 'sales.revenue', 'cr', v_gross),
-           jsonb_build_object('key', 'tax.vat_payable', 'cr', v_vat),
-           jsonb_build_object('key', 'inventory.cogs', 'dr', v_cogs),
-           jsonb_build_object('acct', v_acct, 'key', 'inventory.asset', 'cr', v_cogs)));
+    v_j := it_jr(x, p_date, 'sales', 'sales.invoice', v_inv, 'post', jsonb_build_array(
+             jsonb_build_object('key', 'sales.receivable', 'dr', v_gross + v_vat, 'party', it_k(x || '.CUST')),
+             jsonb_build_object('key', 'sales.revenue', 'cr', v_gross),
+             jsonb_build_object('key', 'tax.vat_payable', 'cr', v_vat)));
   END IF;
+  v_sj := it_stock_jr(x, p_date, 'sales.invoice', v_inv);
   -- (۶) قلم باز دریافتنی
   INSERT INTO treasury.open_item (tenant_id, company_id, branch_id, party_id, party_role, account_class, direction, source_module, source_doc_type,
                                   source_doc_id, source_doc_no, doc_date, due_date, currency, amount, amount_base, journal_id)
@@ -950,7 +1187,7 @@ BEGIN
   END IF;
   -- (۸) سرسند
   UPDATE sales.invoice SET status = 'posted', number_issued_id = n.number_id, doc_no = n.formatted, issued_at = now(), posted_at = now(),
-         posted_by = it_k(x || '.U1'), gl_journal_id = v_j, tax_document_id = v_tax WHERE id = v_inv;
+         posted_by = it_k(x || '.U1'), gl_journal_id = v_j, stock_journal_id = v_sj, tax_document_id = v_tax WHERE id = v_inv;
   INSERT INTO public.it_key VALUES (x || '.' || p_key, v_inv) ON CONFLICT (name) DO UPDATE SET id = EXCLUDED.id;
   RETURN v_inv;
 END $$;
@@ -981,6 +1218,15 @@ BEGIN
       it_gl(x, it_acct(x, 'purchase.payable'), DATE '2026-05-01', it_pdim(it_k(x || '.SUP'))) = -v_pinv.total_amount
       AND it_gl(x, it_acct(x, 'tax.vat_receivable'), DATE '2026-05-01') = v_pinv.vat_amount,
       format('payable %s vs total %s', it_gl(x, it_acct(x, 'purchase.payable'), DATE '2026-05-01'), v_pinv.total_amount));
+    -- دو سند (CR-C23): سند خرید از purchase، سند موجودی از inventory؛ GRNI پس از هر دو صفر و موجودی = بهای ورود
+    PERFORM it_rec('C', 'C1.purchase and inventory journals clear GRNI [' || x || ']',
+      (SELECT source_module FROM ledger.journal WHERE id = v_pinv.gl_journal_id) = 'purchase'
+      AND (SELECT source_module || ':' || source_doc_id FROM ledger.journal WHERE id = v_pinv.stock_journal_id) = 'inventory:' || v_pinv.id
+      AND it_gl(x, it_acct(x, 'purchase.grni'), DATE '2026-05-01') = 0
+      AND it_gl(x, it_acct(x, 'inventory.asset', DATE '2026-05-01', jsonb_build_object('item_posting_group', 'GOODS', 'warehouse', 'W1')),
+                DATE '2026-05-01') = v_pinv.net_amount,
+      format('grni %s inventory %s stock journal %s', it_gl(x, it_acct(x, 'purchase.grni'), DATE '2026-05-01'),
+             it_gl(x, it_acct(x, 'inventory.asset'), DATE '2026-05-01'), v_pinv.stock_journal_id));
     PERFORM it_rec('C', 'C2.sales GL = invoice totals [' || x || ']',
       it_gl(x, it_acct(x, 'sales.receivable'), DATE '2026-05-10', it_pdim(it_k(x || '.CUST'))) = v_inv.total_amount
       AND it_gl(x, it_acct(x, 'sales.revenue'), DATE '2026-05-10') = -v_inv.gross_amount
@@ -990,7 +1236,10 @@ BEGIN
              it_gl(x, it_acct(x, 'sales.revenue'), DATE '2026-05-10'), it_gl(x, it_acct(x, 'tax.vat_payable'), DATE '2026-05-10')));
     PERFORM it_rec('C', 'C2.COGS = moving-average cost of issued qty [' || x || ']',
       it_gl(x, it_acct(x, 'inventory.cogs'), DATE '2026-05-10') = 4000000
-      AND it_gl(x, it_acct(x, 'inventory.asset'), DATE '2026-05-10') = 6000000,
+      AND it_gl(x, it_acct(x, 'inventory.asset'), DATE '2026-05-10') = 6000000
+      AND (SELECT source_module || ':' || source_doc_id FROM ledger.journal WHERE id = v_inv.stock_journal_id) = 'inventory:' || v_inv.id
+      AND NOT EXISTS (SELECT 1 FROM ledger.journal_line l WHERE l.journal_id = v_inv.gl_journal_id
+                        AND l.posting_key IN ('inventory.asset','inventory.cogs')),
       format('cogs %s inventory %s', it_gl(x, it_acct(x, 'inventory.cogs'), DATE '2026-05-10'), it_gl(x, it_acct(x, 'inventory.asset'), DATE '2026-05-10')));
     SELECT coalesce(sum(qty_base), 0) INTO v_sub FROM inventory.stock_move WHERE company_id = it_k(x || '.CO') AND variant_id = it_k(x || '.VAR');
     PERFORM it_rec('C', 'C2.stock quantity after purchase and sale [' || x || ']', v_sub = 6, 'qty ' || v_sub);
@@ -998,18 +1247,22 @@ BEGIN
     SELECT count(*), string_agg(subledger_kind || ':' || coalesce(gl_base, 0) || '/' || coalesce(sub_base, 0), ', ') INTO v_n, v_bad
       FROM ledger.check_control_accounts(it_k(x || '.CO'), DATE '2026-05-10') WHERE subledger_kind = 'inventory';
     PERFORM it_rec('C', 'C2.inventory subledger reconciles to GL [' || x || ']', v_n = 0, v_bad);
-    -- زیردفتر اقلام باز = GL به تفکیک شخص (۰۶ D-T01؛ تطبیق مستقیم چون نوع party ثبت نشده — RV-IT2-04)
+    -- زیردفتر اقلام باز = GL به تفکیک حساب و شخص (۰۶ D-T01): treasury نوع party را در ledger.subledger_source ثبت کرده است
+    -- (treasury.subledger_party؛ RV-IT2-04)، پس همان ledger.check_control_accounts داوری می‌کند
+    SELECT count(*), string_agg(coalesce(gl_base, 0) || '/' || coalesce(sub_base, 0), ', ') INTO v_n, v_bad
+      FROM ledger.check_control_accounts(it_k(x || '.CO'), DATE '2026-05-10') WHERE subledger_kind = 'party' AND problem = 'difference';
     SELECT coalesce(sum(CASE direction WHEN 'debit' THEN amount_base - allocated_amount ELSE -(amount_base - allocated_amount) END), 0) INTO v_oi
       FROM treasury.open_item WHERE company_id = it_k(x || '.CO') AND party_id = it_k(x || '.CUST') AND account_class = 'receivable' AND status <> 'cancelled';
     v_ar := it_gl(x, it_acct(x, 'sales.receivable'), DATE '2026-05-10', it_pdim(it_k(x || '.CUST')));
-    PERFORM it_rec('C', 'C2.open items = GL receivable for the customer [' || x || ']', v_oi = v_ar, format('open items %s GL %s', v_oi, v_ar));
+    PERFORM it_rec('C', 'C2.open items = GL receivable for the customer [' || x || ']', v_n = 0 AND v_oi = v_ar AND v_ar = v_inv.total_amount,
+                   format('check_control_accounts(party) differences: %s; open items %s GL %s', coalesce(v_bad, '-'), v_oi, v_ar));
     -- پیوند دوطرفهٔ فروش ↔ سند مؤدیان
     PERFORM it_rec('C', 'C2.sales invoice <-> tax document link [' || x || ']',
       (SELECT t.sales_invoice_id FROM tax.invoice t WHERE t.id = v_inv.tax_document_id) = v_inv.id, NULL);
   END LOOP;
 END $$;
 
--- RV-IT2-04 شاهد: سند دستی روی دریافتنی تجاری بدون قلم باز؛ check_control_accounts هیچ اختلافی گزارش نمی‌کند
+-- RV-IT2-04 شاهد: سند دستی روی دریافتنی تجاری بدون قلم باز؛ check_control_accounts باید اختلاف party را گزارش کند
 DO $$
 DECLARE v_n int; v_err text;
 BEGIN
@@ -1018,7 +1271,8 @@ BEGIN
     PERFORM it_jr('A', DATE '2026-05-11', 'ledger', 'ledger.manual', uuidv7(), 'post', jsonb_build_array(
               jsonb_build_object('key', 'sales.receivable', 'dr', 777, 'party', it_k('A.CUST')),
               jsonb_build_object('key', 'sales.revenue', 'cr', 777)), 'manual');
-    SELECT count(*) INTO v_n FROM ledger.check_control_accounts(it_k('A.CO'), DATE '2026-05-11');
+    SELECT count(*) INTO v_n FROM ledger.check_control_accounts(it_k('A.CO'), DATE '2026-05-11')
+     WHERE subledger_kind = 'party' AND problem = 'difference';
     RAISE EXCEPTION 'IT_ROLLBACK:%', v_n;
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM NOT LIKE 'IT_ROLLBACK:%' THEN v_err := SQLERRM; END IF;
@@ -1072,7 +1326,7 @@ BEGIN
   SELECT core.current_tenant_id(), v_co, oi.id, v_rcpt_item, v_amt, 'IRR', DATE '2026-05-15', it_k(x || '.U1')
     FROM treasury.open_item oi WHERE oi.source_doc_id = v_inv AND oi.direction = 'debit';
   -- R2: واگذاری به بانک — بد در جریان وصول [بانک] / بس اسناد دریافتنی [شخص]
-  v_j2 := it_jr(x, DATE '2026-05-20', 'treasury', 'treasury.cheque', v_chq, lower('R2:2'), jsonb_build_array(
+  v_j2 := it_jr(x, DATE '2026-05-20', 'treasury', 'treasury.cheque', v_chq, lower('R2') || ':2', jsonb_build_array(
             jsonb_build_object('acct', v_coll, 'key', 'treasury.cheque_in_collection', 'dr', v_amt, 'dim1', v_bdim),
             jsonb_build_object('acct', v_hold, 'key', 'treasury.cheque_receivable', 'cr', v_amt, 'party', it_k(x || '.CUST'))));
   INSERT INTO treasury.cheque_event (tenant_id, cheque_id, seq, kind, transition_code, from_state, to_state, event_date, collected_after, long_term_after,
@@ -1080,7 +1334,7 @@ BEGIN
   VALUES (core.current_tenant_id(), v_chq, 2, 'transition', 'R2', 'in_hand', 'deposited', DATE '2026-05-20', 0, false,
           v_j2, v_bank, v_bank, v_coll, v_bdim, v_amt, v_amt, it_k(x || '.U1'));
   -- R3: وصول — بد بانک [بانک] / بس در جریان وصول [بانک]
-  v_j3 := it_jr(x, DATE '2026-06-16', 'treasury', 'treasury.cheque', v_chq, lower('R3:3'), jsonb_build_array(
+  v_j3 := it_jr(x, DATE '2026-06-16', 'treasury', 'treasury.cheque', v_chq, lower('R3') || ':3', jsonb_build_array(
             jsonb_build_object('key', 'treasury.bank', 'dr', v_amt, 'dim1', v_bdim),
             jsonb_build_object('acct', v_coll, 'key', 'treasury.cheque_in_collection', 'cr', v_amt, 'dim1', v_bdim)));
   INSERT INTO treasury.cheque_event (tenant_id, cheque_id, seq, kind, transition_code, from_state, to_state, event_date, amount, collected_after,
@@ -1092,15 +1346,19 @@ BEGIN
 END $$;
 GRANT EXECUTE ON FUNCTION public.it_c3_cheque(text, text) TO hk_app;
 SET ROLE hk_app;
--- قرارداد ۰۶ §۵ (ChequeService.transition): PostingRequest(source_doc_type='treasury.cheque', source_event=f'{t.code}:{seq}')؛
--- کد گذار کاتالوگ بزرگ‌حرف است (cheque_transition_code_check '^[A-Z]…') ولی ledger فقط کوچک‌حرف می‌پذیرد (۰۳ §۵-۲ و CHECK
--- journal_source_event_check '^[a-z0-9][a-z0-9_:.-]{0,60}$'). جریان زیر با lower() ادامه می‌دهد (راه گریز، نه قرارداد).
-DO $$ DECLARE v text; BEGIN PERFORM it_ctx('A');
-  v := it_try_rollback($q$SELECT it_jr('A', DATE '2026-05-20', 'treasury', 'treasury.cheque', uuidv7(), 'R2:2', jsonb_build_array(
+-- قرارداد ۰۶ §۵-۶ (ChequeService.transition): PostingRequest(source_doc_type='treasury.cheque', source_event=lower(code)||':'||seq)
+-- (RV-IT2-05؛ 40_treasury_pos_test T30 هر کد کاتالوگ را با CHECK journal_source_event_check ledger می‌سنجد). کاوش زیر همان قالب را
+-- روی ledger واقعی می‌آزماید؛ قالب قدیمِ بزرگ‌حرف ('R2:2') را ledger رد می‌کند (CHECK).
+DO $$ DECLARE v text; v_old text; BEGIN PERFORM it_ctx('A');
+  v := it_try_rollback($q$SELECT it_jr('A', DATE '2026-05-20', 'treasury', 'treasury.cheque', uuidv7(), lower('R2') || ':' || 2, jsonb_build_array(
          jsonb_build_object('key', 'treasury.bank', 'dr', 10, 'dim1', (SELECT dimension_value_id FROM treasury.bank_account WHERE id = it_k('A.BANK'))),
          jsonb_build_object('key', 'treasury.cash', 'cr', 10, 'dim1', (SELECT dimension_value_id FROM treasury.cash_box WHERE id = it_k('A.CASH')))))$q$);
-  PERFORM it_rec('C', 'C3.ledger accepts the documented cheque source_event (R2:2)', v IS NULL,
-                 'PostingRequest(source_event=f''{t.code}:{seq}'') from 06 §5 rejected: ' || v, 'RV-IT2-05', 'treasury_pos'); END $$;
+  v_old := it_try_rollback($q$SELECT it_jr('A', DATE '2026-05-20', 'treasury', 'treasury.cheque', uuidv7(), 'R2:2', jsonb_build_array(
+         jsonb_build_object('key', 'treasury.bank', 'dr', 10, 'dim1', (SELECT dimension_value_id FROM treasury.bank_account WHERE id = it_k('A.BANK'))),
+         jsonb_build_object('key', 'treasury.cash', 'cr', 10, 'dim1', (SELECT dimension_value_id FROM treasury.cash_box WHERE id = it_k('A.CASH')))))$q$);
+  PERFORM it_rec('C', 'C3.ledger accepts the documented cheque source_event lower(code):seq (r2:2)',
+                 v IS NULL AND v_old LIKE '23514:%journal_source_event_check%',
+                 format('r2:2 -> %s; R2:2 -> %s', coalesce(v, 'accepted'), coalesce(v_old, 'accepted'))); END $$;
 DO $$ DECLARE v text; BEGIN PERFORM it_ctx('A');
   v := it_try($q$SELECT it_c3_cheque('A', '1111222233334444')$q$);
   PERFORM it_rec('C', 'C3.cheque receipt -> deposit -> collect posted [A]', v IS NULL, v); END $$;
@@ -1137,51 +1395,70 @@ BEGIN
   END LOOP;
 END $$;
 
--- ---------- C4: رسید صندوق (فرمان امضاشدهٔ دستگاه) → سند فروش (۰۶ §۵ TicketService.ingest، §۵-۲۰؛ ۰۵ §۵-۷ post_from_pos) ----------
+-- ---------- C4: رسید صندوق (فرمان امضاشدهٔ دستگاه) → فاکتور فروش → رسید نقد خزانه (۰۶ §۵ TicketService.ingest، §۵-۱۶، §۵-۲۰؛ ۰۵ §۵-۷ post_from_pos) ----------
+-- تصمیم مالک D3-6: شمارهٔ چاپ‌شده روی رسید صندوق همان شمارهٔ فاکتور فروش در دفاتر و سامانهٔ مؤدیان است و هر صندوق سری بی‌فاصله و
+-- پیشونددار خودش را دارد. پس فاکتور صندوق number_source='device' و شمارهٔ رسید همان دستگاه (core.number_issued با doc_type
+-- 'pos.ticket'، doc_id = رسید، device_id = دستگاه) را می‌گیرد و هیچ شمارهٔ سروری مصرف نمی‌کند (RV-IT2-06، CR-C23).
 RESET ROLE;
-CREATE OR REPLACE FUNCTION public.it_c4_ticket(x text) RETURNS uuid
+-- گام ۱ تا ۳: فرمان امضاشده با payload §۵-۱۶ (جمع‌ها رشتهٔ دهدهی؛ ticket = همان payload امضاشده، RV-TP-21)، شمارهٔ رسید روی سری
+-- دستگاه، سپس رسید + سطر + پرداخت نقد. p_no: مقدار بعدی سری دستگاه.
+CREATE OR REPLACE FUNCTION public.it_c4_ticket(x text, p_no int DEFAULT 1, p_key text DEFAULT 'TICKET1') RETURNS uuid
 LANGUAGE plpgsql AS $$
 DECLARE v_t uuid := uuidv7(); v_cmd uuid := uuidv7(); v_batch uuid := uuidv7(); v_dev uuid := it_k(x || '.DEV'); s pos.device_sync_state;
-        v_body text; v_at timestamptz := timestamptz '2026-05-20 10:00+03:30'; v_num uuid;
+        v_body text; v_at timestamptz := timestamptz '2026-05-20 10:00+03:30' + p_no * interval '1 minute'; v_num uuid;
+        v_no text := x || '1-' || lpad(p_no::text, 6, '0');
 BEGIN
   SELECT * INTO s FROM pos.device_sync_state WHERE device_id = v_dev;
   INSERT INTO pos.sync_batch (tenant_id, id, device_id, client_batch_id, device_sent_at, clock_offset_ms, first_seq, last_seq, command_count)
   VALUES (core.current_tenant_id(), v_batch, v_dev, uuidv7(), v_at, 0, s.last_seq + 1, s.last_seq + 1, 1);
   v_body := jsonb_build_object('v', 1, 'cmd_id', v_cmd, 'device_id', v_dev, 'device_seq', s.last_seq + 1, 'type', 'sale.completed',
                                'schema_version', 1, 'occurred_at', to_char(v_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-                               'prev_hash', encode(s.last_hash, 'hex'), 'payload', jsonb_build_object('ticket_id', v_t))::text;
+                               'prev_hash', encode(s.last_hash, 'hex'),
+                               'payload', jsonb_build_object(
+                                 'ticket_id', v_t, 'subtotal', '3000000', 'tax_total', '300000', 'tip_amount', '0', 'total', '3300000',
+                                 'amount_unit', 'IRR',
+                                 'lines', jsonb_build_array(jsonb_build_object('line_no', 1, 'item_id', it_k(x || '.ITEM'), 'variant_id', it_k(x || '.VAR'),
+                                                                               'qty', '1', 'unit_price', '3000000', 'line_net', '3000000', 'tax_amount', '300000')),
+                                 'payments', jsonb_build_array(jsonb_build_object('method', 'cash', 'amount', '3300000', 'tendered', '3500000',
+                                                                                  'change_given', '200000'))))::text;
   INSERT INTO pos.device_command (tenant_id, device_id, device_seq, cmd_id, type, schema_version, occurred_at, body, prev_hash, hash, sig,
                                   sig_alg, batch_id, clock_offset_ms)
   VALUES (core.current_tenant_id(), v_dev, s.last_seq + 1, v_cmd, 'sale.completed', 1, v_at, v_body, s.last_hash,
           sha256(convert_to(v_body, 'UTF8')), decode(repeat('ab', 64), 'hex'), 'ed25519', v_batch, 0);
-  -- گام ۲: شمارهٔ رسید روی سری دستگاه (doc_type pos.ticket)
-  v_num := core.number_record_external(it_k(x || '.NS.POS'), 'all', 1, x || '1-000001', 'pos.ticket', v_t, v_dev);
+  -- گام ۲: شمارهٔ رسید روی سری دستگاه (doc_type pos.ticket؛ پیشوند دستگاه x1-)
+  v_num := core.number_record_external(it_k(x || '.NS.POS'), 'all', p_no, v_no, 'pos.ticket', v_t, v_dev);
   -- گام ۳: رسید + سطر + پرداخت نقد
   INSERT INTO pos.ticket (tenant_id, id, company_id, branch_id, terminal_id, shift_id, business_day_id, device_id, cmd_id, kind, order_type,
                           ticket_no, number_issued_id, customer_party_id, subtotal, tax_total, tip_amount, total, occurred_at, cashier_user_id)
   VALUES (core.current_tenant_id(), v_t, it_k(x || '.CO'), it_k(x || '.BR'), it_k(x || '.TERM'), it_k(x || '.SHIFT'), it_k(x || '.BD'),
-          v_dev, v_cmd, 'sale', 'retail', x || '1-000001', v_num, it_k(x || '.WALK'), 3000000, 300000, 0, 3300000, v_at, it_k(x || '.U2'));
+          v_dev, v_cmd, 'sale', 'retail', v_no, v_num, it_k(x || '.WALK'), 3000000, 300000, 0, 3300000, v_at, it_k(x || '.U2'));
   INSERT INTO pos.ticket_line (tenant_id, ticket_id, line_no, direction, item_id, variant_id, uom_id, qty, unit_price, price_source,
                                line_gross, line_net, tax_amount)
   VALUES (core.current_tenant_id(), v_t, 1, 'sale', it_k(x || '.ITEM'), it_k(x || '.VAR'), it_k(x || '.UOM'), 1, 3000000, 'list',
           3000000, 3000000, 300000);
   INSERT INTO pos.ticket_payment (tenant_id, ticket_id, line_no, method, amount, tendered, change_given)
   VALUES (core.current_tenant_id(), v_t, 1, 'cash', 3300000, 3500000, 200000);
-  INSERT INTO public.it_key VALUES (x || '.TICKET1', v_t) ON CONFLICT (name) DO UPDATE SET id = EXCLUDED.id;
+  INSERT INTO public.it_key VALUES (x || '.' || p_key, v_t) ON CONFLICT (name) DO UPDATE SET id = EXCLUDED.id;
   RETURN v_t;
 END $$;
 
--- گام ۴: SalesInvoiceService.post_from_pos — channel='pos'، number_source='device'، device_id (۰۵ §۵-۷، ۰۶ §۵-۲۰).
--- PosTicketIn شماره‌ای حمل نمی‌کند؛ تنها شمارهٔ دستگاهی موجود، شمارهٔ رسید (doc_type='pos.ticket') است.
+-- گام ۴: SalesInvoiceService.post_from_pos — channel='pos'، number_source='device'، device_id، pos_ticket_id و شمارهٔ همان رسید (D3-6)؛
+-- حرکت آفلاین با device_id؛ سند فروش و سند موجودی جدا (CR-C23)؛ قلم باز مشتری عمومی؛ سند مؤدیان نوع ۲ با همان شماره.
+-- گام ۵: ReceiptService.record_and_allocate — رسید خزانه origin='pos'، origin_ref=رسید: بد کشوی صندوق [کشو] / بس دریافتنی [مشتری]،
+-- با قلم باز بستانکار و تخصیص به قلم فاکتور. گام ۸: رسید posted با پیوندها.
+-- p_number='server' فقط برای کاوش منفی: شمارهٔ سرور سری sales.invoice به‌جای شمارهٔ رسید.
 CREATE OR REPLACE FUNCTION public.it_c4_post_from_pos(x text, p_ticket uuid, p_number text DEFAULT 'ticket') RETURNS uuid
 LANGUAGE plpgsql AS $$
-DECLARE t pos.ticket; v_inv uuid := uuidv7(); v_line uuid := uuidv7(); v_acct uuid; v_move uuid := uuidv7(); v_cogs numeric; v_j uuid; n record;
+DECLARE t pos.ticket; v_inv uuid := uuidv7(); v_line uuid := uuidv7(); v_acct uuid; v_move uuid := uuidv7(); v_j uuid; v_sj uuid; n record;
+        v_num uuid; v_no text; v_tax uuid := uuidv7(); v_doc uuid := uuidv7(); v_rj uuid; v_inv_item uuid := uuidv7(); v_rc_item uuid := uuidv7();
+        v_ddim uuid; v_d date := DATE '2026-05-20';
 BEGIN
   SELECT * INTO t FROM pos.ticket WHERE id = p_ticket;
-  INSERT INTO sales.invoice (tenant_id, id, company_id, branch_id, doc_kind, status, doc_date, number_source, device_id, customer_party_id,
-                             buyer_person_type, currency, currency_minor, exchange_rate, prices_include_tax, settlement_method, stock_mode,
-                             warehouse_id, moadian_required, moadian_type, moadian_pattern, tax_snapshot, channel, source_ref, gl_mode)
-  VALUES (core.current_tenant_id(), v_inv, t.company_id, t.branch_id, 'invoice', 'draft', DATE '2026-05-20', 'device', t.device_id,
+  INSERT INTO sales.invoice (tenant_id, id, company_id, branch_id, doc_kind, status, doc_date, number_source, device_id, pos_ticket_id,
+                             customer_party_id, buyer_person_type, currency, currency_minor, exchange_rate, prices_include_tax,
+                             settlement_method, stock_mode, warehouse_id, moadian_required, moadian_type, moadian_pattern, tax_snapshot,
+                             channel, source_ref, gl_mode)
+  VALUES (core.current_tenant_id(), v_inv, t.company_id, t.branch_id, 'invoice', 'draft', v_d, 'device', t.device_id, t.id,
           t.customer_party_id, 'natural', 'IRR', 0, 1, false, 'cash', 'immediate', it_k(x || '.WH'), true, 2, 1,
           '{"vat_rule":"rules:vat.standard_rate"}', 'pos', 'pos:' || t.cmd_id, 'per_document');
   INSERT INTO sales.invoice_line (tenant_id, id, invoice_id, line_no, item_id, variant_id, uom_id, qty, qty_base, unit_price, currency_minor,
@@ -1192,30 +1469,60 @@ BEGIN
           3000000, 0, 0, 0, 3000000, 'truncate', 10, 300000, 0, 0, 0, 0, 3300000, '2710000138624', '1627', 'price_list', '{}');
   UPDATE sales.invoice SET gross_amount = 3000000, net_amount = 3000000, vat_amount = 300000, total_amount = 3300000, total_base = 3300000
    WHERE id = v_inv;
-  v_acct := it_acct(x, 'inventory.asset', DATE '2026-05-20', jsonb_build_object('item_posting_group', 'GOODS', 'warehouse', 'W1'));
+  v_acct := it_acct(x, 'inventory.asset', v_d, jsonb_build_object('item_posting_group', 'GOODS', 'warehouse', 'W1'));
   INSERT INTO inventory.stock_move (tenant_id, id, company_id, branch_id, warehouse_id, item_id, variant_id, move_date, move_kind, qty_base,
                                     uom_id, qty_uom, valuation_rule, party_id, asset_account_id, source_module, source_doc_type,
-                                    source_doc_id, source_line_id, origin)
-  VALUES (core.current_tenant_id(), v_move, t.company_id, t.branch_id, it_k(x || '.WH'), it_k(x || '.ITEM'), it_k(x || '.VAR'), DATE '2026-05-20',
-          'sale_issue', -1, it_k(x || '.UOM'), 1, 'pool_out', t.customer_party_id, v_acct, 'sales', 'sales.invoice', v_inv, v_line, 'offline_device');
-  SELECT -coalesce(sum(value), 0) INTO v_cogs FROM inventory.valuation_layer WHERE move_id = v_move;
-  v_j := it_jr(x, DATE '2026-05-20', 'sales', 'sales.invoice', v_inv, 'post', jsonb_build_array(
+                                    source_doc_id, source_line_id, origin, device_id)
+  VALUES (core.current_tenant_id(), v_move, t.company_id, t.branch_id, it_k(x || '.WH'), it_k(x || '.ITEM'), it_k(x || '.VAR'), v_d,
+          'sale_issue', -1, it_k(x || '.UOM'), 1, 'pool_out', t.customer_party_id, v_acct, 'sales', 'sales.invoice', v_inv, v_line,
+          'offline_device', t.device_id);
+  v_j := it_jr(x, v_d, 'sales', 'sales.invoice', v_inv, 'post', jsonb_build_array(
            jsonb_build_object('key', 'sales.receivable', 'dr', 3300000, 'party', t.customer_party_id),
-           jsonb_build_object('key', 'sales.revenue', 'cr', 3000000), jsonb_build_object('key', 'tax.vat_payable', 'cr', 300000),
-           jsonb_build_object('key', 'inventory.cogs', 'dr', v_cogs), jsonb_build_object('acct', v_acct, 'key', 'inventory.asset', 'cr', v_cogs)));
-  -- شمارهٔ «دستگاه»: همان شمارهٔ رسید (تنها شمارهٔ دستگاهی صادرشده برای این فروش)
-  IF p_number = 'server' THEN   -- فقط تشخیص: شمارهٔ سرور سری sales.invoice (خلاف number_source='device')
+           jsonb_build_object('key', 'sales.revenue', 'cr', 3000000), jsonb_build_object('key', 'tax.vat_payable', 'cr', 300000)));
+  v_sj := it_stock_jr(x, v_d, 'sales.invoice', v_inv);
+  -- شمارهٔ فاکتور = شمارهٔ رسید همان دستگاه (D3-6)
+  IF p_number = 'server' THEN
     SELECT * INTO n FROM core.number_next(it_k(x || '.NS.SINV'), 'all', 'SI-{seq}', 'sales.invoice', v_inv);
-    UPDATE sales.invoice SET status = 'posted', number_issued_id = n.number_id, doc_no = n.formatted, issued_at = t.occurred_at,
-           posted_at = now(), gl_journal_id = v_j WHERE id = v_inv;
+    v_num := n.number_id; v_no := n.formatted;
   ELSE
-  UPDATE sales.invoice SET status = 'posted', number_issued_id = t.number_issued_id, doc_no = t.ticket_no, issued_at = t.occurred_at,
-         posted_at = now(), gl_journal_id = v_j WHERE id = v_inv;
+    v_num := t.number_issued_id; v_no := t.ticket_no;
   END IF;
-  UPDATE pos.ticket SET posting_status = 'posted', sales_doc_id = v_inv, posted_at = now() WHERE id = p_ticket;
+  INSERT INTO treasury.open_item (tenant_id, id, company_id, branch_id, party_id, party_role, account_class, direction, source_module,
+                                  source_doc_type, source_doc_id, source_doc_no, doc_date, due_date, currency, amount, amount_base, journal_id)
+  VALUES (core.current_tenant_id(), v_inv_item, t.company_id, t.branch_id, t.customer_party_id, 'customer', 'receivable', 'debit', 'sales',
+          'sales.invoice', v_inv, v_no, v_d, v_d, 'IRR', 3300000, 3300000, v_j);
+  INSERT INTO tax.invoice (tenant_id, id, company_id, memory_ref, source_kind, sales_invoice_id, source_doc_no, subject, inv_type, pattern,
+                           instruction_version, status)
+  VALUES (core.current_tenant_id(), v_tax, t.company_id, it_k(x || '.MEM'), 'sales_invoice', v_inv, v_no, 1, 2, 1, 'RC_IITP.IS-1', 'pending');
+  UPDATE sales.invoice SET status = 'posted', number_issued_id = v_num, doc_no = v_no, issued_at = t.occurred_at,
+         posted_at = now(), gl_journal_id = v_j, stock_journal_id = v_sj, tax_document_id = v_tax WHERE id = v_inv;
+  -- گام ۵: رسید نقد کشو
+  SELECT dimension_value_id INTO v_ddim FROM treasury.cash_box WHERE id = it_k(x || '.DRAWER');
+  INSERT INTO treasury.money_document (tenant_id, id, company_id, branch_id, direction, doc_date, party_id, total_amount, origin, origin_ref, created_by)
+  VALUES (core.current_tenant_id(), v_doc, t.company_id, t.branch_id, 'receipt', v_d, t.customer_party_id, 3300000, 'pos', t.id, it_k(x || '.U2'));
+  INSERT INTO treasury.money_instrument (tenant_id, document_id, line_no, kind, amount, cash_box_id)
+  VALUES (core.current_tenant_id(), v_doc, 1, 'cash', 3300000, it_k(x || '.DRAWER'));
+  INSERT INTO treasury.money_counter_line (tenant_id, document_id, line_no, kind, party_id, party_role, amount)
+  VALUES (core.current_tenant_id(), v_doc, 1, 'party', t.customer_party_id, 'customer', 3300000);
+  v_rj := it_jr(x, v_d, 'treasury', 'treasury.receipt', v_doc, 'post', jsonb_build_array(
+            jsonb_build_object('key', 'treasury.cash', 'dr', 3300000, 'dim1', v_ddim),
+            jsonb_build_object('key', 'sales.receivable', 'cr', 3300000, 'party', t.customer_party_id)));
+  SELECT * INTO n FROM core.number_next(it_k(x || '.NS.RCPT'), 'all', 'RC-{seq}', 'treasury.receipt', v_doc);
+  UPDATE treasury.money_document SET status = 'posted', journal_id = v_rj, number_issued_id = n.number_id, doc_no = n.formatted,
+         posted_at = now(), posted_by = it_k(x || '.U2') WHERE id = v_doc;
+  INSERT INTO treasury.open_item (tenant_id, id, company_id, branch_id, party_id, party_role, account_class, direction, source_module,
+                                  source_doc_type, source_doc_id, source_doc_no, doc_date, due_date, currency, amount, amount_base, journal_id)
+  VALUES (core.current_tenant_id(), v_rc_item, t.company_id, t.branch_id, t.customer_party_id, 'customer', 'receivable', 'credit', 'treasury',
+          'treasury.receipt', v_doc, n.formatted, v_d, v_d, 'IRR', 3300000, 3300000, v_rj);
+  INSERT INTO treasury.allocation (tenant_id, company_id, debit_item_id, credit_item_id, amount, currency, allocation_date, created_by)
+  VALUES (core.current_tenant_id(), t.company_id, v_inv_item, v_rc_item, 3300000, 'IRR', v_d, it_k(x || '.U2'));
+  -- گام ۸
+  UPDATE pos.ticket SET posting_status = 'posted', sales_doc_id = v_inv, money_document_id = v_doc, tax_doc_id = v_tax, posted_at = now()
+   WHERE id = p_ticket;
+  INSERT INTO public.it_key VALUES (x || '.POSINV1', v_inv), (x || '.POSRCPT1', v_doc) ON CONFLICT (name) DO UPDATE SET id = EXCLUDED.id;
   RETURN v_inv;
 END $$;
-GRANT EXECUTE ON FUNCTION public.it_c4_ticket(text), public.it_c4_post_from_pos(text, uuid, text) TO hk_app;
+GRANT EXECUTE ON FUNCTION public.it_c4_ticket(text, int, text), public.it_c4_post_from_pos(text, uuid, text) TO hk_app;
 SET ROLE hk_app;
 DO $$ DECLARE v text; BEGIN PERFORM it_ctx('A');
   v := it_try($q$SELECT it_c4_ticket('A')$q$);
@@ -1223,25 +1530,60 @@ DO $$ DECLARE v text; BEGIN PERFORM it_ctx('A');
 DO $$ DECLARE v text; BEGIN PERFORM it_ctx('B');
   v := it_try($q$SELECT it_c4_ticket('B')$q$);
   PERFORM it_rec('C', 'C4.ticket stored from a signed device command [B]', v IS NULL, v); END $$;
+-- رسید دوم A (شمارهٔ بعدی همان دستگاه) در review می‌ماند (۰۶ §۵-۲۰ گام ۸)؛ کاوش B2.5 روی آن FK pos → sales را می‌سنجد
 DO $$ DECLARE v text; BEGIN PERFORM it_ctx('A');
-  v := it_try_rollback($q$SELECT it_c4_post_from_pos('A', it_k('A.TICKET1'))$q$);
-  PERFORM it_rec('C', 'C4.post_from_pos: ticket -> sales invoice (channel=pos, number_source=device)', v IS NULL,
-                 'documented POS posting cannot satisfy sales.invoice_verify: ' || v, 'RV-IT2-06', 'commerce');
-  -- تشخیص: همان ثبت با شمارهٔ سرور sales.invoice می‌گذرد ⇒ تنها مانع قرارداد شماره است (برگشت داده می‌شود)
-  PERFORM it_rec('C', 'C4.diagnostic: identical posting with a server sales.invoice number passes', it_try_rollback(
-                 $q$SELECT it_c4_post_from_pos('A', it_k('A.TICKET1'), 'server')$q$) IS NULL,
-                 it_try_rollback($q$SELECT it_c4_post_from_pos('A', it_k('A.TICKET1'), 'server')$q$));
-  -- جریان متوقف شد (قرارداد شماره ناهمخوان)؛ رسید طبق ۰۶ §۵ گام ۸ به «review» می‌رود
-  IF v IS NOT NULL THEN
-    UPDATE pos.ticket SET posting_status = 'review' WHERE id = it_k('A.TICKET1');
-  END IF;
+  v := it_try($q$SELECT it_c4_ticket('A', 2, 'TICKET2'); UPDATE pos.ticket SET posting_status = 'review' WHERE id = it_k('A.TICKET2')$q$);
+  PERFORM it_rec('C', 'C4.second ticket of the same device stored and left in review [A]', v IS NULL, v); END $$;
+DO $$ DECLARE v text; BEGIN PERFORM it_ctx('A');
+  -- D3-6 (منفی): فاکتور صندوق شمارهٔ سرور sales.invoice نمی‌گیرد؛ فقط شمارهٔ رسید همان دستگاه
+  v := it_try_rollback($q$SELECT it_c4_post_from_pos('A', it_k('A.TICKET1'), 'server')$q$);
+  PERFORM it_rec('C', 'C4.pos invoice rejects a server number (D3-6: receipt number = invoice number)', v LIKE '%HK_COMMERCE_NUMBER_LINK%',
+                 'POS invoice with a server sales.invoice number: ' || coalesce(v, 'accepted'), 'RV-IT2-06', 'commerce'); END $$;
+DO $$ DECLARE v text; BEGIN PERFORM it_ctx('A');
+  v := it_try($q$SELECT it_c4_post_from_pos('A', it_k('A.TICKET1'))$q$);
+  PERFORM it_rec('C', 'C4.post_from_pos: ticket -> sales invoice -> cash receipt [A]', v IS NULL, v, 'RV-IT2-06', 'commerce'); END $$;
+DO $$ DECLARE v text; BEGIN PERFORM it_ctx('B');
+  v := it_try($q$SELECT it_c4_post_from_pos('B', it_k('B.TICKET1'))$q$);
+  PERFORM it_rec('C', 'C4.post_from_pos: ticket -> sales invoice -> cash receipt [B]', v IS NULL, v, 'RV-IT2-06', 'commerce'); END $$;
+-- C4 راستی‌آزمایی: D3-6 (شمارهٔ رسید = شمارهٔ فاکتور = شمارهٔ سند مؤدیان؛ سری پیشونددار همان دستگاه)، حرکت آفلاین با دستگاه،
+-- پیوندهای رسید، تسویهٔ قلم باز با رسید نقد و ماندهٔ کشو
+DO $$
+DECLARE x text; t pos.ticket; i sales.invoice; v_ok boolean; v_ddim uuid;
+BEGIN
+  FOREACH x IN ARRAY ARRAY['A','B'] LOOP
+    PERFORM set_config('app.tenant_id', it_k(x || '.T')::text, true);
+    SELECT * INTO t FROM pos.ticket WHERE id = it_k(x || '.TICKET1');
+    SELECT * INTO i FROM sales.invoice WHERE id = t.sales_doc_id;
+    v_ok := i.number_source = 'device' AND i.pos_ticket_id = t.id AND i.device_id = t.device_id
+        AND i.number_issued_id = t.number_issued_id AND i.doc_no = t.ticket_no AND t.ticket_no LIKE x || '1-%'
+        AND EXISTS (SELECT 1 FROM core.number_issued ni JOIN core.number_series ns ON ns.id = ni.series_id
+                     WHERE ni.id = t.number_issued_id AND ni.doc_type = 'pos.ticket' AND ni.doc_id = t.id AND ni.device_id = t.device_id
+                       AND ns.scope = 'device' AND ns.device_id = t.device_id AND ni.value = 1)
+        AND (SELECT source_doc_no FROM tax.invoice WHERE id = i.tax_document_id) = t.ticket_no
+        AND NOT EXISTS (SELECT 1 FROM core.number_issued ni WHERE ni.doc_type = 'sales.invoice' AND ni.doc_id = i.id);
+    PERFORM it_rec('C', 'C4.D3-6 receipt number is the legal invoice number from the device series [' || x || ']', v_ok IS TRUE,
+                   format('ticket %s / invoice %s (%s, %s)', t.ticket_no, i.doc_no, i.number_source, i.number_issued_id), 'RV-IT2-06', 'commerce');
+    PERFORM it_rec('C', 'C4.offline stock move carries the device and the invoice its two journals [' || x || ']',
+      (SELECT count(*) FROM inventory.stock_move m WHERE m.source_doc_id = i.id AND m.origin = 'offline_device' AND m.device_id = t.device_id) = 1
+      AND (SELECT source_module FROM ledger.journal WHERE id = i.gl_journal_id) = 'sales'
+      AND (SELECT source_module FROM ledger.journal WHERE id = i.stock_journal_id) = 'inventory', NULL, 'RV-IT2-06', 'commerce');
+    SELECT dimension_value_id INTO v_ddim FROM treasury.cash_box WHERE id = it_k(x || '.DRAWER');
+    PERFORM it_rec('C', 'C4.cash receipt settles the POS invoice; drawer holds the cash [' || x || ']',
+      t.posting_status = 'posted' AND t.money_document_id IS NOT NULL AND t.tax_doc_id = i.tax_document_id
+      AND (SELECT status FROM treasury.money_document WHERE id = t.money_document_id) = 'posted'
+      AND (SELECT count(*) FROM treasury.open_item WHERE party_id = it_k(x || '.WALK') AND status = 'closed') = 2
+      AND it_gl(x, it_acct(x, 'sales.receivable'), DATE '2026-05-20', it_pdim(it_k(x || '.WALK'))) = 0
+      AND it_gl(x, it_acct(x, 'treasury.cash'), DATE '2026-05-20', v_ddim) = 3300000,
+      format('ticket %s receipt %s AR(walk-in) %s drawer %s', t.posting_status, t.money_document_id,
+             it_gl(x, it_acct(x, 'sales.receivable'), DATE '2026-05-20', it_pdim(it_k(x || '.WALK'))),
+             it_gl(x, it_acct(x, 'treasury.cash'), DATE '2026-05-20', v_ddim)));
+  END LOOP;
 END $$;
-DO $$ BEGIN PERFORM it_ctx('B'); UPDATE pos.ticket SET posting_status = 'review' WHERE id = it_k('B.TICKET1'); END $$;
 -- ---------- C5: برگشت (ابطال) فاکتور فروش ثبت‌شده (۰۵ §۵-۷ «ابطال»؛ ۰۳ reverse_journal؛ ۰۶ OpenItemService.cancel؛ ۰۷ withdraw) ----------
 RESET ROLE;
 CREATE OR REPLACE FUNCTION public.it_c5_cancel(x text, p_inv uuid, p_date date) RETURNS uuid
 LANGUAGE plpgsql AS $$
-DECLARE h sales.invoice; m inventory.stock_move; v_rev uuid := uuidv7(); n record; v_fy uuid;
+DECLARE h sales.invoice; m inventory.stock_move; v_rev uuid;
 BEGIN
   SELECT * INTO h FROM sales.invoice WHERE id = p_inv FOR UPDATE;
   -- StockPostingService.reverse_source: هر حرکت با valuation_rule='reverse' در همان تاریخ اصل
@@ -1252,12 +1594,11 @@ BEGIN
     VALUES (m.tenant_id, m.company_id, m.branch_id, m.warehouse_id, m.item_id, m.variant_id, m.move_date, m.move_kind, -m.qty_base, m.uom_id,
             m.qty_uom, 'reverse', m.id, m.party_id, m.asset_account_id, m.source_module, m.source_doc_type, m.source_doc_id, m.source_line_id, 'online');
   END LOOP;
-  -- LedgerPostingService.reverse_by_source(…, source_event='cancel') → ledger.reverse_journal با شمارهٔ عطف تازه
-  SELECT f.id INTO v_fy FROM ledger.fiscal_year f WHERE f.company_id = h.company_id AND p_date BETWEEN f.start_date AND f.end_date;
-  SELECT * INTO n FROM core.number_next(it_k(x || '.NS.JRN'), 'fy:' || v_fy, '{seq}', 'ledger.journal', v_rev);
-  PERFORM ledger.reverse_journal(h.gl_journal_id, v_rev, p_date, n.value, n.formatted, NULL, 'cancel');
-  -- OpenItemService.cancel
-  UPDATE treasury.open_item SET status = 'cancelled', cancelled_at = now(), cancel_reason = 'ابطال فاکتور فروش'
+  -- LedgerPostingService.reverse_by_source(…, source_event='cancel') → ledger.reverse_journal برای هر دو سند (فروش و موجودی؛ CR-C23)
+  v_rev := it_rev(x, h.gl_journal_id, p_date);
+  PERFORM it_rev(x, h.stock_journal_id, p_date);
+  -- OpenItemService.cancel_by_source(…, cancel_date = تاریخ سند برگشت؛ 06:CR-T19)
+  UPDATE treasury.open_item SET status = 'cancelled', cancelled_at = now(), cancel_date = p_date, cancel_reason = 'ابطال فاکتور فروش'
    WHERE source_doc_id = p_inv AND source_module = 'sales' AND status = 'open';
   -- TaxDocumentService.request_cancel: سند مؤدیان هنوز ارسال نشده → withdrawn
   UPDATE tax.invoice SET status = 'withdrawn', withdrawn_at = now(), withdrawn_reason = 'ابطال پیش از ارسال' WHERE id = h.tax_document_id;
@@ -1283,20 +1624,25 @@ BEGIN
   FOREACH x IN ARRAY ARRAY['A','B'] LOOP
     PERFORM set_config('app.tenant_id', it_k(x || '.T')::text, true);
     SELECT * INTO h FROM sales.invoice WHERE id = it_k(x || '.SINV2');
+    -- سند فروش + برگشتش و سند موجودی + برگشتش: صفر به تفکیک حساب و بُعد
     SELECT count(*) INTO v_n FROM (
       SELECT l.account_id, l.dim1_id, sum(l.debit_base - l.credit_base) s FROM ledger.journal_line l
-       WHERE l.journal_id IN (h.gl_journal_id, h.cancel_journal_id) GROUP BY 1, 2 HAVING sum(l.debit_base - l.credit_base) <> 0) q;
+       WHERE l.journal_id IN (h.gl_journal_id, h.cancel_journal_id, h.stock_journal_id)
+          OR l.journal_id IN (SELECT j.id FROM ledger.journal j WHERE j.reversal_of_journal_id = h.stock_journal_id)
+       GROUP BY 1, 2 HAVING sum(l.debit_base - l.credit_base) <> 0) q;
     PERFORM it_rec('C', 'C5.cancellation nets the invoice journal to zero per account [' || x || ']',
-                   h.status = 'cancelled' AND v_n = 0
-                   AND (SELECT reversal_of_journal_id FROM ledger.journal WHERE id = h.cancel_journal_id) = h.gl_journal_id,
-                   h.status || ' / non-zero accounts ' || v_n);
+                   h.status = 'cancelled' AND v_n = 0 AND h.stock_journal_id IS NOT NULL
+                   AND (SELECT reversal_of_journal_id FROM ledger.journal WHERE id = h.cancel_journal_id) = h.gl_journal_id
+                   AND EXISTS (SELECT 1 FROM ledger.journal j WHERE j.reversal_of_journal_id = h.stock_journal_id AND j.source_module = 'inventory'),
+                   h.status || ' / non-zero accounts ' || v_n || ' / stock journal ' || coalesce(h.stock_journal_id::text, '-'));
+    -- تا تاریخ ابطال (فروش صندوق C4 در ۲۰ اردیبهشت بعد از آن است)
     PERFORM it_rec('C', 'C5.stock restored after cancellation [' || x || ']',
-      (SELECT sum(qty_base) FROM inventory.stock_move WHERE company_id = it_k(x || '.CO')) = 6
+      (SELECT sum(qty_base) FROM inventory.stock_move WHERE company_id = it_k(x || '.CO') AND move_date <= DATE '2026-05-13') = 6
       AND it_gl(x, it_acct(x, 'inventory.asset'), DATE '2026-05-13') = 6000000,
-      format('qty %s inventory GL %s', (SELECT sum(qty_base) FROM inventory.stock_move WHERE company_id = it_k(x || '.CO')),
+      format('qty %s inventory GL %s', (SELECT sum(qty_base) FROM inventory.stock_move WHERE company_id = it_k(x || '.CO') AND move_date <= DATE '2026-05-13'),
              it_gl(x, it_acct(x, 'inventory.asset'), DATE '2026-05-13')));
     SELECT count(*), string_agg(subledger_kind || ':' || coalesce(gl_base, 0) || '/' || coalesce(sub_base, 0), ', ') INTO v_n, v_bad
-      FROM ledger.check_control_accounts(it_k(x || '.CO'), DATE '2026-05-13');
+      FROM ledger.check_control_accounts(it_k(x || '.CO'), DATE '2026-05-13') WHERE problem = 'difference';
     PERFORM it_rec('C', 'C5.all registered subledgers reconcile after cancellation [' || x || ']', v_n = 0, v_bad);
     PERFORM it_rec('C', 'C5.cancelled invoice open item and tax document closed [' || x || ']',
       (SELECT status FROM treasury.open_item WHERE source_doc_id = h.id) = 'cancelled'
@@ -1319,10 +1665,11 @@ BEGIN
     PERFORM it_rec('C', 'C6.ledger.check_trial_balance empty [' || x || ']', v_n = 0, v_bad);
     SELECT count(*) INTO v_n FROM ledger.verify_balance_buckets(it_k(x || '.CO'), v_fy);
     PERFORM it_rec('C', 'C6.balance buckets = journal lines [' || x || ']', v_n = 0, v_n || ' mismatching buckets');
+    -- فقط اختلاف‌ها؛ ردیف‌های no_subledger را C0.every_control_account_kind_has_a_subledger می‌پوشاند (RV-LEDGER-13)
     SELECT count(*), string_agg(subledger_kind || ':' || coalesce(gl_base, 0) || '/' || coalesce(sub_base, 0), ', ') INTO v_n, v_bad
-      FROM ledger.check_control_accounts(it_k(x || '.CO'), DATE '2027-03-20');
-    PERFORM it_rec('C', 'C6.registered subledgers (inventory, cheques, guarantees, fixed assets) reconcile [' || x || ']', v_n = 0, v_bad);
-    -- اشخاص: اقلام باز (treasury) = GL حساب‌های subledger_kind='party' به تفکیک بُعد شخص (تطبیق دستی؛ RV-IT2-04)
+      FROM ledger.check_control_accounts(it_k(x || '.CO'), DATE '2027-03-20') WHERE problem = 'difference';
+    PERFORM it_rec('C', 'C6.registered subledgers (inventory, party, cheques, guarantees, fixed assets) reconcile [' || x || ']', v_n = 0, v_bad);
+    -- اشخاص: اقلام باز (treasury) = GL حساب‌های subledger_kind='party' به تفکیک بُعد شخص؛ مستقل از check_control_accounts (شاهد دوم)
     SELECT count(*), string_agg(q.party || ':' || q.gl || '/' || q.oi, ', ') INTO v_n, v_bad FROM (
       SELECT dv.party_id AS party, coalesce(sum(l.debit_base - l.credit_base), 0) AS gl,
              coalesce((SELECT sum(CASE o.direction WHEN 'debit' THEN o.amount_base - o.allocated_amount ELSE o.allocated_amount - o.amount_base END)
@@ -1357,16 +1704,93 @@ GRANT EXECUTE ON FUNCTION public.it_c7_cheque_foreign_journal(text) TO hk_app;
 SET ROLE hk_app;
 DO $$ DECLARE v text; BEGIN PERFORM it_ctx('A');
   v := it_try_rollback($q$SELECT it_c2_sales('A', 1, 3000000, DATE '2026-05-14', 'SINV_TMP', '{"gl":"one_rial"}')$q$);
-  PERFORM it_rec('C', 'C7.posted sales invoice rejects a GL journal whose amounts differ from the invoice', v IS NOT NULL,
+  PERFORM it_rec('C', 'C7.posted sales invoice rejects a GL journal whose amounts differ from the invoice', v LIKE 'P0001: HK_COMMERCE_GL_AMOUNT:%',
                  'invoice total 3,300,000 accepted gl_journal_id of a 1-rial journal from the same source (sales.invoice_verify checks origin only)',
                  'RV-IT2-09', 'commerce');
   v := it_try_rollback($q$SELECT it_c2_sales('A', 1, 3000000, DATE '2026-05-14', 'SINV_TMP', '{"tax_doc_of":"SINV1"}')$q$);
-  PERFORM it_rec('C', 'C7.sales invoice cannot point at the tax document of another invoice', v IS NOT NULL,
-                 'sales.invoice.tax_document_id accepted the tax.invoice whose sales_invoice_id is a different invoice', 'RV-IT-SALESTAX', 'compliance');
+  -- چهارستونی fk_invoice__tax_invoice (99_cross_fk §۴، RV-IT-SALESTAX) همین را رد می‌کند
+  PERFORM it_rec('C', 'C7.sales invoice cannot point at the tax document of another invoice', v LIKE '23503:%fk_invoice__tax_invoice%',
+                 'sales.invoice.tax_document_id with the tax.invoice of a different invoice: ' || coalesce(v, 'accepted'), 'RV-IT-SALESTAX', 'integration');
   v := it_try_rollback($q$SELECT it_c7_cheque_foreign_journal('A')$q$);
-  PERFORM it_rec('C', 'C7.cheque event rejects a GL journal that does not come from treasury/the cheque', v IS NOT NULL,
+  PERFORM it_rec('C', 'C7.cheque event rejects a GL journal that does not come from treasury/the cheque', v LIKE 'P0001: HK_CHQ_JOURNAL_SOURCE:%',
                  'cheque_event R1 accepted journal_id of the sales-invoice journal (no source check); cheque subledger and GL then diverge silently',
                  'RV-IT2-10', 'treasury_pos');
+END $$;
+
+-- ---------- C8: FK تازهٔ treasury → tax (CR-T21 / RV-TP-10) و اشتراک‌های رویداد فقط روی رویداد منتشرشده ----------
+-- (۱) سطر صورت‌خرج تنخواه فقط به ورودی موجودِ دفتر خرید مالیاتی همان مستأجر اشاره می‌کند. هیچ جریانی هنوز تنخواه نمی‌سازد، پس
+--     صورت‌خرج پیش‌نویس و سطرش در حالت replica (postgres؛ زیرتراکنش برگشتی) درج و سپس فقط tax_purchase_entry_id تغییر داده می‌شود؛
+--     FKهای دیگر ردیف (که چون ردیف در همین تراکنش درج شده دوباره سنجیده می‌شوند) برقرارند، پس تنها این FK می‌تواند رد کند.
+RESET ROLE;
+DO $$
+DECLARE v_line uuid := uuidv7(); v_claim uuid := uuidv7(); v_err text; v_ok text;
+BEGIN
+  PERFORM set_config('app.tenant_id', it_k('A.T')::text, true);
+  BEGIN
+    SET LOCAL session_replication_role = replica;
+    INSERT INTO treasury.petty_cash_claim (tenant_id, id, company_id, fund_id, claim_date, total_amount)
+    VALUES (it_k('A.T'), v_claim, it_k('A.CO'), uuidv7(), DATE '2026-05-01', 1);
+    INSERT INTO treasury.petty_cash_claim_line (tenant_id, id, claim_id, line_no, expense_date, description, amount, posting_key)
+    VALUES (it_k('A.T'), v_line, v_claim, 1, DATE '2026-05-01', 'کاوش', 1, 'treasury.cash');
+    SET LOCAL session_replication_role = origin;
+    BEGIN
+      UPDATE treasury.petty_cash_claim_line SET tax_purchase_entry_id = uuidv7() WHERE id = v_line;
+    EXCEPTION WHEN OTHERS THEN v_err := SQLSTATE || ': ' || SQLERRM;
+    END;
+    UPDATE treasury.petty_cash_claim_line SET tax_purchase_entry_id = NULL WHERE id = v_line;   -- NULL مجاز (MATCH SIMPLE)
+    v_ok := 'ok';
+    RAISE EXCEPTION 'IT_UNDO';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'IT_UNDO' THEN v_err := coalesce(v_err, 'probe error: ' || SQLSTATE || ' ' || SQLERRM); END IF;
+  END;
+  PERFORM it_rec('C', 'C8.petty cash claim line references only an existing tax purchase entry (CR-T21)',
+                 v_ok = 'ok' AND v_err LIKE '23503:%fk_petty_cash_claim_line__tax_purchase_entry%', coalesce(v_err, 'accepted'),
+                 'RV-TP-10', 'integration');
+END $$;
+
+-- (۲) هر ردیف core.event_subscription به رویدادی گوش می‌دهد که ماژول مالکش منتشر می‌کند (RV-IT2-06 بند ۲، CR-C23). منبع: جدول
+--     «رویدادهای منتشرشده» هر سند (§۵/§۶ همان بخش). کاتالوگ پایگاه داده‌ای رویداد منتشرشده نیست (کد: ModuleSpec و hk lint events
+--     در 01 CI)، پس فهرست زیر آینهٔ اسناد است؛ اشتراک تازه بر رویداد تازه یعنی افزودن همان رویداد به جدول سند مالک و به این فهرست.
+--     اشتراک دقیق باید در فهرست باشد؛ اشتراک پیشوندی (a.* یا a.b.*) دست‌کم یک رویداد منتشرشده را بپوشاند؛ '*' فقط core.webhooks.
+DO $$
+DECLARE v text;
+BEGIN
+  CREATE TEMP TABLE it_published_event (event_type text PRIMARY KEY, src text NOT NULL) ON COMMIT DROP;
+  INSERT INTO it_published_event
+  SELECT e, src FROM (VALUES
+    ('02 §5.19', ARRAY['core.member.invited','core.member.joined','core.member.suspended','core.member.removed','core.authz.changed',
+                       'core.approval.requested','core.approval.approved','core.approval.rejected','core.approval.cancelled','core.approval.expired',
+                       'core.support_access.granted','core.support_access.revoked','core.support_access.shortened',
+                       'core.impersonation.started','core.impersonation.ended','core.support_ticket.opened',
+                       'core.tenant.desired_state_applied','core.tenant.provisioned','core.audit.checkpoint_created','core.audit.chain_broken',
+                       'core.number.reservation_closed','core.setting.changed','core.attachment.scanned','core.export.completed',
+                       'core.export.failed','core.device.activated','core.device.revoked','core.data_request.completed','core.job.dead_lettered']),
+    ('03 §5 رویدادها', ARRAY['ledger.period.status_changed','ledger.period.module_locked','ledger.period.module_unlocked',
+                             'ledger.fiscal_year.closed','ledger.fiscal_year.reopened','ledger.fiscal_year.locked','ledger.account.changed']),
+    ('04 §5 رویدادها', ARRAY['parties.party.created','parties.party.renamed','parties.party.identity_changed','parties.party.status_changed',
+                             'parties.party.merged','parties.role.changed','parties.hold.placed','parties.hold.released',
+                             'parties.bank_account.changed','catalog.item.created','catalog.item.updated','catalog.item.locked',
+                             'catalog.item.status_changed']),
+    ('06 §6 رویدادها', ARRAY['pos.order.line_wasted','pos.terminal.provisioned','pos.terminal.updated']),
+    ('07 §5', ARRAY['rules.package.activated','tax.invoice.registered']),
+    ('08 §6 رویدادها', ARRAY['migration.job.status_changed','migration.job.committed','migration.job.live','migration.job.rolled_back',
+                             'migration.mapping.confirmed']),
+    ('10 D-AS-16', ARRAY['assistant.run.metered','assistant.consent.changed'])) x(src, evs), unnest(x.evs) e;
+  SELECT string_agg(s.event_type || '→' || s.subscriber, ', ' ORDER BY 1) INTO v
+    FROM core.event_subscription s
+   WHERE CASE
+           WHEN s.event_type = '*' THEN s.subscriber <> 'core.webhooks'
+           WHEN s.event_type LIKE '%.*' THEN NOT EXISTS (SELECT 1 FROM it_published_event p
+                                                          WHERE p.event_type LIKE left(s.event_type, -1) || '%')
+           ELSE NOT EXISTS (SELECT 1 FROM it_published_event p WHERE p.event_type = s.event_type)
+         END;
+  PERFORM it_rec('C', 'C8.every event subscription listens to a published event', v IS NULL,
+                 'subscriptions to events no module publishes (or not in the publishing section''s event table): ' || v, 'RV-IT2-06', 'commerce');
+  -- رویداد منتشرشده با نام ماژول مالک شروع می‌شود (نوع سه‌بخشی <module>.<aggregate>.<verb>؛ RV-CORE-21)
+  SELECT string_agg(p.event_type, ', ') INTO v FROM it_published_event p
+   WHERE p.event_type !~ '^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$'
+      OR NOT EXISTS (SELECT 1 FROM core.module_registry() m WHERE m.module = split_part(p.event_type, '.', 1));
+  PERFORM it_rec('C', 'C8.published event names are <module>.<aggregate>.<verb> of a registered module', v IS NULL, v);
 END $$;
 
 -- =====================================================================
@@ -1562,8 +1986,8 @@ DECLARE v text; v_bad text := NULL; v_seen text := '';
   -- tax → sales (99_cross_fk، خلاف DAG)
   $q$INSERT INTO tax.invoice (tenant_id, company_id, memory_ref, source_kind, sales_invoice_id, subject, inv_type, pattern, instruction_version, status)
        VALUES (it_k('A.T'), it_k('A.CO'), it_k('A.MEM'), 'sales_invoice', it_k('B.SINV1'), 1, 1, 1, 'RC_IITP.IS-1', 'pending')$q$,
-  -- pos → sales (99_cross_fk سه‌ستونی)
-  $q$UPDATE pos.ticket SET sales_doc_id = it_k('B.SINV1'), posting_status = 'posted', posted_at = now() WHERE id = it_k('A.TICKET1')$q$];
+  -- pos → sales (99_cross_fk سه‌ستونی)؛ رسید دوم A در review است (پیوند ثبت هنوز خالی؛ گذار review → posted مجاز)
+  $q$UPDATE pos.ticket SET sales_doc_id = it_k('B.SINV1'), posting_status = 'posted', posted_at = now() WHERE id = it_k('A.TICKET2')$q$];
 BEGIN
   PERFORM it_ctx('A');
   FOR i IN 1 .. array_length(probes, 1) LOOP

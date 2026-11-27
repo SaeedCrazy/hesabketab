@@ -1,8 +1,11 @@
 # درخواست‌های تغییر و تصمیم‌های یکپارچه‌سازی
 
-> مالک: یکپارچه‌ساز (بخش ۱ از ۲). ورودی: همهٔ درخواست‌ها و تعارض‌های §۱۳ ده سند طراحی (حدود ۱۷۰ مورد).
-> فایل‌های مالک یکپارچه‌ساز: `sql/00_foundation.sql`، `sql/dev_roles.sql`، `sql/99_cross_fk.sql`، `sql/run_all.sh` و همین سند.
-> هر یافتهٔ بازبینی با شناسهٔ `RV-IT-*` در پاسخ ساخت‌یافتهٔ یکپارچه‌ساز آمده است و این‌جا فقط به آن ارجاع می‌شود.
+> مالک: یکپارچه‌ساز. ورودی: همهٔ درخواست‌ها و تعارض‌های §۱۳ ده سند طراحی (حدود ۱۷۰ مورد) و درخواست‌های دور بازبینی و رفع.
+> فایل‌های مالک یکپارچه‌ساز: `sql/00_foundation.sql`، `sql/dev_roles.sql`، `sql/99_cross_fk.sql`، `sql/run_all.sh`،
+> `sql/tests/99_integration_test.sql` و همین سند.
+> هر یافتهٔ بازبینی با شناسهٔ `RV-IT-*` یا `RV-IT2-*` در پاسخ ساخت‌یافتهٔ یکپارچه‌ساز آمده است و این‌جا فقط به آن ارجاع می‌شود.
+> **دور سوم تصمیم‌های مالک (D3-1 تا D3-7، `docs/00-decisions.md`)** بر هر قاعده و حکم این سند مقدم است؛ اثرشان در بخش
+> «تصمیم‌های دور سوم» پایین و در وضعیت ردیف‌ها آمده است.
 
 **راهنمای ستون‌ها**
 
@@ -10,7 +13,7 @@
 - **وضعیت:**
   - «انجام‌شده»: در فایل‌ها اعمال و با `run_all.sh` آزموده شده است.
   - «باز»: پذیرفته شده و مسئول اجرا باید آن را انجام دهد.
-  - «پرسش صاحب محصول»: تصمیم محصولی است و در فهرست پرسش‌های صاحب محصول آمده است.
+  - «پرسش صاحب محصول»: تصمیم محصولی بود. هر پنج پرسش در دور سوم پاسخ گرفتند (D3-1 تا D3-5) و ردیف‌هایشان به وضعیت اجرا برگشتند.
 - **شناسه:** شمارهٔ سند مبدأ و شناسهٔ همان سند، مثلاً `01:C-02` یا `02:۱۳.۸`. بند‌های بی‌شناسهٔ سند ۰۲ با شمارهٔ بندشان در §۱۳ آمده‌اند.
 
 ---
@@ -34,11 +37,12 @@
 | نقش | ویژگی | کاربرد |
 |---|---|---|
 | `hk_migrator` | `BYPASSRLS`؛ مالک اسکیماها و اشیای پایه؛ `GRANT SET ON PARAMETER session_replication_role` | `hk migrate`، `hkctl`، نگهداری، پاک‌سازی و درون‌ریزی |
-| `hk_app` | `NOBYPASSRLS`؛ مالک هیچ شیئی نیست؛ `statement_timeout=30s`، `idle_in_transaction_session_timeout=15s` | زمان اجرا. jobهای طولانی با `SET LOCAL statement_timeout` مهلت خود را بالا می‌برند |
+| `hk_app` | `NOBYPASSRLS`؛ مالک هیچ شیئی نیست؛ `statement_timeout=30s`، `idle_in_transaction_session_timeout=15s`، `plan_cache_mode=force_custom_plan` (RV-X4-07) | زمان اجرا. jobهای طولانی با `SET LOCAL statement_timeout` مهلت خود را بالا می‌برند |
 | `hk_readonly` | `NOBYPASSRLS`؛ فقط `SELECT` صریح؛ روی جدول‌های دارای راز فقط GRANT ستونی | پشتیبانی و ابزار گزارش |
-| `hk_reports` | عضو `hk_readonly` (`INHERIT TRUE, SET FALSE`)؛ `statement_timeout=300s` | replica گزارش. GRANT جدایی ندارد |
+| `hk_reports` | عضو `hk_readonly` (`INHERIT TRUE, SET FALSE`)؛ `statement_timeout=300s`، `plan_cache_mode=force_custom_plan` | replica گزارش. GRANT جدایی ندارد |
 | `hk_dispatcher` | `NOBYPASSRLS`؛ policy مختص روی جدول‌های صف | برداشتن job و outbox |
 | `hk_audit_writer`، `hk_core_definer`، `hk_ledger_definer`، `hk_inventory_definer` | همیشه `NOLOGIN NOBYPASSRLS` | مالک توابع `SECURITY DEFINER` فهرست مجاز D-32 |
+| `hk_stats_reader` | همیشه `NOLOGIN NOBYPASSRLS`؛ عضو `pg_read_all_stats` (`INHERIT TRUE, SET FALSE`)؛ هیچ GRANT جدولی | مالک `core.tenant_write_drain` (01 §۴-۵-ج، RV-ARCH-07) |
 
 - **فعال‌سازی ورود:**
   - استقرار: ابزار استقرار `ALTER ROLE … LOGIN PASSWORD` را با رمز `SecretStore` اجرا می‌کند.
@@ -73,8 +77,10 @@
 - قسمت «SELECT پیش‌فرض برای اسکیماهای تجاری» در 01:C-04 رد شد، چون با 02:۱۳.۶ تعارض دارد.
 - جدولی که ستون راز دارد (`export_table_registry.secret_columns`) به `hk_readonly` فقط GRANT ستونی می‌دهد.
 - `core.tenant`:
-  - `hk_app`: `SELECT`، `INSERT` و `UPDATE (display_name, locale, timezone)`.
-  - `status`، `slug` و `deployment` را فقط `hk_migrator`، از راه فرمان پنل مالک، تغییر می‌دهد.
+  - `hk_app`: `SELECT`، `INSERT` و `UPDATE (display_name, locale, timezone)`. هیچ `UPDATE` روی `status`، `status_since`، `slug` و `deployment` ندارد (`security_lint`: `app_can_update_tenant_control_column`؛ آزمون `A9.app_cannot_update_tenant_control_columns`).
+  - `status` در زمان اجرا فقط از تابع definer `core.apply_desired_state` تغییر می‌کند (سند امضاشدهٔ `hkstate/1` پنل مالک؛ RV-X2-10، RV-X4-03)؛ `slug` و `deployment` فقط با `hk_migrator` (فرمان پنل مالک یا `hkctl`).
+  - `status_since` را تریگر پایه `trg_status_since` می‌نویسد: درج و هر تغییر `status` آن را `now()` می‌کند و تغییر تنهای آن `HK_TENANT_STATUS_SINCE` می‌دهد (RV-ARCH-07). پس `apply_desired_state` نیازی به نوشتن آن ندارد و نمی‌تواند جعلش کند؛ فقط درون‌ریزی `.hkx` (replica) مقدار صادرشده را نگه می‌دارد.
+  - `slug` همان فهرست رزرو `platform.tenant` را دارد (`tenant_slug_not_reserved`؛ RV-ARCH-21، 09:CR-PLT-17؛ آزمون `A9.tenant_slug_reserved_mirror` دو فهرست را برابر می‌سنجد).
 
 ### R-ORDER — ترتیب فایل‌ها
 - **ترتیب رسمی صفحهٔ داده:** `00 → 10 → 20 → 25 → 30 → 40 → 50 → 60 → 80 → 99`.
@@ -84,10 +90,10 @@
   - 60 و 80 به 10 نیاز دارند.
   - 99 همیشه آخر و پیش از هر داده است.
 - **از این پس 10 پیش‌نیاز همهٔ فایل‌های داده است.**
-  - بخش‌های ۰۳ و ۰۴ زنجیرهٔ مستقل خود را به `00 → 10 → X` تغییر دهند.
-  - shim `core.fa_*` در 25 حذف شود (04:CR-03).
-  - FKهای آن دو بخش به `core` به فایل خودشان برود. `99_cross_fk.sql` FK هم‌ارز را با هر نامی تشخیص می‌دهد و تکرار نمی‌کند.
-  - هارنس پس از این تغییر زنجیره‌ها را به‌روز می‌کند.
+  - ۰۴: انجام‌شده. زنجیرهٔ مستقل masterdata در هارنس `00 → 10 → 25` است؛ ثبت در کاتالوگ‌های core، `custom_field_entity`/`attach_custom_fields` و ۱۴ FK کنشگر در خود 25 است و 99 آن‌ها را «هم‌ارز» می‌شناسد. حذف shim `core.fa_*` (04:CR-03) با ۰۴.
+  - ۰۳: باز. زنجیرهٔ مستقل ledger هنوز `00 → 20` است و FKهای ۲۱گانهٔ ledger → core در بند ۲ فایل 99 ساخته می‌شوند.
+  - `99_cross_fk.sql` FK هم‌ارز را با هر نامی تشخیص می‌دهد و تکرار نمی‌کند.
+- **بخش ۱۱ — گزارش و داشبورد (RV-X3-06، 01 §۵-۲۶ / D-35):** سند `docs/design/11-reports.md`، `sql/55_reports.sql` و آزمونش. جای فایل: پس از 50 و پیش از 60 (`00 → 10 → 20 → 25 → 30 → 40 → 50 → 55`؛ ماژول `reports` در L7 به L0 تا L6 وابسته است). مالک پیش از انجماد v1 تعیین شود؛ هارنس با آمدن فایل زنجیره و ترتیب یکپارچه را می‌افزاید (یادداشت در سرآیند `run_all.sh`).
 - **تغییر نام 25 به 15 (C-L07/CR-07):** به تعویق افتاد. پوشش 99 کار می‌کند و تغییر نام وسط بازبینی همهٔ زنجیره‌ها را جابه‌جا می‌کند.
 
 ### R-XFK — کلیدهای خارجی بین‌ماژولی (`99_cross_fk.sql`)
@@ -97,7 +103,8 @@
    - با این قاعده نسخهٔ سه‌ستونی این FKها انتخاب شد:
      - `pos.terminal → inventory.warehouse`
      - `pos.* → tax.memory/tax.invoice`
-     - `sales.invoice → tax.invoice`
+   - `sales.invoice → tax.invoice` چهارستونی است (RV-IT-SALESTAX، 07:CR-CMP-22): `(tenant_id, company_id, tax_document_id, id) → (tenant_id, company_id, id, sales_invoice_id)` روی `invoice_sales_link_key` در 50. پس فاکتور فقط به سند مؤدیانِ خودش اشاره می‌کند (آزمون C7).
+   - `treasury.petty_cash_claim_line → tax.purchase_entry` دوستونی است: سطر صورت‌خرج `company_id` ندارد و مقصد فقط `UNIQUE (tenant_id, id)` دارد (CR-T21، RV-TP-10؛ آزمون C8).
 2. **FK به جدول سراسری** (`ref.*`، `rules.tax_category`) تک‌ستونی است.
 3. **نام قید:** `fk_<from_table>__<to_schema>_<to_table>[_<نقش ستون>]` (01 §۱۲ بند ۴). اگر سندی نام دیگری داده، باید نام 99 را بپذیرد:
    - 02 §۱۲: `role_assignment_scope_*_fk`
@@ -108,7 +115,8 @@
    - قید هم‌نام باید هم‌تعریف باشد، وگرنه `HK_XFK_NAME_CLASH`.
    - FK هم‌ارز با نام دیگر دوباره ساخته نمی‌شود.
 5. **FK بیرون از DAG:** هر FK بین‌اسکیمایی باید جفت (ماژول مبدأ، ماژول مقصد) آن در ستون «وابستگی مجاز» جدول 01 §۵-۱ باشد. این ستون فهرست کامل است، نه بستار گذرا؛ مثلاً `pos` به `ledger` وابسته نیست، هرچند `treasury` هست. مقایسهٔ شمارهٔ لایه کافی نیست (RV-ARCH-08)، چون یال هم‌لایه (چرخهٔ `inventory ↔ tax`) و یال رو به پایینِ اعلام‌نشده (`treasury → catalog`) را نمی‌گیرد.
-   - **منبع در پایگاه داده:** `core.module_registry()` در `00_foundation.sql` (ماژول، لایه، `depends_on`). برابر جدول 01 §۵-۱ است به‌اضافهٔ دو تصمیم پذیرفته: `catalog → parties` (04:CR-01) و `assistant` در L8 با وابستگی به L0 تا L7 (10:C-AS-05). `ModuleSpec.depends_on` باید با آن برابر باشد. هر تغییر DAG هر دو را با هم عوض می‌کند.
+   - **منبع در پایگاه داده:** `core.module_registry()` در `00_foundation.sql` (ماژول، لایه، `depends_on`). برابر جدول 01 §۵-۱ است به‌اضافهٔ سه تصمیم پذیرفته: `catalog → parties` (04:CR-01)، `assistant` در L8 با وابستگی به L0 تا L7 (10:C-AS-05) و `treasury → tax` هم‌لایهٔ L4 (06:CR-T21، RV-TP-10). `ModuleSpec.depends_on` باید با آن برابر باشد. هر تغییر DAG هر دو را با هم عوض می‌کند.
+   - **چرا `treasury → tax` وابستگی است و نه استثنای برچسب‌دار:** صورت‌خرج تنخواه با ارزش افزودهٔ قابل‌کسر پیش از ثبت `TaxRegisterService.record_purchase` را صدا می‌زند (06:925، `HK_TRS_PETTY_VAT_REGISTER`)؛ پس کد treasury واقعاً tax را import می‌کند و برچسب `HK_DAG_EXCEPTION` (که فقط برای یکپارچگی رکورد بدون import است) آن را پنهان می‌کرد. چرخه ندارد: tax به treasury وابسته نیست. آزمون `A2.dag_registry_is_layered_dag` همین را می‌سنجد.
    - **lint:** `core.xfk_dag_violations()` هر FK بیرون از `depends_on` را که برچسب `COMMENT ON CONSTRAINT … 'HK_DAG_EXCEPTION: …'` ندارد برمی‌گرداند. اسکیمای ثبت‌نشده هم خطاست. خودآزمایی پایانی 99 با `HK_XFK_DAG` متوقف می‌شود. آزمون یکپارچه این‌ها را می‌سنجد:
      - `A2.cross_schema_fks_follow_dag`؛
      - `A2.dag_registry_matches_schemas` و `A2.dag_registry_is_layered_dag`؛
@@ -170,8 +178,8 @@
 
 ### R-GUC — رجیستری GUC
 - **مالک رجیستری:** بخش ۰۲. هر GUC تراکنشی (`set_config(…, true)`) آن‌جا ثبت می‌شود.
-- **فهرست GUCهای `app.*`:** `app.tenant_id`، `app.user_id`، `app.actor_via` و `app.impersonation_session_id`.
-- **فهرست GUCهای `hk.*`:** `hk.parties_merge`، `hk.catalog_allow_backdate`، `hk.migration_purge` و `hk.redenomination`. مورد آخر برای نگهبان ارز پایهٔ C-L09 است.
+- **فهرست GUCهای `app.*`:** `app.tenant_id`، `app.user_id`، `app.actor_via`، `app.impersonation_session_id`، `app.job_lock_token`، `app.system_role_sync` (فقط migration) و `app.worker_id` (lease تحویل outbox در حصار نوشتن؛ 01 §۴-۵-ج).
+- **فهرست GUCهای `hk.*`:** `hk.catalog_allow_backdate`، `hk.migration_purge`، `hk.redenomination` (نگهبان ارز پایهٔ C-L09) و `hk.tenant_write_scope` (حصار نوشتن مستأجر غیرفعال؛ 01 §۴-۵-ج، RV-ARCH-07). `hk.parties_merge` حذف شد: ادغام اشخاص دیگر هیچ GUC یا پرچمی ندارد و پس‌شرط‌هایش ساختاری است (04:CR-13، RV-MD-11).
 - **حفاظت:** `UnitOfWork` تنظیم `hk.*` را از کد ثبت‌نشده رد می‌کند (04:CR-10).
 
 ### R-IDEM — کدهای وضعیت Idempotency (تعارض 01 با 02 و 09)
@@ -329,6 +337,7 @@ INV-API-01 (01:2617). این جدول را بازبینی RV-ARCH-13 / RV-X1-14 
   - CI آزمون جهش را روی همهٔ فایل‌های SQL اجرا می‌کند.
   - بازماندهٔ مجاز فقط با اثبات دسترس‌ناپذیری پذیرفته است.
   - اجرای موازی جهش، `ALTER ROLE` را از اعمال جهش جدا می‌کند (C-L19، CR-PLT-14).
+  - **کار CI «جهش نگهبان» در هارنس (RV-CORE-10، RV-TP-12):** `run_all.sh mutation` (یا `mutation:<بخش>`)؛ جدا از اجرای بی‌آرگومان. هر محل `PERFORM core.raise_hk(` فایل بخش با تابع بی‌اثر جایگزین، روی کپی پایگاه قالبِ زنجیرهٔ پیش‌نیاز همان بخش اعمال، و آزمون همان بخش اجرا می‌شود؛ هر جهش باید آزمون را بشکند. کلید پایدار هر جهش `<کد خطا>#<رخداد>` است و بازماندهٔ مجاز فقط با دلیل در `MUT_ALLOW` (مثل `LINT_ALLOW`). بخش‌های پیش‌فرض: core و treasury_pos. بردارهای جهش دیگر (مثلاً ۱۱۷ جهش دستی ۰۶) هنوز فایل مخزن نیستند؛ اگر CI بخواهد، مالک بخش آن‌ها را به‌شکل فایل بردار کنار آزمونش می‌گذارد.
 - **R-GLOSSARY:**
   - در ledger: posted = temporary ∪ permanent، و cancelled = voided یا reversed (مشتق).
   - فقط `permanent` قطعی قانونی است (C-L02).
@@ -358,11 +367,13 @@ INV-API-01 (01:2617). این جدول را بازبینی RV-ARCH-13 / RV-X1-14 
 | 05:CR-C03 | تجارت | ساخت `hk_inventory_definer` و همهٔ نقش‌های definer در پایه | پذیرفته | migration ماژول به `CREATEROLE` نیاز ندارد | یکپارچه‌ساز | انجام‌شده |
 | 07:CR-CMP-01 | انطباق | نقش `hk_migrator` | پذیرفته | R-ROLE | یکپارچه‌ساز | انجام‌شده |
 | 08:CR-MG19 | مهاجرت | نقش `hk_migrator` | پذیرفته | R-ROLE | یکپارچه‌ساز | انجام‌شده |
-| 08:CR-MG14 | مهاجرت | `core.company.kind IN ('live','rehearsal')` | به تعویق | ستونی که هیچ ماژولی رعایتش نکند امنیت کاذب می‌دهد. شرکت تمرینی باید در ارسال مؤدیان، دفاتر الکترونیکی و پیامک قطعاً مستثنا شود (بخش ۰۷ و ۰۲). حساب شدن یا نشدنش در پلن تصمیم محصولی است | یکپارچه‌ساز + ۰۲ + ۰۷ | پرسش صاحب محصول |
+| 08:CR-MG14 | مهاجرت | `core.company.kind IN ('live','rehearsal')` | پذیرفته (تصمیم مالک D3-3) | D3-3: شرکت آزمایشی رایگان است، در سقف پلن و صورتحساب نمی‌آید، پس از مدت نگهداری (تنظیم پلتفرم) خودکار پاک می‌شود و هرگز به مؤدیان یا دفاتر الکترونیکی نمی‌رود. ستون `kind` (پیش‌فرض `live`) و تریگر `trg_company_kind` (نوع پس از ساخت تغییر نمی‌کند، `HK_TENANT_COMPANY_KIND`) در پایه است؛ آزمون `A9.company_kind_fixed_at_creation`. رعایت ستون با بخش‌ها: شمارش `core.companies` بی شرکت آزمایشی (۰۲)، کار تمرینی فقط روی شرکت آزمایشی و کار واقعی فقط روی شرکت زنده (۰۸)، منع ارسال مؤدیان و صدور دفاتر (۰۷ و ۰۳)، صورتحساب و پاک‌سازی خودکار (۰۹ و ۰۲) | یکپارچه‌ساز + ۰۲ + ۰۳ + ۰۷ + ۰۸ + ۰۹ | انجام‌شده (پایه)؛ باز (رعایت در بخش‌ها) |
 | 10:C-AS-16 | دستیار | اسکیمای `assistant` و `USAGE` در پایه | پذیرفته | یک اسکیما برای هر ماژول، در یک جا | یکپارچه‌ساز | انجام‌شده |
 | 04:CR-02 | دادهٔ پایه | فایل `05_ref.sql` یا مالکیت رسمی | پذیرفته (مالکیت رسمی)؛ یک‌جاسازی به تعویق | R-REF | ۰۴ | انجام‌شده (قاعده) |
 | 06:CR-T11 | خزانه | انتقال `ref.sayad_credit_status` و `ref.psp` به فایل `ref` | به تعویق | R-REF: مالکیت با ۰۶ می‌ماند | ۰۶ | انجام‌شده (قاعده) |
 | 07:CR-CMP-02 | انطباق | افزودن `ref.sstid_vat_rate` و `ref.ssi_job_code` به فهرست رسمی و `reference_snapshot` | پذیرفته | R-REF. سازوکار snapshot در بخش ۰۹ و ۰۷ | ۰۷ / ۰۹ | باز (snapshot) |
+| RV-ARCH-07 | معماری | (۱) `core.enable_tenant_rls()` تریگر سطح دستور `trg_tenant_write_fence` را هم بگذارد وقتی `core.tenant_write_fence()` هست؛ (۲) `core.tenant.status_since`؛ (۳) `plan_cache_mode=force_custom_plan` برای `hk_app` و `hk_reports` (RV-X4-07)؛ (۴) نقش `hk_stats_reader` | پذیرفته | (۱) معاف فقط `core.tenant_desired_state` و `core.tenant_entitlement`؛ idempotent؛ (۲) تریگر `trg_status_since` آن را ساختاری می‌کند (R-GRANT)؛ (۴) `NOLOGIN NOBYPASSRLS`، عضو `pg_read_all_stats`، بی GRANT جدولی. آزمون‌ها: `A9.enable_tenant_rls_installs_write_fence`، `A9.write_fence_on_every_tenant_table` (پس از ساخت حصار در 10)، `A9.tenant_status_since_*`، `A3.runtime_role_settings`، `A3.stats_reader_reads_stats_only`. خود حصار و تخلیه مال ۰۲ است | یکپارچه‌ساز / ۰۲ | انجام‌شده (پایه)؛ باز (۰۲: `tenant_write_fence`، `tenant_write_drain`) |
+| RV-ARCH-21 / 09:CR-PLT-17 | معماری، پلتفرم | CHECK `tenant_slug_not_reserved` روی `core.tenant.slug`، آینهٔ `platform.tenant` | پذیرفته | میزبان‌های پلتفرم (billing.، activate.، partner.، …) هرگز slug مستأجر نمی‌شوند، حتی در On-prem. آزمون `A9.tenant_slug_reserved_mirror` فهرست 70_platform.sql را از متن فایل می‌خواند و با CHECK پایه برابر می‌سنجد؛ `A9.tenant_slug_reserved_rejected` هر برچسب را می‌آزماید | یکپارچه‌ساز | انجام‌شده |
 
 ## ۲. قرارداد مشترک (همهٔ بخش‌ها)
 
@@ -376,32 +387,32 @@ INV-API-01 (01:2617). این جدول را بازبینی RV-ARCH-13 / RV-X1-14 
 | 03:C-L08 | دفتر کل | همان، قرارداد مشترک شود | پذیرفته | R-ACTOR | همه | انجام‌شده |
 | 03:C-L18 | دفتر کل | 99 پیش از داده؛ fixture با عضویت | پذیرفته | R-ACTOR و R-ORDER. هارنس 99 را پیش از هر آزمون یکپارچه اجرا می‌کند | یکپارچه‌ساز / همه | انجام‌شده |
 | 08:CR-MG21 | مهاجرت | همان | پذیرفته | R-ACTOR | همه | انجام‌شده |
-| 02:۱۳.۱۰ | هسته | ۴۰۹ به‌جای ۴۲۲؛ کلید اجباری روی تأیید و شماره | ۴۰۹ رد (R-IDEM: ۴۲۲)؛ اجباری بودن پذیرفته | هم‌راستا با 01 و پیش‌نویس IETF | ۰۲ / ۰۹ | باز (RV-IT-07، RV-IT-08) |
+| 02:۱۳.۱۰ | هسته | ۴۰۹ به‌جای ۴۲۲؛ کلید اجباری روی تأیید و شماره | ۴۰۹ رد (R-IDEM: ۴۲۲)؛ اجباری بودن پذیرفته | هم‌راستا با 01 و پیش‌نویس IETF | ۰۲ / ۰۹ | انجام‌شده (۰۲ §۵.۱۷، INV-IDEM-02؛ ۰۹ §۵-۲۰/§۶، RV-IT-08) |
 | 02:۱۳.۱۱ | هسته | `details` ممیزی متن canonical | پذیرفته | hash مستقل از قالب jsonb | ۰۲ | انجام‌شده |
 | 02:۱۳.۱۲ | هسته | جلالی فقط در Python و TS | پذیرفته؛ `core.jalali_ym` به تعویق | منطق تقویم فقط یک مالک دارد | ۰۲ | انجام‌شده |
 | 02:۱۳.۱۳ | هسته | کلید `fy:<uuid>` بدون FK | پذیرفته | جلوگیری از چرخه. سال مالی دارای سند حذف‌شدنی نیست | ۰۳ | انجام‌شده |
-| 02:۱۳.۱۴ | هسته | fan-out با تریگر | پذیرفته | R-OUTBOX. «رویداد بدون تحویل» در پایگاه داده ناممکن است | ۰۱ (متن) | باز (RV-IT-06) |
-| 02:۱۳.۱۵ | هسته | مجوز ۳ تا ۴ بخشی؛ نوع رویداد ۳ تا ۵ بخشی | پذیرفته | CHECKهای 10_core همین را اجبار می‌کنند | همه | انجام‌شده |
-| RV-ARCH-13 | بازبینی | R-IDEM «کلید نیست ← ۴۰۰» را به ۰۱ نسبت می‌داد، ولی ۰۱ و همهٔ بخش‌ها `428` دارند | پذیرفته | R-IDEM اصلاح شد: نبود کلید `428 core.idempotency.key_required`؛ کلید بدشکل `400 core.idempotency.key_invalid` | یکپارچه‌ساز / ۰۲ | انجام‌شده (قاعده)؛ باز (02:1173 نام کامل کد) |
+| 02:۱۳.۱۴ | هسته | fan-out با تریگر | پذیرفته | R-OUTBOX. «رویداد بدون تحویل» در پایگاه داده ناممکن است | ۰۱ (متن) | انجام‌شده (۰۱ INV-OPS-01، RV-IT-06) |
+| 02:۱۳.۱۵ | هسته | مجوز ۳ تا ۴ بخشی؛ نوع رویداد دقیقاً ۳ بخشی (`<module>.<aggregate>.<verb_past>`) | پذیرفته | CHECKهای 10_core (`core.permission`، `outbox_event`، `event_subscription`) همین را اجبار می‌کنند (RV-CORE-21). متن پیشین «نوع رویداد ۳ تا ۵ بخشی» نادرست بود؛ رویدادهای چهاربخشی ۰۹ سه‌بخشی شدند (`core.support_access.*`، `core.support_ticket.opened`) | همه | انجام‌شده |
+| RV-ARCH-13 | بازبینی | R-IDEM «کلید نیست ← ۴۰۰» را به ۰۱ نسبت می‌داد، ولی ۰۱ و همهٔ بخش‌ها `428` دارند | پذیرفته | R-IDEM اصلاح شد: نبود کلید `428 core.idempotency.key_required`؛ کلید بدشکل `400 core.idempotency.key_invalid` | یکپارچه‌ساز / ۰۲ | انجام‌شده (قاعده و ۰۲ §۵.۱۷) |
 | RV-X1-14 | بازبینی | همان RV-ARCH-13 | تکراری | — | — | انجام‌شده (RV-ARCH-13) |
 | RV-X1-16 | بازبینی | R-ERR «۳ یا ۴ بخش، پیشوند ماژول» را می‌گفت ولی خودش `assistant.write_forbidden` (۲ بخش) را اجباری می‌کرد؛ سه املا برای ردهٔ ۵۰۰؛ پیشوند `commerce` | پذیرفته | R-ERR بندهای ۱ تا ۶: regex `{2,3}`، پیشوند = ماژول تعریف‌کننده، کاتالوگ عمومی `core.*`، ردهٔ ۵۰۰ فقط `<module>.internal.<reason>`، `assistant.principal.write_forbidden`، lint `hk lint errors`. جدول نام‌های ناسازگار در R-ERR | ۰۱ / ۰۲ / ۰۳ / ۰۴ / ۰۵ / ۰۶ / ۰۷ / ۱۰ | انجام‌شده (قاعده)؛ باز (متن بخش‌ها) |
 | 03:C-L01 | دفتر کل | `PRIMARY KEY (tenant_id, id)` برای جدول‌های پرحجم | پذیرفته | R-PK. پیش از تولید اعمال شود | ۰۳ | باز |
 | 03:C-L02 | دفتر کل | واژه‌نامهٔ posted، permanent و cancelled | پذیرفته | R-GLOSSARY | همه | انجام‌شده |
 | 03:C-L05 | دفتر کل | یک تراکنش، یک مستأجر | پذیرفته | R-TX | ۰۱ / ۰۲ (UoW) | باز (UoW) |
-| 03:C-L19 | دفتر کل | آزمون دقیق کد و پیام + جهش در CI | پذیرفته | R-QUALITY | ۰۱ (CI) / همه | باز |
-| 09:CR-PLT-14 | پلتفرم | جهش موازی و جهش CHECK | پذیرفته | R-QUALITY | ۰۱ (CI) | باز |
+| 03:C-L19 | دفتر کل | آزمون دقیق کد و پیام + جهش در CI | پذیرفته | R-QUALITY. گام `mutation` در `run_all.sh` (جهش نگهبان؛ core و treasury_pos پیش‌فرض، هر بخش با `mutation:<بخش>`) | ۰۱ (CI) / همه | انجام‌شده (هارنس)؛ باز (کار CI در ۰۱ و افزودن بخش‌های دیگر) |
+| 09:CR-PLT-14 | پلتفرم | جهش موازی و جهش CHECK | پذیرفته | R-QUALITY. جهش موازی در هارنس هست (`MUTATION_JOBS`)؛ جهش CHECK هنوز نه | ۰۱ (CI) | باز (جهش CHECK) |
 | 03:C-L11 | دفتر کل | خانهٔ «دادهٔ استاندارد» | پذیرفته | R-STDDATA | ۰۹ / ۰۵ / ۰۳ | باز |
 | 09:CR-PLT-13 | پلتفرم | همان | پذیرفته | R-STDDATA | ۰۹ | باز |
-| 04:CR-10 | دادهٔ پایه | رجیستری GUC | پذیرفته | R-GUC | ۰۲ | باز |
-| 06:CR-T12 | خزانه | `freeze_columns` (بدون ستون مولد) به `core` | پذیرفته | کمک‌تابع عمومی مانند `forbid_mutation`. به `core.raise_hk` وابسته است، پس مال 10_core است | ۰۲ | باز |
+| 04:CR-10 | دادهٔ پایه | رجیستری GUC | پذیرفته | R-GUC. رجیستری در ۰۲ §۵.۱۸ هست؛ `hk.parties_merge` باید از آن حذف و `hk.tenant_write_scope` و `app.worker_id` (01 §۴-۵-ج) افزوده شوند (04:CR-13) | ۰۲ | باز (همین دو تغییر) |
+| 06:CR-T12 | خزانه | `freeze_columns` (بدون ستون مولد) به `core` | پذیرفته | کمک‌تابع عمومی مانند `forbid_mutation`. به `core.raise_hk` وابسته است، پس مال 10_core است | ۰۲ | انجام‌شده (۰۲ §۱۳) |
 | 08:CR-MG16 | مهاجرت | اصطلاحات HIF و `migration.job` | پذیرفته | R-GLOSSARY. متن ۰۵ «run_id» ← `job_id` | ۰۵ | باز |
 | 08:CR-MG17 | مهاجرت | rollback فقط جبرانی | پذیرفته | تغییرناپذیری سند ثبت‌شده | همه | انجام‌شده |
 | 09:CR-PLT-01 | پلتفرم | قاعدهٔ RLS مستأجری فقط برای صفحهٔ داده | پذیرفته | R-CP | ۰۹ | انجام‌شده |
 | 09:CR-PLT-02 | پلتفرم | پول صفحهٔ کنترل `numeric(24,0)` IRR | پذیرفته | R-CP | ۰۹ | انجام‌شده |
 | 09:CR-PLT-16 | پلتفرم | تکرار عمدی کمک‌تابع‌ها | پذیرفته | پایه روی پایگاه کنترل اجرا نمی‌شود. آزمون برابری لازم است | ۰۹ | باز (آزمون برابری) |
 | 10:C-AS-13 | دستیار | «تنها فراخوانی بیرونی» و حصار آن | پذیرفته | R-AI | ۰۱ / ۱۰ | انجام‌شده (قاعده) |
-| 10:C-AS-15 | دستیار | چند UoW در مسیر stream دستیار | پذیرفته (محدود به همین مسیر) | R-TX | ۰۱ / ۰۲ | باز (متن ۰۱ D-05) |
-| 10:C-AS-17 | دستیار | برخورد `INV-SEC-05` | پذیرفته | R-INV | ۰۶ / ۱۰ | باز (RV-IT-09، RV-IT-10) |
+| 10:C-AS-15 | دستیار | چند UoW در مسیر stream دستیار | پذیرفته (محدود به همین مسیر) | R-TX | ۰۱ / ۰۲ | انجام‌شده (۰۱ D-33: «هماهنگ‌کننده چند UoW کوتاه پشت سر هم») |
+| 10:C-AS-17 | دستیار | برخورد `INV-SEC-05` | پذیرفته | R-INV | ۰۶ / ۱۰ | انجام‌شده (RV-IT-09، RV-IT-10) |
 | 10:C-AS-11 | دستیار | نام واحد نگهبان دستیار | پذیرفته؛ نام کد با RV-X1-16 سه‌بخشی شد | R-ERR بند ۵: وابستگی `forbid_assistant_actor` و کد `assistant.principal.write_forbidden`؛ `assistant.write_forbidden` و `ledger.journal.assistant_cannot_post` فقط `alias_of` | ۰۳ / ۰۵ / ۰۶ / ۱۰ | باز |
 | 07:CR-CMP-09 | انطباق | محدودیت فنی API بیرونی = پارامتر قواعد با سقف عقلانی DB | پذیرفته | سازمان‌ها بی‌اعلام تغییر می‌دهند | همه | انجام‌شده (۰۷) |
 | 01:C-06 | معماری | نسخهٔ پین‌شده «کف» است؛ وصلهٔ امنیتی اجباری | پذیرفته | PostgreSQL 18.7 و PgBouncer 1.26.1 | ۰۱ | انجام‌شده |
@@ -424,15 +435,18 @@ INV-API-01 (01:2617). این جدول را بازبینی RV-ARCH-13 / RV-X1-14 
 | 01:C-16 | معماری | ساخت جدول‌های قرارداد §۴ در هسته | پذیرفته | 10_core ابرمجموعه را ساخته است (02:۱۳.۱۶) | ۰۲ | انجام‌شده |
 | 01:C-17 | معماری | psycopg 3 و صف PostgreSQL | پذیرفته | — | همه | انجام‌شده |
 | 01:C-18 | معماری | `SECURITY DEFINER` فقط با allowlist و پنج شرط | پذیرفته | `security_lint` شرط‌ها را می‌سنجد | ۰۱ | انجام‌شده |
-| 03:C-L06 | دفتر کل | سه تابع definer ledger در allowlist | پذیرفته | پنج شرط را دارند (lint صفر) | ۰۱ | باز (فایل allowlist) |
-| 05:CR-C04 | تجارت | ده تابع definer موجودی در allowlist | پذیرفته با بازبینی | یک الگوریتم برای ثبت و بازپخش؛ `hk_app` به مشتق‌ها دسترسی نوشتن ندارد. lint صفر | ۰۱ | باز (فایل allowlist) |
+| 03:C-L06 | دفتر کل | سه تابع definer ledger در allowlist (و `fiscal_period_history`، 03 D-L24؛ RV-LEDGER-24) | پذیرفته | پنج شرط را دارند (lint صفر) | ۰۱ | انجام‌شده (فهرست v1 در 01 D-32 و آینه‌اش در A5 آزمون یکپارچه)؛ باز (فایل `deploy/ci/secdef-allowlist.toml` هنوز در مخزن نیست) |
+| 05:CR-C04 | تجارت | ده تابع definer موجودی در allowlist | پذیرفته با بازبینی | یک الگوریتم برای ثبت و بازپخش؛ `hk_app` به مشتق‌ها دسترسی نوشتن ندارد. lint صفر | ۰۱ | انجام‌شده (01 D-32 و A5)؛ باز (فایل toml) |
+| RV-ARCH-10 / RV-X4-03 | معماری، هسته | A5 با فهرست v1 در 01 D-32 هم‌خوان شود (توابع definer تازهٔ core: `apply_desired_state`، `provision_tenant`، `member_invite`، `device_revoke_sessions`، `number_*`، `audit_checkpoint_create`؛ و `tenant_write_fence`/`tenant_write_drain` آینده) | پذیرفته | A5.secdef_only_allowlisted سبز است. A5.secdef_d32_conditions شرط ۴ D-32 را صریح می‌سنجد: شش تابع `core.number_*` خودشان `tenant_id` را با `core.current_tenant_id()` مقایسه نمی‌کنند و فقط به RLS تکیه دارند، در حالی که مالکشان `hk_core_definer` روی جدول‌های دیگر policy «`definer_read USING (true)`» دارد | ۰۲ | انجام‌شده (فهرست)؛ باز (۰۲: بررسی صریح مستأجر در `number_*`) |
+| 06:CR-T21 / RV-TP-10 | خزانه | FK `treasury.petty_cash_claim_line (tenant_id, tax_purchase_entry_id) → tax.purchase_entry (tenant_id, id)` در 99 | پذیرفته؛ یال `treasury → tax` به `depends_on` افزوده شد | R-XFK بند ۵: یال هم‌لایه است ولی کد treasury واقعاً `TaxRegisterService.record_purchase` را صدا می‌زند؛ پس وابستگی اعلام‌شده است، نه استثنای برچسب‌دار. چرخه ندارد. آزمون `C8.petty cash claim line …` | یکپارچه‌ساز / ۰۱ | انجام‌شده (پایه و 99)؛ باز (۰۱: جدول §۵-۱، نمودار §۵-۲ و قرارداد import-linter) |
+| RV-X3-06 | معماری | بخش ۱۱ گزارش و داشبورد (`11-reports.md`، `55_reports.sql`، آزمون) طبق 01 §۵-۲۶ / D-35 | پذیرفته | R-ORDER: پس از 50؛ هارنس با آمدن فایل زنجیره را می‌افزاید | مالک تعیین‌نشده | باز (پیش از انجماد v1) |
 | 04:CR-01 | دادهٔ پایه | `catalog.depends_on += parties` | پذیرفته | سه ارجاع ذاتی؛ چرخه ندارد. در `core.module_registry()` (پایه) اعمال شد و lint DAG پایگاه داده آن را می‌پذیرد | ۰۱ | انجام‌شده (پایه)؛ باز (جدول ۰۱ §۵-۱، نمودار ۵-۲ و import-linter) |
 | 05:CR-C02 | تجارت | ماژول کدی `packs` و مجوزهای `packs.pack.*` | پذیرفته | بسته داده می‌ماند و `packs` فقط نصب‌کننده است. مجوزها هنوز در `core.permission` نیستند | ۰۱ / ۰۵ | باز |
 | 05:CR-C07 | تجارت | FK `core.role_assignment_scope → inventory.warehouse` فقط در 99 | پذیرفته | R-XFK بند ۵ (برچسب `HK_DAG_EXCEPTION`) | یکپارچه‌ساز | انجام‌شده |
 | 07:CR-CMP-08 | انطباق | استثنای DAG `rules.param_override → payroll.workshop`؛ جهت فشاری sales ← tax | پذیرفته | R-XFK بند ۵. FK `tax.invoice → sales.invoice` هم برچسب گرفت | یکپارچه‌ساز / ۰۱ | انجام‌شده (99)؛ باز (متن INV-ARCH-09) |
 | RV-ARCH-08 | بازبینی | lint DAG پایگاه داده فقط شمارهٔ لایه را می‌سنجید و یال هم‌لایه، چرخه و یال رو به پایینِ اعلام‌نشده را رد نمی‌کرد | پذیرفته | R-XFK بند ۵: `core.module_registry()` و `core.xfk_dag_violations()` در پایه؛ خودآزمایی 99 و پنج بررسی `A2.*` آزمون یکپارچه. متن ۰۱ (§۵-۲ بند ۳، INV-ARCH-09، §۱۲ بند ۱) باید بگوید «در `depends_on`»، نه «لایهٔ پایین‌تر»، و `test_cross_schema_fks_follow_dag` باید `core.module_registry()` را با `ModuleSpec` برابر بداند | یکپارچه‌ساز / ۰۱ | انجام‌شده (SQL و آزمون)؛ باز (متن ۰۱) |
 | 08:CR-MG06 | مهاجرت | لنگر اعتماد «کلید نشست» برای HIF در HKSB | پذیرفته | HIF روی ماشین مشتری ساخته می‌شود | ۰۱ | باز |
-| 08:CR-MG07 | مهاجرت | کمینهٔ ویندوز ۱۰ یا Server 2016 برای عامل؛ `python-tds` (MIT)؛ CI ویندوز | `python-tds` و CI پذیرفته؛ کمینهٔ سیستم‌عامل به تعویق | بخشی از مشتریان هلو و سپیدار روی Windows 7 هستند. تصمیم محصولی است | ۰۱ / ۰۸ | پرسش صاحب محصول |
+| 08:CR-MG07 | مهاجرت | کمینهٔ ویندوز ۱۰ یا Server 2016 برای عامل؛ `python-tds` (MIT)؛ CI ویندوز | پذیرفته (تصمیم مالک D3-1) | D3-1: کمینه Windows 10 و Windows Server 2016؛ روی ماشین قدیمی‌تر مشتری فایل پشتیبان را خودش در وب بارگذاری می‌کند. هدف build عامل و ماتریس CI ویندوز همین است | ۰۱ / ۰۸ | باز (متن ۰۱ و ۰۸) |
 | 09:CR-PLT-03 | پلتفرم | HKSB نوع `state` با امضاکنندهٔ نصب | پذیرفته | زنجیرهٔ ریشه ← لایسنس ← `install_pubkey` | ۰۱ | باز |
 | 09:CR-PLT-11 | پلتفرم | ابرمجموعهٔ قرارداد §۴-۸ | پذیرفته | اطلاعی | ۰۱ | انجام‌شده |
 | 09:CR-PLT-12 | پلتفرم | مبدأهای `billing.` و `activate.` | پذیرفته | callback درگاه و فعال‌سازی On-prem به مبدأ عمومی نیاز دارند | ۰۱ | باز |
@@ -446,29 +460,29 @@ INV-API-01 (01:2617). این جدول را بازبینی RV-ARCH-13 / RV-X1-14 
 
 | شناسه | از بخش | درخواست | تصمیم | دلیل | مسئول اجرا | وضعیت |
 |---|---|---|---|---|---|---|
-| 03:C-L03 | دفتر کل | رزرو `doc_type='ledger.journal.permanent'` | پذیرفته | شمارهٔ دائم بی‌فاصله و به ترتیب تاریخ با موتور core بیان‌پذیر نیست | ۰۲ | باز |
-| 03:C-L13 | دفتر کل | `project` در `scope_dimensions` | پذیرفته | CHECK فعلی `core.permission` آن را ندارد | ۰۲ | باز |
+| 03:C-L03 | دفتر کل | رزرو `doc_type='ledger.journal.permanent'` | پذیرفته | شمارهٔ دائم بی‌فاصله و به ترتیب تاریخ با موتور core بیان‌پذیر نیست | ۰۲ | انجام‌شده (۰۲ §۱۳) |
+| 03:C-L13 | دفتر کل | `project` در `scope_dimensions` | پذیرفته | — | ۰۲ | انجام‌شده (`scope_dimensions` و `role_assignment_scope.project_id`) |
 | 03:C-L16 | دفتر کل | بازهٔ رزرو سمت سرور برای هر worker | پذیرفته برای v2 | فعلاً POS سند تجمیعی و مهاجرت اندازهٔ تکه | ۰۲ | به تعویق (v2) |
-| 03:C-L17 | دفتر کل | تشخیص principal دستیار و سقف مجوز | پذیرفته | R-AI-PRINCIPAL | ۰۲ | باز (`actor_kind` هنوز `'assistant'` ندارد) |
-| 10:C-AS-01 | دستیار | `Principal.delegation`، `actor_kind='assistant'`، حذف قالب `ai_assistant` | پذیرفته | R-AI-PRINCIPAL | ۰۲ | باز |
-| 07:CR-CMP-18 | انطباق | مجوزهای critical و sensitive انطباق بیرون از سقف دستیار | پذیرفته | R-AI-PRINCIPAL | ۰۲ / ۱۰ | باز |
-| 10:C-AS-02 | دستیار | `core.forbid_actor_via()` و تریگر `"0_actor_via_guard"` روی جدول‌های ثبت قطعی | پذیرفته | دفاع لایهٔ دوم پس از `READ ONLY` حالت مدل. تابع در 10_core؛ هر ماژول تریگر جدول‌های خودش را می‌گذارد | ۰۲، سپس ۰۳/۰۵/۰۶/۰۷ | باز |
-| 10:C-AS-03 | دستیار | GUC `app.impersonation_session_id` | پذیرفته | R-GUC | ۰۲ | باز |
-| 10:C-AS-04 | دستیار | فهرست اسکیمای `security_lint` از کاتالوگ | پذیرفته | اسکیمای `assistant` اکنون lint نمی‌شود. هارنس lint تکمیلی همهٔ اسکیماها را دارد | ۰۲ | باز (RV-IT-05) |
-| 10:C-AS-18 | دستیار | نگهداری `assistant_conversation` با مبنای `created_at`؛ job نگهداری بدون `app.user_id` | پذیرفته | — | ۰۲ | باز (کلاس هست؛ مبنا بررسی شود) |
-| 05:CR-C07 | تجارت | `core.number_issued` قرارداد خواندن منتشرشده | پذیرفته | تریگرهای deferred ۰۵ و ۰۷ آن را می‌خوانند | ۰۲ | باز (متن) |
-| 05:CR-C12 | تجارت | `import_hook` هر ماژول پس از COPY | پذیرفته | R-IMPORT | ۰۲ | باز |
-| 07:CR-CMP-06 | انطباق | `doc_type='tax.moadian_serial'`؛ `number_record_external`، `number_void` و `number_issued` قرارداد بمانند | پذیرفته | — | ۰۲ | باز |
+| 03:C-L17 | دفتر کل | تشخیص principal دستیار و سقف مجوز | پذیرفته | R-AI-PRINCIPAL | ۰۲ | انجام‌شده (`actor_kind='assistant'`) |
+| 10:C-AS-01 | دستیار | `Principal.delegation`، `actor_kind='assistant'`، حذف قالب `ai_assistant` | پذیرفته | R-AI-PRINCIPAL | ۰۲ | انجام‌شده |
+| 07:CR-CMP-18 | انطباق | مجوزهای critical و sensitive انطباق بیرون از سقف دستیار | پذیرفته | R-AI-PRINCIPAL | ۰۲ / ۱۰ | انجام‌شده (۰۲) |
+| 10:C-AS-02 | دستیار | `core.forbid_actor_via()` و تریگر `"0_actor_via_guard"` روی جدول‌های ثبت قطعی | پذیرفته | دفاع لایهٔ دوم پس از `READ ONLY` حالت مدل. تابع در 10_core؛ هر ماژول تریگر جدول‌های خودش را می‌گذارد | ۰۲، سپس ۰۳/۰۵/۰۶/۰۷ | انجام‌شده (۰۲: تابع، `attach_actor_via_guard`، آزمون T27)؛ باز (نصب در ۰۳/۰۵/۰۶/۰۷) |
+| 10:C-AS-03 | دستیار | GUC `app.impersonation_session_id` | پذیرفته | R-GUC | ۰۲ | انجام‌شده (رجیستری ۰۲ §۵.۱۸) |
+| 10:C-AS-04 | دستیار | فهرست اسکیمای `security_lint` از کاتالوگ | پذیرفته | `core.data_plane_schemas()`. آزمون یکپارچه دیگر متن lint را grep نمی‌کند: `A7.security_lint_covers_unknown_schema` جدول بی‌RLS در اسکیمای تازه می‌سازد و گزارش آن را می‌خواهد (همتای T20 در 10_core_test) | ۰۲ | انجام‌شده (RV-IT-05) |
+| 10:C-AS-18 | دستیار | نگهداری `assistant_conversation` با مبنای `created_at`؛ job نگهداری بدون `app.user_id` | پذیرفته | — | ۰۲ | انجام‌شده (کلاس نگهداری؛ ۰۲ §۱۳) |
+| 05:CR-C07 | تجارت | `core.number_issued` قرارداد خواندن منتشرشده | پذیرفته | تریگرهای deferred ۰۵ و ۰۷ آن را می‌خوانند | ۰۲ | انجام‌شده (امضاها بی‌تغییر؛ `number_void_range` و `number_gap_ranges` افزوده) |
+| 05:CR-C12 | تجارت | `import_hook` هر ماژول پس از COPY | پذیرفته | R-IMPORT | ۰۲ | انجام‌شده (قرارداد `ImportHook` و `core.import_verify`) |
+| 07:CR-CMP-06 | انطباق | `doc_type='tax.moadian_serial'`؛ `number_record_external`، `number_void` و `number_issued` قرارداد بمانند | پذیرفته | — | ۰۲ | انجام‌شده |
 | 07:CR-CMP-17 | انطباق | کلید `retention.accounting_records.years` در ۰۷ | پذیرفته | اطمینان پایین، تا پاسخ Q-CMP-13 | ۰۷ | انجام‌شده |
-| 07:CR-CMP-20 | انطباق | بررسی‌های درون‌ریزی `.hkx` (بستهٔ قواعد، مهر دوبارهٔ کلید، کنترل دارایی) | پذیرفته | R-IMPORT | ۰۲ | باز |
-| 08:CR-MG04 | مهاجرت | پیشوند `t/<tenant>/migration/` در پاک‌سازی و صدور؛ GUC `hk.migration_purge` | پذیرفته | سقف ۱ گیگابایتی پیوست برای بکاپ کافی نیست | ۰۲ | باز |
-| 08:CR-MG05 | مهاجرت | رد صدور `.hkx` هنگام `committing` یا `rolling_back` | پذیرفته با سازوکار عمومی | core نمی‌تواند migration را بخواند (DAG). core رجیستری «مانع صدور» می‌سازد و migration در آن ثبت می‌کند | ۰۲ / ۰۸ | باز |
+| 07:CR-CMP-20 | انطباق | بررسی‌های درون‌ریزی `.hkx` (بستهٔ قواعد، مهر دوبارهٔ کلید، کنترل دارایی) | پذیرفته | R-IMPORT | ۰۲ | انجام‌شده (`core.import_verify`) |
+| 08:CR-MG04 | مهاجرت | پیشوند `t/<tenant>/migration/` در پاک‌سازی و صدور؛ GUC `hk.migration_purge` | پذیرفته | سقف ۱ گیگابایتی پیوست برای بکاپ کافی نیست | ۰۲ | انجام‌شده |
+| 08:CR-MG05 | مهاجرت | رد صدور `.hkx` هنگام `committing` یا `rolling_back` | پذیرفته با سازوکار عمومی | core نمی‌تواند migration را بخواند (DAG). core رجیستری «مانع صدور» می‌سازد و migration در آن ثبت می‌کند | ۰۲ / ۰۸ | انجام‌شده (`core.export_blocker`، `HK_EXPORT_BLOCKED`) |
 | 08:CR-MG08 | مهاجرت | `cell_cap` اختیاری روی `core.job_queue` | پذیرفته (v1.1) | تا آن زمان پیکربندی worker | ۰۲ | به تعویق |
 | 06:CR-T03 | خزانه | `'edge'` در `core.device.kind` | پذیرفته برای v2 | تا آن زمان کلید خود `pos.edge_node` | ۰۲ | به تعویق (v2) |
 | 06:CR-T05 | خزانه | بُعد دامنهٔ `bank_account` | پذیرفته برای v1.1 | تا آن زمان دامنهٔ شرکت و شعبه | ۰۲ | به تعویق (v1.1) |
-| 09:CR-PLT-04 | پلتفرم | مجوز `core.billing.manage` و assertion پرتال صورتحساب | پذیرفته | — | ۰۲ | باز |
-| 09:CR-PLT-05 | پلتفرم | رویدادهای uplink | پذیرفته | — | ۰۲ | باز |
-| 09:CR-PLT-06 | پلتفرم | توقف پیامک خط پلتفرم در سقف اعتبار (OTP و امنیتی معاف) | سازوکار پذیرفته | سیاست قطع سرویس تصمیم محصولی است | ۰۲ | پرسش صاحب محصول |
+| 09:CR-PLT-04 | پلتفرم | مجوز `core.billing.manage` و assertion پرتال صورتحساب | پذیرفته | — | ۰۲ | انجام‌شده (کاتالوگ) |
+| 09:CR-PLT-05 | پلتفرم | رویدادهای uplink | پذیرفته | ۰۹ اکنون همان نام‌های تولیدکننده را مصرف می‌کند که 10_core برای `uplink` مشترک کرده است: `core.support_access.*`، `core.impersonation.*`، `core.support_ticket.opened` (RV-X1-05، RV-CORE-21). آزمون `C8.every event subscription listens to a published event` همهٔ اشتراک‌ها را با جدول رویدادهای منتشرشدهٔ اسناد می‌سنجد | ۰۲ / ۰۹ | انجام‌شده |
+| 09:CR-PLT-06 | پلتفرم | توقف پیامک خط پلتفرم در سقف اعتبار (OTP و امنیتی معاف) | پذیرفته (تصمیم مالک D3-5) | D3-5: با تمام شدن اعتبار پیش‌خرید، پیامک‌های عادی (غیرامنیتی) خط پلتفرم متوقف می‌شوند و پیش از تمام شدن هشدار داده می‌شود؛ پیامک‌های امنیتی (OTP و هشدار ورود) همیشه ارسال می‌شوند. دستهٔ اعلان `core.security` در ۰۲ معاف است | ۰۹ (سقف و هشدار) / ۰۲ (معافیت دستهٔ امنیتی) | باز (متن ۰۲ و ۰۹) |
 | 02:۱۳.۱–۱۶ | هسته | (بندهای دیگر) | — | در جدول‌های ۱ و ۲ | — | — |
 | RV-IT-15 | یکپارچه‌ساز | حذف `CREATE ROLE hk_dispatcher LOGIN PASSWORD 'hk_dispatcher'` و بلوک‌های نقش از 10_core | پذیرفته | R-ROLE | ۰۲ | باز |
 
@@ -479,38 +493,40 @@ INV-API-01 (01:2617). این جدول را بازبینی RV-ARCH-13 / RV-X1-14 
 | 03:C-L07 | دفتر کل | ترتیب فایل‌ها مطابق DAG؛ `name_search` مولد | ۱۰ پیش‌نیاز: پذیرفته؛ تغییر نام فایل: به تعویق | R-ORDER | ۰۳ | باز |
 | 03:C-L09 | دفتر کل | نگهبان تغییر `core.company.base_currency` | پذیرفته؛ مالک اجرا ledger | نگهبانی که سال مالی را می‌خواند مال ledger است (جهت DAG). تریگر روی `core.company` در 20_ledger، با گریز `hk.redenomination` | ۰۳ | باز (RV-IT-03) |
 | 03:C-L14 | دفتر کل | `reversed` مشتق است | پذیرفته | D-L04 | — | انجام‌شده |
-| 03:C-L15 | دفتر کل | اسکیمای تسعیر در v1، فعال‌سازی v2 | پذیرفته (اسکیما) | فعال‌سازی زودتر برای واردکنندگان تصمیم محصولی است | ۰۳ | پرسش صاحب محصول |
+| 03:C-L15 | دفتر کل | اسکیمای تسعیر در v1، فعال‌سازی v2 | فعال‌سازی در v1 (تصمیم مالک D3-4) | D3-4: تسعیر ارز در نسخهٔ ۱ فعال است. کلیدهای `ledger.fx.*` در کدینگ پیش‌فرض نگاشت دارند (آزمون `C0.D3-7 …`) | ۰۳؛ ۰۶ (حساب‌های ارزی بانک و صندوق)؛ ۰۵/۰۶ (اقلام باز ارزی) | باز (اجرای D3-4 در بخش‌ها) |
 | 04:CR-04 | دادهٔ پایه | `ensure_value` تنبل در همان تراکنش `ledger.post` | پذیرفته | فاکتور ثانیه‌ای پس از ساخت مشتری نباید شکست بخورد | ۰۳ | باز |
 | 04:CR-05 | دادهٔ پایه | بُعد `party` به‌جای `employee` | پذیرفته | یک کارت برای هر شخص. 07:CR-CMP-03 هم موافق است. هنوز در `dimension_type_catalog` است | ۰۳ / ۰۷ | باز |
 | 05:CR-C06 | تجارت | مالک اقلام باز فقط treasury؛ اصلاح متن §۲ ۰۳ | پذیرفته | — | ۰۳ | باز (متن) |
 | 05:CR-C11 | تجارت | `v_journal_line` منتشرشده؛ `opening_import` موجودی؛ هشدار coverage؛ `BalanceQuery.party_balance` | پذیرفته | — | ۰۳ | باز |
 | 05:CR-C13 | تجارت | ترتیب بستن سال ← تبدیل زیردفتر ← افتتاحیه | پذیرفته (v2) | حذف چهار صفر | ۰۳ | به تعویق (v2) |
-| 06:CR-T02 | خزانه | حساب قالب و قاعدهٔ پیش‌فرض برای ده کلید ثبت | پذیرفته | بدون نگاشت، ثبت آن رویدادها شکست می‌خورد | ۰۳ | باز |
+| 06:CR-T02 | خزانه | حساب قالب و قاعدهٔ پیش‌فرض برای ده کلید ثبت | پذیرفته (و تصمیم مالک D3-7) | `ir.general` هر کلید کاتالوگ را بی‌شرط نگاشت می‌کند (`C0.default_chart_maps_every_posting_key`، `C0.D3-7 ir.general template covers every catalogued posting key`، RV-IT2-03) | ۰۳ | انجام‌شده |
 | 06:CR-T07 | خزانه | کلید `sales.service_charge` | پذیرفته | ۰۵ کلید را ثبت کند و ۰۳ حساب قالب بدهد | ۰۵ / ۰۳ | باز |
 | 06:CR-T10 | خزانه | تغییر نام بُعد `pos_terminal` به `card_terminal` | پذیرفته | ابهام با بُعد دامنهٔ مجوز core. پیش از انجماد v1 | ۰۳ / ۰۶ | باز |
-| 07:CR-CMP-03 | انطباق | `3205` و `4102` با بُعد `party`؛ ۱۸ کلید تازه در قالب | پذیرفته | همان CR-05 و CR-T02 | ۰۳ | باز |
+| 07:CR-CMP-03 | انطباق | `3205` و `4102` با بُعد `party`؛ ۱۸ کلید تازه در قالب | پذیرفته | همان CR-05 و CR-T02؛ کلیدهای حقوق (عیدی، سنوات، مرخصی) نگاشت دارند (`C0.D3-7 …`) | ۰۳ | انجام‌شده (نگاشت)؛ بُعد party طبق 04:CR-05 با ۰۳ |
 | 07:CR-CMP-15 | انطباق | ضریب حذف صفر در قواعد | پذیرفته | — | ۰۷ | انجام‌شده |
 | 07:CR-CMP-16 | انطباق | `ledger.eledger_export` قالب را نگه دارد | پذیرفته | ستون‌های `format_rule_key` و `format_version` موجودند | ۰۳ | انجام‌شده |
 | 08:CR-MG03 | مهاجرت | ثبت `opening_import` و `history_import` مهاجرت روی حساب کنترل؛ `reset_opening`؛ `source_doc_type`ها | پذیرفته | — | ۰۳ | باز |
 | 08:CR-MG18 | مهاجرت | مهاجرت تجمیع نمی‌کند | پذیرفته | با C-L16 تعارضی ندارد | — | انجام‌شده |
-| 03:(مشاهده) | دفتر کل | ۳۹ یافتهٔ lint در `catalog` و `parties` | — | جدول ۶، RV-IT-01 | ۰۴ | — |
+| 03:(مشاهده) | دفتر کل | ۳۹ یافتهٔ lint در `catalog` و `parties` | — | جدول ۶، RV-IT-01 | ۰۴ | انجام‌شده (lint صفر) |
 | RV-IT-16 | یکپارچه‌ساز | T00 آزمون ledger «۹ نوع بُعد» را سخت‌کد کرده است | پذیرفته | روی پایگاه یکپارچه ۱۰ نوع است (`payment_gateway` از ۰۶) | ۰۳ | باز |
+| RV-LEDGER-13 | دفتر کل | C5/C6 فقط ردیف‌های `problem='difference'` را بشمارند | پذیرفته | `check_control_accounts` اکنون `no_subledger` را هم برمی‌گرداند و آن را `C0.every_control_account_kind_has_a_subledger` می‌پوشاند | یکپارچه‌ساز | انجام‌شده |
+| RV-LEDGER-24 | دفتر کل | `ledger.fiscal_period_history` در فهرست مجاز A5 | پذیرفته | تابع تریگر definer بازبینی‌شده (03 D-L24؛ 01 D-32) | یکپارچه‌ساز | انجام‌شده (A5)؛ باز (فایل toml، ۰۱) |
 
 ## ۶. دادهٔ پایه (`04-masterdata.md`، `25_masterdata.sql`)
 
 | شناسه | از بخش | درخواست | تصمیم | دلیل | مسئول اجرا | وضعیت |
 |---|---|---|---|---|---|---|
-| 04:CR-03 | دادهٔ پایه | 10 پیش‌نیاز و حذف shim `core.fa_*` | پذیرفته | R-ORDER. یک مالک برای fa-norm | ۰۴ (+ هارنس) | باز |
+| 04:CR-03 | دادهٔ پایه | 10 پیش‌نیاز و حذف shim `core.fa_*` | پذیرفته | R-ORDER. یک مالک برای fa-norm. `CHAIN[masterdata]` در هارنس `00 → 10 → 25` شد و سبز است | ۰۴ (+ هارنس) | انجام‌شده (هارنس)؛ باز (۰۴: حذف shim) |
 | 04:CR-07 | دادهٔ پایه | تغییر نام به `15_masterdata.sql` | به تعویق | R-ORDER | ۰۴ | به تعویق |
 | 04:CR-08 | دادهٔ پایه | کاتالوگ سراسری `rules.tax_category` | پذیرفته | ۰۷ ساخت (CR-CMP-13). سه FK در 99 | ۰۷ / یکپارچه‌ساز | انجام‌شده |
 | 04:C-01 | دادهٔ پایه | سری کد شخص و کالا جدا از شماره‌گذاری اسناد | پذیرفته | دادهٔ پایه بی‌فاصله نیست | — | انجام‌شده |
-| 05:CR-C14 | تجارت | ۳۹ جدول بیرون از `export_table_registry` | پذیرفته | R-EXPORT. INV-TEN-07 روی پایگاه یکپارچه نقض است | ۰۴ | باز (RV-IT-01) |
-| 06:CR-T15 / 08:CR-MG20 | خزانه، مهاجرت | همان | پذیرفته | همان | ۰۴ | باز (RV-IT-01) |
-| 05:CR-C08 | تجارت | `warranty_days` و `warranty_basis` در `catalog.v_sku` | پذیرفته | هنوز نیست | ۰۴ | باز |
-| 05:CR-C10 | تجارت | تشخیص ویرایش کاربر با `content_sha256` | پذیرفته | `row_version` مثبت کاذب می‌دهد | ۰۴ | باز |
-| 08:CR-MG09 | مهاجرت | `run_id` ← `job_id`؛ یک مفهوم برای `source_scope/source_db`؛ `deactivate_if_unused` | پذیرفته | R-GLOSSARY | ۰۴ | باز |
-| 10:C-AS-10 | دستیار | مجوزهای parties و catalog در `core.permission` | پذیرفته | هیچ مجوز `parties.*` و `catalog.*` و هیچ `field_guard` آن‌ها ثبت نشده است | ۰۴ | باز (RV-IT-02) |
-| RV-IT-CUSTOM | یکپارچه‌ساز | ثبت `custom_field_entity` و `core.attach_custom_fields` برای `parties.party` و `catalog.item` | پذیرفته | فعلاً در 99 (بند ۶) اجرا می‌شود. پس از R-ORDER به 25 منتقل شود | ۰۴ | باز |
+| 05:CR-C14 | تجارت | ۳۹ جدول بیرون از `export_table_registry` | پذیرفته | R-EXPORT. A6 و `core.security_lint()` روی پایگاه یکپارچه سبزند | ۰۴ | انجام‌شده (RV-IT-01) |
+| 06:CR-T15 / 08:CR-MG20 | خزانه، مهاجرت | همان | پذیرفته | همان | ۰۴ | انجام‌شده (RV-IT-01) |
+| 05:CR-C08 | تجارت | `warranty_days` و `warranty_basis` در `catalog.v_sku` | پذیرفته | — | ۰۴ | انجام‌شده |
+| 05:CR-C10 | تجارت | تشخیص ویرایش کاربر با `content_sha256` | پذیرفته | `row_version` مثبت کاذب می‌دهد | ۰۴ | انجام‌شده |
+| 08:CR-MG09 | مهاجرت | `run_id` ← `job_id`؛ یک مفهوم برای `source_scope/source_db`؛ `deactivate_if_unused` | پذیرفته | R-GLOSSARY. ستون `*_legacy_code.migration_job_id` است (متن 99 هم اصلاح شد) | ۰۴ | انجام‌شده |
+| 10:C-AS-10 | دستیار | مجوزهای parties و catalog در `core.permission` | پذیرفته | — | ۰۴ | انجام‌شده (RV-IT-02) |
+| RV-IT-CUSTOM | یکپارچه‌ساز | ثبت `custom_field_entity` و `core.attach_custom_fields` برای `parties.party` و `catalog.item` | پذیرفته | اکنون در خود 25 (محافظت‌شده با `to_regclass`)؛ بند ۶ فایل 99 حذف شد | ۰۴ / یکپارچه‌ساز | انجام‌شده |
 
 ## ۷. تجارت (`05-commerce.md`، `30_commerce.sql`)
 
@@ -528,7 +544,8 @@ INV-API-01 (01:2617). این جدول را بازبینی RV-ARCH-13 / RV-X1-14 
 | 08:CR-MG15 | مهاجرت | `history` با `per_document` در دورهٔ باز گذشته؛ `cancel_history` | پذیرفته | — | ۰۵ | باز |
 | 10:C-AS-12 | دستیار | ستون `origin` در `purchase."order"` و `PurchaseOrderService.validate/create_draft` | پذیرفته | هم‌شکل `ledger.journal_draft.created_via` و `treasury.money_document.origin` | ۰۵ | باز |
 | 10:C-AS-19 | دستیار | بخش اختیاری `assistant` در `hkpack/1` | پذیرفته | فقط اعتبارسنج، بدون Applier | ۰۵ / ۰۷ | باز |
-| RV-IT-SALESTAX | یکپارچه‌ساز | دو اشارهٔ مستقل `sales.invoice.tax_document_id` و `tax.invoice.sales_invoice_id` | پذیرفته | 99 FK سه‌ستونی دارد، ولی هم‌خوانی دوطرفه تضمین نمی‌شود. جدول ۹ | ۰۷ | باز |
+| RV-IT-SALESTAX | یکپارچه‌ساز | دو اشارهٔ مستقل `sales.invoice.tax_document_id` و `tax.invoice.sales_invoice_id` | پذیرفته | FK چهارستونی `fk_invoice__tax_invoice` در 99 روی کلید `invoice_sales_link_key` (۰۷، 07:CR-CMP-22) هم‌خوانی دوطرفه را می‌بندد؛ آزمون C7 کد `23503` همین قید را می‌خواهد | ۰۷ / یکپارچه‌ساز | انجام‌شده |
+| 05:CR-C23 / RV-IT2-01 / RV-IT2-06 | تجارت | جریان‌های C0/C1/C2/C4/C5 آزمون یکپارچه با قرارداد دو سندی و شمارهٔ دستگاه | پذیرفته | C0: سند موجودی با `source_module='inventory'` پذیرفته و سند فروش روی حساب کنترلی موجودی با `HK_LEDGER_CONTROL_ACCOUNT` رد می‌شود؛ راه گریز «باز کردن 1401 برای sales/purchase» حذف شد. C1/C2/C5: سند موجودی جدا (`stock_journal_id`) و برگشتش در ابطال. C4: فاکتور صندوق با `pos_ticket_id`، شمارهٔ رسید همان دستگاه (D3-6) و `stock_move.device_id`، سپس رسید نقد کشو و تخصیص. C8: هر `event_subscription` روی رویداد منتشرشده | یکپارچه‌ساز | انجام‌شده |
 
 ## ۸. خزانه و صندوق (`06-treasury-pos.md`، `40_treasury_pos.sql`)
 
@@ -536,14 +553,18 @@ INV-API-01 (01:2617). این جدول را بازبینی RV-ARCH-13 / RV-X1-14 
 |---|---|---|---|---|---|---|
 | 06:CR-T01 | خزانه | `ecdsa_p256` در کنار `ed25519` | پذیرفته | اطلاعی؛ WebCrypto | — | انجام‌شده |
 | 06:CR-T04 | خزانه | `line_rounding='truncate'` و FK سه‌ستونی | پذیرفته | پاسخ CR-C05 | ۰۶ | انجام‌شده |
-| 06:CR-T09 | خزانه | نام‌های `tax.memory` و `tax.invoice`، `TaxOfflineService`، پارامتر مهلت | پذیرفته؛ نام پارامتر = `tax.moadian.send_deadline_days` | ۰۷ مالک پارامترهای مؤدیان است (CR-CMP-05). 06:450 هنوز نام قدیمی دارد | ۰۶ | باز (RV-IT-11) |
+| 06:CR-T09 | خزانه | نام‌های `tax.memory` و `tax.invoice`، `TaxOfflineService`، پارامتر مهلت | پذیرفته؛ نام پارامتر = `tax.moadian.send_deadline_days` | ۰۷ مالک پارامترهای مؤدیان است (CR-CMP-05) | ۰۶ | انجام‌شده (RV-IT-11) |
 | 06:CR-T13 | خزانه | یکتایی `(provider, provider_ref)` در هر مستأجر | پذیرفته | یکتایی سراسری با RLS نشت‌زاست | — | انجام‌شده |
 | 06:CR-T14 | خزانه | ۵۱ ردیف کاتالوگ گذار چک | پذیرفته | اطلاعی، مطابق پژوهش ۰۵ | — | انجام‌شده |
 | 07:CR-CMP-05 | انطباق | FKهای سه‌ستونی `pos → tax` | پذیرفته | R-XFK بند ۱ | یکپارچه‌ساز | انجام‌شده |
 | 07:CR-CMP-12 | انطباق | قلم باز خالص حقوق | پذیرفته | — | ۰۷ | انجام‌شده |
-| 08:CR-MG02 | مهاجرت | `source_module='migration'` بی‌سند؛ `TreasuryImportService.*`؛ `import_cheque_history` | پذیرفته (`import_cheque_history` در v2) | CHECK `source_module` الگوی آزاد دارد و `migration` را می‌پذیرد | ۰۶ | باز (سرویس‌ها) |
-| 10:C-AS-09 | دستیار | `PartyReminderService` و مجوز `treasury.reminder.send` | پذیرفته | فقط با رضایت ثبت‌شدهٔ شخص | ۰۶ | باز |
-| 10:C-AS-17 | دستیار | تغییر نام `INV-SEC-*` و `INV-EDGE-*` در ۰۶ | پذیرفته | R-INV: `INV-POSSEC-*` و `INV-POSEDGE-*` | ۰۶ | باز (RV-IT-09) |
+| 08:CR-MG02 | مهاجرت | `source_module='migration'` بی‌سند؛ `TreasuryImportService.*`؛ `import_cheque_history` | پذیرفته (`import_cheque_history` در v2) | CHECK `source_module` الگوی آزاد دارد و `migration` را می‌پذیرد | ۰۶ | انجام‌شده (امضاها در 06 §۵-۳؛ `import_cheque_history` در §۱۰، v2) |
+| 10:C-AS-09 | دستیار | `PartyReminderService` و مجوز `treasury.reminder.send` | پذیرفته | فقط با رضایت ثبت‌شدهٔ شخص | ۰۶ | انجام‌شده |
+| 10:C-AS-17 | دستیار | تغییر نام `INV-SEC-*` و `INV-EDGE-*` در ۰۶ | پذیرفته | R-INV: `INV-POSSEC-*` و `INV-POSEDGE-*` | ۰۶ | انجام‌شده (RV-IT-09) |
+| RV-IT2-04 | یکپارچه‌ساز | زیردفتر اقلام باز در `ledger.subledger_source` ثبت نبود؛ C2/C6 تطبیق دستی می‌کردند | پذیرفته | treasury نوع `party` را ثبت کرد (`treasury.subledger_party`). C2 اکنون `check_control_accounts(…) WHERE subledger_kind='party' AND problem='difference'` را می‌خواند و شاهد «سند دستی روی دریافتنی بی‌قلم باز» آن را می‌گیرد؛ C6 تطبیق دستی را فقط به‌عنوان شاهد دوم نگه می‌دارد | ۰۶ / یکپارچه‌ساز | انجام‌شده |
+| RV-IT2-05 | یکپارچه‌ساز | قالب `source_event` چک | پذیرفته | 06 §۵-۶: `lower(code):seq`؛ کاوش C3 `r2:2` را می‌پذیرد و `R2:2` را با CHECK `journal_source_event_check` رد می‌بیند؛ نسبت دادن یافته به ۰۶ حذف شد | ۰۶ / یکپارچه‌ساز | انجام‌شده |
+| RV-TP-21 | خزانه | payload امضاشدهٔ رسید در C4 | پذیرفته | C4 payload §۵-۱۶ را می‌سازد (جمع‌ها رشتهٔ دهدهی، سطرها، پرداخت‌ها) و `HK_POS_TICKET_PAYLOAD` آن را می‌پذیرد | یکپارچه‌ساز | انجام‌شده |
+| RV-TP-12 | خزانه | 40_treasury_pos در کار CI جهش | پذیرفته | `run_all.sh mutation:treasury_pos` (جهش نگهبان؛ قالب 00..25) | یکپارچه‌ساز | انجام‌شده (هارنس) |
 | RV-ARCH-08 | بازبینی | FK `pos.cash_movement.posting_key → ledger.posting_key` با «pos در DAG به ledger وابسته نیست» (06:41) نمی‌خواند | FK می‌ماند و استثنای برچسب‌دار R-XFK بند ۵ شد. `ledger` به `pos.depends_on` افزوده **نمی‌شود** | فقط وجود کد در کاتالوگ سراسری تضمین می‌شود؛ تضمین import (INV-POS-14) سالم می‌ماند. 99 قید موجود را با `hk_add_fk` («هم‌ارز») برچسب می‌زند | ۰۶ | انجام‌شده (99)؛ باز (متن ۰۶: سطر ۴۱ و §۱۲؛ اختیاری: نام R-XFK-3 `fk_cash_movement__ledger_posting_key` در 40) |
 
 ## ۹. انطباق (`07-compliance.md`، `50_compliance.sql`)
@@ -557,11 +578,11 @@ INV-API-01 (01:2617). این جدول را بازبینی RV-ARCH-13 / RV-X1-14 
 | 08:CR-MG12 | مهاجرت | `PayrollImportService` | پذیرفته | — | ۰۷ | باز |
 | 08:CR-MG13 | مهاجرت | `AssetImportService(gl_effect='none')` | پذیرفته | قاعدهٔ CR-MG01 | ۰۷ | باز |
 | 08:CR-MG22 | مهاجرت | `lpad` در `tax.taxid_control_string` رقم را کوتاه می‌کند؛ ادغام فایل بردار | پذیرفته | روی پایگاه یکپارچه بازتولید شد | ۰۷ | باز (RV-IT-12) |
-| 09:CR-PLT-08 | پلتفرم | `support_until ≥ published_at` برای `.hkrules` با `distribution='support_required'` | به تعویق | گره زدن به‌روزرسانی پارامتر قانونی به پشتیبانی پولی تصمیم محصولی و حقوقی است | ۰۷ / ۰۹ | پرسش صاحب محصول |
+| 09:CR-PLT-08 | پلتفرم | `support_until ≥ published_at` برای `.hkrules` با `distribution='support_required'` | رد (تصمیم مالک D3-2) | D3-2: بستهٔ قواعد قانونی (`.hkrules`: نرخ مالیات، بیمه، پارامترهای حقوق) به **همهٔ** نصب‌های On-prem می‌رسد، با یا بی پشتیبانی فعال، تا هیچ مشتری با پارامتر قانونی کهنه محاسبه نکند. فقط بستهٔ امکانات و به‌روزرسانی نرم‌افزار پشتیبانی فعال می‌خواهد. پس `support_required` برای `.hkrules` مجاز نیست | ۰۹ (مجوز و حق به‌روزرسانی) / ۰۷ (توزیع قواعد) / ۰۱ (جریان به‌روزرسانی On-prem) | باز (متن و CHECK در ۰۹، ۰۷، ۰۱) |
 | 09:CR-PLT-09 | پلتفرم | کلید نشانگر `ref.<table>.snapshot` در `rules.param_def` | پذیرفته | دروازهٔ یکسان برای بستهٔ مرجع | ۰۷ | باز |
 | 10:C-AS-08 | دستیار | `payroll.report.read` و `PayrollQuery.cost_summary` تجمیعی | پذیرفته | بدون دادهٔ فردی | ۰۷ | باز |
 | 10:C-AS-19 | دستیار | `rules.PackQuery.active_packs/manifest_section` | پذیرفته | فقط‌خواندنی | ۰۷ | باز |
-| RV-IT-SALESTAX | یکپارچه‌ساز | `UNIQUE (tenant_id, company_id, id, sales_invoice_id)` روی `tax.invoice` تا 99 اشارهٔ دوطرفه را با FK چهارستونی ببندد | پذیرفته | اکنون فاکتور فروش A می‌تواند به سند مالیاتی فاکتور B اشاره کند | ۰۷ (+ یکپارچه‌ساز) | باز |
+| RV-IT-SALESTAX | یکپارچه‌ساز | `UNIQUE (tenant_id, company_id, id, sales_invoice_id)` روی `tax.invoice` تا 99 اشارهٔ دوطرفه را با FK چهارستونی ببندد | پذیرفته | ۰۷ کلید `invoice_sales_link_key` را ساخت (CR-CMP-22)؛ 99 `fk_invoice__tax_invoice` را چهارستونی کرد و نسخهٔ سه‌ستونی پیشین را در ارتقا برمی‌دارد | ۰۷ / یکپارچه‌ساز | انجام‌شده |
 
 ## ۱۰. مهاجرت (`08-migration.md`، `60_migration.sql`)
 
@@ -579,55 +600,44 @@ INV-API-01 (01:2617). این جدول را بازبینی RV-ARCH-13 / RV-X1-14 
 | 07:CR-CMP-21 | انطباق | هشدار استفادهٔ یک حافظهٔ مؤدیان در دو مستأجر با hash شناسه | پذیرفته | فقط hash، بدون دادهٔ شخصی | ۰۹ / ۰۲ | باز |
 | 08:CR-MG10 | مهاجرت | جدول‌های مهاجرت در صفحهٔ کنترل، اشتراک uplink، مجوز و payload | پذیرفته با نگاشت CR-PLT-07 | `assisted_migration_order` همان `service_order` است | ۰۹ | باز |
 | 10:C-AS-07 | دستیار | گسترش `ai_provider` و جدول‌های AI | پذیرفته | CR-PLT-10 | ۰۹ | انجام‌شده |
-| RV-IT-14 | یکپارچه‌ساز | نقش‌های `hk_platform_*` با `LOGIN PASSWORD` ثابت | پذیرفته | R-ROLE | ۰۹ | باز |
-| RV-IT-08 | یکپارچه‌ساز | `key_reused` ← ۴۲۲ | پذیرفته | R-IDEM | ۰۹ | باز |
+| RV-IT-14 | یکپارچه‌ساز | نقش‌های `hk_platform_*` با `LOGIN PASSWORD` ثابت | پذیرفته | R-ROLE: 70_platform.sql نقش‌ها را `NOLOGIN` و بی‌رمز می‌سازد | ۰۹ | انجام‌شده |
+| RV-IT-08 | یکپارچه‌ساز | `key_reused` ← ۴۲۲ | پذیرفته | R-IDEM: `422 key_reused` و کدهای kernel در 09 §۵-۲۰/§۶ | ۰۹ | انجام‌شده |
+| 08:CR-MG14 (بخش ۰۹) | مهاجرت | شرکت آزمایشی در پلن و صورتحساب | تصمیم مالک D3-3 | رایگان و بیرون از سقف پلن و صورتحساب؛ مدت نگهداری پیش از پاک‌سازی خودکار = تنظیم پلتفرم (بند ۱، ستون `core.company.kind`) | ۰۹ | باز |
+| 09:CR-PLT-06 (بخش ۰۹) | پلتفرم | سقف اعتبار پیامک | تصمیم مالک D3-5 | جدول ۴ | ۰۹ | باز |
 
 ## ۱۲. دستیار (`10-assistant.md`، `80_assistant.sql`)
 
 | شناسه | از بخش | درخواست | تصمیم | دلیل | مسئول اجرا | وضعیت |
 |---|---|---|---|---|---|---|
 | 09:CR-PLT-10 | پلتفرم | `CellAssistantPolicy` بلوکی از `hkcellstate/1`؛ «خاموش آزاد، روشن با تأیید» | پذیرفته | یک امضا و یک pull | ۱۰ | باز (متن ۱۰) |
-| RV-IT-10 | یکپارچه‌ساز | `INV-AST-*` ← `INV-AI-*` | پذیرفته | R-INV | ۱۰ | باز |
+| RV-IT-10 | یکپارچه‌ساز | `INV-AST-*` ← `INV-AI-*` | پذیرفته | R-INV | ۱۰ | انجام‌شده (10 §۱۳: همهٔ ناورداها `INV-AI-*`) |
 
 ---
 
-## پرسش‌های صاحب محصول (تصمیم محصولی؛ تصمیم‌گیری نشد)
+## تصمیم‌های دور سوم مالک (D3-1 تا D3-7؛ `docs/00-decisions.md`، ۲۸ آبان ۱۴۰۵)
 
-1. **کمینهٔ ویندوز عامل مهاجرت (08:CR-MG07).**
-   - عامل انتقال داده روی ماشینی اجرا می‌شود که نرم‌افزار قبلی (هلو، سپیدار، …) روی آن است. Python 3.13 روی Windows 7 اجرا نمی‌شود.
-   - آیا کمینهٔ «Windows 10 یا Server 2016» پذیرفته است، با این راه جایگزین برای ماشین‌های قدیمی‌تر: «بارگذاری دستی فایل بکاپ»؟
-2. **به‌روزرسانی قواعد قانونی در نسخهٔ نصبی (09:CR-PLT-08).**
-   - آیا بستهٔ قواعد قانونی (نرخ‌ها و پارامترهای مالیات، بیمه و حقوق) برای مشتری On-prem فقط با پشتیبانی فعال ارائه شود؟
-   - در آن صورت، مشتری بدون تمدید با پارامتر قدیمی محاسبه می‌کند.
-3. **شرکت تمرینی برای تمرین بی‌اثر مهاجرت (08:CR-MG14).**
-   - آیا چنین شرکتی در شمار شرکت‌های پلن حساب شود؟
-   - مستثنا شدن آن از ارسال مؤدیان و دفاتر الکترونیکی در هر حال الزامی است.
-4. **زمان فعال‌سازی تسعیر ارز (03:C-L15).** آیا تسعیر ارز برای واردکنندگان (مثلاً کالای برق) در نسخهٔ ۱ فعال شود، یا مطابق پژوهش در نسخهٔ ۲؟ اسکیما آماده است.
-5. **سقف اعتبار پیامک (09:CR-PLT-06).** آیا ارسال پیامک خط پلتفرم با تمام شدن اعتبار خریداری‌شده قطع شود؟ OTP و پیام‌های امنیتی معاف‌اند.
+هر پنج پرسش باز این سند پاسخ گرفت و دو تصمیم تازه هم آمد. این تصمیم‌ها بر هر قاعده یا حکم پیشین این سند مقدم‌اند.
+
+| تصمیم | خلاصه | چه را می‌بندد یا عوض می‌کند | اجرا | وضعیت |
+|---|---|---|---|---|
+| **D3-1** | کمینهٔ عامل انتقال داده: Windows 10 و Windows Server 2016 به بالا؛ روی ماشین قدیمی‌تر مشتری فایل پشتیبان را خودش در وب بارگذاری می‌کند | پرسش ۱ و 08:CR-MG07 (پذیرفته) | ۰۸ (عامل، مسیر بارگذاری دستی)، ۰۱ (هدف build و CI ویندوز) | باز |
+| **D3-2** | بستهٔ قواعد قانونی `.hkrules` (نرخ مالیات، بیمه، حقوق) به **همهٔ** نصب‌های On-prem می‌رسد، با یا بی پشتیبانی؛ فقط امکانات و به‌روزرسانی نرم‌افزار پشتیبانی فعال می‌خواهد | پرسش ۲ و 09:CR-PLT-08 (رد: `support_required` برای `.hkrules` مجاز نیست) | ۰۹ (مجوز و حق به‌روزرسانی)، ۰۷ (توزیع بستهٔ قواعد)، ۰۱ (جریان به‌روزرسانی On-prem) | باز |
+| **D3-3** | شرکت آزمایشی تمرین انتقال: رایگان، بیرون از سقف پلن و صورتحساب، پاک‌سازی خودکار پس از مدت محدود (تنظیم پلتفرم)، هرگز ارسال به مؤدیان یا دفاتر الکترونیکی | پرسش ۳ و 08:CR-MG14 (پذیرفته) | پایه: `core.company.kind` ثابت پس از ساخت (انجام‌شده، `A9.company_kind_fixed_at_creation`)؛ ۰۲ شمارش `core.companies` بی شرکت آزمایشی و پاک‌سازی؛ ۰۸ کار تمرینی فقط روی شرکت `rehearsal`؛ ۰۷ و ۰۳ منع ارسال مؤدیان و صدور دفاتر برای آن؛ ۰۹ صورتحساب و تنظیم مدت نگهداری | انجام‌شده (پایه)؛ باز (بخش‌ها) |
+| **D3-4** | تسعیر ارز در نسخهٔ ۱ فعال است | پرسش ۴ و 03:C-L15 (فعال‌سازی v1) | ۰۳ (اجرای تسعیر)، ۰۶ (حساب‌های ارزی بانک و صندوق)، ۰۵/۰۶ (اقلام باز ارزی). نگاشت `ledger.fx.*` در کدینگ پیش‌فرض را آزمون `C0.D3-7 …` می‌سنجد | باز (بخش‌ها) |
+| **D3-5** | با تمام شدن اعتبار پیش‌خرید پیامک، پیامک‌های غیرامنیتی خط پلتفرم متوقف می‌شوند و پیش از آن هشدار داده می‌شود؛ پیامک امنیتی (OTP، هشدار ورود) همیشه ارسال می‌شود | پرسش ۵ و 09:CR-PLT-06 (پذیرفته) | ۰۹ (سقف، توقف، هشدار)، ۰۲ (معافیت دستهٔ `core.security`) | باز |
+| **D3-6** | شمارهٔ چاپ‌شده روی رسید صندوق همان شمارهٔ فاکتور فروش در دفاتر و سامانهٔ مؤدیان است؛ هر صندوق سری بی‌فاصله و پیشوند‌دار خودش را دارد | RV-IT2-06 (قرارداد شماره): حکم «فاکتور صندوق `number_source='device'` با شمارهٔ رسید همان دستگاه» تثبیت شد | آزمون یکپارچه C4 (انجام‌شده): فاکتور = شمارهٔ رسید سری `scope='device'` همان دستگاه، سند مؤدیان با همان شماره، شمارهٔ سرور رد (`HK_COMMERCE_NUMBER_LINK`). ۰۶ و ۰۵ (قرارداد)، ۰۷ (`inno`/سریال مؤدیان)، ۰۲ (سری دستگاه بی‌فاصله) | انجام‌شده (آزمون یکپارچه)؛ باز (متن بخش‌ها) |
+| **D3-7** | سرفصل پیش‌فرض کامل عرضه می‌شود و همهٔ جریان‌های نسخهٔ ۱ (GRNI، موجودی ادواری، چک برگشتی، کسری/اضافهٔ صندوق و انعام، عیدی/سنوات/مرخصی، تسویهٔ ارزش افزوده، فروش دارایی، سود/زیان تسعیر) بی‌تنظیم ثبت می‌شوند؛ حسابدار می‌تواند تغییرش دهد؛ نگاشت غایب یا حذف‌شده عملیات را **پیش از شروع** با راهنمای تنظیم متوقف می‌کند، نه با خطا هنگام ثبت | 06:CR-T02، 07:CR-CMP-03 و RV-IT2-03 را به قاعده تبدیل می‌کند | آزمون یکپارچه (انجام‌شده): `C0.default_chart_maps_every_posting_key`، `C0.D3-7 default chart maps every owner-listed v1 flow`، `C0.D3-7 ir.general template covers every catalogued posting key`. ۰۳ و ۰۴ و هر ماژول ثبت‌کننده: بررسی آمادگی نگاشت پیش از شروع عملیات (پرسش‌وجوی سطح شرکت؛ `HK_LEDGER_MAPPING_MISSING` هنگام ثبت فقط لایهٔ دوم است) | انجام‌شده (آزمون)؛ باز (بررسی پیش از شروع در بخش‌ها) |
 
 ---
 
-## نتیجهٔ هارنس (`PREFIX=fx_integration docs/design/sql/run_all.sh`، پس از رفع RV-ARCH-08)
+## نتیجهٔ هارنس (`PREFIX=rq_integration docs/design/sql/run_all.sh`، دور سوم تصمیم‌ها و درخواست‌های رفع)
 
-- **(a) زنجیرهٔ مستقل هر بخش:** هر ۹ بخش دارای SQL زنجیره و آزمونشان سبز است. اعمال دوبارهٔ `70_platform.sql` هم سبز است. جمع: `PASS=72 FAIL=4 SKIP=0`. هر چهار FAIL یافتهٔ باز بخش‌های دیگرند (پایین).
-- **(b) پایگاه یکپارچه:**
-  - زنجیرهٔ 00 تا 80 و `99_cross_fk.sql` سبز است:
-    - ۵۴ FK افزوده شد؛
-    - ۹ FK برچسب استثنای DAG دارند: ۸ مورد پیشین به‌اضافهٔ `pos.cash_movement → ledger.posting_key`؛
-    - خودآزمایی `HK_XFK_DAG` بر پایهٔ `core.xfk_dag_violations()` صفر مورد دارد.
-  - `core.security_lint()` قرمز است: ۳۹ ردیف `tenant_table_not_in_export_registry` در `catalog` و `parties` (RV-IT-01، مسئول ۰۴). این ردیف‌ها عمداً در allowlist نیامده‌اند.
-  - lint تکمیلی هارنس روی همهٔ اسکیماها صفر است.
-  - `tests/99_integration_test.sql`: ۱۰۳ از ۱۲۹ بررسی سبز است. پنج بررسی DAG تازه (`A2.cross_schema_fks_follow_dag`، `A2.dag_registry_matches_schemas`، `A2.dag_registry_is_layered_dag`، `A2.dag_exceptions_match_rulings`، `A2.dag_lint_flags_same_layer_upward_and_undeclared`) سبزند. روی 99 پیش از رفع، دو بررسی اول و چهارم قرمز می‌شوند. ۲۶ بررسی قرمز همه یافته‌های باز بخش‌های دیگرند، با شناسه و مسئول در گزارش:
-    - RV-IT-01 (۰۴)؛
-    - RV-IT-05، RV-IT2-07، RV-IT2-08، RV-IT2-12 (۰۲)؛
-    - RV-IT2-03 (۰۳)؛
-    - RV-IT2-01، RV-IT2-06، RV-IT2-09 (۰۵)؛
-    - RV-IT2-04، RV-IT2-05، RV-IT2-10، RV-IT2-11 (۰۶)؛
-    - RV-IT-SALESTAX (۰۷).
-- **(c) ترتیب دوم:** ترتیب `00,10,25,20,…,99` سبز است، جز همان lint.
-- **(d) idempotency:** اعمال دوبارهٔ همهٔ فایل‌ها روی پایگاه یکپارچه سبز است. 99 در هر سه اجرا همان قید موجود 40 را با برچسب `fk_cash_movement__ledger_posting_key` («هم‌ارز») پذیرفت.
-- **اختیاری `INTEGRATED_TESTS=1`** (اجرای پیشین `it_`؛ این بار اجرا نشد): آزمون هر بخش روی کپی پایگاه یکپارچهٔ دارای 99.
-  - masterdata، commerce، migration و assistant سبز بودند.
-  - core قرمز بود: `security_lint is empty`، به‌خاطر RV-IT-01.
-  - ledger قرمز بود: RV-IT-16.
-  - treasury_pos و compliance قرمز بودند، چون fixtureهایشان شناسهٔ ساختگی بین‌ماژولی دارند: `sales_doc_id = uuidv7()` و `workshop_ref` ساختگی. FKهای 99 درست همین را رد می‌کنند. پوشش بین‌ماژولی کار `tests/99_integration_test.sql` است.
+- **(a) زنجیرهٔ مستقل هر بخش:** هر ۹ بخش دارای SQL زنجیره و آزمونشان سبز است؛ masterdata اکنون روی `00 → 10 → 25`. اعمال دوبارهٔ `70_platform.sql` هم سبز است.
+- **(b) پایگاه یکپارچه:** زنجیرهٔ 00 تا 80 و `99_cross_fk.sql` سبز است؛ خودآزمایی `HK_XFK_DAG` صفر مورد دارد (یال `treasury → tax` اعلام‌شده است). `core.security_lint()` و lint تکمیلی هارنس صفرند.
+  - `tests/99_integration_test.sql`: **۱۴۴ از ۱۴۵ بررسی سبز**. جریان‌های C0 تا C8 بی هیچ راه گریزی با قرارداد فعلی بخش‌ها اجرا می‌شوند (دو سند فروش/خرید و موجودی، `source_event` چک `lower(code):seq`، payload امضاشدهٔ رسید، شمارهٔ رسید = شمارهٔ فاکتور (D3-6)، رسید نقد کشو، ابطال با برگشت هر دو سند، زیردفتر party با `check_control_accounts`). بررسی‌های تازهٔ این دور: A3 (تنظیم نقش‌ها، `hk_stats_reader`)، A5 (فهرست v1 در D-32، گزارش به تفکیک مالک)، A6 (فیلد سفارشی)، A7 (کاوش رفتاری lint)، A9 (slug رزرو، `status_since`، ستون‌های کنترلی، نوع شرکت D3-3، نصب حصار نوشتن)، C0 (D3-7)، C4 (D3-6)، C7 (کد دقیق خطا)، C8 (FK تنخواه و اشتراک رویداد). هر تغییر پایگاه داده‌ای این دور با جهش دستی آزموده شد و هر جهش دست‌کم یک بررسی را قرمز کرد.
+  - تنها بررسی قرمز: `A5.secdef_d32_conditions[core]` — شش تابع definer `core.number_*` شرط ۴ D-32 (مقایسهٔ صریح `tenant_id` با `core.current_tenant_id()`) را ندارند و فقط به RLS تکیه می‌کنند (مسئول ۰۲؛ جدول ۳).
+- **(c) ترتیب دوم:** `00,10,25,20,…,99` سبز است.
+- **(d) idempotency:** اعمال دوبارهٔ همهٔ فایل‌ها روی پایگاه یکپارچه و lint دوباره سبز است.
+- **(f) جهش نگهبان** (`run_all.sh mutation`، اجرای جدا):
+  - core: ۱۷۹ از ۱۸۷ کشته؛ ۸ بازمانده همان ۸ موردِ مستند ۰۲ §۹.۱ و در `MUT_ALLOW` با دلیل‌اند ⇒ سبز.
+  - treasury_pos: ۱۶۸ از ۲۰۵ کشته؛ ۳۷ بازمانده (عمدتاً نگهبان‌های تغییرناپذیری ستون، حذف پیش‌نویس، حالت آغاز ردیف و چند گذار چک/سفارش). مجموعهٔ جهش دستی ۰۶ (۱۱۷ جهش، ۳ بازمانده) با این عملگر یکی نیست؛ بازمانده‌ها یا آزمون می‌خواهند یا اثبات دسترس‌ناپذیری در `MUT_ALLOW` (مسئول ۰۶).

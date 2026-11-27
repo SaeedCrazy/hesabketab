@@ -57,10 +57,11 @@ CREATE TABLE IF NOT EXISTS rules.param_def (
   key              text PRIMARY KEY CHECK (key ~ '^[a-z][a-z0-9_]*(\.[a-z0-9_]+){1,6}$'),
   -- 'ref': مقدار نشانگر snapshot مرجع ref.<جدول>.snapshot در بسته‌های ir.ref.* (پاسخ CR-PLT-09 بخش ۰۹) تا دروازهٔ
   -- «دست‌کم یک مقدار و یک آزمون طلایی» برای بستهٔ مرجع هم یکسان باشد
-  domain           text NOT NULL CHECK (domain IN ('tax','payroll','assets','calendar','currency','retention','ref')),
+  -- 'migration': سقف‌های تاریخ‌دار اتصال به نرم‌افزار مبدأ (مثلاً migration.hesabfa.max_rps؛ RV-MG-23) — واقعیت بیرونی ⚠ با تاریخ و منبع
+  domain           text NOT NULL CHECK (domain IN ('tax','payroll','assets','calendar','currency','retention','ref','migration')),
   package_code     text NOT NULL CHECK (package_code ~ '^[a-z][a-z0-9_]*(\.[a-z0-9_]+){1,3}$'),  -- بستهٔ مالک مقدارها
   value_type       text NOT NULL CHECK (value_type IN ('money','decimal','integer','percent','ratio','boolean','text','enum','date','table','json')),
-  unit             text CHECK (unit IN ('IRR','percent','ratio','days','months','hours','years','seconds','count')),
+  unit             text CHECK (unit IN ('IRR','percent','ratio','days','months','hours','years','seconds','count','per_second')),
   enum_values      text[],
   qualifier_kind   text NOT NULL DEFAULT 'none' CHECK (qualifier_kind IN ('none','code','class','period','profile','obligation_period','year')),
   override_policy  text NOT NULL DEFAULT 'none' CHECK (override_policy IN ('none','any','floor','ceiling')),
@@ -68,6 +69,12 @@ CREATE TABLE IF NOT EXISTS rules.param_def (
   description_key  text NOT NULL,
   introduced_in    text NOT NULL,
   deprecated_at    timestamptz,
+  -- فیلدهای اجباری مقدار JSON (نام ← نوع jsonb) که هر مقدار بسته باید داشته باشد؛ مثلاً پروفایل tax.eledger.format فیلد بولی تاریخ‌دار
+  -- requires_books_registration_code دارد (RV-LEDGER-30). نصب‌کننده مقدار بی‌فیلد یا با نوع دیگر را رد می‌کند (HK_RULES_VALUE_INVALID).
+  value_fields     jsonb,
+  CONSTRAINT param_def_value_fields CHECK (value_fields IS NULL OR (value_type = 'json' AND jsonb_typeof(value_fields) = 'object'
+        AND value_fields <> '{}'::jsonb
+        AND NOT jsonb_path_exists(value_fields, '$.* ? (!(@ == "boolean" || @ == "number" || @ == "string" || @ == "object" || @ == "array"))'))),
   CHECK (split_part(key, '.', 1) = domain),
   CHECK ((value_type = 'enum') = (enum_values IS NOT NULL)),
   CHECK ((value_type = 'money') = (unit = 'IRR')),
@@ -78,6 +85,38 @@ CREATE TABLE IF NOT EXISTS rules.param_def (
   CONSTRAINT param_def_ref_marker CHECK (domain <> 'ref' OR (key ~ '^ref\.[a-z][a-z0-9_]*\.snapshot$' AND package_code ~ '^ir\.ref\.[a-z0-9_]+$'
                                                             AND value_type = 'json' AND override_policy = 'none'))
 );
+
+-- ارتقای پایگاهی که نسخهٔ پیشین این جدول را دارد (اعمال دوباره؛ RV-MG-23، RV-LEDGER-30)
+ALTER TABLE rules.param_def ADD COLUMN IF NOT EXISTS value_fields jsonb;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'rules.param_def'::regclass AND conname = 'param_def_domain_check'
+                    AND pg_get_constraintdef(oid) LIKE '%migration%') THEN
+    ALTER TABLE rules.param_def DROP CONSTRAINT IF EXISTS param_def_domain_check;
+    ALTER TABLE rules.param_def ADD CONSTRAINT param_def_domain_check
+      CHECK (domain IN ('tax','payroll','assets','calendar','currency','retention','ref','migration'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'rules.param_def'::regclass AND conname = 'param_def_unit_check'
+                    AND pg_get_constraintdef(oid) LIKE '%per_second%') THEN
+    ALTER TABLE rules.param_def DROP CONSTRAINT IF EXISTS param_def_unit_check;
+    ALTER TABLE rules.param_def ADD CONSTRAINT param_def_unit_check
+      CHECK (unit IN ('IRR','percent','ratio','days','months','hours','years','seconds','count','per_second'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'rules.param_def'::regclass AND conname = 'param_def_value_fields') THEN
+    ALTER TABLE rules.param_def ADD CONSTRAINT param_def_value_fields CHECK (value_fields IS NULL OR (value_type = 'json'
+        AND jsonb_typeof(value_fields) = 'object' AND value_fields <> '{}'::jsonb
+        AND NOT jsonb_path_exists(value_fields, '$.* ? (!(@ == "boolean" || @ == "number" || @ == "string" || @ == "object" || @ == "array"))')));
+  END IF;
+END $$;
+
+-- مقدار JSON همهٔ فیلدهای اجباری تعریف را با نوع درست دارد (value_fields؛ RV-LEDGER-30، RV-X2-16)
+CREATE OR REPLACE FUNCTION rules.value_fields_ok(p_fields jsonb, p_value jsonb) RETURNS boolean
+LANGUAGE sql IMMUTABLE AS $$
+  SELECT p_fields IS NULL
+      OR (jsonb_typeof(p_value -> 'v') = 'object'
+          AND NOT EXISTS (SELECT 1 FROM jsonb_each_text(p_fields) f
+                           WHERE jsonb_typeof(p_value -> 'v' -> f.key) IS DISTINCT FROM f.value))
+$$;
 
 -- اعتبار شکل مقدار JSON نسبت به نوع تعریف (همتای Python: hesabketab.rules.domain.values)
 CREATE OR REPLACE FUNCTION rules.value_valid_raw(p_type text, p_enum text[], p_value jsonb) RETURNS boolean
@@ -413,6 +452,10 @@ BEGIN
     IF NOT rules.value_valid(d.value_type, d.enum_values, NEW.value) THEN
       PERFORM core.raise_hk('HK_RULES_VALUE_INVALID', format('value %s does not match type %s of %s', NEW.value, d.value_type, NEW.key));
     END IF;
+    -- فیلدهای اجباری پروفایل (مثلاً requires_books_registration_code در tax.eledger.format؛ RV-LEDGER-30)
+    IF NOT rules.value_fields_ok(d.value_fields, NEW.value) THEN
+      PERFORM core.raise_hk('HK_RULES_VALUE_INVALID', format('value of %s must carry the fields %s', NEW.key, d.value_fields));
+    END IF;
     IF (d.qualifier_kind = 'none') <> (NEW.qualifier = '') THEN
       PERFORM core.raise_hk('HK_RULES_QUALIFIER', format('qualifier usage does not match definition of %s', NEW.key));
     END IF;
@@ -467,15 +510,22 @@ CREATE TRIGGER trg_def_guard BEFORE UPDATE OR DELETE ON rules.param_def FOR EACH
 
 -- ---------- ارزیابی (همتای SQL موتور Python؛ برای گزارش، تریگرهای کف قانونی و آزمون) ----------
 -- مقدار رسمی کلید در تاریخ: از بستهٔ فعالِ مالک کلید
+-- تصمیم مالک D3-2: بستهٔ قواعد قانونی به همهٔ نصب‌های On-prem (با یا بی پشتیبانی) می‌رسد تا هیچ مشتری با پارامتر کهنه حساب نکند.
+-- لایهٔ پایگاه داده‌ای همان: بسته‌ای که پوشش اعلام‌شده‌اش (covers_to) تمام شده برای تاریخ‌های پس از آن هیچ مقداری نمی‌دهد
+-- (HK_RULES_PACKAGE_STALE)؛ پس نصبی که بستهٔ تازه را هنوز نگرفته با مقدار کهنه حساب نمی‌کند، متوقف می‌شود و می‌گوید چه باید نصب شود.
 CREATE OR REPLACE FUNCTION rules.value_at(p_key text, p_on date, p_qualifier text DEFAULT '') RETURNS rules.param_value
 LANGUAGE plpgsql STABLE AS $$
-DECLARE d rules.param_def; v rules.param_value; v_pkg uuid;
+DECLARE d rules.param_def; v rules.param_value; v_pkg uuid; v_covers_to date; v_version text;
 BEGIN
   SELECT * INTO d FROM rules.param_def WHERE key = p_key;
   IF NOT FOUND THEN PERFORM core.raise_hk('HK_RULES_KEY_UNKNOWN', format('unknown parameter %s', p_key)); END IF;
-  SELECT id INTO v_pkg FROM rules.package WHERE code = d.package_code AND status = 'active';
+  SELECT id, covers_to, version INTO v_pkg, v_covers_to, v_version FROM rules.package WHERE code = d.package_code AND status = 'active';
   IF v_pkg IS NULL THEN
     PERFORM core.raise_hk('HK_RULES_NO_ACTIVE_PACKAGE', format('no active package %s for %s', d.package_code, p_key));
+  END IF;
+  IF v_covers_to IS NOT NULL AND p_on >= v_covers_to THEN
+    PERFORM core.raise_hk('HK_RULES_PACKAGE_STALE',
+      format('active package %s %s covers dates before %s; install the newer legal rules package for %s', d.package_code, v_version, v_covers_to, p_on));
   END IF;
   SELECT * INTO v FROM rules.param_value pv
    WHERE pv.package_id = v_pkg AND pv.key = p_key AND pv.qualifier = coalesce(p_qualifier, '')
@@ -710,6 +760,10 @@ BEGIN
   IF EXISTS (SELECT 1 FROM unnest(NEW.value_ids) v WHERE NOT EXISTS
                (SELECT 1 FROM rules.param_value pv WHERE pv.id = v AND pv.package_id = ANY (NEW.package_ids))) THEN
     PERFORM core.raise_hk('HK_RULES_SNAPSHOT_VALUE', 'every value must belong to one of the snapshot packages');
+  END IF;
+  -- D3-2: محاسبه‌ای که از پوشش اعلام‌شدهٔ بسته‌اش جلوتر می‌رود snapshot نمی‌گیرد (پارامتر کهنه هرگز مصرف نمی‌شود)
+  IF EXISTS (SELECT 1 FROM rules.package k WHERE k.id = ANY (NEW.package_ids) AND k.covers_to IS NOT NULL AND NEW.as_of_to >= k.covers_to) THEN
+    PERFORM core.raise_hk('HK_RULES_PACKAGE_STALE', 'a snapshot cannot extend past the declared coverage (covers_to) of its packages');
   END IF;
   IF EXISTS (SELECT 1 FROM unnest(NEW.override_ids) o WHERE NOT EXISTS
                (SELECT 1 FROM rules.param_override x WHERE x.id = o AND x.tenant_id = NEW.tenant_id AND x.status = 'active')) THEN
@@ -1354,6 +1408,13 @@ CREATE TABLE IF NOT EXISTS tax.invoice (
   source_kind           text NOT NULL CHECK (source_kind IN ('sales_invoice','sales_cancellation','migration')),
   sales_invoice_id      uuid,                 -- sales.invoice (FK در 99_cross_fk)
   source_doc_no         text CHECK (char_length(source_doc_no) <= 100),
+  -- شمارهٔ قانونی فاکتور (D3-6): همان core.number_issued که sales.invoice.number_issued_id است؛ برای فاکتور صندوق = شمارهٔ رسید
+  -- سری پیشوندداری همان دستگاه. source_doc_no عیناً متن چاپ‌شدهٔ همان شماره است (tax.invoice_number_guard).
+  source_number_issued_id uuid,
+  -- ثبت دفتر کل فروش: هم‌دوره، یا با prior_period_adjustment در دورهٔ دیگر برای رسید دیررس صندوق که سال/دورهٔ تاریخ دستگاهش
+  -- قفل است (RV-X2-13). سند مؤدیان تاریخ دستگاه را نگه می‌دارد؛ این ستون مبنای دستهٔ توضیح pos_late_ticket تطبیق است (RV-X2-16).
+  gl_booking            text NOT NULL DEFAULT 'same_period' CHECK (gl_booking IN ('same_period','prior_period_adjustment')),
+  gl_booked_on          date,
   subject               smallint NOT NULL CHECK (subject IN (1,2,3,4)),                -- ins
   inv_type              smallint NOT NULL CHECK (inv_type IN (1,2,3)),                 -- inty
   pattern               smallint NOT NULL CHECK (pattern IN (1,2,3,4,5,6,7,8,9,11,13,14)), -- inp
@@ -1386,9 +1447,39 @@ CREATE TABLE IF NOT EXISTS tax.invoice (
   CONSTRAINT invoice_withdrawn CHECK ((status = 'withdrawn') = (withdrawn_at IS NOT NULL AND char_length(btrim(coalesce(withdrawn_reason, ''))) >= 5)),
   -- هدف FK چهارستونی sales.invoice (tenant_id, company_id, tax_document_id, id) در 99 (RV-IT-SALESTAX): فاکتور فروش A
   -- فقط به سند مالیاتی‌ای اشاره می‌کند که sales_invoice_id آن خود A است؛ دو اشاره هرگز ناسازگار نمی‌شوند
-  CONSTRAINT invoice_sales_link_key UNIQUE (tenant_id, company_id, id, sales_invoice_id)
+  CONSTRAINT invoice_sales_link_key UNIQUE (tenant_id, company_id, id, sales_invoice_id),
+  FOREIGN KEY (tenant_id, source_number_issued_id) REFERENCES core.number_issued(tenant_id, id),
+  CONSTRAINT invoice_source_number CHECK (source_number_issued_id IS NULL OR (source_kind <> 'migration' AND source_doc_no IS NOT NULL)),
+  CONSTRAINT invoice_gl_booking CHECK ((gl_booking = 'prior_period_adjustment') = (gl_booked_on IS NOT NULL) AND source_kind <> 'migration'
+                                       OR (source_kind = 'migration' AND gl_booking = 'same_period' AND gl_booked_on IS NULL))
 );
 SELECT core.enable_tenant_rls('tax.invoice');
+-- ارتقای پایگاه نسخهٔ پیشین (اعمال دوباره؛ D3-6، RV-X2-16)
+ALTER TABLE tax.invoice ADD COLUMN IF NOT EXISTS source_number_issued_id uuid;
+ALTER TABLE tax.invoice ADD COLUMN IF NOT EXISTS gl_booking text NOT NULL DEFAULT 'same_period';
+ALTER TABLE tax.invoice ADD COLUMN IF NOT EXISTS gl_booked_on date;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'tax.invoice'::regclass AND conname = 'invoice_tenant_id_source_number_issued_id_fkey') THEN
+    ALTER TABLE tax.invoice ADD CONSTRAINT invoice_tenant_id_source_number_issued_id_fkey
+      FOREIGN KEY (tenant_id, source_number_issued_id) REFERENCES core.number_issued(tenant_id, id);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'tax.invoice'::regclass AND conname = 'invoice_source_number') THEN
+    ALTER TABLE tax.invoice ADD CONSTRAINT invoice_source_number
+      CHECK (source_number_issued_id IS NULL OR (source_kind <> 'migration' AND source_doc_no IS NOT NULL));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'tax.invoice'::regclass AND conname = 'invoice_gl_booking') THEN
+    ALTER TABLE tax.invoice ADD CONSTRAINT invoice_gl_booking
+      CHECK ((gl_booking = 'prior_period_adjustment') = (gl_booked_on IS NOT NULL) AND source_kind <> 'migration'
+             OR (source_kind = 'migration' AND gl_booking = 'same_period' AND gl_booked_on IS NULL));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'tax.invoice'::regclass AND conname = 'invoice_gl_booking_check') THEN
+    ALTER TABLE tax.invoice ADD CONSTRAINT invoice_gl_booking_check CHECK (gl_booking IN ('same_period','prior_period_adjustment'));
+  END IF;
+END $$;
+-- یک شمارهٔ قانونی، یک سند زندهٔ هر موضوع (D3-6؛ هم‌تراز invoice_one_live_per_sales_subject)
+CREATE UNIQUE INDEX IF NOT EXISTS invoice_one_live_per_source_number ON tax.invoice (tenant_id, source_number_issued_id, subject)
+  WHERE source_number_issued_id IS NOT NULL AND status <> 'withdrawn';
 -- سند withdrawn هرگز ثبت نشده (withdraw پس از ارسال ممنوع است)، پس فاکتور فروش می‌تواند سند تازه بگیرد (RV-CMP-22)
 DROP INDEX IF EXISTS tax.invoice_one_per_sales_subject;
 CREATE UNIQUE INDEX IF NOT EXISTS invoice_one_live_per_sales_subject ON tax.invoice (tenant_id, sales_invoice_id, subject)
@@ -2057,7 +2148,9 @@ CREATE TRIGGER trg_after AFTER INSERT ON tax.inquiry_log FOR EACH ROW EXECUTE FU
 -- =====================================================================
 -- ۱۰. tax — دفتر مالیات خرید (اعتبار مالیاتی)، پایش سقف‌ها، اظهارنامهٔ فصلی، گزارش‌های قانونی
 -- =====================================================================
--- ثبت‌کننده: سرویس TaxRegisterService به درخواست purchase/assets/migration (هرگز درج مستقیم ماژول دیگر)
+-- ثبت‌کننده: سرویس TaxRegisterService به درخواست purchase/treasury/assets/migration (هرگز درج مستقیم ماژول دیگر)
+-- treasury (RV-TP-10، 06:CR-T20(1)): صورت‌خرج تنخواه منبع treasury.petty_cash_claim است و هر سطر input_credit یک ثبت جدا با
+-- source_line_id = سطر صورت‌خرج دارد؛ شناسهٔ ثبت پیش از ثبت صورت‌خرج در petty_cash_claim_line.tax_purchase_entry_id می‌نشیند.
 CREATE TABLE IF NOT EXISTS tax.purchase_entry (
   tenant_id              uuid NOT NULL REFERENCES core.tenant(id),
   id                     uuid NOT NULL DEFAULT uuidv7(),
@@ -2065,6 +2158,7 @@ CREATE TABLE IF NOT EXISTS tax.purchase_entry (
   source_module          text NOT NULL CHECK (source_module IN ('purchase','treasury','assets','migration')),
   source_doc_type        text NOT NULL CHECK (source_doc_type ~ '^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$'),
   source_doc_id          uuid NOT NULL,
+  source_line_id         uuid,                    -- سطر سند مبدأ وقتی هر سطر ثبت جدا دارد (treasury.petty_cash_claim_line)
   source_doc_no          text CHECK (char_length(source_doc_no) <= 100),
   entry_kind             text NOT NULL CHECK (entry_kind IN ('invoice','return','cancellation')),
   supplier_party_id      uuid NOT NULL,
@@ -2090,12 +2184,21 @@ CREATE TABLE IF NOT EXISTS tax.purchase_entry (
   row_version            integer NOT NULL DEFAULT 1,
   PRIMARY KEY (id),
   UNIQUE (tenant_id, id),
-  UNIQUE (tenant_id, source_module, source_doc_type, source_doc_id, entry_kind),
+  -- یک ثبت برای هر (منبع، سند، سطر، نوع ورود)؛ سطر NULL برای منبع سندمحور (NULLS NOT DISTINCT؛ RV-TP-10)
+  CONSTRAINT purchase_entry_source_key UNIQUE NULLS NOT DISTINCT (tenant_id, source_module, source_doc_type, source_doc_id, source_line_id, entry_kind),
+  -- هدف FK سه‌ستونی سطر صورت‌خرج (tenant_id, tax_purchase_entry_id, id) → (tenant_id, id, source_line_id): سطر تنخواه فقط به ثبتی
+  -- اشاره می‌کند که برای خود همان سطر ساخته شده است (هم‌خوانی دوطرفه با FK، الگوی RV-IT-SALESTAX؛ درخواست به ۰۶/یکپارچه‌ساز)
+  CONSTRAINT purchase_entry_line_link_key UNIQUE (tenant_id, id, source_line_id),
   FOREIGN KEY (tenant_id, company_id) REFERENCES core.company(tenant_id, id),
   FOREIGN KEY (tenant_id, supplier_party_id) REFERENCES parties.party(tenant_id, id),
   FOREIGN KEY (tenant_id, eligibility_snapshot_id) REFERENCES rules.calc_snapshot(tenant_id, id),
   FOREIGN KEY (tenant_id, reverses_entry_id) REFERENCES tax.purchase_entry(tenant_id, id),
   CONSTRAINT purchase_entry_sign CHECK ((entry_kind = 'invoice') = (sign = 1)),
+  -- نوع سند مبدأ مال همان ماژول است (جز تاریخچهٔ منتقل‌شده)؛ صورت‌خرج تنخواه سطرمحور است و فقط سطرهای input_credit با
+  -- صورتحساب مؤدیانِ شناخته‌شده ثبت می‌شوند (RV-TP-10)
+  CONSTRAINT purchase_entry_source_shape CHECK ((source_module = 'migration' OR split_part(source_doc_type, '.', 1) = source_module)
+        AND (source_doc_type = 'treasury.petty_cash_claim') = (source_line_id IS NOT NULL)
+        AND (source_doc_type <> 'treasury.petty_cash_claim' OR moadian_taxid IS NOT NULL)),
   -- برگشت و ابطال به ثبت اصلی اشاره دارند (جز تاریخچهٔ منتقل‌شده که اصلش در سامانه نیست)
   CONSTRAINT purchase_entry_reversal CHECK ((entry_kind = 'invoice') = (reverses_entry_id IS NULL) OR (source_module = 'migration' AND entry_kind <> 'invoice')),
   CONSTRAINT purchase_entry_taxid CHECK (moadian_taxid IS NULL OR tax.taxid_valid(moadian_taxid)),
@@ -2108,6 +2211,30 @@ CREATE TABLE IF NOT EXISTS tax.purchase_entry (
         OR (eligibility_reason IS NOT NULL AND eligibility_snapshot_id IS NOT NULL))
 );
 SELECT core.enable_tenant_rls('tax.purchase_entry');
+-- ارتقای پایگاه نسخهٔ پیشین (اعمال دوباره): ستون سطر و کلید یکتای تازه به‌جای کلید پنج‌ستونی قدیم
+ALTER TABLE tax.purchase_entry ADD COLUMN IF NOT EXISTS source_line_id uuid;
+DO $$
+DECLARE r record;
+BEGIN
+  FOR r IN SELECT conname FROM pg_constraint WHERE conrelid = 'tax.purchase_entry'::regclass AND contype = 'u'
+              AND conname NOT IN ('purchase_entry_source_key','purchase_entry_line_link_key')
+              AND pg_get_constraintdef(oid) = 'UNIQUE (tenant_id, source_module, source_doc_type, source_doc_id, entry_kind)' LOOP
+    EXECUTE format('ALTER TABLE tax.purchase_entry DROP CONSTRAINT %I', r.conname);
+  END LOOP;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'tax.purchase_entry'::regclass AND conname = 'purchase_entry_source_key') THEN
+    ALTER TABLE tax.purchase_entry ADD CONSTRAINT purchase_entry_source_key
+      UNIQUE NULLS NOT DISTINCT (tenant_id, source_module, source_doc_type, source_doc_id, source_line_id, entry_kind);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'tax.purchase_entry'::regclass AND conname = 'purchase_entry_line_link_key') THEN
+    ALTER TABLE tax.purchase_entry ADD CONSTRAINT purchase_entry_line_link_key UNIQUE (tenant_id, id, source_line_id);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'tax.purchase_entry'::regclass AND conname = 'purchase_entry_source_shape') THEN
+    ALTER TABLE tax.purchase_entry ADD CONSTRAINT purchase_entry_source_shape CHECK ((source_module = 'migration'
+          OR split_part(source_doc_type, '.', 1) = source_module)
+          AND (source_doc_type = 'treasury.petty_cash_claim') = (source_line_id IS NOT NULL)
+          AND (source_doc_type <> 'treasury.petty_cash_claim' OR moadian_taxid IS NOT NULL));
+  END IF;
+END $$;
 CREATE UNIQUE INDEX IF NOT EXISTS purchase_entry_taxid_uq ON tax.purchase_entry (tenant_id, company_id, moadian_taxid, entry_kind)
   WHERE moadian_taxid IS NOT NULL;
 CREATE INDEX IF NOT EXISTS purchase_entry_period ON tax.purchase_entry (tenant_id, company_id, period_key);
@@ -2235,9 +2362,20 @@ CREATE TABLE IF NOT EXISTS tax.vat_return_line (
   PRIMARY KEY (id),
   UNIQUE (tenant_id, id),
   UNIQUE (tenant_id, vat_return_id, section, category),
-  FOREIGN KEY (tenant_id, vat_return_id) REFERENCES tax.vat_return(tenant_id, id)
+  FOREIGN KEY (tenant_id, vat_return_id) REFERENCES tax.vat_return(tenant_id, id),
+  -- دسته‌های توضیح تطبیق GL با مؤدیان، فهرست بسته (RV-X2-16؛ pos_late_ticket = رسید دیررس صندوق که در سال/دورهٔ قفل با
+  -- prior_period_adjustment در دفتر کل آمده و سند مؤدیانش تاریخ دستگاه را دارد، RV-X2-13)
+  CONSTRAINT vat_return_line_reconciliation CHECK (section <> 'reconciliation' OR category IN
+        ('unregistered_sales','registered_not_in_gl','pending_inquiry','period_mismatch','pos_late_ticket','manual_adjustment'))
 );
 SELECT core.enable_tenant_rls('tax.vat_return_line');
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'tax.vat_return_line'::regclass AND conname = 'vat_return_line_reconciliation') THEN
+    ALTER TABLE tax.vat_return_line ADD CONSTRAINT vat_return_line_reconciliation CHECK (section <> 'reconciliation' OR category IN
+        ('unregistered_sales','registered_not_in_gl','pending_inquiry','period_mismatch','pos_late_ticket','manual_adjustment'));
+  END IF;
+END $$;
 
 CREATE OR REPLACE FUNCTION tax.vat_return_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -4810,6 +4948,8 @@ INSERT INTO core.notification_category (code, module, is_mandatory, default_chan
   ('tax.key_expiry',         'tax',     true,  '{in_app,sms}', 'ntf.tax.key_expiry'),
   ('rules.package_activated','rules',   false, '{in_app}',     'ntf.rules.package_activated'),
   ('rules.compliance_due',   'rules',   false, '{in_app,sms}', 'ntf.rules.compliance_due'),
+  -- D3-2: پوشش بستهٔ قواعد فعال تا ۳۰ روز دیگر تمام می‌شود و بستهٔ تازه نرسیده (درون‌برنامه و ایمیل؛ مستقل از اعتبار پیامک D3-5)
+  ('rules.package_expiring', 'rules',   true,  '{in_app,email}', 'ntf.rules.package_expiring'),
   ('payroll.run_approval',   'payroll', false, '{in_app}',     'ntf.payroll.run_approval')
 ON CONFLICT (code) DO NOTHING;
 
@@ -4873,6 +5013,185 @@ INSERT INTO core.export_table_registry (schema_name, table_name, module, mode, e
   ('assets','asset_movement',       'assets',  'rows', 938, '{}', '{}', NULL),
   ('assets','asset_txn',            'assets',  'rows', 940, '{}', '{}', 'verbatim; the import hook runs ledger.check_control_accounts for fixed_asset')
 ON CONFLICT DO NOTHING;
+
+-- =====================================================================
+-- ۱۹-ب. دور آشتی بخش‌ها و تصمیم‌های دور سوم مالک (D3-2، D3-3، D3-6؛ RV-AST-19، RV-LEDGER-30، RV-X2-04، RV-X2-16،
+--       RV-X3-04، RV-TP-10، RV-MG-23)
+-- =====================================================================
+
+-- ---------- کلیدهای تازهٔ قواعد (فقط تعریف؛ مقدار فقط از بستهٔ امضاشده) ----------
+INSERT INTO rules.param_def (key, domain, package_code, value_type, unit, enum_values, qualifier_kind, override_policy, override_levels,
+                             description_key, introduced_in, value_fields) VALUES
+  -- مبنای ارزش افزودهٔ سطر اضافه‌بهای فروش اقساطی (sales.invoice_line.line_kind = 'installment_markup'؛ RV-X3-04، 05:CR-C21(2)) ⚠:
+  -- as_financed_goods = نرخ کالاهای تأمین‌مالی‌شده (سهم نسبی)، general_rate = نرخ عمومی، exempt = معاف
+  ('tax.installment_markup.vat_basis', 'tax', 'ir.tax', 'enum', NULL, '{as_financed_goods,general_rate,exempt}', 'none', 'none', '{}',
+   'rules.tax.installment_markup.vat_basis', '1.0', NULL),
+  -- قاعدهٔ تاریخ‌دار نوع و الگوی صورتحساب (RV-X2-16، 06:CR-T20(2)) ⚠: خریدار ناشناس ← anonymous_inty (نوع ۲)؛ خریدار شناخته‌شده ←
+  -- identified_inty (نوع ۱)؛ فروش نسیه/اعتباری (setm ≠ 1) ← on_account_inty (نوع ۱ با شناسهٔ خریدار)؛ الگوی رسید صندوق ← pos_inp
+  ('tax.moadian.invoice_type_rule', 'tax', 'ir.tax', 'json', NULL, NULL, 'none', 'none', '{}', 'rules.tax.moadian.invoice_type_rule', '1.0',
+   '{"anonymous_inty":"number","identified_inty":"number","on_account_inty":"number","pos_inp":"number"}'),
+  -- سقف درخواست در ثانیهٔ API حسابفا (RV-MG-23، 08:CR-MG25) ⚠ اطمینان پایین؛ منبع: مستندات API حسابفا («۶۰ یا ۱۲۰ در دقیقه»).
+  -- مقدار نخست (۱ درخواست در ثانیه) در بستهٔ ir.general می‌آید؛ تنظیم مستأجر migration.api.hesabfa.max_rps حداکثر همین است.
+  ('migration.hesabfa.max_rps', 'migration', 'ir.general', 'decimal', 'per_second', NULL, 'none', 'none', '{}',
+   'rules.migration.hesabfa.max_rps', '1.0', NULL)
+ON CONFLICT (key) DO NOTHING;
+-- پروفایل دفاتر الکترونیکی فیلد بولی تاریخ‌دار requires_books_registration_code دارد (RV-LEDGER-30، 03 D-L20): اگر true، ثبت رسید
+-- ارسال بدون کد رهگیری پلمپ (ledger.fiscal_year.books_registration_code) رد می‌شود و تکلیف سالانهٔ زیر یادآوری می‌کند.
+UPDATE rules.param_def SET value_fields = '{"requires_books_registration_code":"boolean"}'
+ WHERE key = 'tax.eledger.format' AND value_fields IS DISTINCT FROM '{"requires_books_registration_code":"boolean"}'::jsonb;
+UPDATE rules.param_def SET value_fields = '{"anonymous_inty":"number","identified_inty":"number","on_account_inty":"number","pos_inp":"number"}'
+ WHERE key = 'tax.moadian.invoice_type_rule' AND value_fields IS NULL;
+
+-- تکلیف سالانهٔ کد رهگیری پلمپ دفاتر (RV-LEDGER-30): یک قلم برای هر سال مالی شرکت (frequency='annual' = سال مالی شرکت)، فقط
+-- وقتی پروفایل tax.eledger.format مؤثر در آغاز آن سال requires_books_registration_code = true دارد؛ سررسید = calendar.due_rule همین
+-- کد (anchor = period_start، پیش از نخستین ارسال دفاتر)؛ پایان با شاهد ledger.fiscal_year (evidence_module='ledger').
+INSERT INTO rules.obligation_def (code, domain, frequency, frequency_rule_key, applies_to, title_key, introduced_in) VALUES
+  ('tax.eledger.books_registration', 'tax', 'annual', NULL, 'company', 'obligation.tax.eledger.books_registration', '1.0')
+ON CONFLICT (code) DO NOTHING;
+
+-- ---------- D3-6: شمارهٔ رسید صندوق = شمارهٔ قانونی فاکتور = شمارهٔ سند مؤدیان ----------
+-- سند مؤدیانی که شمارهٔ قانونی دارد متن همان شمارهٔ صادرشده را دارد؛ نسخه‌ای که دستگاه (حافظهٔ اختصاصی یا بازهٔ رزرو) صادر کرده
+-- فقط برای سندی است که شمارهٔ قانونی‌اش از سری همان دستگاه است (رسید همان صندوق). taxid و inno سریال حافظه‌اند (D-CMP-10).
+CREATE OR REPLACE FUNCTION tax.invoice_number_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE n core.number_issued;
+BEGIN
+  IF NEW.source_number_issued_id IS NULL THEN RETURN NEW; END IF;
+  SELECT * INTO n FROM core.number_issued WHERE tenant_id = NEW.tenant_id AND id = NEW.source_number_issued_id;
+  IF n.status IS DISTINCT FROM 'used' OR n.formatted IS DISTINCT FROM NEW.source_doc_no THEN
+    PERFORM core.raise_hk('HK_TAX_SOURCE_NUMBER', 'source_doc_no must be the printed text of the issued (used) legal invoice number');
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS trg_number_guard ON tax.invoice;
+CREATE TRIGGER trg_number_guard BEFORE INSERT ON tax.invoice FOR EACH ROW EXECUTE FUNCTION tax.invoice_number_guard();
+
+-- نسخهٔ تازه: (۱) صدور دستگاهی فقط برای رسید همان دستگاه (D3-6)؛ (۲) نوع/الگو مطابق قاعدهٔ تاریخ‌دار snapshot همان نسخه
+-- (tax.moadian.invoice_type_rule؛ RV-X2-16). نوع ۳ (رسید کارتخوان) و تاریخچهٔ منتقل‌شده بیرون از قاعده‌اند.
+CREATE OR REPLACE FUNCTION tax.issue_number_type_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE inv tax.invoice; n core.number_issued; v_rule jsonb; v_identified boolean; v_expected int;
+BEGIN
+  IF NEW.allocation = 'migration' THEN RETURN NEW; END IF;
+  SELECT * INTO inv FROM tax.invoice WHERE tenant_id = NEW.tenant_id AND id = NEW.invoice_id;
+  IF inv.source_number_issued_id IS NOT NULL THEN
+    SELECT * INTO n FROM core.number_issued WHERE tenant_id = NEW.tenant_id AND id = inv.source_number_issued_id;
+  END IF;
+  IF NEW.allocation IN ('device','device_range') AND (n.id IS NULL OR n.device_id IS DISTINCT FROM NEW.device_id) THEN
+    PERFORM core.raise_hk('HK_TAX_DEVICE_NUMBER',
+      'a device-issued e-invoice belongs to a document numbered by the same device (receipt number = legal invoice number, D3-6)');
+  END IF;
+  IF NEW.subject = 1 AND NEW.inv_type IN (1,2) THEN
+    v_rule := rules.snapshot_value((SELECT cs.content FROM rules.calc_snapshot cs WHERE cs.tenant_id = NEW.tenant_id AND cs.id = NEW.rule_snapshot_id),
+                                   'tax.moadian.invoice_type_rule', '', NEW.issue_date) -> 'v';
+    IF v_rule IS NOT NULL THEN
+      v_identified := NEW.buyer_type IS NOT NULL
+                      AND (NEW.buyer_tin IS NOT NULL OR (NEW.buyer_national_id IS NOT NULL AND NEW.buyer_postal_code IS NOT NULL));
+      v_expected := CASE WHEN NEW.setm <> 1 THEN (v_rule ->> 'on_account_inty')::int
+                         WHEN v_identified THEN (v_rule ->> 'identified_inty')::int
+                         ELSE (v_rule ->> 'anonymous_inty')::int END;
+      IF NEW.inv_type IS DISTINCT FROM v_expected
+         OR (n.device_id IS NOT NULL AND NEW.pattern IS DISTINCT FROM (v_rule ->> 'pos_inp')::int) THEN
+        PERFORM core.raise_hk('HK_TAX_INVOICE_TYPE_RULE',
+          format('invoice type %s / pattern %s does not follow tax.moadian.invoice_type_rule (expected type %s)', NEW.inv_type, NEW.pattern, v_expected));
+      END IF;
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS trg_number_type_guard ON tax.invoice_issue;
+CREATE TRIGGER trg_number_type_guard BEFORE INSERT ON tax.invoice_issue FOR EACH ROW EXECUTE FUNCTION tax.issue_number_type_guard();
+
+-- ---------- RV-AST-19 / Q-C: امضاکنندهٔ نسخه همان امانت کلید حافظه است (قرارداد RemoteDeviceSigner) ----------
+-- server_kms ← KmsSigner؛ device_agent ← RemoteDeviceSigner (کلید هرگز روی سرور نیست، پس امضای سرور برای چنین حافظه‌ای ممکن نیست)؛
+-- tsp_held ← امضای شرکت معتمد.
+CREATE OR REPLACE FUNCTION tax.issue_signer_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE v_custody text;
+BEGIN
+  SELECT m.key_custody INTO v_custody FROM tax.memory m WHERE m.tenant_id = NEW.tenant_id AND m.id = NEW.memory_ref;
+  IF NEW.signer IS DISTINCT FROM (CASE v_custody WHEN 'server_kms' THEN 'server_kms' WHEN 'device_agent' THEN 'device_agent' ELSE 'tsp' END) THEN
+    PERFORM core.raise_hk('HK_TAX_SIGNER_CUSTODY', format('memory key custody is %s; signer %s is not allowed', v_custody, NEW.signer));
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS trg_signer_guard ON tax.invoice_issue;
+CREATE TRIGGER trg_signer_guard BEFORE UPDATE ON tax.invoice_issue FOR EACH ROW
+  WHEN (OLD.signed_at IS NULL AND NEW.signed_at IS NOT NULL) EXECUTE FUNCTION tax.issue_signer_guard();
+
+-- ---------- D3-3: شرکت آزمایشی تمرین انتقال داده هرگز به مؤدیان، کارپوشه یا سامانه‌های دولتی چیزی نمی‌فرستد ----------
+CREATE OR REPLACE FUNCTION tax.company_is_rehearsal(p_tenant_id uuid, p_company_id uuid) RETURNS boolean
+LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM core.company c WHERE c.tenant_id = p_tenant_id AND c.id = p_company_id AND c.kind = 'rehearsal')
+$$;
+CREATE OR REPLACE FUNCTION tax.rehearsal_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF tax.company_is_rehearsal(NEW.tenant_id, NEW.company_id) THEN
+    PERFORM core.raise_hk(CASE WHEN TG_TABLE_SCHEMA = 'payroll' THEN 'HK_PAYROLL_REHEARSAL' ELSE 'HK_TAX_REHEARSAL' END,
+      format('%s.%s: a migration rehearsal company never sends anything to Moadian, the tax portal or a government system (D3-3)',
+             TG_TABLE_SCHEMA, TG_TABLE_NAME));
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS trg_rehearsal ON tax.memory;
+CREATE TRIGGER trg_rehearsal BEFORE INSERT OR UPDATE ON tax.memory FOR EACH ROW EXECUTE FUNCTION tax.rehearsal_guard();
+DROP TRIGGER IF EXISTS trg_rehearsal ON tax.taxpayer_profile;
+CREATE TRIGGER trg_rehearsal BEFORE INSERT OR UPDATE ON tax.taxpayer_profile FOR EACH ROW WHEN (NEW.moadian_enabled)
+  EXECUTE FUNCTION tax.rehearsal_guard();
+DROP TRIGGER IF EXISTS trg_rehearsal ON tax.submission_attempt;
+CREATE TRIGGER trg_rehearsal BEFORE INSERT ON tax.submission_attempt FOR EACH ROW EXECUTE FUNCTION tax.rehearsal_guard();
+DROP TRIGGER IF EXISTS trg_rehearsal ON tax.vat_return;
+CREATE TRIGGER trg_rehearsal BEFORE INSERT OR UPDATE OF status ON tax.vat_return FOR EACH ROW WHEN (NEW.status = 'filed')
+  EXECUTE FUNCTION tax.rehearsal_guard();
+DROP TRIGGER IF EXISTS trg_rehearsal ON tax.legal_report;
+CREATE TRIGGER trg_rehearsal BEFORE INSERT OR UPDATE OF status ON tax.legal_report FOR EACH ROW WHEN (NEW.status = 'submitted')
+  EXECUTE FUNCTION tax.rehearsal_guard();
+DROP TRIGGER IF EXISTS trg_rehearsal ON payroll.gov_file;
+CREATE TRIGGER trg_rehearsal BEFORE INSERT OR UPDATE OF status ON payroll.gov_file FOR EACH ROW WHEN (NEW.status IN ('uploaded','accepted'))
+  EXECUTE FUNCTION tax.rehearsal_guard();
+
+-- ---------- RV-AST-19 / 10:C-AS-02: دفاع لایهٔ دوم دستیار روی ثبت قطعی این بخش ----------
+-- هیچ نوع پیشنهاد دستیار در tax، payroll، assets و rules وجود ندارد (C-AS-22؛ فهرست حقوق تا ممنوع بودن employee_personal هرگز).
+-- در تراکنشی که app.actor_via آن دستیار (assistant/assistant_confirm) یا ناشناخته است: درج ردیف قطعی (کمک‌تابع core؛ BEFORE INSERT)
+-- و درج یا گذار سند به وضعیت غیرپیش‌نویس (همان تابع core.forbid_actor_via با رویداد گسترده‌تر؛ هم‌راستا با 20/30/40) رد می‌شود.
+-- پیش‌نویس‌ها (اجرای حقوق draft، حکم و قرارداد draft، اظهارنامهٔ draft، دارایی و اجرای استهلاک draft) نگهبان ندارند.
+DO $$
+DECLARE r record;
+BEGIN
+  FOR r IN SELECT unnest(ARRAY['tax.invoice_issue_line','tax.submission_attempt','tax.inquiry_log',
+                               'payroll.payslip','payroll.payslip_line','payroll.accrual_entry','payroll.leave_entry','payroll.gov_file_part',
+                               'assets.depreciation_line','assets.asset_movement','assets.asset_txn',
+                               'rules.tenant_pack_event']) AS tbl LOOP
+    PERFORM core.attach_actor_via_guard(r.tbl::regclass);
+  END LOOP;
+  FOR r IN SELECT * FROM (VALUES
+      ('tax.invoice',               'INSERT OR UPDATE OF status',                   NULL),
+      ('tax.invoice_issue',         'INSERT OR UPDATE OF status, signer',           NULL),
+      ('tax.memory',                'INSERT OR UPDATE OF status',                   $w$NEW.status <> 'setup'$w$),
+      ('tax.memory_key',            'INSERT OR UPDATE OF status',                   NULL),
+      ('tax.purchase_entry',        'INSERT OR UPDATE',                             NULL),
+      ('tax.vat_return',            'INSERT OR UPDATE OF status',                   $w$NEW.status <> 'draft'$w$),
+      ('tax.legal_report',          'INSERT OR UPDATE OF status',                   NULL),
+      ('payroll.run',               'INSERT OR UPDATE OF status',                   $w$NEW.status <> 'draft'$w$),
+      ('payroll.decree',            'INSERT OR UPDATE OF status',                   $w$NEW.status <> 'draft'$w$),
+      ('payroll.contract',          'INSERT OR UPDATE OF status',                   $w$NEW.status <> 'draft'$w$),
+      ('payroll.loan',              'INSERT OR UPDATE OF status',                   $w$NEW.status <> 'draft'$w$),
+      ('payroll.loan_installment',  'INSERT OR UPDATE OF status',                   $w$NEW.status <> 'scheduled'$w$),
+      ('payroll.attendance_summary','INSERT OR UPDATE OF status',                   $w$NEW.status = 'confirmed'$w$),
+      ('payroll.attendance_day',    'INSERT OR UPDATE OF status',                   $w$NEW.status = 'confirmed'$w$),
+      ('payroll.gov_file',          'INSERT OR UPDATE OF status',                   NULL),
+      ('assets.asset',              'INSERT OR UPDATE OF status',                   $w$NEW.status <> 'draft'$w$),
+      ('assets.depreciation_run',   'INSERT OR UPDATE OF status',                   $w$NEW.status <> 'draft'$w$),
+      ('assets.disposal',           'INSERT OR UPDATE OF status',                   $w$NEW.status <> 'draft'$w$),
+      ('rules.param_override',      'INSERT OR UPDATE OF status',                   NULL),
+      ('rules.recalc_proposal',     'INSERT OR UPDATE OF status',                   $w$NEW.status <> 'open'$w$),
+      ('rules.tenant_pack',         'INSERT OR UPDATE OF status',                   NULL)) AS v(tbl, ev, cond) LOOP
+    EXECUTE format('DROP TRIGGER IF EXISTS "0_actor_via_guard" ON %s', r.tbl);
+    EXECUTE format('CREATE TRIGGER "0_actor_via_guard" BEFORE %s ON %s FOR EACH ROW %s EXECUTE FUNCTION core.forbid_actor_via()',
+                   r.ev, r.tbl, CASE WHEN r.cond IS NULL THEN '' ELSE 'WHEN (' || r.cond || ')' END);
+  END LOOP;
+END $$;
 
 -- =====================================================================
 -- ۲۰. دسترسی نقش‌ها

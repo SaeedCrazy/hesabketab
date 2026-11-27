@@ -229,7 +229,7 @@ BEGIN
 END $$;
 
 -- سند گذار چک (در تولید: ChequeService با LedgerPostingService): source = treasury.cheque/<id>/lower(code):seq. اگر حساب نگهداری
--- داده شود، سطر بدهکار همان حساب و بُعد (یا بُعد شخص چک برای حساب شخص‌دار) و بستانکار ۵۲۰۱؛ وگرنه p_lines یا ۵۱۰۱/۵۲۰۱.
+-- داده شود، سطر همان حساب و بُعد (یا بُعد شخص چک برای حساب شخص‌دار) در سمت ماهیت حساب و طرف مقابل ۵۲۰۱/۵۱۰۱؛ وگرنه p_lines یا ۵۱۰۱/۵۲۰۱.
 CREATE OR REPLACE FUNCTION public.tp_cj(p_cheque uuid, p_code text, p_date date, p_hold_acct uuid DEFAULT NULL, p_hold_dim uuid DEFAULT NULL,
                                        p_amt numeric DEFAULT NULL, p_lines jsonb DEFAULT NULL)
 RETURNS uuid LANGUAGE plpgsql AS $$
@@ -242,7 +242,12 @@ BEGIN
     v_dim := coalesce(p_hold_dim, CASE WHEN EXISTS (SELECT 1 FROM ledger.account_dimension_rule r JOIN ledger.dimension_type d ON d.id = r.dimension_type_id
                                                      WHERE r.account_id = p_hold_acct AND d.code = 'party' AND r.requirement = 'required')
                                        THEN public.tp_pdim(coalesce(c.received_from_party_id, c.payee_party_id)) END);
-    v_lines := jsonb_build_array(jsonb_build_object('acct', p_hold_acct, 'dr', p_amt, 'd1', v_dim), jsonb_build_object('a', '5201', 'cr', p_amt));
+    -- سطر نگهداری در سمت ماهیت حساب: بدهکار برای اسناد دریافتنی و ...، بستانکار برای اسناد پرداختنی (RV-TP-24)
+    IF (SELECT nature FROM ledger.account WHERE id = p_hold_acct) = 'credit' THEN
+      v_lines := jsonb_build_array(jsonb_build_object('a', '5101', 'dr', p_amt), jsonb_build_object('acct', p_hold_acct, 'cr', p_amt, 'd1', v_dim));
+    ELSE
+      v_lines := jsonb_build_array(jsonb_build_object('acct', p_hold_acct, 'dr', p_amt, 'd1', v_dim), jsonb_build_object('a', '5201', 'cr', p_amt));
+    END IF;
   ELSE
     v_lines := '[{"a":"5101","dr":1},{"a":"5201","cr":1}]'::jsonb;
   END IF;
@@ -1468,7 +1473,24 @@ BEGIN
   PERFORM tp_expect(format($q$UPDATE pos.ticket SET posting_status = 'posted', posted_at = now() WHERE id = %L$q$, v_t1), 'ticket_posted', 'T18 posted ticket names its sales document');
   UPDATE pos.ticket SET posting_status = 'review' WHERE id = v_t1;
   PERFORM tp_expect(format($q$UPDATE pos.ticket SET posting_status = 'pending' WHERE id = %L$q$, v_t1), 'HK_POS_TICKET_POSTING', 'T18 posting status forward only');
-  UPDATE pos.ticket SET posting_status = 'posted', posted_at = now(), sales_doc_id = uuidv7() WHERE id = v_t1;
+END $$;
+-- رسید ثبت‌شده برای آزمون «پیوندهای ثبت یک‌بار» (پیوند درست فاکتور صندوق در T39 و 99 C4 آزموده می‌شود). در زنجیرهٔ مستقل جدول
+-- sales.invoice نیست و پیوند پویا کنار می‌رود. روی کپی پایگاه یکپارچه (INTEGRATED_TESTS=1) فاکتور واقعی صندوق را فقط post_from_pos
+-- بخش ۰۵ می‌سازد و این fixture شناسهٔ ساختگی دارد، پس فقط همین یک نوشتن با replica (بی تریگر و FK) انجام می‌شود (RV-X2-08).
+RESET ROLE;
+DO $$
+BEGIN
+  IF to_regclass('sales.invoice') IS NOT NULL THEN SET LOCAL session_replication_role = replica; END IF;
+  UPDATE pos.ticket SET posting_status = 'posted', posted_at = now(), sales_doc_id = uuidv7()
+   WHERE tenant_id = '4a000000-0000-7000-8000-000000000001' AND ticket_no = 'R1-000001';
+END $$;
+SET ROLE hk_app;
+DO $$
+DECLARE v_t1 uuid;
+BEGIN
+  PERFORM tp_ctx('A');
+  SELECT id INTO v_t1 FROM pos.ticket WHERE ticket_no = 'R1-000001';
+  PERFORM tp_assert((SELECT posting_status FROM pos.ticket WHERE id = v_t1) = 'posted', 'T18 ticket posted');
   PERFORM tp_expect(format($q$UPDATE pos.ticket SET sales_doc_id = uuidv7() WHERE id = %L$q$, v_t1), 'HK_POS_TICKET_IMMUTABLE', 'T18 posting links set once');
   PERFORM tp_expect(format($q$DELETE FROM pos.ticket WHERE id = %L$q$, v_t1), 'permission denied|HK_IMMUTABLE', 'T18 ticket not deletable');
 END $$;
@@ -3028,6 +3050,615 @@ BEGIN
 END $$;
 SET ROLE hk_app;
 
+-- ---------- T39 (دور سوم و درخواست‌های بین‌بخشی: RV-ARCH-08، RV-CORE-26، CR-T10، RV-IT2-06/CR-C18، RV-X2-04، RV-X3-03، RV-IT2-04،
+--            تصمیم‌های مالک D3-3، D3-4، D3-6، D3-7) ----------
+RESET ROLE;
+-- رسید با exchange_ref و نوع پرداخت دلخواه (همان tp_ticket_ins، بی سطر اصلی؛ p_no_override برای آزمون متن شماره)
+CREATE OR REPLACE FUNCTION public.tp_ticket_xins(p_prep jsonb, p_kind text, p_lines jsonb, p_payments jsonb, p_total numeric, p_tax numeric,
+                                                 p_xref uuid DEFAULT NULL, p_no_override text DEFAULT NULL) RETURNS uuid
+LANGUAGE plpgsql AS $$
+DECLARE v_t uuid := (p_prep->>'t')::uuid;
+BEGIN
+  INSERT INTO pos.ticket (tenant_id, id, company_id, branch_id, terminal_id, shift_id, business_day_id, device_id, cmd_id, kind, order_type, ticket_no,
+                          number_issued_id, exchange_ref, customer_party_id, subtotal, tax_total, total, occurred_at, cashier_user_id)
+  VALUES (core.current_tenant_id(), v_t, '4a000000-0000-7000-8000-0000000000c1', '4a000000-0000-7000-8000-0000000000b1',
+          '4a000000-0000-7000-8000-000000000701', '4a000000-0000-7000-8000-000000000901', '4a000000-0000-7000-8000-000000000801',
+          '4a000000-0000-7000-8000-0000000000d1', (p_prep->>'cmd')::uuid, p_kind, 'retail', coalesce(p_no_override, p_prep->>'no'),
+          (p_prep->>'num')::uuid, p_xref, '4a000000-0000-7000-8000-0000000000e3', (p_prep->>'sub')::numeric, p_tax, p_total,
+          (SELECT occurred_at FROM pos.device_command WHERE cmd_id = (p_prep->>'cmd')::uuid), '4a000000-0000-7000-8000-00000000a001');
+  INSERT INTO pos.ticket_line (tenant_id, ticket_id, line_no, direction, item_id, variant_id, uom_id, qty, unit_price, price_source, line_gross,
+                               line_net, tax_amount)
+  SELECT core.current_tenant_id(), v_t, (l->>'no')::smallint, coalesce(l->>'dir', 'sale'), (l->>'item')::uuid, (l->>'var')::uuid,
+         '4a000000-0000-7000-8000-0000000000f1', (l->>'qty')::numeric, (l->>'price')::numeric, 'list', (l->>'net')::numeric,
+         (l->>'net')::numeric, coalesce((l->>'tax')::numeric, 0)
+    FROM jsonb_array_elements(p_lines) l;
+  INSERT INTO pos.ticket_payment (tenant_id, ticket_id, line_no, method, amount, tendered)
+  SELECT core.current_tenant_id(), v_t, o.ord::smallint, x->>'m', (x->>'amt')::numeric,
+         CASE WHEN x->>'m' = 'cash' AND (x->>'amt')::numeric > 0 THEN (x->>'amt')::numeric END
+    FROM jsonb_array_elements(p_payments) WITH ORDINALITY o(x, ord);
+  RETURN v_t;
+END $$;
+GRANT EXECUTE ON FUNCTION public.tp_ticket_xins(jsonb, text, jsonb, jsonb, numeric, numeric, uuid, text) TO hk_app;
+-- جدول خُرد sales.invoice فقط در زنجیرهٔ مستقل (بی 30_commerce): همان ستون‌هایی که ticket_guard می‌خواند؛ پایان T39 حذف می‌شود.
+-- روی کپی پایگاه یکپارچه جدول واقعی هست و فقط مورد منفی «فاکتور ناموجود» این‌جا آزموده می‌شود (مثبت: 99 C4).
+DO $$
+BEGIN
+  IF to_regclass('sales.invoice') IS NULL THEN
+    CREATE SCHEMA IF NOT EXISTS sales;
+    CREATE TABLE sales.invoice (tenant_id uuid NOT NULL, company_id uuid NOT NULL, id uuid PRIMARY KEY, status text NOT NULL,
+                                number_issued_id uuid, pos_ticket_id uuid, tax_document_id uuid);
+    COMMENT ON TABLE sales.invoice IS 'tp-stub: 40_treasury_pos_test T39 only (standalone chain without 30_commerce)';
+    GRANT USAGE ON SCHEMA sales TO hk_app;
+    GRANT SELECT, INSERT ON sales.invoice TO hk_app;
+  END IF;
+END $$;
+SET ROLE hk_app;
+
+-- RV-ARCH-08: تنها یال pos → ledger با نام R-XFK-3؛ D3-6 و CR-C18: شمارهٔ رسید = شمارهٔ فاکتور؛ پیوند فاکتور و رسید خزانه
+DO $$
+DECLARE CA uuid := '4a000000-0000-7000-8000-0000000000c1'; ESP uuid := '4a000000-0000-7000-8000-0000000000f2'; ESPV uuid := '4a000000-0000-7000-8000-0000000000f3';
+        DA1 uuid := '4a000000-0000-7000-8000-0000000000d1'; PW uuid := '4a000000-0000-7000-8000-0000000000e3'; v_cb uuid := '4a000000-0000-7000-8000-000000000201';
+        v_lines jsonb; v_pays jsonb; v_p jsonb; v_s uuid; v_num uuid; v_inv uuid := uuidv7(); v_tax uuid := uuidv7(); v_stub boolean;
+        v_md uuid := uuidv7(); v_j uuid;
+BEGIN
+  PERFORM tp_ctx('A');
+  PERFORM tp_assert(EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'pos.cash_movement'::regclass AND contype = 'f'
+                              AND conname = 'fk_cash_movement__ledger_posting_key' AND confrelid = 'ledger.posting_key'::regclass),
+                    'T39 RV-ARCH-08 the only pos -> ledger edge is the named FK to the global posting-key catalog');
+  PERFORM tp_assert((SELECT count(*) FROM pg_constraint WHERE conrelid = 'pos.cash_movement'::regclass AND contype = 'f'
+                       AND confrelid = 'ledger.posting_key'::regclass) = 1
+                    AND NOT EXISTS (SELECT 1 FROM pg_constraint c JOIN pg_class r ON r.oid = c.confrelid JOIN pg_namespace n ON n.oid = r.relnamespace
+                                     WHERE c.contype = 'f' AND n.nspname = 'ledger'
+                                       AND c.conrelid IN (SELECT x.oid FROM pg_class x JOIN pg_namespace xn ON xn.oid = x.relnamespace WHERE xn.nspname = 'pos')
+                                       AND c.conname <> 'fk_cash_movement__ledger_posting_key'),
+                    'T39 RV-ARCH-08 pos has no other database edge to ledger (INV-POS-14)');
+  v_lines := jsonb_build_array(jsonb_build_object('no',1,'item',ESP,'var',ESPV,'qty',2,'price',450000,'net',900000,'tax',90000));
+  v_pays := '[{"m":"cash","amt":990000}]';
+  -- D3-6: متن شماره همان شمارهٔ ثبت‌شده؛ شماره‌ای که برای سند دیگری ثبت شده پذیرفته نیست
+  v_p := tp_ticket_prep('sale', 9001, v_lines, v_pays, 990000, 90000);
+  PERFORM tp_expect(format($q$SELECT tp_ticket_xins(%L::jsonb, 'sale', %L, %L, 990000, 90000, NULL, 'R1-999999')$q$, v_p, v_lines, v_pays),
+                    'HK_POS_TICKET_NUMBER', 'T39 D3-6 printed receipt number equals the legal number issued to the ticket');
+  PERFORM tp_expect(format($q$SELECT tp_ticket_xins(jsonb_set(jsonb_set(%L::jsonb, '{num}',
+                       to_jsonb(core.number_record_external('4a000000-0000-7000-8000-000000000501', 'all', 9102, 'R1-009102', 'pos.ticket', uuidv7(), %L))),
+                       '{no}', '"R1-009102"'), 'sale', %L, %L, 990000, 90000)$q$, v_p, DA1, v_lines, v_pays),
+                    'HK_POS_TICKET_NUMBER', 'T39 D3-6 a device number issued to another document cannot be reused by a ticket');
+  v_s := tp_ticket_xins(v_p, 'sale', v_lines, v_pays, 990000, 90000);
+  v_num := (v_p->>'num')::uuid;
+  PERFORM tp_assert((SELECT ns.prefix || ns.pattern FROM core.number_issued n JOIN core.number_series ns ON ns.id = n.series_id WHERE n.id = v_num) LIKE '%R1-%'
+                    AND (SELECT ticket_no FROM pos.ticket WHERE id = v_s) = 'R1-009001',
+                    'T39 D3-6 the receipt number comes from the device-prefixed series of its own device');
+  -- CR-C18: فاکتور ناموجود (هر دو حالت: زنجیرهٔ مستقل با قید deferred، کپی یکپارچه با FK فوری 99 که پیش از آن می‌سنجد)؛
+  -- با جدول خُرد: شماره، وضعیت و سند مؤدیان
+  PERFORM tp_expect(format($q$UPDATE pos.ticket SET posting_status = 'posted', posted_at = now(), sales_doc_id = uuidv7() WHERE id = %L$q$, v_s),
+                    'HK_POS_TICKET_SALES_LINK|fk_ticket__sales_invoice', 'T39 CR-C18 a ticket cannot be posted to an invoice that does not exist');
+  v_stub := coalesce(obj_description('sales.invoice'::regclass, 'pg_class') LIKE 'tp-stub%', false);
+  IF v_stub THEN
+    INSERT INTO sales.invoice (tenant_id, company_id, id, status, number_issued_id, pos_ticket_id, tax_document_id) VALUES
+      (core.current_tenant_id(), CA, v_inv, 'posted', v_num, v_s, v_tax);
+    PERFORM tp_expect(format($q$INSERT INTO sales.invoice (tenant_id, company_id, id, status, number_issued_id, pos_ticket_id)
+                       VALUES (core.current_tenant_id(), %L, '4a000000-0000-7000-8000-00000000fa01', 'posted', uuidv7(), %L);
+                       UPDATE pos.ticket SET posting_status = 'posted', posted_at = now(), sales_doc_id = '4a000000-0000-7000-8000-00000000fa01' WHERE id = %L$q$,
+                       CA, v_s, v_s),
+                      'HK_POS_TICKET_SALES_LINK', 'T39 D3-6 the POS invoice carries the receipt number (same number_issued_id)');
+    PERFORM tp_expect(format($q$INSERT INTO sales.invoice (tenant_id, company_id, id, status, number_issued_id, pos_ticket_id)
+                       VALUES (core.current_tenant_id(), %L, '4a000000-0000-7000-8000-00000000fa02', 'draft', %L, %L);
+                       UPDATE pos.ticket SET posting_status = 'posted', posted_at = now(), sales_doc_id = '4a000000-0000-7000-8000-00000000fa02' WHERE id = %L$q$,
+                       CA, v_num, v_s, v_s),
+                      'HK_POS_TICKET_SALES_LINK', 'T39 CR-C18 a ticket is posted only to a posted invoice');
+    PERFORM tp_expect(format($q$INSERT INTO sales.invoice (tenant_id, company_id, id, status, number_issued_id, pos_ticket_id)
+                       VALUES (core.current_tenant_id(), %L, '4a000000-0000-7000-8000-00000000fa03', 'posted', %L, uuidv7());
+                       UPDATE pos.ticket SET posting_status = 'posted', posted_at = now(), sales_doc_id = '4a000000-0000-7000-8000-00000000fa03' WHERE id = %L$q$,
+                       CA, v_num, v_s),
+                      'HK_POS_TICKET_SALES_LINK', 'T39 CR-C18 the invoice names this ticket (pos_ticket_id)');
+    PERFORM tp_expect(format($q$UPDATE pos.ticket SET posting_status = 'posted', posted_at = now(), sales_doc_id = %L, tax_doc_id = uuidv7() WHERE id = %L$q$, v_inv, v_s),
+                      'HK_POS_TICKET_SALES_LINK', 'T39 CR-C18 the ticket Moadian document is the one of its invoice');
+    PERFORM tp_ok(format($q$UPDATE pos.ticket SET posting_status = 'posted', posted_at = now(), sales_doc_id = %L, tax_doc_id = %L WHERE id = %L$q$, v_inv, v_tax, v_s),
+                  'T39 CR-C18 D3-6 ticket posted to its own invoice (same legal number) and Moadian document');
+  ELSE
+    RAISE NOTICE 'T39 integrated copy: the positive POS invoice link is covered by 99_integration_test C4 (post_from_pos)';
+  END IF;
+  -- رسید خزانهٔ صندوق: مبدأ pos برای همین رسید یا شیفتش، ثبت‌شده
+  INSERT INTO treasury.money_document (tenant_id, id, company_id, direction, doc_date, party_id, total_amount)
+  VALUES (core.current_tenant_id(), v_md, CA, 'receipt', DATE '2026-04-05', PW, 990000);
+  PERFORM tp_expect(format($q$UPDATE pos.ticket SET money_document_id = %L WHERE id = %L$q$, v_md, v_s),
+                    'HK_POS_TICKET_RECEIPT_LINK', 'T39 CR-C18 a ticket links only a treasury document of origin pos');
+  DELETE FROM treasury.money_document WHERE id = v_md;
+  INSERT INTO treasury.money_document (tenant_id, id, company_id, direction, doc_date, party_id, total_amount, origin, origin_ref)
+  VALUES (core.current_tenant_id(), v_md, CA, 'receipt', DATE '2026-04-05', PW, 990000, 'pos', v_s);
+  INSERT INTO treasury.money_instrument (tenant_id, document_id, line_no, kind, amount, cash_box_id) VALUES (core.current_tenant_id(), v_md, 1, 'cash', 990000, v_cb);
+  INSERT INTO treasury.money_counter_line (tenant_id, document_id, line_no, kind, party_id, party_role, amount)
+  VALUES (core.current_tenant_id(), v_md, 1, 'party', PW, 'customer', 990000);
+  PERFORM tp_expect(format($q$UPDATE pos.ticket SET money_document_id = %L WHERE id = %L$q$, v_md, v_s),
+                    'HK_POS_TICKET_RECEIPT_LINK', 'T39 CR-C18 the linked treasury receipt is posted');
+  PERFORM tp_expect(format($q$UPDATE pos.ticket SET money_document_id = %L WHERE ticket_no = 'R1-000001'$q$, v_md),
+                    'HK_POS_TICKET_RECEIPT_LINK', 'T39 CR-C18 the receipt of one ticket is not linked to another ticket');
+  v_j := tp_jr(CA, DATE '2026-04-05');
+  UPDATE treasury.money_document SET status = 'posted', journal_id = v_j, doc_no = 'RC-T39', posted_at = now(),
+         number_issued_id = (SELECT number_id FROM core.number_next('4a000000-0000-7000-8000-000000000502', 'all', 'RC-{seq}', 'treasury.receipt', v_md))
+   WHERE id = v_md;
+  UPDATE pos.ticket SET money_document_id = v_md WHERE id = v_s;
+  PERFORM tp_assert((SELECT money_document_id FROM pos.ticket WHERE id = v_s) = v_md, 'T39 CR-C18 ticket linked to its posted pos receipt');
+END $$;
+
+-- RV-X2-04 (CR-C18): تعویض = دو رسید (مرجوعی سپس فروش) با exchange_ref مشترک و تسویهٔ خالص با exchange_credit
+DO $$
+DECLARE ESP uuid := '4a000000-0000-7000-8000-0000000000f2'; ESPV uuid := '4a000000-0000-7000-8000-0000000000f3';
+        v_rl jsonb; v_sl jsonb; v_x uuid := uuidv7(); v_r uuid; v_s uuid;
+BEGIN
+  PERFORM tp_ctx('A');
+  PERFORM tp_assert(NOT EXISTS (SELECT 1 FROM pos.command_type WHERE type = 'exchange.completed'),
+                    'T39 RV-X2-04 the mixed single-ticket exchange command type is gone');
+  v_rl := jsonb_build_array(jsonb_build_object('no',1,'dir','return','item',ESP,'var',ESPV,'qty',1,'price',450000,'net',450000,'tax',45000));
+  v_sl := jsonb_build_array(jsonb_build_object('no',1,'item',ESP,'var',ESPV,'qty',2,'price',450000,'net',900000,'tax',90000));
+  PERFORM tp_expect(format($q$SELECT tp_ticket_prep('exchange', 9201, %L, '[{"m":"cash","amt":990000}]', 990000, 90000)$q$, v_sl),
+                    'foreign key|violates', 'T39 RV-X2-04 a device cannot send a mixed exchange command');
+  PERFORM tp_assert((SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'pos.ticket'::regclass AND conname = 'ticket_kind_check')
+                    NOT LIKE '%exchange%', 'T39 RV-X2-04 a ticket is a sale or a return (no mixed exchange kind)');
+  PERFORM tp_expect(format($q$SELECT tp_ticket_xins(tp_ticket_prep('return', 9202, %L, '[{"m":"cash","amt":-495000}]', -495000, -45000), 'return',
+                     %L, '[{"m":"cash","amt":-495000}]', -495000, -45000, %L)$q$, v_rl, v_rl, v_x),
+                    'HK_POS_EXCHANGE', 'T39 RV-X2-04 an exchange return settles through exchange_credit');
+  PERFORM tp_expect(format($q$SELECT tp_ticket_xins(tp_ticket_prep('sale', 9203, %L, '[{"m":"exchange_credit","amt":990000}]', 990000, 90000), 'sale',
+                     %L, '[{"m":"exchange_credit","amt":990000}]', 990000, 90000)$q$, v_sl, v_sl),
+                    'HK_POS_EXCHANGE', 'T39 RV-X2-04 exchange credit only inside an exchange (exchange_ref)');
+  PERFORM tp_expect(format($q$SELECT tp_ticket_xins(tp_ticket_prep('return', 9204, %L, '[{"m":"exchange_credit","amt":495000},{"m":"cash","amt":-990000}]', -495000, -45000),
+                     'return', %L, '[{"m":"exchange_credit","amt":495000},{"m":"cash","amt":-990000}]', -495000, -45000, %L)$q$, v_rl, v_rl, v_x),
+                    'HK_POS_EXCHANGE', 'T39 RV-X2-04 exchange credit is negative on the return ticket');
+  PERFORM tp_expect(format($q$SELECT tp_ticket_xins(tp_ticket_prep('sale', 9205, %L, '[{"m":"exchange_credit","amt":495000},{"m":"cash","amt":495000}]', 990000, 90000),
+                     'sale', %L, '[{"m":"exchange_credit","amt":495000},{"m":"cash","amt":495000}]', 990000, 90000, %L)$q$, v_sl, v_sl, v_x),
+                    'HK_POS_EXCHANGE', 'T39 RV-X2-04 the sale of an exchange follows its return ticket');
+  v_r := tp_ticket_xins(tp_ticket_prep('return', 9206, v_rl, '[{"m":"exchange_credit","amt":-495000}]', -495000, -45000), 'return',
+                        v_rl, '[{"m":"exchange_credit","amt":-495000}]', -495000, -45000, v_x);
+  PERFORM tp_expect(format($q$SELECT tp_ticket_xins(tp_ticket_prep('sale', 9207, %L, '[{"m":"exchange_credit","amt":400000},{"m":"cash","amt":590000}]', 990000, 90000),
+                     'sale', %L, '[{"m":"exchange_credit","amt":400000},{"m":"cash","amt":590000}]', 990000, 90000, %L)$q$, v_sl, v_sl, v_x),
+                    'HK_POS_EXCHANGE', 'T39 RV-X2-04 the sale uses exactly the credit of its return (net settlement)');
+  v_s := tp_ticket_xins(tp_ticket_prep('sale', 9208, v_sl, '[{"m":"exchange_credit","amt":495000},{"m":"cash","amt":495000}]', 990000, 90000), 'sale',
+                        v_sl, '[{"m":"exchange_credit","amt":495000},{"m":"cash","amt":495000}]', 990000, 90000, v_x);
+  PERFORM tp_assert((SELECT count(DISTINCT number_issued_id) FROM pos.ticket WHERE exchange_ref = v_x) = 2
+                    AND (SELECT string_agg(kind, ',' ORDER BY ticket_no) FROM pos.ticket WHERE exchange_ref = v_x) = 'return,sale',
+                    'T39 RV-X2-04 an exchange is two tickets, each with its own legal number');
+  PERFORM tp_expect(format($q$SELECT tp_ticket_xins(tp_ticket_prep('return', 9209, %L, '[{"m":"exchange_credit","amt":-495000}]', -495000, -45000), 'return',
+                     %L, '[{"m":"exchange_credit","amt":-495000}]', -495000, -45000, %L)$q$, v_rl, v_rl, v_x),
+                    'ticket_exchange_uq', 'T39 RV-X2-04 one return and one sale per exchange');
+END $$;
+
+-- RV-CORE-26: FK چهارستونی تأیید و approved در ثبت؛ نگهبان دستیار روی جدول‌های ثبت قطعی؛ مدل‌های چاپ
+DO $$
+DECLARE CA uuid := '4a000000-0000-7000-8000-0000000000c1'; PC uuid := '4a000000-0000-7000-8000-0000000000e1'; v_cb uuid := '4a000000-0000-7000-8000-000000000201';
+        v_pf uuid := '4a000000-0000-7000-8000-000000000401'; U1 uuid := '4a000000-0000-7000-8000-00000000a001'; U2 uuid := '4a000000-0000-7000-8000-00000000a002';
+        v_d uuid := uuidv7(); v_c uuid := uuidv7(); v_pol uuid; v_pol2 uuid; v_req uuid; v_req_other uuid; v_req_c uuid; v_post text;
+BEGIN
+  PERFORM tp_ctx('A');
+  INSERT INTO treasury.money_document (tenant_id, id, company_id, direction, doc_date, party_id, total_amount)
+  VALUES (core.current_tenant_id(), v_d, CA, 'receipt', DATE '2026-04-06', PC, 70000);
+  INSERT INTO treasury.money_instrument (tenant_id, document_id, line_no, kind, amount, cash_box_id) VALUES (core.current_tenant_id(), v_d, 1, 'cash', 70000, v_cb);
+  INSERT INTO treasury.money_counter_line (tenant_id, document_id, line_no, kind, party_id, party_role, amount)
+  VALUES (core.current_tenant_id(), v_d, 1, 'party', PC, 'customer', 70000);
+  INSERT INTO core.approval_policy (tenant_id, subject_type, company_id, name) VALUES (core.current_tenant_id(), 'treasury.money_document', CA, 'دریافت بزرگ')
+  RETURNING id INTO v_pol;
+  INSERT INTO core.approval_policy_step (tenant_id, policy_id, step_no, approver_kind, user_id, min_approvals)
+  VALUES (core.current_tenant_id(), v_pol, 1, 'user', U2, 1);
+  INSERT INTO core.approval_request (tenant_id, company_id, subject_type, subject_id, amount, currency, requested_by, policy_id, policy_version,
+                                     steps_snapshot, enforce_sod, distinct_approvers)
+  VALUES (core.current_tenant_id(), CA, 'treasury.money_document', v_d, 70000, 'IRR', U1, v_pol, 1, '[{"step_no":1}]', true, true) RETURNING id INTO v_req;
+  INSERT INTO core.approval_request (tenant_id, company_id, subject_type, subject_id, amount, currency, requested_by, policy_id, policy_version,
+                                     steps_snapshot, enforce_sod, distinct_approvers)
+  VALUES (core.current_tenant_id(), CA, 'treasury.money_document', uuidv7(), 70000, 'IRR', U1, v_pol, 1, '[{"step_no":1}]', true, true) RETURNING id INTO v_req_other;
+  PERFORM tp_expect(format($q$UPDATE treasury.money_document SET approval_request_id = %L WHERE id = %L$q$, v_req_other, v_d),
+                    'foreign key|violates', 'T39 RV-CORE-26 a document links only the approval request of this very document (4-column FK)');
+  UPDATE treasury.money_document SET approval_request_id = v_req WHERE id = v_d;
+  v_post := format($q$UPDATE treasury.money_document SET status = 'posted', journal_id = tp_jr(%L, DATE '2026-04-06'), doc_no = 'RC-T39A', posted_at = now(),
+                      number_issued_id = (SELECT number_id FROM core.number_next('4a000000-0000-7000-8000-000000000502', 'all', 'RC-{seq}', 'treasury.receipt', %L))
+                    WHERE id = %L$q$, CA, v_d, v_d);
+  PERFORM tp_expect(v_post, 'HK_APPROVAL_REQUIRED', 'T39 RV-CORE-26 a document with a pending approval request is not posted');
+  -- صورت‌خرج تنخواه: همان قرارداد در تأیید
+  INSERT INTO treasury.petty_cash_claim (tenant_id, id, company_id, fund_id, claim_date, total_amount)
+  VALUES (core.current_tenant_id(), v_c, CA, v_pf, DATE '2026-04-08', 60000);
+  INSERT INTO treasury.petty_cash_claim_line (tenant_id, claim_id, line_no, expense_date, description, amount, posting_key)
+  VALUES (core.current_tenant_id(), v_c, 1, DATE '2026-04-08', 'شیر', 60000, 'purchase.expense');
+  UPDATE treasury.petty_cash_claim SET status = 'submitted', submitted_by = U1, submitted_at = now() WHERE id = v_c;
+  INSERT INTO core.approval_policy (tenant_id, subject_type, company_id, name) VALUES (core.current_tenant_id(), 'treasury.petty_cash_claim', CA, 'تنخواه')
+  RETURNING id INTO v_pol2;
+  INSERT INTO core.approval_policy_step (tenant_id, policy_id, step_no, approver_kind, user_id, min_approvals)
+  VALUES (core.current_tenant_id(), v_pol2, 1, 'user', U2, 1);
+  INSERT INTO core.approval_request (tenant_id, company_id, subject_type, subject_id, amount, currency, requested_by, policy_id, policy_version,
+                                     steps_snapshot, enforce_sod, distinct_approvers)
+  VALUES (core.current_tenant_id(), CA, 'treasury.petty_cash_claim', v_c, 60000, 'IRR', U1, v_pol2, 1, '[{"step_no":1}]', true, true) RETURNING id INTO v_req_c;
+  PERFORM tp_expect(format($q$UPDATE treasury.petty_cash_claim SET approval_request_id = %L WHERE id = %L$q$, v_req, v_c),
+                    'foreign key|violates', 'T39 RV-CORE-26 a petty cash claim links only its own approval request');
+  UPDATE treasury.petty_cash_claim SET approval_request_id = v_req_c WHERE id = v_c;
+  PERFORM tp_expect(format($q$UPDATE treasury.petty_cash_claim SET status = 'approved', approved_by = %L, approved_at = now() WHERE id = %L$q$, U2, v_c),
+                    'HK_APPROVAL_REQUIRED', 'T39 RV-CORE-26 a petty cash claim is approved only after its approval request');
+  INSERT INTO public.t40_keys VALUES ('t39_appr', jsonb_build_object('d', v_d, 'req', v_req, 'c', v_c, 'req_c', v_req_c, 'post', v_post))
+  ON CONFLICT (name) DO UPDATE SET val = EXCLUDED.val;
+END $$;
+DO $$
+DECLARE k jsonb;
+BEGIN
+  PERFORM tp_ctx('A');
+  SELECT val INTO k FROM public.t40_keys WHERE name = 't39_appr';
+  PERFORM set_config('app.user_id', '4a000000-0000-7000-8000-00000000a002', true);
+  INSERT INTO core.approval_decision (tenant_id, request_id, step_no, decided_by, decision) VALUES
+    (core.current_tenant_id(), (k->>'req')::uuid, 1, '4a000000-0000-7000-8000-00000000a002', 'approve'),
+    (core.current_tenant_id(), (k->>'req_c')::uuid, 1, '4a000000-0000-7000-8000-00000000a002', 'approve');
+  UPDATE core.approval_request SET status = 'approved', decided_at = now() WHERE id IN ((k->>'req')::uuid, (k->>'req_c')::uuid);
+END $$;
+DO $$
+DECLARE k jsonb; CA uuid := '4a000000-0000-7000-8000-0000000000c1'; v_n int; v_d2 uuid := uuidv7();
+BEGIN
+  PERFORM tp_ctx('A');
+  SELECT val INTO k FROM public.t40_keys WHERE name = 't39_appr';
+  EXECUTE k->>'post';
+  PERFORM tp_assert((SELECT status FROM treasury.money_document WHERE id = (k->>'d')::uuid) = 'posted', 'T39 RV-CORE-26 posted once its request is approved');
+  UPDATE treasury.petty_cash_claim SET status = 'approved', approved_by = '4a000000-0000-7000-8000-00000000a002', approved_at = now()
+   WHERE id = (k->>'c')::uuid;
+  PERFORM tp_assert((SELECT status FROM treasury.petty_cash_claim WHERE id = (k->>'c')::uuid) = 'approved', 'T39 RV-CORE-26 claim approved with its approved request');
+  -- نگهبان لایهٔ دوم دستیار (10:C-AS-02): ۱۲ جدول درج قطعی و ۷ جدول گذار به وضعیت قطعی
+  SELECT count(*) INTO v_n FROM pg_trigger g JOIN pg_class c ON c.oid = g.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE g.tgname = '0_actor_via_guard' AND n.nspname IN ('treasury','pos') AND g.tgfoid = 'core.forbid_actor_via()'::regprocedure;
+  PERFORM tp_assert(v_n = 19, 'T39 RV-CORE-26 every final posting table of treasury and pos carries the assistant guard (' || v_n || ')');
+  PERFORM set_config('app.actor_via', 'assistant_confirm', true);
+  PERFORM tp_expect(format($q$INSERT INTO treasury.allocation (tenant_id, company_id, debit_item_id, credit_item_id, amount, currency, allocation_date)
+                     VALUES (core.current_tenant_id(), %L, uuidv7(), uuidv7(), 1, 'IRR', DATE '2026-04-06')$q$, CA),
+                    'HK_CORE_ACTOR_VIA', 'T39 RV-CORE-26 an assistant-confirmed transaction cannot settle open items');
+  PERFORM tp_expect(format($q$INSERT INTO treasury.cheque_event (tenant_id, cheque_id, seq, kind, transition_code, to_state, event_date, collected_after, long_term_after)
+                     VALUES (core.current_tenant_id(), uuidv7(), 1, 'transition', 'R1', 'in_hand', DATE '2026-04-06', 0, false)$q$),
+                    'HK_CORE_ACTOR_VIA', 'T39 RV-CORE-26 an assistant-confirmed transaction cannot move a cheque');
+  PERFORM tp_expect($q$INSERT INTO pos.ticket (tenant_id, id, company_id, branch_id, terminal_id, shift_id, business_day_id, device_id, cmd_id, kind, order_type,
+                       ticket_no, number_issued_id, customer_party_id, subtotal, total, occurred_at, cashier_user_id)
+                     VALUES (core.current_tenant_id(), uuidv7(), uuidv7(), uuidv7(), uuidv7(), uuidv7(), uuidv7(), uuidv7(), uuidv7(), 'sale', 'retail',
+                       'X', uuidv7(), uuidv7(), 0, 0, now(), uuidv7())$q$,
+                    'HK_CORE_ACTOR_VIA', 'T39 RV-CORE-26 an assistant-confirmed transaction cannot store a POS ticket');
+  PERFORM tp_ok(format($q$INSERT INTO treasury.money_document (tenant_id, id, company_id, direction, doc_date, total_amount)
+                 VALUES (core.current_tenant_id(), %L, %L, 'payment', DATE '2026-04-06', 10)$q$, v_d2, CA),
+                'T39 RV-CORE-26 drafts are not posting rows (guard only on the final status)');
+  PERFORM tp_expect(format($q$INSERT INTO treasury.money_document (tenant_id, company_id, direction, doc_date, total_amount, status)
+                     VALUES (core.current_tenant_id(), %L, 'payment', DATE '2026-04-06', 10, 'posted')$q$, CA),
+                    'HK_CORE_ACTOR_VIA', 'T39 RV-CORE-26 an assistant-confirmed transaction cannot write a posted document');
+  PERFORM tp_expect(format($q$UPDATE treasury.petty_cash_claim SET status = 'posted' WHERE id = %L$q$, k->>'c'),
+                    'HK_CORE_ACTOR_VIA', 'T39 RV-CORE-26 an assistant-confirmed transaction cannot post a petty cash claim');
+  PERFORM set_config('app.actor_via', '', true);
+  -- مدل‌های چاپ (02 §قالب چاپ): رسید صندوق ۸۰ و ۵۸ میلی‌متری و صورت‌حساب شخص
+  PERFORM tp_assert((SELECT allowed_papers FROM core.print_model WHERE code = 'pos.receipt') @> '{receipt_80,receipt_58}'
+                    AND (SELECT read_permission FROM core.print_model WHERE code = 'pos.receipt') = 'pos.report.read'
+                    AND (SELECT module FROM core.print_model WHERE code = 'treasury.statement') = 'treasury'
+                    AND (SELECT count(*) FROM core.print_template_def WHERE model_code IN ('pos.receipt','treasury.statement')) = 3
+                    AND (SELECT json_schema -> 'required' FROM core.print_model WHERE code = 'pos.receipt') ? 'invoice_no',
+                    'T39 RV-CORE-26 print models pos.receipt (receipt_80/58, legal invoice number) and treasury.statement are published');
+END $$;
+
+-- CR-T10، D3-3، D3-7، RV-X3-03، RV-IT2-04 (CR-T18)، D3-4
+DO $$
+DECLARE CA uuid := '4a000000-0000-7000-8000-0000000000c1'; CA3 uuid := '4a000000-0000-7000-8000-0000000000c3'; BA uuid := '4a000000-0000-7000-8000-0000000000b1';
+        PC uuid := '4a000000-0000-7000-8000-0000000000e1'; PW uuid := '4a000000-0000-7000-8000-0000000000e3';
+        v_ct uuid := uuidv7(); v_ct2 uuid := uuidv7(); v_n int; v_n0 int; v_j uuid; v_inv uuid := uuidv7(); v_err text; v_fy uuid; v_id uuid := uuidv7();
+BEGIN
+  PERFORM tp_ctx('A');
+  -- CR-T10: نوع بُعد پایانهٔ کارتخوان از کاتالوگ ledger (card_terminal پس از تغییر نام، تا آن زمان pos_terminal)
+  PERFORM tp_assert(EXISTS (SELECT 1 FROM ledger.dimension_type_catalog c WHERE c.code = treasury.card_terminal_dim_code() AND c.owner_module = 'treasury')
+                    AND treasury.card_terminal_dim_code() IN ('card_terminal','pos_terminal'),
+                    'T39 CR-T10 the card terminal dimension type is resolved from the ledger catalog');
+  INSERT INTO treasury.card_terminal (tenant_id, id, company_id, psp_code, terminal_no, name, settlement_bank_account_id, dimension_value_id)
+  VALUES (core.current_tenant_id(), v_ct, CA, 'sep', '39390001', 'کارتخوان T39', '4a000000-0000-7000-8000-000000000101',
+          tp_dim(treasury.card_terminal_dim_code(), 'treasury', v_ct, 'CT39'));
+  PERFORM tp_expect(format($q$INSERT INTO treasury.card_terminal (tenant_id, id, company_id, psp_code, terminal_no, name, settlement_bank_account_id, dimension_value_id)
+                     VALUES (core.current_tenant_id(), %L, %L, 'sep', '39390002', 'کارتخوان دوم', '4a000000-0000-7000-8000-000000000101',
+                             tp_dim('cash_box', 'treasury', %L, 'CT39B'))$q$, v_ct2, CA, v_ct2),
+                    'HK_TRS_FUND_DIMENSION', 'T39 CR-T10 a card terminal uses the card terminal dimension type only');
+  -- D3-3: شرکت آزمایشی انتقال داده صندوق فعال ندارد (شمارهٔ رسید شمارهٔ قانونی فاکتور است، D3-6)
+  PERFORM tp_expect(format($q$INSERT INTO core.company (tenant_id, id, code, name, kind) VALUES (core.current_tenant_id(), '4a000000-0000-7000-8000-0000000000c9', 'C9', 'تمرین انتقال', 'rehearsal');
+                     INSERT INTO pos.terminal (tenant_id, company_id, branch_id, code, name, cash_box_id, receipt_series_id, walk_in_party_id, status)
+                     VALUES (core.current_tenant_id(), '4a000000-0000-7000-8000-0000000000c9', %L, 'TR', 'صندوق تمرین', '4a000000-0000-7000-8000-000000000201',
+                             '4a000000-0000-7000-8000-000000000501', %L, 'active')$q$, BA, PW),
+                    'HK_POS_TERMINAL_REHEARSAL', 'T39 D3-3 a migration rehearsal company never runs an active POS terminal');
+  -- D3-7: هر کلید جریان در کاتالوگ است؛ با سرفصل پیش‌فرض ir.general همهٔ جریان‌ها بی‌تنظیم آماده‌اند؛ کمبود = کار راه‌اندازی پیشاپیش
+  PERFORM tp_assert(NOT EXISTS (SELECT 1 FROM treasury.posting_flows() f, unnest(f.posting_keys) k
+                                 WHERE NOT EXISTS (SELECT 1 FROM ledger.posting_key pk WHERE pk.key = k)),
+                    'T39 D3-7 every treasury/pos flow key is a catalogued posting key');
+  SELECT count(*) INTO v_n FROM treasury.flow_setup_tasks(CA3, NULL, DATE '2026-04-30');
+  PERFORM tp_assert(v_n = 0, 'T39 D3-7 with the default ir.general chart every treasury and POS flow posts out of the box (' || v_n || ' setup tasks)');
+  PERFORM tp_assert((SELECT problem FROM treasury.flow_setup_tasks(CA3, ARRAY['pos.no_such_flow'])) = 'unknown_flow', 'T39 D3-7 an unknown flow is reported');
+  PERFORM tp_ctx('B');
+  SELECT count(*) INTO v_n FROM treasury.flow_setup_tasks('4b000000-0000-7000-8000-0000000000c1', ARRAY['pos.ticket'], DATE '2026-04-30')
+   WHERE problem = 'unmapped';
+  PERFORM tp_assert(v_n = 6, 'T39 D3-7 a company without a chart gets one setup task per missing POS key before any posting (' || v_n || ')');
+  PERFORM tp_ctx('A');
+  -- RV-X3-03 (CR-C20): یک قلم باز برای هر قسط فاکتور (inst:<seq>، سررسید همان قسط)؛ زیردفتر اشخاص = GL؛ کلید قسط یکتا
+  BEGIN
+    SELECT count(*) INTO v_n0 FROM ledger.check_control_accounts(CA3, DATE '2026-04-30') WHERE subledger_kind = 'party';
+    v_j := tp_jr(CA3, DATE '2026-04-28', jsonb_build_array(jsonb_build_object('a','1201','dr',900000,'d1',tp_pdim(PC)), jsonb_build_object('a','6101','cr',900000)), 'sales');
+    INSERT INTO treasury.open_item (tenant_id, company_id, party_id, party_role, account_class, direction, source_module, source_doc_type, source_doc_id,
+                                    source_line_key, doc_date, due_date, currency, amount, amount_base, journal_id) VALUES
+      (core.current_tenant_id(), CA3, PC, 'customer', 'receivable', 'debit', 'sales', 'sales.invoice', v_inv, 'inst:1', DATE '2026-04-28', DATE '2026-05-28', 'IRR', 300000, 300000, v_j),
+      (core.current_tenant_id(), CA3, PC, 'customer', 'receivable', 'debit', 'sales', 'sales.invoice', v_inv, 'inst:2', DATE '2026-04-28', DATE '2026-06-28', 'IRR', 300000, 300000, v_j),
+      (core.current_tenant_id(), CA3, PC, 'customer', 'receivable', 'debit', 'sales', 'sales.invoice', v_inv, 'inst:3', DATE '2026-04-28', DATE '2026-07-28', 'IRR', 300000, 300000, v_j);
+    SELECT count(*) INTO v_n FROM ledger.check_control_accounts(CA3, DATE '2026-04-30') WHERE subledger_kind = 'party';
+    PERFORM tp_assert(v_n = v_n0, 'T39 RV-X3-03 installment open items of one invoice reconcile with the receivable GL');
+    PERFORM tp_assert((SELECT string_agg(due_date::text, ',' ORDER BY source_line_key) FROM treasury.open_item WHERE source_doc_id = v_inv)
+                      = '2026-05-28,2026-06-28,2026-07-28', 'T39 RV-X3-03 each installment item carries its own due date');
+    PERFORM tp_expect(format($q$INSERT INTO treasury.open_item (tenant_id, company_id, party_id, party_role, account_class, direction, source_module, source_doc_type,
+                       source_doc_id, source_line_key, doc_date, due_date, currency, amount, amount_base, journal_id)
+                       VALUES (core.current_tenant_id(), %L, %L, 'customer', 'receivable', 'debit', 'sales', 'sales.invoice', %L, 'inst:2', DATE '2026-04-28',
+                               DATE '2026-06-28', 'IRR', 1, 1, %L)$q$, CA3, PC, v_inv, v_j),
+                      'open_item_source_uq', 'T39 RV-X3-03 one live open item per installment key');
+    RAISE EXCEPTION 'tp_rollback';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'tp_rollback' THEN RAISE; END IF;
+  END;
+  -- RV-IT2-04 / CR-T18: سند دستی (ledger) روی دریافتنی تجاری پیش از ثبت رد می‌شود؛ رانش فقط از ماژول مجاز بی قلم باز ممکن است و
+  -- ledger.check_control_accounts آن را می‌یابد (T37)
+  SELECT f.id INTO v_fy FROM ledger.fiscal_year f WHERE f.company_id = CA3 AND DATE '2026-04-28' BETWEEN f.start_date AND f.end_date;
+  PERFORM tp_expect(format($q$INSERT INTO ledger.journal (tenant_id, id, company_id, fiscal_year_id, journal_date, journal_type, status, reference_no, reference_text,
+                       source_module, source_doc_type, source_doc_id, source_event, base_currency, line_count, total_debit_base, total_credit_base,
+                       memo_debit_base, memo_credit_base, description)
+                     VALUES (core.current_tenant_id(), '4a000000-0000-7000-8000-00000000fb01', %1$L, %2$L, DATE '2026-04-28', 'manual', 'temporary',
+                       (SELECT coalesce(max(reference_no), 0) + 1 FROM ledger.journal WHERE company_id = %1$L AND fiscal_year_id = %2$L), 'M-T39',
+                       'ledger', 'ledger.manual', uuidv7(), 'post', 'IRR', 2, 777, 777, 0, 0, 'سند دستی');
+                     INSERT INTO ledger.journal_line (tenant_id, journal_id, line_no, account_id, dim1_id, currency, exchange_rate, debit_txn, credit_txn, debit_base, credit_base)
+                     VALUES (core.current_tenant_id(), '4a000000-0000-7000-8000-00000000fb01', 1, %3$L, %4$L, 'IRR', 1, 777, 0, 777, 0),
+                            (core.current_tenant_id(), '4a000000-0000-7000-8000-00000000fb01', 2, %5$L, NULL, 'IRR', 1, 0, 777, 0, 777)$q$,
+                     CA3, v_fy, tp_acc(CA3, '1201'), tp_pdim(PC), tp_acc(CA3, '6101')),
+                    'HK_LEDGER_CONTROL_ACCOUNT', 'T39 RV-IT2-04 a manual journal cannot post the party control account (no drift without an open item)');
+  -- D3-4: تسعیر پایان دوره (سطر base_adjustment روی حساب کنترل اشخاص) زیردفتر اقلام باز را از GL جدا نمی‌کند (نوع سند excluded)؛
+  -- قلم باز پایهٔ تاریخ سند را نگه می‌دارد و تفاوت تحقق‌یافته در تخصیص ثبت می‌شود (INV-TRS-19)
+  BEGIN
+    SELECT count(*) INTO v_n0 FROM ledger.check_control_accounts(CA3, DATE '2026-04-30') WHERE subledger_kind = 'party';
+    SELECT f.id INTO v_fy FROM ledger.fiscal_year f WHERE f.company_id = CA3 AND DATE '2026-04-30' BETWEEN f.start_date AND f.end_date;
+    INSERT INTO ledger.journal (tenant_id, id, company_id, fiscal_year_id, journal_date, journal_type, status, reference_no, reference_text,
+                                source_module, source_doc_type, source_doc_id, source_event, base_currency, line_count,
+                                total_debit_base, total_credit_base, memo_debit_base, memo_credit_base, description)
+    VALUES (core.current_tenant_id(), v_id, CA3, v_fy, DATE '2026-04-30', 'fx_revaluation', 'temporary',
+            (SELECT coalesce(max(reference_no), 0) + 1 FROM ledger.journal WHERE company_id = CA3 AND fiscal_year_id = v_fy), 'FX-T39',
+            'ledger', 'ledger.fx_revaluation_run', uuidv7(), 'post', 'IRR', 2, 5000, 5000, 0, 0, 'تسعیر آزمون');
+    INSERT INTO ledger.journal_line (tenant_id, journal_id, line_no, account_id, dim1_id, currency, exchange_rate, debit_txn, credit_txn, debit_base, credit_base, line_kind)
+    VALUES (core.current_tenant_id(), v_id, 1, tp_acc(CA3, '1201'), tp_pdim(PC), 'USD', 600000, 0, 0, 5000, 0, 'base_adjustment'),
+           (core.current_tenant_id(), v_id, 2, tp_acc(CA3, '6201'), NULL, 'IRR', 1, 0, 5000, 0, 5000, 'normal');
+    SELECT count(*) INTO v_n FROM ledger.check_control_accounts(CA3, DATE '2026-04-30') WHERE subledger_kind = 'party';
+    PERFORM tp_assert(v_n = v_n0, 'T39 D3-4 period-end FX revaluation of the party control account keeps open items = GL');
+    RAISE EXCEPTION 'tp_rollback';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'tp_rollback' THEN RAISE; END IF;
+  END;
+END $$;
+RESET ROLE;
+DO $$
+BEGIN
+  IF coalesce(obj_description('sales.invoice'::regclass, 'pg_class') LIKE 'tp-stub%', false) THEN DROP TABLE sales.invoice; END IF;
+END $$;
+SET ROLE hk_app;
+
+-- ---------- T41 (RV-TP-12، گام mutation:treasury_pos): پیام دقیق برای ۳۶ محل raise که جهش هارنس زنده می‌گذاشت ----------
+-- هر ادعا متن پیام همان محل را می‌خواند، نه فقط کد: وقتی لایهٔ دیگری (FK، UNIQUE، محل دیگری با همان کد) همان خطا را می‌دهد، خنثی شدن
+-- این محل باز آشکار می‌شود. همهٔ آماده‌سازی‌ها در زیرتراکنش برمی‌گردند (tp_rollback)؛ فقط stream_change با postgres (hk_app GRANT UPDATE ندارد).
+DO $$
+DECLARE CA uuid := '4a000000-0000-7000-8000-0000000000c1'; CA2 uuid := '4a000000-0000-7000-8000-0000000000c2';
+        PC uuid := '4a000000-0000-7000-8000-0000000000e1'; PS uuid := '4a000000-0000-7000-8000-0000000000e2'; P3 uuid := '4a000000-0000-7000-8000-0000000000e6';
+        v_bk uuid := '4a000000-0000-7000-8000-000000000101'; v_cb uuid := '4a000000-0000-7000-8000-000000000201';
+        v_cb2 uuid := '4a000000-0000-7000-8000-000000000202';
+        v_d1 uuid := uuidv7(); v_d2 uuid := uuidv7(); v_x uuid; v_y uuid; v_c uuid := uuidv7(); v_c2 uuid; v_ga uuid; v_j uuid;
+BEGIN
+  PERFORM tp_ctx('A');
+  BEGIN
+    -- منبع وجه و حساب درگاه: شرکت و ارائه‌دهنده ثابت
+    PERFORM tp_expect(format($q$UPDATE treasury.cash_box SET company_id = %L WHERE id = %L$q$, CA2, v_cb2),
+                      'HK_TRS_IMMUTABLE_FIELD: cash_box company cannot change', 'T41 a fund keeps its company');
+    SELECT id INTO v_ga FROM treasury.gateway_account WHERE provider_code = 'zarinpal' AND is_active LIMIT 1;
+    PERFORM tp_expect(format($q$UPDATE treasury.gateway_account SET provider_code = 'zibal' WHERE id = %L$q$, v_ga),
+                      'HK_TRS_IMMUTABLE_FIELD: gateway_account company and provider cannot change', 'T41 a gateway account keeps its provider');
+    -- سند دریافت/پرداخت: پیش‌نویس حذف می‌شود، ابطال نه؛ سطر به سند دیگر نمی‌رود
+    INSERT INTO treasury.money_document (tenant_id, id, company_id, direction, doc_date, party_id, total_amount) VALUES
+      (core.current_tenant_id(), v_d1, CA, 'receipt', DATE '2026-04-20', PC, 10), (core.current_tenant_id(), v_d2, CA, 'receipt', DATE '2026-04-20', PC, 10);
+    INSERT INTO treasury.money_instrument (tenant_id, document_id, line_no, kind, amount, cash_box_id) VALUES (core.current_tenant_id(), v_d1, 1, 'cash', 10, v_cb);
+    PERFORM tp_expect(format($q$UPDATE treasury.money_document SET status = 'cancelled', cancelled_at = now(), cancel_reason = 'آزمون' WHERE id = %L$q$, v_d1),
+                      'HK_TRS_DOC_TRANSITION: a draft is discarded \(deleted\), not cancelled', 'T41 INV-TRS-04 a draft money document is deleted, not cancelled');
+    PERFORM tp_expect(format($q$UPDATE treasury.money_instrument SET document_id = %L WHERE document_id = %L$q$, v_d2, v_d1),
+                      'HK_TRS_IMMUTABLE_FIELD: line cannot move to another document', 'T41 a money line stays in its document');
+    -- تخصیص فقط فعال ایجاد می‌شود (INV-TRS-06)
+    v_x := uuidv7(); v_y := uuidv7();
+    INSERT INTO treasury.open_item (tenant_id, id, company_id, party_id, party_role, account_class, direction, source_module, source_doc_type,
+                                    source_doc_id, doc_date, due_date, currency, amount, amount_base, account_id) VALUES
+      (core.current_tenant_id(), v_x, CA, P3, 'customer', 'receivable', 'debit', 'sales', 'sales.invoice', uuidv7(), DATE '2026-05-01', DATE '2026-05-01', 'IRR', 100, 100, tp_acc(CA, '1201')),
+      (core.current_tenant_id(), v_y, CA, P3, 'customer', 'receivable', 'credit', 'treasury', 'treasury.receipt', uuidv7(), DATE '2026-05-01', DATE '2026-05-01', 'IRR', 60, 60, tp_acc(CA, '1201'));
+    PERFORM tp_expect(format($q$INSERT INTO treasury.allocation (tenant_id, company_id, debit_item_id, credit_item_id, amount, currency, allocation_date,
+                       status, reversed_at, reverse_date, reverse_reason)
+                       VALUES (core.current_tenant_id(), %L, %L, %L, 10, 'IRR', DATE '2026-05-01', 'reversed', now(), DATE '2026-05-01', 'آزمون')$q$, CA, v_x, v_y),
+                      'HK_TRS_ALLOC_IMMUTABLE: allocations are created active', 'T41 INV-TRS-06 allocations are created active');
+    -- شمارش نقد ثبت‌شده و ادعای تنخواه غیرپیش‌نویس حذف نمی‌شوند؛ پیوند جبران تنخواه یک‌بار (INV-TRS-12/13)
+    PERFORM tp_expect($q$DELETE FROM treasury.cash_count WHERE status = 'posted'$q$,
+                      'HK_TRS_DOC_IMMUTABLE: a posted cash count cannot be deleted', 'T41 INV-TRS-12 a posted cash count is never deleted');
+    PERFORM tp_expect($q$DELETE FROM treasury.petty_cash_claim WHERE status = 'posted'$q$,
+                      'HK_TRS_DOC_IMMUTABLE: only draft claims can be deleted', 'T41 INV-TRS-13 a posted petty cash claim is never deleted');
+    SELECT id INTO v_x FROM treasury.petty_cash_claim WHERE status = 'posted' LIMIT 1;
+    UPDATE treasury.petty_cash_claim SET replenished_by_transfer_id = (SELECT id FROM treasury.fund_transfer ORDER BY id LIMIT 1) WHERE id = v_x;
+    PERFORM tp_expect(format($q$UPDATE treasury.petty_cash_claim SET replenished_by_transfer_id = NULL WHERE id = %L$q$, v_x),
+                      'HK_TRS_IMMUTABLE_FIELD: replenishment link is set once', 'T41 INV-TRS-13 the replenishment link is set once');
+    -- برگ تازه unused؛ چک تازه با last_event_seq = 0 (INV-CHQ-07، INV-CHQ-03)
+    PERFORM tp_expect($q$INSERT INTO treasury.cheque_leaf (tenant_id, cheque_book_id, serial_no, state)
+                       SELECT core.current_tenant_id(), id, serial_to, 'issued' FROM treasury.cheque_book WHERE serial_from = 100001$q$,
+                      'HK_CHQ_LEAF_TRANSITION: a new leaf is unused', 'T41 INV-CHQ-07 a new leaf is unused');
+    PERFORM tp_expect(format($q$INSERT INTO treasury.cheque (tenant_id, company_id, direction, state, medium, sayad_id, amount, amount_base, due_date,
+                       received_from_party_id, sayad_state, origin, last_event_seq)
+                       VALUES (core.current_tenant_id(), %L, 'received', 'in_hand', 'paper', '4141414141414141', 10, 10, DATE '2026-05-01', %L, 'not_inquired', 'receipt', 1)$q$, CA, PC),
+                      'HK_CHQ_EVENT_SEQ: a new cheque starts with last_event_seq = 0', 'T41 INV-CHQ-03 a new cheque starts before its creation event');
+    -- نخستین رویداد گذار ایجاد است (INV-CHQ-03)
+    INSERT INTO treasury.cheque (tenant_id, id, company_id, direction, state, medium, sayad_id, amount, amount_base, issue_date, due_date, drawer_name,
+                                 received_from_party_id, sayad_state, origin)
+    VALUES (core.current_tenant_id(), v_c, CA, 'received', 'in_hand', 'paper', '4141414141414142', 1000, 1000, DATE '2026-04-10', DATE '2026-05-10', 'صادرکننده',
+            PC, 'not_inquired', 'receipt');
+    PERFORM tp_expect(format($q$INSERT INTO treasury.cheque_event (tenant_id, cheque_id, seq, kind, transition_code, from_state, to_state, event_date,
+                       collected_after, long_term_after, journal_id, bank_account_id, deposit_bank_after)
+                       VALUES (core.current_tenant_id(), %L, 1, 'transition', 'R2', 'in_hand', 'deposited', DATE '2026-04-11', 0, false, %L, %L, %L)$q$,
+                       v_c, tp_jr(CA, DATE '2026-04-11'), v_bk, v_bk),
+                      'HK_CHQ_TRANSITION: first event must be a creation transition', 'T41 INV-CHQ-03 the first event is a creation transition');
+    -- منبع وجه و مقادیر «پس از» گذار (INV-CHQ-04/05)
+    v_c2 := tp_recv_cheque('4141414141414143', 1000, PC, NULL);
+    PERFORM tp_expect(format($q$INSERT INTO treasury.cheque_event (tenant_id, cheque_id, seq, kind, transition_code, from_state, to_state, event_date,
+                       collected_after, long_term_after, journal_id)
+                       VALUES (core.current_tenant_id(), %L, 2, 'transition', 'R3B', 'in_hand', 'collected', DATE '2026-04-11', 1000, false, %L)$q$,
+                       v_c2, tp_jr(CA, DATE '2026-04-11')),
+                      'HK_CHQ_FUND_REQUIRED: transition R3B needs a bank account or cash box', 'T41 INV-CHQ-04 direct collection names its fund');
+    PERFORM tp_expect(format($q$INSERT INTO treasury.cheque_event (tenant_id, cheque_id, seq, kind, transition_code, from_state, to_state, event_date,
+                       collected_after, long_term_after, journal_id, cash_box_id)
+                       VALUES (core.current_tenant_id(), %L, 2, 'transition', 'R2', 'in_hand', 'deposited', DATE '2026-04-11', 0, false, %L, %L)$q$,
+                       v_c2, tp_jr(CA, DATE '2026-04-11'), v_cb),
+                      'HK_CHQ_FUND_REQUIRED: deposit needs a bank account', 'T41 INV-CHQ-04 a deposit goes to a bank account, not a cash box');
+    PERFORM tp_expect(format($q$INSERT INTO treasury.cheque_event (tenant_id, cheque_id, seq, kind, transition_code, from_state, to_state, event_date,
+                       collected_after, long_term_after, journal_id, bank_account_id, deposit_bank_after)
+                       VALUES (core.current_tenant_id(), %L, 2, 'transition', 'R2', 'in_hand', 'deposited', DATE '2026-04-11', 5, false, %L, %L, %L)$q$,
+                       v_c2, tp_jr(CA, DATE '2026-04-11'), v_bk, v_bk),
+                      'HK_CHQ_AFTER_VALUES: collected amount after deposit is inconsistent', 'T41 INV-CHQ-05 a deposit collects nothing');
+    PERFORM tp_expect(format($q$INSERT INTO treasury.cheque_event (tenant_id, cheque_id, seq, kind, transition_code, from_state, to_state, event_date,
+                       collected_after, long_term_after, journal_id, bank_account_id, deposit_bank_after, endorsee_after)
+                       VALUES (core.current_tenant_id(), %L, 2, 'transition', 'R2', 'in_hand', 'deposited', DATE '2026-04-11', 0, false, %L, %L, %L, %L)$q$,
+                       v_c2, tp_jr(CA, DATE '2026-04-11'), v_bk, v_bk, PS),
+                      'HK_CHQ_AFTER_VALUES: endorsee after deposit is inconsistent', 'T41 INV-CHQ-05 only endorsement sets the endorsee');
+    -- کارتخوان: RRN یک‌بار؛ تسویهٔ ثبت‌شده حذف نمی‌شود؛ پیش‌نویس ابطال نمی‌شود (INV-CRD-01/02)
+    PERFORM tp_expect($q$UPDATE treasury.card_txn SET rrn = '000000009991' WHERE rrn = '000000004101'$q$,
+                      'HK_TRS_IMMUTABLE_FIELD: rrn, stan and masked pan are set once', 'T41 INV-CRD-01 the RRN is set once');
+    PERFORM tp_expect($q$DELETE FROM treasury.card_settlement WHERE status = 'posted'$q$,
+                      'HK_TRS_DOC_IMMUTABLE: only draft settlements can be deleted', 'T41 INV-CRD-02 a posted settlement is never deleted');
+    PERFORM tp_expect($q$UPDATE treasury.card_settlement SET status = 'cancelled' WHERE id = (SELECT id FROM treasury.card_settlement WHERE status = 'draft' LIMIT 1)$q$,
+                      'HK_TRS_DOC_TRANSITION: a draft settlement is deleted, not cancelled', 'T41 INV-CRD-02 a draft settlement is deleted, not cancelled');
+    -- درگاه: پرداخت در وضعیت created آغاز می‌شود (INV-GW-01)
+    SELECT id INTO v_ga FROM treasury.gateway_account WHERE provider_code = 'payping' AND is_active LIMIT 1;
+    PERFORM tp_expect(format($q$INSERT INTO treasury.gateway_payment (tenant_id, company_id, gateway_account_id, provider_code, order_id, amount, api_amount,
+                       api_amount_unit, expires_at, state)
+                       VALUES (core.current_tenant_id(), %L, %L, 'payping', 'ORD-T41', 50000, 5000, 'IRT', now() + interval '1 hour', 'verified')$q$, CA, v_ga),
+                      'HK_GW_TRANSITION: a payment starts in state created', 'T41 INV-GW-01 a gateway payment starts in state created');
+    -- صورتحساب بانک: ورود و حساب سطر ثابت؛ قلم تطبیق فقط با undo گروه غیرفعال می‌شود (INV-BNK-04/05)
+    PERFORM tp_expect($q$UPDATE treasury.statement_line SET import_id = (SELECT i.id FROM treasury.statement_import i WHERE i.id <> statement_line.import_id
+                                                                          AND i.bank_account_id = statement_line.bank_account_id LIMIT 1)
+                       WHERE id = (SELECT l.id FROM treasury.statement_line l
+                                    WHERE EXISTS (SELECT 1 FROM treasury.statement_import i WHERE i.id <> l.import_id AND i.bank_account_id = l.bank_account_id) LIMIT 1)$q$,
+                      'HK_TRS_IMMUTABLE_FIELD: statement line import/account are fixed', 'T41 INV-BNK-04 a statement line stays in its import');
+    PERFORM tp_expect($q$UPDATE treasury.recon_match_item SET is_active = false
+                       WHERE id = (SELECT i.id FROM treasury.recon_match_item i JOIN treasury.recon_match m ON m.id = i.match_id
+                                    WHERE i.is_active AND m.status <> 'undone' LIMIT 1)$q$,
+                      'HK_BNK_MATCH_IMMUTABLE: match items are deactivated only by undoing their match', 'T41 INV-BNK-05 match items are deactivated only by undo');
+    RAISE EXCEPTION 'tp_rollback';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'tp_rollback' THEN RAISE; END IF;
+  END;
+END $$;
+
+-- ضمانت پرداختی اجراشده فقط با همان برگ issued خود و حساب بانکی دستهٔ آن به چک پرداخت می‌رسد (RV-TP-06، INV-CHQ-07؛ برگ و صیاد دیگر را
+-- پیش‌تر HK_CHQ_CONVERSION رد می‌کند، پس این‌جا همان برگ با حساب بانکی دیگر)
+DO $$
+DECLARE CA uuid := '4a000000-0000-7000-8000-0000000000c1'; PS uuid := '4a000000-0000-7000-8000-0000000000e2';
+        v_bk uuid := '4a000000-0000-7000-8000-000000000101'; v_g uuid := uuidv7(); v_l uuid; v_l2 uuid; v_s text;  -- v_l2: حساب بانکی BK3
+BEGIN
+  PERFORM tp_ctx('A');
+  BEGIN
+    SELECT l.id, coalesce(l.sayad_id, '4141414141414144') INTO v_l, v_s FROM treasury.cheque_leaf l JOIN treasury.cheque_book b ON b.id = l.cheque_book_id
+     WHERE b.bank_account_id = v_bk AND l.state = 'unused' ORDER BY l.serial_no LIMIT 1;
+    SELECT id INTO v_l2 FROM treasury.bank_account WHERE company_id = CA AND code = 'BK3';
+    PERFORM tp_assert(v_l IS NOT NULL AND v_l2 IS NOT NULL, 'T41 fixture: an unused leaf of BK1 and a second IRR bank account');
+    INSERT INTO treasury.cheque (tenant_id, id, company_id, direction, purpose, state, medium, sayad_id, amount, amount_base, due_date, bank_account_id,
+                                 cheque_leaf_id, payee_party_id, sayad_state, origin)
+    VALUES (core.current_tenant_id(), v_g, CA, 'issued', 'guarantee', 'issued', 'paper', v_s, 5000, 5000, DATE '2026-12-01', v_bk, v_l, PS,
+            'not_registered', 'manual');
+    INSERT INTO treasury.cheque_event (tenant_id, cheque_id, seq, kind, transition_code, to_state, event_date, collected_after, long_term_after, journal_id,
+                                       holding_account_id, holding_amount, holding_amount_base)
+    VALUES (core.current_tenant_id(), v_g, 1, 'transition', 'G4', 'issued', DATE '2026-04-15', 0, false,
+            tp_cj(v_g, 'G4', DATE '2026-04-15', NULL, NULL, NULL, jsonb_build_array(jsonb_build_object('a','8102','dr',5000,'d1',tp_pdim(PS)),
+                                                                                       jsonb_build_object('a','8202','cr',5000,'d1',tp_pdim(PS)))),
+            tp_acc(CA, '8102'), 5000, 5000);
+    INSERT INTO treasury.cheque_event (tenant_id, cheque_id, seq, kind, transition_code, from_state, to_state, event_date, collected_after, long_term_after, journal_id)
+    VALUES (core.current_tenant_id(), v_g, 2, 'transition', 'G6', 'issued', 'enforced', DATE '2026-04-20', 0, false,
+            tp_cj(v_g, 'G6', DATE '2026-04-20', NULL, NULL, NULL, jsonb_build_array(jsonb_build_object('a','8202','dr',5000,'d1',tp_pdim(PS)),
+                                                                                       jsonb_build_object('a','8102','cr',5000,'d1',tp_pdim(PS)))));
+    PERFORM tp_expect(format($q$INSERT INTO treasury.cheque (tenant_id, company_id, direction, state, medium, sayad_id, amount, amount_base, due_date, bank_account_id,
+                       cheque_leaf_id, payee_party_id, sayad_state, origin, converted_from_cheque_id)
+                       VALUES (core.current_tenant_id(), %L, 'issued', 'issued', 'paper', %L, 5000, 5000, DATE '2026-12-01', %L, %L, %L,
+                       'not_registered', 'payment', %L)$q$, CA, v_s, v_l2, v_l, PS, v_g),
+                      'HK_CHQ_LEAF_MISMATCH: a converted cheque keeps the issued leaf of its enforced guarantee', 'T41 RV-TP-06 a converted cheque keeps the leaf of its guarantee');
+    RAISE EXCEPTION 'tp_rollback';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'tp_rollback' THEN RAISE; END IF;
+  END;
+END $$;
+
+-- صندوق: روز کاری، شیفت بسته، سفارش باز، رسید، همگام‌سازی (INV-POS-03/04/05/10/11، INV-SYNC-03/05/09)
+DO $$
+DECLARE CA uuid := '4a000000-0000-7000-8000-0000000000c1'; BA2 uuid := '4a000000-0000-7000-8000-0000000000b2';
+        S1 uuid := '4a000000-0000-7000-8000-000000000901'; DA1 uuid := '4a000000-0000-7000-8000-0000000000d1'; DA2 uuid := '4a000000-0000-7000-8000-0000000000d2';
+        ESP uuid := '4a000000-0000-7000-8000-0000000000f2'; ESPV uuid := '4a000000-0000-7000-8000-0000000000f3';
+        v_bd uuid := uuidv7(); v_o uuid; v_ol uuid; v_nl uuid := uuidv7(); v_p jsonb; v_lines jsonb; v_oc uuid;
+BEGIN
+  PERFORM tp_ctx('A');
+  BEGIN
+    INSERT INTO pos.business_day (tenant_id, id, company_id, branch_id, business_date, opened_at) VALUES (core.current_tenant_id(), v_bd, CA, BA2, DATE '2026-06-01', now());
+    PERFORM tp_expect(format($q$UPDATE pos.business_day SET business_date = DATE '2026-06-02' WHERE id = %L$q$, v_bd),
+                      'HK_TRS_IMMUTABLE_FIELD: business day identity cannot change', 'T41 INV-POS-04 a business day keeps its branch and date');
+    PERFORM tp_expect(format($q$INSERT INTO pos.cash_movement (tenant_id, id, shift_id, kind, amount, reason, occurred_at, posting_key, cmd_id)
+                       VALUES (core.current_tenant_id(), uuidv7(), %L, 'pay_out', 10, 'آزمون', now(), 'purchase.expense', uuidv7())$q$, S1),
+                      'HK_POS_SHIFT_CLOSED: cash movements need an open shift', 'T41 INV-POS-03 no cash movement in a closed shift');
+    -- سفارش باز و سطرهایش
+    SELECT o.id, l.id INTO v_o, v_ol FROM pos.open_order o JOIN pos.open_order_line l ON l.order_id = o.id
+     WHERE o.status = 'open' AND l.status = 'pending' AND l.billed_qty >= 1 ORDER BY l.id LIMIT 1;
+    PERFORM tp_assert(v_ol IS NOT NULL, 'T41 fixture: a partly billed pending line of an open order');
+    PERFORM tp_expect(format($q$UPDATE pos.open_order SET opened_at = opened_at - interval '1 minute', version = version + 1 WHERE id = %L$q$, v_o),
+                      'HK_TRS_IMMUTABLE_FIELD: order identity cannot change', 'T41 INV-POS-10 an open order keeps its identity');
+    PERFORM tp_expect(format($q$UPDATE pos.open_order_line SET billed_qty = billed_qty - 1 WHERE id = %L$q$, v_ol),
+                      'HK_TRS_IMMUTABLE_FIELD: billed quantity of an order line only grows', 'T41 INV-POS-11 billed quantity never decreases');
+    PERFORM tp_expect(format($q$UPDATE pos.open_order_line SET line_no = 77 WHERE id = %L$q$, v_ol),
+                      'HK_TRS_IMMUTABLE_FIELD: order line identity cannot change', 'T41 INV-POS-10 an order line keeps its identity');
+    PERFORM tp_expect(format($q$UPDATE pos.open_order_line SET status = 'served' WHERE id = %L$q$, v_ol),
+                      'HK_POS_ORDER_LINE_STATE: order line pending -> served is not allowed', 'T41 INV-POS-10 a pending line is sent before it is served');
+    PERFORM tp_expect(format($q$UPDATE pos.open_order_line SET voided_after_send = true WHERE id = %L$q$, v_ol),
+                      'HK_TRS_IMMUTABLE_FIELD: voided_after_send is derived', 'T41 INV-POS-10 voided_after_send is derived from the transition');
+    -- تقسیم صورتحساب: شمارندهٔ سطر = جمع رسیدها، حتی اگر سقف ticket_line_apply رعایت شود (شمارندهٔ دستی ۱ + رسید ۱ ≤ ۳ ولی ≠ ۱)
+    INSERT INTO pos.open_order_line (tenant_id, id, order_id, line_no, item_id, variant_id, uom_id, qty, unit_price)
+    VALUES (core.current_tenant_id(), v_nl, v_o, 41, ESP, ESPV, '4a000000-0000-7000-8000-0000000000f1', 3, 100000);
+    UPDATE pos.open_order_line SET billed_qty = 1 WHERE id = v_nl;
+    PERFORM tp_expect(format($q$SELECT tp_ticket2('sale', 9301, %L, '[{"m":"cash","amt":"100000"}]', 100000, 0)$q$,
+                       jsonb_build_array(jsonb_build_object('no',1,'item',ESP,'var',ESPV,'qty',1,'price',100000,'net',100000,'ool',v_nl))),
+                      'HK_POS_SPLIT_EXCEEDS: order line .* is billed beyond its quantity', 'T41 INV-POS-11 the billed counter equals the sum of its tickets');
+    -- رسید اول ذخیره و سپس ثبت می‌شود (INV-POS-05)
+    v_lines := jsonb_build_array(jsonb_build_object('no',1,'item',ESP,'var',ESPV,'qty',1,'price',100000,'net',100000));
+    v_p := tp_ticket_prep('sale', 9302, v_lines, '[{"m":"cash","amt":"100000"}]', 100000, 0);
+    PERFORM tp_expect(format($q$INSERT INTO pos.ticket (tenant_id, id, company_id, branch_id, terminal_id, shift_id, business_day_id, device_id, cmd_id, kind, order_type,
+                       ticket_no, number_issued_id, customer_party_id, subtotal, tax_total, total, occurred_at, cashier_user_id, posting_status, posted_at)
+                       SELECT core.current_tenant_id(), %L, %L, '4a000000-0000-7000-8000-0000000000b1', '4a000000-0000-7000-8000-000000000701', %L,
+                              '4a000000-0000-7000-8000-000000000801', %L, %L, 'sale', 'retail', %L, %L, '4a000000-0000-7000-8000-0000000000e3', 100000, 0, 100000,
+                              occurred_at, '4a000000-0000-7000-8000-00000000a001', 'review', now() FROM pos.device_command WHERE cmd_id = %L$q$,
+                       v_p->>'t', CA, S1, DA1, v_p->>'cmd', v_p->>'no', v_p->>'num', v_p->>'cmd'),
+                      'HK_POS_TICKET_POSTING: a ticket is stored first and posted afterwards', 'T41 INV-POS-05 a ticket is stored pending and posted afterwards');
+    -- همگام‌سازی: دستگاه وضعیت ثابت؛ نتیجه pending ایجاد می‌شود، هویتش ثابت و نتیجهٔ نهایی تغییرناپذیر (INV-SYNC-03/05)
+    PERFORM tp_expect(format($q$UPDATE pos.device_sync_state SET device_id = %L WHERE device_id = %L$q$, DA2, DA1),
+                      'HK_TRS_IMMUTABLE_FIELD: sync state device cannot change', 'T41 INV-SYNC-05 sync state belongs to one device');
+    SELECT command_id INTO v_oc FROM pos.command_outcome WHERE status = 'applied' ORDER BY device_seq LIMIT 1;
+    PERFORM tp_expect(format($q$INSERT INTO pos.command_outcome (tenant_id, command_id, device_id, device_seq, status, processed_at)
+                       SELECT tenant_id, id, device_id, device_seq, 'applied', now() FROM pos.device_command WHERE id = %L$q$, v_oc),
+                      'HK_SYNC_OUTCOME: outcome rows are created pending and mirror their command', 'T41 INV-SYNC-03 outcome rows start pending');
+    PERFORM tp_expect(format($q$UPDATE pos.command_outcome SET device_seq = device_seq + 100000 WHERE command_id = %L$q$, v_oc),
+                      'HK_TRS_IMMUTABLE_FIELD: outcome identity cannot change', 'T41 INV-SYNC-03 an outcome keeps its command');
+    PERFORM tp_expect(format($q$UPDATE pos.command_outcome SET resolution_note = 'دستکاری' WHERE command_id = %L$q$, v_oc),
+                      'HK_SYNC_OUTCOME: final outcomes are immutable', 'T41 INV-SYNC-03 an applied outcome is immutable');
+    RAISE EXCEPTION 'tp_rollback';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'tp_rollback' THEN RAISE; END IF;
+  END;
+END $$;
+
+-- جریان دادهٔ پایه فقط‌افزودنی: لایهٔ دوم پشت GRANT (hk_app UPDATE ندارد)، پس با postgres (INV-SYNC-09)
+RESET ROLE;
+DO $$
+DECLARE v_scope text := 'branch:4a000000-0000-7000-8000-0000000000b2'; v_ver bigint;
+BEGIN
+  PERFORM tp_ctx('A');
+  BEGIN
+    v_ver := pos.bump_stream('prices', v_scope);
+    INSERT INTO pos.stream_change (tenant_id, stream, scope_key, version, entity_type, entity_id, op, payload)
+    VALUES (core.current_tenant_id(), 'prices', v_scope, v_ver, 'catalog.price', '4a000000-0000-7000-8000-0000000000f3', 'upsert', '{"price":"450000"}');
+    PERFORM tp_expect(format($q$UPDATE pos.stream_change SET op = 'delete' WHERE stream = 'prices' AND scope_key = %L$q$, v_scope),
+                      'HK_IMMUTABLE: stream changes are append-only', 'T41 INV-SYNC-09 stream changes are append-only even for the owner');
+    RAISE EXCEPTION 'tp_rollback';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'tp_rollback' THEN RAISE; END IF;
+  END;
+END $$;
+SET ROLE hk_app;
+
 -- ---------- T22 (INV-CHQ-14): زیردفتر چک = دفتر کل (ledger.check_control_accounts) در شرکت تمیز CA2 ----------
 DO $$
 DECLARE CA2 uuid := '4a000000-0000-7000-8000-0000000000c2'; PC uuid := '4a000000-0000-7000-8000-0000000000e1';
@@ -3077,6 +3708,115 @@ BEGIN
     PERFORM tp_jr(CA2, DATE '2026-04-25', jsonb_build_array(jsonb_build_object('a','1202','dr',1000,'d1',tp_pdim(PC)), jsonb_build_object('a','1201','cr',1000,'d1',tp_pdim(PC))));
     SELECT count(*) INTO v_n FROM ledger.check_control_accounts(CA2, DATE '2026-04-30') WHERE subledger_kind = 'cheque_receivable';
     PERFORM tp_assert(v_n >= 1, 'T22 INV-CHQ-14 GL posting without a cheque event is detected');
+    RAISE EXCEPTION 'tp_rollback';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'tp_rollback' THEN RAISE; END IF;
+  END;
+END $$;
+
+-- RV-TP-24: INV-CHQ-14 برای چک برگشتی (۱۲۰۴)، دریافتنی بلندمدت (۲۵۰۱) و پرداختنی جاری و بلندمدت (۳۱۰۲، ۴۱۰۳؛ ماهیت بستانکار) در CA2.
+-- هر سه حساب subledger_only {treasury, migration} با شخص اجباری‌اند؛ زیردفتر با علامت GL (پرداختنی منفی) و سند گذار سطر نگهداری را در
+-- سمت ماهیت حساب دارد (برای ۳۱۰۲/۴۱۰۳ بستانکار).
+DO $$
+DECLARE CA2 uuid := '4a000000-0000-7000-8000-0000000000c2'; PC uuid := '4a000000-0000-7000-8000-0000000000e1'; PS uuid := '4a000000-0000-7000-8000-0000000000e2';
+        v_bk uuid; v_bdim uuid; v_pdim uuid; v_sdim uuid; v_c2 uuid := uuidv7(); v_c3 uuid := uuidv7(); v_i uuid := uuidv7(); v_book uuid := uuidv7();
+        v_leaf uuid; v_leaf_sayad text;
+BEGIN
+  PERFORM tp_ctx('A');
+  SELECT id, dimension_value_id INTO v_bk, v_bdim FROM treasury.bank_account WHERE company_id = CA2 AND code = 'BK2';
+  v_pdim := tp_pdim(PC); v_sdim := tp_pdim(PS);
+  -- چک دریافتی ← واگذاری ← برگشت (R1، R2، R5): ارزش به «چک‌های برگشتی» ۱۲۰۴ با بُعد شخص
+  INSERT INTO treasury.cheque (tenant_id, id, company_id, direction, state, medium, sayad_id, amount, amount_base, due_date, received_from_party_id,
+                               sayad_state, origin)
+  VALUES (core.current_tenant_id(), v_c2, CA2, 'received', 'in_hand', 'electronic', '6161616161616161', 3000000, 3000000, DATE '2026-06-01', PC,
+          'not_inquired', 'receipt');
+  INSERT INTO treasury.cheque_event (tenant_id, cheque_id, seq, kind, transition_code, to_state, event_date, collected_after, long_term_after, journal_id,
+                                     holding_account_id, holding_dim_value_id, holding_amount, holding_amount_base)
+  VALUES (core.current_tenant_id(), v_c2, 1, 'transition', 'R1', 'in_hand', DATE '2026-04-11', 0, false,
+          tp_cj(v_c2, 'R1', DATE '2026-04-11', NULL, NULL, NULL, jsonb_build_array(jsonb_build_object('a','1202','dr',3000000,'d1',v_pdim), jsonb_build_object('a','1201','cr',3000000,'d1',v_pdim))),
+          tp_acc(CA2, '1202'), v_pdim, 3000000, 3000000);
+  INSERT INTO treasury.open_item (tenant_id, company_id, party_id, party_role, account_class, direction, source_module, source_doc_type,
+                                  source_doc_id, source_line_key, doc_date, due_date, currency, amount, amount_base, journal_id)
+  SELECT core.current_tenant_id(), CA2, PC, 'customer', 'receivable', 'credit', 'treasury', 'treasury.cheque', v_c2, 'r1:1',
+         DATE '2026-04-11', DATE '2026-04-11', 'IRR', 3000000, 3000000, journal_id FROM treasury.cheque_event WHERE cheque_id = v_c2 AND seq = 1;
+  INSERT INTO treasury.cheque_event (tenant_id, cheque_id, seq, kind, transition_code, from_state, to_state, event_date, collected_after, long_term_after,
+                                     journal_id, bank_account_id, deposit_bank_after, holding_account_id, holding_dim_value_id, holding_amount, holding_amount_base)
+  VALUES (core.current_tenant_id(), v_c2, 2, 'transition', 'R2', 'in_hand', 'deposited', DATE '2026-04-12', 0, false,
+          tp_cj(v_c2, 'R2', DATE '2026-04-12', NULL, NULL, NULL, jsonb_build_array(jsonb_build_object('a','1203','dr',3000000,'d1',v_bdim), jsonb_build_object('a','1202','cr',3000000,'d1',v_pdim))),
+          v_bk, v_bk, tp_acc(CA2, '1203'), v_bdim, 3000000, 3000000);
+  INSERT INTO treasury.cheque_event (tenant_id, cheque_id, seq, kind, transition_code, from_state, to_state, event_date, collected_after, long_term_after,
+                                     journal_id, deposit_bank_after, holding_account_id, holding_dim_value_id, holding_amount, holding_amount_base)
+  VALUES (core.current_tenant_id(), v_c2, 3, 'transition', 'R5', 'deposited', 'bounced', DATE '2026-04-14', 0, false,
+          tp_cj(v_c2, 'R5', DATE '2026-04-14', NULL, NULL, NULL, jsonb_build_array(jsonb_build_object('a','1204','dr',3000000,'d1',v_pdim), jsonb_build_object('a','1203','cr',3000000,'d1',v_bdim))),
+          v_bk, tp_acc(CA2, '1204'), v_pdim, 3000000, 3000000);
+  -- چک دریافتی بلندمدت (R1 به ۲۵۰۱)
+  INSERT INTO treasury.cheque (tenant_id, id, company_id, direction, state, medium, sayad_id, amount, amount_base, due_date, received_from_party_id,
+                               sayad_state, origin, is_long_term)
+  VALUES (core.current_tenant_id(), v_c3, CA2, 'received', 'in_hand', 'electronic', '6262626262626262', 4000000, 4000000, DATE '2027-06-01', PC,
+          'not_inquired', 'receipt', true);
+  INSERT INTO treasury.cheque_event (tenant_id, cheque_id, seq, kind, transition_code, to_state, event_date, collected_after, long_term_after, journal_id,
+                                     holding_account_id, holding_dim_value_id, holding_amount, holding_amount_base)
+  VALUES (core.current_tenant_id(), v_c3, 1, 'transition', 'R1', 'in_hand', DATE '2026-04-11', 0, true,
+          tp_cj(v_c3, 'R1', DATE '2026-04-11', NULL, NULL, NULL, jsonb_build_array(jsonb_build_object('a','2501','dr',4000000,'d1',v_pdim), jsonb_build_object('a','1201','cr',4000000,'d1',v_pdim))),
+          tp_acc(CA2, '2501'), v_pdim, 4000000, 4000000);
+  INSERT INTO treasury.open_item (tenant_id, company_id, party_id, party_role, account_class, direction, source_module, source_doc_type,
+                                  source_doc_id, source_line_key, doc_date, due_date, currency, amount, amount_base, journal_id)
+  SELECT core.current_tenant_id(), CA2, PC, 'customer', 'receivable', 'credit', 'treasury', 'treasury.cheque', v_c3, 'r1:1',
+         DATE '2026-04-11', DATE '2026-04-11', 'IRR', 4000000, 4000000, journal_id FROM treasury.cheque_event WHERE cheque_id = v_c3 AND seq = 1;
+  -- چک پرداختی بلندمدت (P1: بد پرداختنی تجاری / بس اسناد پرداختنی بلندمدت ۴۱۰۳)، سپس انتقال به جاری (P7: ۴۱۰۳ → ۳۱۰۲)
+  INSERT INTO treasury.cheque_book (tenant_id, id, company_id, bank_account_id, medium, series, serial_from, serial_to, received_on)
+  VALUES (core.current_tenant_id(), v_book, CA2, v_bk, 'paper', '24', 240001, 240005, DATE '2026-03-25');
+  INSERT INTO treasury.cheque_leaf (tenant_id, cheque_book_id, serial_no, sayad_id)
+  SELECT core.current_tenant_id(), v_book, g, lpad((2434567800000000 + g)::text, 16, '0') FROM generate_series(240001, 240005) g;
+  SELECT id, sayad_id INTO v_leaf, v_leaf_sayad FROM treasury.cheque_leaf WHERE cheque_book_id = v_book AND serial_no = 240001;
+  INSERT INTO treasury.cheque (tenant_id, id, company_id, direction, state, medium, sayad_id, amount, amount_base, due_date, bank_account_id,
+                               cheque_leaf_id, payee_party_id, sayad_state, origin, is_long_term)
+  VALUES (core.current_tenant_id(), v_i, CA2, 'issued', 'issued', 'paper', v_leaf_sayad, 5000000, 5000000, DATE '2027-07-01', v_bk, v_leaf, PS,
+          'not_registered', 'payment', true);
+  PERFORM tp_expect(format($q$INSERT INTO treasury.cheque_event (tenant_id, cheque_id, seq, kind, transition_code, to_state, event_date, collected_after, long_term_after,
+                     journal_id, holding_account_id, holding_dim_value_id, holding_amount, holding_amount_base)
+                     VALUES (core.current_tenant_id(), %L, 1, 'transition', 'P1', 'issued', DATE '2026-04-15', 0, true,
+                             tp_cj(%L, 'P1', DATE '2026-04-15', NULL, NULL, NULL, '[{"a":"4103","dr":5000000,"d1":"%s"},{"a":"3101","cr":5000000,"d1":"%s"}]'::jsonb),
+                             %L, %L, 5000000, 5000000)$q$, v_i, v_i, v_sdim, v_sdim, tp_acc(CA2, '4103'), v_sdim),
+                    'HK_CHQ_JOURNAL_SOURCE', 'T22 RV-TP-24 the issue journal credits the notes payable holding account (its normal side)');
+  INSERT INTO treasury.cheque_event (tenant_id, cheque_id, seq, kind, transition_code, to_state, event_date, collected_after, long_term_after, journal_id,
+                                     holding_account_id, holding_dim_value_id, holding_amount, holding_amount_base)
+  VALUES (core.current_tenant_id(), v_i, 1, 'transition', 'P1', 'issued', DATE '2026-04-15', 0, true,
+          tp_cj(v_i, 'P1', DATE '2026-04-15', NULL, NULL, NULL, jsonb_build_array(jsonb_build_object('a','3101','dr',5000000,'d1',v_sdim), jsonb_build_object('a','4103','cr',5000000,'d1',v_sdim))),
+          tp_acc(CA2, '4103'), v_sdim, 5000000, 5000000);
+  INSERT INTO treasury.open_item (tenant_id, company_id, party_id, party_role, account_class, direction, source_module, source_doc_type,
+                                  source_doc_id, source_line_key, doc_date, due_date, currency, amount, amount_base, journal_id)
+  SELECT core.current_tenant_id(), CA2, PS, 'supplier', 'payable', 'debit', 'treasury', 'treasury.cheque', v_i, 'p1:1',
+         DATE '2026-04-15', DATE '2026-04-15', 'IRR', 5000000, 5000000, journal_id FROM treasury.cheque_event WHERE cheque_id = v_i AND seq = 1;
+  INSERT INTO treasury.cheque_event (tenant_id, cheque_id, seq, kind, transition_code, from_state, to_state, event_date, collected_after, long_term_after, journal_id,
+                                     holding_account_id, holding_dim_value_id, holding_amount, holding_amount_base)
+  VALUES (core.current_tenant_id(), v_i, 2, 'transition', 'P7', 'issued', 'issued', DATE '2026-05-05', 0, false,
+          tp_cj(v_i, 'P7', DATE '2026-05-05', NULL, NULL, NULL, jsonb_build_array(jsonb_build_object('a','4103','dr',5000000,'d1',v_sdim), jsonb_build_object('a','3102','cr',5000000,'d1',v_sdim))),
+          tp_acc(CA2, '3102'), v_sdim, 5000000, 5000000);
+END $$;
+DO $$
+DECLARE CA2 uuid := '4a000000-0000-7000-8000-0000000000c2'; PS uuid := '4a000000-0000-7000-8000-0000000000e2'; PC uuid := '4a000000-0000-7000-8000-0000000000e1';
+        v_n int; v_bad text; d date;
+BEGIN
+  PERFORM tp_ctx('A');
+  FOREACH d IN ARRAY ARRAY[DATE '2026-04-11', DATE '2026-04-13', DATE '2026-04-20', DATE '2026-05-10'] LOOP
+    SELECT count(*), string_agg(subledger_kind || ':' || coalesce(gl_base, 0) || '/' || coalesce(sub_base, 0), ', ') INTO v_n, v_bad
+      FROM ledger.check_control_accounts(CA2, d) WHERE subledger_kind IN ('cheque_receivable','cheque_payable');
+    PERFORM tp_assert(v_n = 0, format('T22 RV-TP-24 INV-CHQ-14 bounced, long-term and payable cheques = GL as of %s: %s', d, coalesce(v_bad, '')));
+  END LOOP;
+  PERFORM tp_assert((SELECT balance_base FROM treasury.subledger_cheque_receivable(CA2, DATE '2026-04-20') WHERE account_id = tp_acc(CA2, '1204')) = 3000000
+                    AND (SELECT balance_base FROM treasury.subledger_cheque_receivable(CA2, DATE '2026-04-20') WHERE account_id = tp_acc(CA2, '2501')) = 4000000,
+                    'T22 RV-TP-24 bounced (1204) and long-term (2501) cheques are in the receivable cheque subledger');
+  PERFORM tp_assert((SELECT balance_base FROM treasury.subledger_cheque_payable(CA2, DATE '2026-04-20')) = -5000000
+                    AND (SELECT account_id FROM treasury.subledger_cheque_payable(CA2, DATE '2026-04-20')) = tp_acc(CA2, '4103')
+                    AND (SELECT account_id FROM treasury.subledger_cheque_payable(CA2, DATE '2026-05-10')) = tp_acc(CA2, '3102'),
+                    'T22 RV-TP-24 issued cheques sit on 4103 then 3102 with the credit (GL) sign');
+  -- سند بی‌رویداد روی ۱۲۰۴ و ۴۱۰۳ کشف می‌شود
+  BEGIN
+    PERFORM tp_jr(CA2, DATE '2026-04-25', jsonb_build_array(jsonb_build_object('a','1204','dr',1000,'d1',tp_pdim(PC)), jsonb_build_object('a','1201','cr',1000,'d1',tp_pdim(PC))));
+    PERFORM tp_jr(CA2, DATE '2026-04-25', jsonb_build_array(jsonb_build_object('a','3101','dr',2000,'d1',tp_pdim(PS)), jsonb_build_object('a','4103','cr',2000,'d1',tp_pdim(PS))));
+    SELECT count(*) INTO v_n FROM ledger.check_control_accounts(CA2, DATE '2026-04-30') WHERE subledger_kind IN ('cheque_receivable','cheque_payable');
+    PERFORM tp_assert(v_n = 2, 'T22 RV-TP-24 GL postings on 1204 and 4103 without a cheque event are both detected (' || v_n || ')');
     RAISE EXCEPTION 'tp_rollback';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'tp_rollback' THEN RAISE; END IF;
@@ -3139,6 +3879,154 @@ BEGIN
                     'T21 readonly still reads the non-secret columns');
   PERFORM tp_expect($q$INSERT INTO treasury.recon_rule (tenant_id, company_id, name, pattern, action)
                      VALUES (core.current_tenant_id(), '4a000000-0000-7000-8000-0000000000c1', 'r', 'x', 'suggest')$q$, 'permission denied', 'T21 readonly cannot write');
+END $$;
+RESET ROLE;
+
+-- ---------- T40 (RV-X2-09؛ 01 §5-6): مستأجر فقط‌خواندنی — فروش آفلاین پیش از status_since ثبت می‌شود، فرمان دیرتر به review ----------
+-- مستأجر B (پس از T20 و T21، تا شمارش‌های جداسازی دست نخورد): پایانه، شیفت و یک فرمان آیندهٔ دستگاه (ساعت جلو) پیش از read_only؛
+-- سپس read_only: مسیر pos.sync.push و کار pos.command.process (فهرست مجاز حصار نوشتن core) با سد occurred_at ≤ status_since.
+-- سرتاسری (سند مؤدیان ساخته و ارسال می‌شود) در §۹-۴/§۹-۵ و 99 C4 است؛ این گروه سدهای پایگاه داده‌ای همین بخش را می‌سنجد.
+BEGIN;
+SELECT set_config('app.tenant_id', '4b000000-0000-7000-8000-000000000001', true),
+       set_config('app.user_id', '4b000000-0000-7000-8000-00000000a001', true);
+INSERT INTO catalog.uom (tenant_id, id, code, name, dimension) VALUES
+  ('4b000000-0000-7000-8000-000000000001', '4b000000-0000-7000-8000-0000000000f1', 'PCS', 'عدد', 'count');
+INSERT INTO catalog.item (tenant_id, id, code, name, item_type, base_uom_id) VALUES
+  ('4b000000-0000-7000-8000-000000000001', '4b000000-0000-7000-8000-0000000000f2', 'ESP', 'اسپرسو', 'non_stock', '4b000000-0000-7000-8000-0000000000f1');
+INSERT INTO catalog.item_variant (tenant_id, id, item_id, code, is_default) VALUES
+  ('4b000000-0000-7000-8000-000000000001', '4b000000-0000-7000-8000-0000000000f3', '4b000000-0000-7000-8000-0000000000f2', 'ESP', true);
+INSERT INTO catalog.item_uom (tenant_id, item_id, uom_id, factor, is_base) VALUES
+  ('4b000000-0000-7000-8000-000000000001', '4b000000-0000-7000-8000-0000000000f2', '4b000000-0000-7000-8000-0000000000f1', 1, true);
+INSERT INTO treasury.cash_box (tenant_id, id, company_id, branch_id, code, name, kind) VALUES
+  ('4b000000-0000-7000-8000-000000000001', '4b000000-0000-7000-8000-000000000201', '4b000000-0000-7000-8000-0000000000c1',
+   '4b000000-0000-7000-8000-0000000000b1', 'POSB', 'کشوی صندوق ب', 'pos_drawer');
+INSERT INTO pos.terminal (tenant_id, id, company_id, branch_id, code, name, device_id, cash_box_id, receipt_series_id, walk_in_party_id) VALUES
+  ('4b000000-0000-7000-8000-000000000001', '4b000000-0000-7000-8000-000000000701', '4b000000-0000-7000-8000-0000000000c1',
+   '4b000000-0000-7000-8000-0000000000b1', 'TB', 'صندوق ب', '4b000000-0000-7000-8000-0000000000d1', '4b000000-0000-7000-8000-000000000201',
+   '4b000000-0000-7000-8000-000000000501', '4b000000-0000-7000-8000-0000000000e3');
+INSERT INTO pos.device_sync_state (tenant_id, device_id, terminal_id, last_hash) VALUES
+  ('4b000000-0000-7000-8000-000000000001', '4b000000-0000-7000-8000-0000000000d1', '4b000000-0000-7000-8000-000000000701',
+   pos.genesis_hash('4b000000-0000-7000-8000-0000000000d1'));
+INSERT INTO pos.business_day (tenant_id, id, company_id, branch_id, business_date, opened_at, opened_by) VALUES
+  ('4b000000-0000-7000-8000-000000000001', '4b000000-0000-7000-8000-000000000801', '4b000000-0000-7000-8000-0000000000c1',
+   '4b000000-0000-7000-8000-0000000000b1', DATE '2026-04-05', timestamptz '2026-04-05 08:00+03:30', '4b000000-0000-7000-8000-00000000a001');
+INSERT INTO pos.shift (tenant_id, id, company_id, branch_id, terminal_id, business_day_id, cash_box_id, opened_by, opened_at, opening_float, open_cmd_id) VALUES
+  ('4b000000-0000-7000-8000-000000000001', '4b000000-0000-7000-8000-000000000901', '4b000000-0000-7000-8000-0000000000c1',
+   '4b000000-0000-7000-8000-0000000000b1', '4b000000-0000-7000-8000-000000000701', '4b000000-0000-7000-8000-000000000801',
+   '4b000000-0000-7000-8000-000000000201', '4b000000-0000-7000-8000-00000000a001', timestamptz '2026-04-05 08:05+03:30', 0, uuidv7());
+INSERT INTO core.job (tenant_id, id, queue, kind, payload) VALUES
+  ('4b000000-0000-7000-8000-000000000001', '4b000000-0000-7000-8000-0000000004a1', 'sync', 'pos.command.process', '{"device":"4b000000-0000-7000-8000-0000000000d1"}');
+COMMIT;
+-- کمکی: فرمان فروش + شماره + رسید یک‌سطری مستأجر B (p_store = false: فقط فرمان)
+CREATE OR REPLACE FUNCTION public.tp_b_ticket(p_t uuid, p_cmd uuid, p_no int) RETURNS uuid
+LANGUAGE plpgsql AS $$
+DECLARE DB1 uuid := '4b000000-0000-7000-8000-0000000000d1'; v_num uuid; v_no text := 'B1-' || lpad(p_no::text, 6, '0');
+BEGIN
+  v_num := core.number_record_external('4b000000-0000-7000-8000-000000000501', 'all', p_no, v_no, 'pos.ticket', p_t, DB1);
+  INSERT INTO pos.ticket (tenant_id, id, company_id, branch_id, terminal_id, shift_id, business_day_id, device_id, cmd_id, kind, order_type, ticket_no,
+                          number_issued_id, customer_party_id, subtotal, total, occurred_at, cashier_user_id)
+  VALUES (core.current_tenant_id(), p_t, '4b000000-0000-7000-8000-0000000000c1', '4b000000-0000-7000-8000-0000000000b1',
+          '4b000000-0000-7000-8000-000000000701', '4b000000-0000-7000-8000-000000000901', '4b000000-0000-7000-8000-000000000801', DB1, p_cmd,
+          'sale', 'retail', v_no, v_num, '4b000000-0000-7000-8000-0000000000e3', 450000, 450000,
+          (SELECT occurred_at FROM pos.device_command WHERE cmd_id = p_cmd), '4b000000-0000-7000-8000-00000000a001');
+  INSERT INTO pos.ticket_line (tenant_id, ticket_id, line_no, direction, item_id, variant_id, uom_id, qty, unit_price, price_source, line_gross, line_net)
+  VALUES (core.current_tenant_id(), p_t, 1, 'sale', '4b000000-0000-7000-8000-0000000000f2', '4b000000-0000-7000-8000-0000000000f3',
+          '4b000000-0000-7000-8000-0000000000f1', 1, 450000, 'list', 450000, 450000);
+  INSERT INTO pos.ticket_payment (tenant_id, ticket_id, line_no, method, amount, tendered) VALUES (core.current_tenant_id(), p_t, 1, 'cash', 450000, 450000);
+  RETURN p_t;
+END $$;
+CREATE OR REPLACE FUNCTION public.tp_b_payload(p_t uuid) RETURNS jsonb
+LANGUAGE sql IMMUTABLE AS $$
+  SELECT jsonb_build_object('ticket_id', p_t, 'subtotal', '450000', 'tax_total', '0', 'tip_amount', '0', 'total', '450000', 'amount_unit', 'IRR',
+                            'lines', '[{"line_no":1}]'::jsonb, 'payments', '[{"method":"cash","amount":"450000"}]'::jsonb)
+$$;
+GRANT EXECUTE ON FUNCTION public.tp_b_ticket(uuid, uuid, int), public.tp_b_payload(uuid) TO hk_app;
+SET ROLE hk_app;
+-- پیش از read_only: فرمان C با ساعت جلوی دستگاه (occurred_at دو ساعت بعد) ذخیره و رسیدش ساخته می‌شود
+DO $$
+DECLARE DB1 uuid := '4b000000-0000-7000-8000-0000000000d1'; v_tc uuid := uuidv7(); v_cc uuid := uuidv7();
+BEGIN
+  PERFORM tp_ctx('B');
+  PERFORM tp_cmd(DB1, 'sale.completed', tp_b_payload(v_tc), tp_batch(DB1, 1, 1), now() + interval '2 hours', v_cc);
+  PERFORM tp_b_ticket(v_tc, v_cc, 1);
+  INSERT INTO public.t40_keys VALUES ('ro_c', jsonb_build_object('t', v_tc, 'cmd', v_cc)) ON CONFLICT (name) DO UPDATE SET val = EXCLUDED.val;
+END $$;
+RESET ROLE;
+UPDATE core.tenant SET status = 'read_only' WHERE id = '4b000000-0000-7000-8000-000000000001';
+SET ROLE hk_app;
+DO $$
+DECLARE DB1 uuid := '4b000000-0000-7000-8000-0000000000d1'; v_since timestamptz; v_b uuid; v_ta uuid := uuidv7(); v_tb uuid := uuidv7();
+        v_ca uuid := uuidv7(); v_cb uuid := uuidv7(); j core.job; k jsonb; v_oa uuid; v_ob uuid;
+BEGIN
+  PERFORM tp_ctx('B');
+  SELECT status_since INTO v_since FROM core.tenant WHERE id = core.current_tenant_id();
+  PERFORM tp_assert((SELECT status FROM core.tenant WHERE id = core.current_tenant_id()) = 'read_only', 'T40 tenant B is read_only');
+  -- مسیر بی حوزه حصار می‌خورد؛ مسیر pos.sync.push در فهرست مجاز است (دستگاه صفش را از دست نمی‌دهد)
+  PERFORM tp_expect(format($q$SELECT tp_batch(%L, 2, 2)$q$, DB1), 'HK_TENANT_READ_ONLY', 'T40 RV-X2-09 a read_only tenant refuses writes outside the allowlist');
+  PERFORM set_config('hk.tenant_write_scope', 'route:pos.sync.push', true);
+  v_b := tp_batch(DB1, 2, 2);
+  PERFORM tp_cmd(DB1, 'sale.completed', tp_b_payload(v_ta), v_b, v_since - interval '1 hour', v_ca);   -- پیش از خروج از active
+  PERFORM tp_cmd(DB1, 'sale.completed', tp_b_payload(v_tb), v_b, now() + interval '1 minute', v_cb);   -- پس از آن
+  PERFORM tp_assert((SELECT last_seq FROM pos.device_sync_state WHERE device_id = DB1) = 3, 'T40 RV-X2-09 pos.sync.push stores offline commands of a read_only tenant');
+  -- کار pos.command.process (claim با dispatcher؛ حوزهٔ job با توکن قفل)
+  SET LOCAL ROLE hk_dispatcher;
+  PERFORM set_config('app.tenant_id', '', true);
+  SELECT * INTO j FROM core.job_claim(ARRAY['sync'], 'w40', 10, 60, 10) x WHERE x.id = '4b000000-0000-7000-8000-0000000004a1';
+  SET LOCAL ROLE hk_app;
+  PERFORM tp_ctx('B');
+  PERFORM tp_assert(j.status = 'running', 'T40 RV-X2-09 pos.command.process is claimed for a read_only tenant');
+  PERFORM set_config('hk.tenant_write_scope', 'job:' || j.id, true);
+  PERFORM set_config('app.job_lock_token', j.lock_token::text, true);
+  -- فرمان پیش از status_since: رسید ساخته و نتیجه applied
+  PERFORM tp_b_ticket(v_ta, v_ca, 2);
+  SELECT o.id INTO v_oa FROM pos.command_outcome o JOIN pos.device_command c ON c.id = o.command_id WHERE c.cmd_id = v_ca;
+  SELECT o.id INTO v_ob FROM pos.command_outcome o JOIN pos.device_command c ON c.id = o.command_id WHERE c.cmd_id = v_cb;
+  -- فرمان C (ساعت جلوی دستگاه؛ occurred_at پس از status_since) پیش از A در دنباله است: review با همان کد، و A پشت آن نمی‌ماند
+  UPDATE pos.command_outcome SET status = 'review', processed_at = now(), error_code = 'pos.tenant_read_only'
+   WHERE id = (SELECT o.id FROM pos.command_outcome o JOIN pos.device_command c ON c.id = o.command_id
+                WHERE c.device_id = DB1 AND c.device_seq = 1);
+  UPDATE pos.command_outcome SET status = 'applied', processed_at = now() WHERE id = v_oa;
+  PERFORM tp_assert((SELECT status FROM pos.command_outcome WHERE id = v_oa) = 'applied' AND EXISTS (SELECT 1 FROM pos.ticket WHERE id = v_ta),
+                    'T40 RV-X2-09 a command that occurred before status_since is stored and applied in read_only');
+  -- فرمان پس از status_since: رسید، اعمال و ثبت رد؛ review با کد pos.tenant_read_only؛ تا active نشدن دوباره pending نمی‌شود
+  PERFORM tp_expect(format($q$SELECT tp_b_ticket(%L, %L, 3)$q$, v_tb, v_cb), 'HK_POS_TENANT_READ_ONLY',
+                    'T40 RV-X2-09 a command that occurred after status_since is not processed while the tenant is read_only');
+  PERFORM tp_expect(format($q$UPDATE pos.command_outcome SET status = 'applied', processed_at = now() WHERE id = %L$q$, v_ob), 'HK_POS_TENANT_READ_ONLY',
+                    'T40 RV-X2-09 a later command is never applied while the tenant is read_only');
+  UPDATE pos.command_outcome SET status = 'review', processed_at = now(), error_code = 'pos.tenant_read_only' WHERE id = v_ob;
+  PERFORM tp_expect(format($q$UPDATE pos.command_outcome SET status = 'pending' WHERE id = %L$q$, v_ob), 'HK_SYNC_OUTCOME',
+                    'T40 RV-X2-09 a tenant_read_only review is re-queued only after the tenant is active again');
+  SELECT val INTO k FROM public.t40_keys WHERE name = 'ro_c';
+  PERFORM tp_expect(format($q$UPDATE pos.ticket SET posting_status = 'posted', posted_at = now(), sales_doc_id = uuidv7() WHERE id = %L$q$, k->>'t'),
+                    'HK_POS_TENANT_READ_ONLY', 'T40 RV-X2-09 a ticket that occurred after status_since is not posted while the tenant is read_only');
+  INSERT INTO public.t40_keys VALUES ('ro', jsonb_build_object('tb', v_tb, 'cb', v_cb, 'ob', v_ob)) ON CONFLICT (name) DO UPDATE SET val = EXCLUDED.val;
+END $$;
+-- exporting: حتی مسیر مجاز pos.sync.push حصار می‌خورد (۴۲۳؛ دستگاه صفش را نگه می‌دارد)
+RESET ROLE;
+UPDATE core.tenant SET status = 'exporting' WHERE id = '4b000000-0000-7000-8000-000000000001';
+SET ROLE hk_app;
+DO $$
+BEGIN
+  PERFORM tp_ctx('B');
+  PERFORM set_config('hk.tenant_write_scope', 'route:pos.sync.push', true);
+  PERFORM tp_expect($q$SELECT tp_batch('4b000000-0000-7000-8000-0000000000d1', 4, 1)$q$, 'HK_TENANT_READ_ONLY',
+                    'T40 RV-X2-09 an exporting tenant refuses even pos.sync.push');
+END $$;
+-- بازگشت به active: review با کد tenant_read_only دوباره pending و پردازش می‌شود
+RESET ROLE;
+UPDATE core.tenant SET status = 'active' WHERE id = '4b000000-0000-7000-8000-000000000001';
+SET ROLE hk_app;
+DO $$
+DECLARE k jsonb;
+BEGIN
+  PERFORM tp_ctx('B');
+  SELECT val INTO k FROM public.t40_keys WHERE name = 'ro';
+  UPDATE pos.command_outcome SET status = 'pending', error_code = NULL WHERE id = (k->>'ob')::uuid;
+  PERFORM tp_b_ticket((k->>'tb')::uuid, (k->>'cb')::uuid, 3);
+  UPDATE pos.command_outcome SET status = 'applied', processed_at = now() WHERE id = (k->>'ob')::uuid;
+  PERFORM tp_assert((SELECT status FROM pos.command_outcome WHERE id = (k->>'ob')::uuid) = 'applied'
+                    AND EXISTS (SELECT 1 FROM pos.ticket WHERE id = (k->>'tb')::uuid),
+                    'T40 RV-X2-09 after reactivation the parked command is processed in device order');
 END $$;
 RESET ROLE;
 

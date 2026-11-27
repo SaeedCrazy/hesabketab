@@ -972,6 +972,18 @@ BEGIN
     $q$INSERT INTO catalog.item (tenant_id, code, name, item_type, base_uom_id, usage_locked_at) VALUES ('25a00000-0000-7000-8000-000000000001','LK-1','x','stock','25a00000-0000-7000-8000-00000000c001',now())$q$, 'HK_CATALOG_ITEM_LOCK_ON_INSERT');
   UPDATE catalog.item SET usage_locked_at = now()
    WHERE id IN ('25a00000-0000-7000-8000-00000000c101','25a00000-0000-7000-8000-00000000c102','25a00000-0000-7000-8000-00000000c108');
+  -- RV-MD-01: قفل را پایگاه داده در نخستین استفاده می‌گذارد (تریگرهای بخش ۰۵) و رویداد catalog.item.locked همان‌جا و یک بار
+  -- در outbox نوشته می‌شود؛ به‌روزرسانی دوبارهٔ کالای قفل‌شده (بی تغییر قفل) رویداد تازه نمی‌سازد.
+  IF to_regclass('core.outbox_event') IS NOT NULL THEN
+    UPDATE catalog.item SET usage_locked_at = usage_locked_at, name = name WHERE id = '25a00000-0000-7000-8000-00000000c101';
+    PERFORM public.md_assert((SELECT count(*) FROM core.outbox_event o
+                               WHERE o.event_type = 'catalog.item.locked' AND o.aggregate_type = 'catalog.item'
+                                 AND o.aggregate_id IN ('25a00000-0000-7000-8000-00000000c101','25a00000-0000-7000-8000-00000000c102',
+                                                        '25a00000-0000-7000-8000-00000000c108')
+                                 AND (o.payload ->> 'item_id')::uuid = o.aggregate_id AND o.payload ? 'locked_at') = 3
+                             AND (SELECT count(*) FROM core.outbox_event o WHERE o.event_type = 'catalog.item.locked') = 3,
+                             'RV-MD-01 first use writes exactly one catalog.item.locked event per item, in the same transaction');
+  END IF;
   PERFORM public.md_expect_error('INV-CAT-06 base uom frozen',
     $q$UPDATE catalog.item SET base_uom_id = '25a00000-0000-7000-8000-00000000c002' WHERE id = '25a00000-0000-7000-8000-00000000c101'$q$, 'HK_CATALOG_ITEM_LOCKED');
   PERFORM public.md_expect_error('INV-CAT-06 unlock',
@@ -996,6 +1008,25 @@ BEGIN
    WHERE id = '25a00000-0000-7000-8000-00000000c136';
   INSERT INTO catalog.item_variant (tenant_id, item_id, code, axis1_value_id) VALUES
     (t, '25a00000-0000-7000-8000-00000000c108', 'TSHIRT-41', '25a00000-0000-7000-8000-00000000c022');
+END $$;
+
+-- ---------- T13b (RV-X3-12، 07:CR-CMP-26): شناسهٔ رهگیری کالا — جای اختیاری بی‌قاعده ----------
+DO $$
+BEGIN
+  PERFORM set_config('app.tenant_id', '25a00000-0000-7000-8000-000000000001', true);
+  -- اختیاری: همهٔ کالاهای fixture بی آن ساخته شده‌اند؛ پس از قفل هم قابل ویرایش است (جزو فیلدهای منجمد D-M18 نیست)
+  PERFORM public.md_assert((SELECT bool_and(trade_tracking_code IS NULL) FROM catalog.item), 'RV-X3-12 tracking code is optional (NULL by default)');
+  UPDATE catalog.item SET trade_tracking_code = 'IRC-1234567890.A/1' WHERE id = '25a00000-0000-7000-8000-00000000c101';
+  PERFORM public.md_assert((SELECT bool_and(trade_tracking_code = 'IRC-1234567890.A/1') FROM catalog.v_sku
+                             WHERE item_id = '25a00000-0000-7000-8000-00000000c101'),
+                           'RV-X3-12 a locked item accepts a tracking code and v_sku exposes it on every SKU');
+  PERFORM public.md_expect_error('RV-X3-12 tracking code with Persian digits or spaces is rejected (normalize first)',
+    $q$UPDATE catalog.item SET trade_tracking_code = '۱۲۳ ۴۵' WHERE id = '25a00000-0000-7000-8000-00000000c101'$q$,
+    'item_trade_tracking_code_check');
+  -- بی یکتایی: دو کالا می‌توانند شناسهٔ یکسان داشته باشند تا قاعدهٔ Q-CMP-14 روشن شود
+  UPDATE catalog.item SET trade_tracking_code = 'IRC-1234567890.A/1' WHERE id = '25a00000-0000-7000-8000-00000000c104';
+  UPDATE catalog.item SET trade_tracking_code = NULL
+   WHERE id IN ('25a00000-0000-7000-8000-00000000c101','25a00000-0000-7000-8000-00000000c104');
 END $$;
 DO $$
 BEGIN
@@ -1801,6 +1832,16 @@ BEGIN
   SELECT count(*) INTO n FROM pg_trigger WHERE tgname = 'trg_custom_fields_check' AND tgrelid IN ('parties.party'::regclass, 'catalog.item'::regclass);
   PERFORM public.md_assert(n = 2 AND (SELECT count(*) FROM core.custom_field_entity WHERE entity_type IN ('parties.party','catalog.item')) = 2,
                            'RV-IT-CUSTOM custom fields attached to party and item');
+  -- RV-X3-05 (RV-X1-15): مدل چاپ برچسب بارکد/قیمت را catalog منتشر می‌کند، با دو قالب سامانه‌ای (برچسب تکی و برگهٔ A4)
+  IF to_regclass('core.print_model') IS NOT NULL THEN
+    PERFORM public.md_assert((SELECT module = 'catalog' AND read_permission = 'catalog.item.read' AND allowed_papers @> '{label,a4}'
+                                     AND json_schema #> '{properties,labels,items,required}' ? 'barcode_image'
+                                     AND json_schema #> '{properties,labels,items,required}' ? 'copies'
+                                FROM core.print_model WHERE code = 'catalog.label')
+                             AND (SELECT count(*) FROM core.print_template_def
+                                   WHERE model_code = 'catalog.label' AND NOT is_official AND paper IN ('label','a4')) = 2,
+                             'RV-X3-05 catalog.label print model and its two system templates are published');
+  END IF;
   -- R-ORDER / R-ACTOR: FKهای کنشگر و پیوست به core در خود 25 ساخته می‌شوند (۱۳ کنشگر + ۱ پیوست)
   SELECT count(*) INTO n FROM pg_constraint
    WHERE contype = 'f' AND confrelid IN ('core.tenant_membership'::regclass, 'core.attachment'::regclass)
@@ -1829,6 +1870,133 @@ BEGIN
   PERFORM public.md_expect_error('R-ORDER item image must reference a core attachment',
     $q$INSERT INTO catalog.item_image (tenant_id, item_id, attachment_id) VALUES ('25a00000-0000-7000-8000-000000000001','25a00000-0000-7000-8000-00000000c101','25a00000-0000-7000-8000-0000000000ef')$q$,
     'fk_item_image__attachment');
+  -- RV-X3-05: مستأجر قالب برچسب را از قالب سامانه‌ای می‌سازد؛ کاغذ غیرمجاز مدل (رسید) را نگهبان core رد می‌کند
+  IF to_regclass('core.print_model') IS NOT NULL THEN
+    INSERT INTO core.print_template (tenant_id, model_code, code, name, paper, source, base_def_code, is_default, status)
+    VALUES ('25a00000-0000-7000-8000-000000000001', 'catalog.label', 'shelf-label', 'برچسب قفسه', 'label', 'system',
+            'catalog.label.basic', true, 'active');
+    PERFORM public.md_expect_error('RV-X3-05 a catalog.label template on receipt paper is rejected',
+      $q$INSERT INTO core.print_template (tenant_id, model_code, code, name, paper, source) VALUES ('25a00000-0000-7000-8000-000000000001','catalog.label','rcpt-label','برچسب رسید','receipt_80','tenant')$q$,
+      'HK_PRINT_PAPER');
+  END IF;
+END $$;
+RESET ROLE;
+
+-- ---------- T24 (D3-7، INV-MD-09): دادهٔ پایه هیچ ثبتی را بی‌نگاشت نمی‌گذارد ----------
+-- سرفصل پیش‌فرض برای هر کلید قاعدهٔ بی‌شرط دارد؛ ویژگی‌های نگاشت دادهٔ پایه فقط «تفکیک» می‌افزایند. پس شخص یا کالای بی گروه
+-- (تازه ساخته، یا مستأجری که هیچ تنظیمی نکرده) کلید بی‌مقدار نمی‌سازد و از قاعدهٔ بی‌شرط می‌گذرد. اگر 20_ledger اعمال شده
+-- (زنجیرهٔ یکپارچه)، دو طرف قرارداد سنجیده می‌شوند: هر شرط attr: قالب‌های سرفصل (ir.general و افزونه‌های صنفی) کلیدی است که
+-- دادهٔ پایه می‌سازد و مقدارش در دامنهٔ همان ویژگی است؛ وگرنه قاعدهٔ شرط‌دار هرگز منطبق نمی‌شد و تفکیک بی‌صدا از دست می‌رفت.
+DO $$
+DECLARE a jsonb; v text;
+  v_roles text[] := ARRAY['customer','supplier','employee','shareholder','bank','sales_agent','other'];
+BEGIN
+  PERFORM set_config('app.tenant_id', '25a00000-0000-7000-8000-000000000001', true);
+  a := catalog.posting_attributes('25a00000-0000-7000-8000-00000000c135');      -- پنیر: بی گروه ثبت و بی دسته
+  PERFORM public.md_assert(a = '{"attr:item_type":"stock"}'::jsonb,
+                           'D3-7 an item without posting group or category yields only attr:item_type (default rule applies): ' || a::text);
+  a := parties.posting_attributes('25a00000-0000-7000-8000-00000000a101', 'other', NULL);
+  PERFORM public.md_assert(a = '{"attr:party_role":"other","attr:party_person_type":"natural"}'::jsonb,
+                           'D3-7 a role without any group yields no group key (default rule applies): ' || a::text);
+  PERFORM public.md_assert(NOT EXISTS (SELECT 1 FROM jsonb_each(a) e WHERE jsonb_typeof(e.value) <> 'string'),
+                           'D3-7 posting attributes never carry null values');
+  IF to_regclass('ledger.coa_template_posting_rule') IS NULL THEN
+    RAISE NOTICE 'SKIP T24 template cross-check: 20_ledger.sql is not applied';
+    RETURN;
+  END IF;
+  SELECT string_agg(DISTINCT x.template_code || ' ' || x.key || '=' || x.value::text, ', ') INTO v
+    FROM (SELECT r.template_code, e.key, e.value,
+                 CASE jsonb_typeof(e.value) WHEN 'string' THEN ARRAY[e.value #>> '{}']
+                      ELSE ARRAY(SELECT jsonb_array_elements_text(e.value)) END AS vals
+            FROM ledger.coa_template_posting_rule r CROSS JOIN LATERAL jsonb_each(r.conditions) e
+           WHERE e.key LIKE 'attr:%') x
+   WHERE NOT CASE
+           WHEN x.key = 'attr:item_type'         THEN x.vals <@ ARRAY['stock','non_stock','service']
+           WHEN x.key = 'attr:party_role'        THEN x.vals <@ v_roles
+           WHEN x.key = 'attr:party_person_type' THEN x.vals <@ ARRAY['natural','legal','civil_partnership','foreign_natural','foreign_legal']
+           WHEN x.key IN ('attr:item_posting_group','attr:item_category')
+                OR x.key = ANY (SELECT 'attr:' || r || '_group' FROM unnest(v_roles) r)
+             THEN NOT EXISTS (SELECT 1 FROM unnest(x.vals) c WHERE c !~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$')
+           ELSE false
+         END;
+  PERFORM public.md_assert(v IS NULL, 'D3-7 every attr: condition of the shipped chart templates is one masterdata emits: ' || coalesce(v, '-'));
+END $$;
+
+-- ---------- T25 (D3-3، INV-PTY-25، INV-CAT-26): مرز شرکت آزمایشی تمرین انتقال داده ----------
+-- دادهٔ پایهٔ کار تمرینی به شرکت آزمایشی محدود است (08 INV-MIG-42). شخص، کالا و فهرست قیمتِ آن شرکت از آن بیرون نمی‌روند، ردیف زنده
+-- به آن منتقل نمی‌شود و ادغام از مرزش نمی‌گذرد؛ پس پاک‌سازی خودکار آن هرگز دادهٔ زنده را نمی‌برد و دادهٔ آزمایشی به شرکت زنده نشت نمی‌کند.
+INSERT INTO core.company (tenant_id, id, code, name, kind) VALUES
+  ('25a00000-0000-7000-8000-000000000001', '25a00000-0000-7000-8000-0000000000c9', 'RH', 'شرکت آزمایشی', 'rehearsal');
+SET ROLE hk_app;
+DO $$
+DECLARE t uuid := '25a00000-0000-7000-8000-000000000001'; rh uuid := '25a00000-0000-7000-8000-0000000000c9';
+BEGIN
+  PERFORM set_config('app.tenant_id', t::text, true);
+  INSERT INTO parties.party (tenant_id, id, code, person_type, name, company_id) VALUES
+    (t, '25a00000-0000-7000-8000-0000000d3301', 'RH-P1', 'natural', 'شخص آزمایشی یک', rh),
+    (t, '25a00000-0000-7000-8000-0000000d3302', 'RH-P2', 'natural', 'شخص آزمایشی دو', rh),
+    (t, '25a00000-0000-7000-8000-0000000d3303', 'LV-P1', 'natural', 'شخص زنده', NULL);
+  PERFORM public.md_expect_error('D3-3 a rehearsal party cannot be widened to the whole tenant',
+    $q$UPDATE parties.party SET company_id = NULL WHERE id = '25a00000-0000-7000-8000-0000000d3301'$q$, 'HK_PARTY_REHEARSAL_SCOPE');
+  PERFORM public.md_expect_error('D3-3 a rehearsal party cannot move to a live company',
+    $q$UPDATE parties.party SET company_id = '25a00000-0000-7000-8000-0000000000c1' WHERE id = '25a00000-0000-7000-8000-0000000d3301'$q$, 'HK_PARTY_REHEARSAL_SCOPE');
+  PERFORM public.md_expect_error('D3-3 a live party cannot move into a rehearsal company',
+    $q$UPDATE parties.party SET company_id = '25a00000-0000-7000-8000-0000000000c9' WHERE id = '25a00000-0000-7000-8000-0000000d3303'$q$, 'HK_PARTY_REHEARSAL_SCOPE');
+  -- محدود کردن شخص زنده به شرکت زنده همچنان آزاد است
+  UPDATE parties.party SET company_id = '25a00000-0000-7000-8000-0000000000c1' WHERE id = '25a00000-0000-7000-8000-0000000d3303';
+  UPDATE parties.party SET company_id = NULL WHERE id = '25a00000-0000-7000-8000-0000000d3303';
+  PERFORM public.md_expect_error('D3-3 a tenant-wide winner cannot absorb a rehearsal party',
+    $q$SELECT parties.merge_parties('25a00000-0000-7000-8000-0000000d3303', '25a00000-0000-7000-8000-0000000d3301', 'ادغام آزمایشی ممنوع', NULL)$q$,
+    'HK_PARTY_MERGE_COMPANY_SCOPE');
+  -- درون همان شرکت آزمایشی ادغام آزاد است
+  PERFORM parties.merge_parties('25a00000-0000-7000-8000-0000000d3302', '25a00000-0000-7000-8000-0000000d3301', 'تکراری در تمرین انتقال', NULL);
+  PERFORM public.md_assert((SELECT status = 'merged' FROM parties.party WHERE id = '25a00000-0000-7000-8000-0000000d3301'),
+                           'D3-3 parties of the same rehearsal company merge freely');
+
+  INSERT INTO catalog.item (tenant_id, id, code, name, item_type, base_uom_id, company_id) VALUES
+    (t, '25a00000-0000-7000-8000-0000000d3311', 'RH-I1', 'کالای آزمایشی', 'stock', '25a00000-0000-7000-8000-00000000c001', rh),
+    (t, '25a00000-0000-7000-8000-0000000d3312', 'LV-I1', 'کالای زنده', 'service', '25a00000-0000-7000-8000-00000000c001', NULL);
+  INSERT INTO catalog.item_uom (tenant_id, item_id, uom_id, factor, is_base) VALUES
+    (t, '25a00000-0000-7000-8000-0000000d3311', '25a00000-0000-7000-8000-00000000c001', 1, true),
+    (t, '25a00000-0000-7000-8000-0000000d3312', '25a00000-0000-7000-8000-00000000c001', 1, true);
+  INSERT INTO catalog.item_variant (tenant_id, item_id, code, is_default) VALUES
+    (t, '25a00000-0000-7000-8000-0000000d3311', 'RH-I1', true),
+    (t, '25a00000-0000-7000-8000-0000000d3312', 'LV-I1', true);
+  PERFORM public.md_expect_error('D3-3 a rehearsal item cannot be widened to the whole tenant',
+    $q$UPDATE catalog.item SET company_id = NULL WHERE id = '25a00000-0000-7000-8000-0000000d3311'$q$, 'HK_CATALOG_REHEARSAL_SCOPE');
+  PERFORM public.md_expect_error('D3-3 a live item cannot move into a rehearsal company',
+    $q$UPDATE catalog.item SET company_id = '25a00000-0000-7000-8000-0000000000c9' WHERE id = '25a00000-0000-7000-8000-0000000d3312'$q$, 'HK_CATALOG_REHEARSAL_SCOPE');
+
+  INSERT INTO catalog.price_list (tenant_id, id, code, name, kind, currency, price_precision, company_id) VALUES
+    (t, '25a00000-0000-7000-8000-0000000d3321', 'RH-PL', 'فهرست آزمایشی', 'sales', 'IRR', 0, rh);
+  PERFORM public.md_expect_error('D3-3 a rehearsal price list cannot be widened',
+    $q$UPDATE catalog.price_list SET company_id = NULL WHERE id = '25a00000-0000-7000-8000-0000000d3321'$q$, 'HK_CATALOG_REHEARSAL_SCOPE');
+  PERFORM public.md_expect_error('D3-3 a live price list cannot move into a rehearsal company',
+    $q$UPDATE catalog.price_list SET company_id = '25a00000-0000-7000-8000-0000000000c9' WHERE id = '25a00000-0000-7000-8000-00000000c303'$q$, 'HK_CATALOG_REHEARSAL_SCOPE');
+  PERFORM public.md_expect_error('D3-3 a live list cannot derive from a rehearsal list',
+    $q$INSERT INTO catalog.price_list (tenant_id, code, name, kind, currency, price_precision, base_price_list_id, base_adjust_percent) VALUES ('25a00000-0000-7000-8000-000000000001','LV-DER','مشتق زنده','sales','IRR',0,'25a00000-0000-7000-8000-0000000d3321',5)$q$,
+    'HK_CATALOG_REHEARSAL_SCOPE');
+  -- فهرست مشتق در همان شرکت آزمایشی آزاد است
+  INSERT INTO catalog.price_list (tenant_id, code, name, kind, currency, price_precision, base_price_list_id, base_adjust_percent, company_id)
+  VALUES (t, 'RH-DER', 'مشتق آزمایشی', 'sales', 'IRR', 0, '25a00000-0000-7000-8000-0000000d3321', 5, rh);
+
+  -- مؤلفهٔ BOM: کالای شرکت آزمایشی در BOM کالای زنده نه؛ کالای زنده در BOM کالای شرکت آزمایشی آزاد است
+  INSERT INTO catalog.bom (tenant_id, id, item_id, kind, version_no, yield_qty, yield_uom_id) VALUES
+    (t, '25a00000-0000-7000-8000-0000000d3331', '25a00000-0000-7000-8000-00000000c105', 'recipe', 50, 1, '25a00000-0000-7000-8000-00000000c006'),
+    (t, '25a00000-0000-7000-8000-0000000d3332', '25a00000-0000-7000-8000-0000000d3311', 'production', 1, 1, '25a00000-0000-7000-8000-00000000c001');
+  PERFORM public.md_expect_error('D3-3 a live BOM cannot use a rehearsal component',
+    $q$INSERT INTO catalog.bom_line (tenant_id, bom_id, line_no, component_item_id, qty, uom_id) VALUES ('25a00000-0000-7000-8000-000000000001','25a00000-0000-7000-8000-0000000d3331',1,'25a00000-0000-7000-8000-0000000d3311',1,'25a00000-0000-7000-8000-00000000c001')$q$,
+    'HK_CATALOG_REHEARSAL_SCOPE');
+  INSERT INTO catalog.bom_line (tenant_id, bom_id, line_no, component_item_id, qty, uom_id) VALUES
+    (t, '25a00000-0000-7000-8000-0000000d3332', 1, '25a00000-0000-7000-8000-00000000c104', 1, '25a00000-0000-7000-8000-00000000c003');
+  -- شرکت گارانتی: شخص شرکت آزمایشی برای کالای زنده نه؛ برای کالای همان شرکت آزمایشی و شخص زنده برای کالای آزمایشی آزاد است
+  PERFORM public.md_expect_error('D3-3 a live item cannot name a rehearsal warranty provider',
+    $q$UPDATE catalog.item SET warranty_days = 365, warranty_provider_party_id = '25a00000-0000-7000-8000-0000000d3302' WHERE id = '25a00000-0000-7000-8000-0000000d3312'$q$,
+    'HK_CATALOG_REHEARSAL_SCOPE');
+  UPDATE catalog.item SET warranty_days = 365, warranty_provider_party_id = '25a00000-0000-7000-8000-0000000d3302'
+   WHERE id = '25a00000-0000-7000-8000-0000000d3311';
+  UPDATE catalog.item SET warranty_provider_party_id = '25a00000-0000-7000-8000-00000000a101'
+   WHERE id = '25a00000-0000-7000-8000-0000000d3311';
 END $$;
 RESET ROLE;
 
@@ -2051,6 +2219,7 @@ BEGIN
     ('catalog.item', 'sstid_kind = ''zz_bad''', 'sstid IS NOT NULL', 'item_sstid_kind_check'),
     ('catalog.item', 'status = ''zz_bad''', 'true', 'item_status_check'),
     ('catalog.item', 'tax_category_code = ''!!''', 'true', 'item_tax_category_code_check'),
+    ('catalog.item', 'trade_tracking_code = ''-x''', 'true', 'item_trade_tracking_code_check'),
     ('catalog.item', 'warranty_days = 36501', 'true', 'item_warranty_days_check'),
     ('catalog.item_variant', 'code = ''!!''', 'true', 'item_variant_code_check'),
     ('catalog.item_variant', 'name_suffix = ''علي''', 'true', 'item_variant_name_suffix_check'),

@@ -2,7 +2,7 @@
 
 > **ورودی‌ها:** [`docs/00-decisions.md`](../00-decisions.md)، [`docs/research/README.md`](../research/README.md) (بند ۲-الف-۸)، پژوهش [۰۷](../research/07-saas-onprem-platform.md) (§۲-۳، §۲-۵، §۲-۷، §۲-۹) و [۰۵](../research/05-iran-banking-cheques-payments.md) (§۲-۶، §۲-۷، §۳-۵ تا §۳-۷)، بخش‌های [۰۱](01-architecture.md)، [۰۲](02-core-platform.md)، [۰۳](03-ledger.md)، [۰۴](04-masterdata.md) و قراردادهای بخش‌های [۰۷](07-compliance.md) (CR-CMP-11)، [۰۸](08-migration.md) (CR-MG10) و [۱۰](10-assistant.md) (C-AS-07).
 > **SQL:** [`sql/70_platform.sql`](sql/70_platform.sql) — روی پایگاه دادهٔ **جدای** صفحهٔ کنترل اجرا می‌شود (`00_foundation.sql` روی آن اجرا نمی‌شود). **آزمون پایگاه داده:** [`sql/tests/70_platform_test.sql`](sql/tests/70_platform_test.sql).
-> **تاریخ:** ۲۶ آبان ۱۴۰۵ (2026-11-17). **وضعیت پاسخ‌های مالک:** Q-A تا Q-H اعمال شده‌اند (جدول دوم `00-decisions.md`)؛ Q-H (مبنای قیمت) عمداً در پنل قابل‌پیکربندی مانده است.
+> **تاریخ:** ۲۶ آبان ۱۴۰۵ (2026-11-17)؛ دور آشتی بخش‌ها ۳۰ آبان ۱۴۰۵ (2026-11-21). **وضعیت پاسخ‌های مالک:** Q-A تا Q-H اعمال شده‌اند (جدول دوم `00-decisions.md`)؛ Q-H (مبنای قیمت) عمداً در پنل قابل‌پیکربندی مانده است. تصمیم‌های دور سوم (D3-1، D3-2، D3-3، D3-5 در این بخش؛ D3-4، D3-6، D3-7 بی‌اثر مستقیم) اعمال شده‌اند (§۱۱).
 
 **قرارداد نام‌ها.** «صفحهٔ کنترل» = پایگاه دادهٔ `platform` و فرایندهای `platform-api`، `platform-worker` و `platform-ingest`. «صفحهٔ داده» = پایگاه داده‌های دارای دادهٔ مستأجر (سلول SaaS اشتراکی، سلول اختصاصی، یا پایگاه دادهٔ On-prem). «سلول» = یک خوشهٔ PostgreSQL صفحهٔ داده (بخش ۰۱ D-02). «مستأجر خانه» (`is_house`) = دفاتر خود شرکت صاحب پلتفرم که روی خود حساب‌کتاب نگه داشته می‌شود. «کارمند» = کاربر پنل مالک (`platform.staff`)، نه کاربر مستأجر. «نماینده» = شرکت عضو شبکهٔ فروش (`platform.reseller`).
 
@@ -53,7 +53,7 @@
   - **مهلت و انقضا:** مهلت پس از انقضا، سپس فقط‌خواندنی. خروجی همیشه آزاد است.
   - **ابطال:** CRL کامل و امضاشده برای نصب‌های آنلاین.
   - **مصرف:** گزارش ماهانهٔ امضاشده با کلید نصب، و کشف عقب‌کشیدن ساعت.
-  - **به‌روزرسانی:** فقط نسخه‌هایی که `release_date ≤ updates_until` دارند.
+  - **به‌روزرسانی:** فقط نسخه‌هایی که `release_date ≤ updates_until` دارند. **بستهٔ قواعد قانونی (`.hkrules`) به همهٔ نصب‌ها، با یا بی پشتیبانی** (تصمیم مالک D3-2).
 - **انتشار قواعد قانونی:**
   - تألیف بستهٔ نسخه‌دار با کلیدهای کاتالوگ و مقدار تایپ‌دار با واحد صریح، منبع و اطمینان.
   - آزمون طلایی و بازبینی کارشناس واجد شرایط (≠ نویسنده).
@@ -72,7 +72,9 @@
   - قیمت توکن، سیاست هر پلن و استثنای هر مستأجر جدا تعریف می‌شوند. **خاموش‌کردن آنی و بی‌تأیید است؛ روشن‌کردن تأیید می‌خواهد.**
   - کلید قطع سراسری `ff.ai.assistant` از نوع `ops_kill_switch` است: خاموشی هر هدف بر روشنی غالب است.
 
-**اندازه:** ۱۱۵ جدول، ۱۴ ویو (همه `security_invoker`)، ۱۴۰ تابع، ۲۰۷ تریگر و ۲۴ جدول با RLS نماینده. ۱۸۹ ناوردایی شماره‌دار در ۲۰ حوزه (§۷) تعریف شده است. آزمون پایگاه داده در ۳۳ گروه (T01 تا T33، با زیرگروه‌های دور بازبینی) با ۸۱۲ فراخوان ادعای نام‌دار، از جمله سه آزمون هم‌روندی با دو نشست واقعی، روی PostgreSQL 18.7 سبز است. آزمون جهش هر ۳۷۰ نقطهٔ `platform.fail` دور پیش و ۳۰ جهش شرطی دور بازبینی (۳۰ از ۳۰) را کشته است (§۹-۱).
+**اندازه:** ۱۱۷ جدول، ۱۷ ویو (همه `security_invoker`)، ۱۴۹ تابع، ۲۱۱ تریگر و ۲۴ جدول با RLS نماینده. ۲۰۱ ناوردایی شماره‌دار در ۲۰ حوزه (§۷) تعریف شده است. آزمون پایگاه داده در ۳۵ گروه (T01 تا T35، با زیرگروه‌های دور بازبینی و آشتی) با ۸۸۸ محل فراخوان ادعای نام‌دار، از جمله سه آزمون هم‌روندی با دو نشست واقعی و یک آزمون دو پایگاه داده‌ای (T35)، روی PostgreSQL 18.7 سبز است. آزمون جهش هر ۳۷۰ نقطهٔ `platform.fail` دور پیش، ۳۰ جهش شرطی دور بازبینی (۳۰ از ۳۰) و ۲۸ نقطهٔ تازهٔ دور آشتی (۲۸ از ۲۸) را کشته است (§۹-۱).
+
+**دور آشتی بخش‌ها و تصمیم‌های دور سوم مالک (این نسخه):** (۱) قرارداد صفحهٔ داده با 02 §۵.۲۱ یکی شد: فرمان `tenant.provision` با `command_id` و آرگومان‌های `core.provision_tenant`، ack با `core.tenant.provisioned`، سند `hkstate/1` هرگز `provisioning` و با آرایهٔ `[{key, enabled, limit, enforcement}]` و کلیدهای سقف سخت هسته (RV-X2-11)؛ (۲) آینهٔ رضایت پشتیبانی فقط از payload سه‌بخشی و هفت‌فیلدی با ادغام جابه‌جاپذیر (RV-CORE-21)؛ (۳) `batch_id` uplink روی مجموعهٔ مرتب رویدادها با آزمون دو پایگاه داده‌ای (RV-ARCH-06)؛ (۴) صدور جابه‌جایی فقط پس از اعمال `exporting` و با تخلیه، نسخهٔ بازنشستهٔ مبدأ در `exporting` تا پاک‌سازی و فهرست سنگ قبر برای بازیابی PITR (RV-ARCH-07، RV-X4-10)؛ (۵) وضعیت توزیع قواعد فقط از رویدادهای سلولی (RV-X1-12)؛ (۶) اثرانگشت دستیار `hkllm2` (RV-AST-16)؛ (۷) ASVS 5.0.0 (RV-X4-12)؛ و تصمیم‌های مالک: بستهٔ قواعد برای همهٔ نصب‌ها (D3-2)، شرکت آزمایشی رایگان و بیرون از سقف با مدت نگهداری به‌عنوان تنظیم پلتفرم (D3-3)، توقف پیامک عادی و ارسال همیشگی امنیتی (D3-5)، کمینهٔ ویندوز ابزار انتقال داده (D3-1).
 
 **دور بازبینی یکپارچه‌سازی:** این نسخه ۳۰ یافتهٔ بازبینی مستقل را بسته است، از جمله: پول (آزادسازی تکراری اعتبار، ساختن پول در کیف پول، پرداخت صورتحساب مستأجر دیگر، کف مانده روی بستانکاری، پرداخت دوبارهٔ یک مانده با بازپرداخت یا تسویهٔ هم‌زمان، یادداشت اعتباری روی صورتحساب پرداخت‌نشده، رویداد کمیسیون)، چهارچشمی (پیوند تأیید به عملیات، نقش‌های تأییدکننده، آخرین مالک هم‌زمان، معافیت‌های لایسنس)، قانونی (settle ملت، نرخ مالیات از موتور قواعد، تاریخ و سری جلالی صدور)، امنیت (نقش‌های `NOLOGIN`، پیوند uplink به فرستنده، slug رزرو) و قرارداد (نام رویدادهای uplink، واژگان مهاجرت، کلید سنجش دستیار، وضعیت پاک‌سازی، صف حالت مطلوب، کدهای idempotency).
 
@@ -209,12 +211,14 @@
   - **تغییر سلول یا حالت** فقط با پایان یک جابه‌جایی اعلام‌شده ممکن است: `move_target_mode` و `move_target_cell_id` پیش از شروع ثبت می‌شوند و `moving → active` فقط به همان مقصد مجاز است.
   - **پذیرش سلول:** سلول مقصد باید از نوع درست (`pooled` برای pooled، `dedicated` برای بقیه) و `active` یا `provisioning` باشد. سلول اختصاصی فقط مال همان مستأجر است.
   - **SaaS ← On-prem** همان جابه‌جایی است با `move_target_mode='onprem'`:
-    1. `tenant.freeze` (فقط‌خواندنی).
-    2. `tenant.export` (`.hkx` با مقادیر کنترلی).
+    1. حالت مطلوب با `status=exporting` منتشر می‌شود و سلول آن را اعمال می‌کند (حصار نوشتن پایگاه داده).
+    2. `tenant.export` با `purpose='move_to_onprem'` و `drain=true` (`.hkx` با مقادیر کنترلی)، فقط پس از اعمال `exporting` (RV-ARCH-07).
     3. صدور لایسنس.
     4. درون‌ریزی در سرور مشتری و برابری مقادیر کنترلی.
     5. `moving → active` با `mode='onprem'`.
-    6. نسخهٔ SaaS ۳۰ روز فقط‌خواندنی می‌ماند و بعد بایگانی می‌شود.
+    6. نسخهٔ مبدأ «نسخهٔ بازنشسته» (`tenant_retired_copy`) می‌شود: ۳۰ روز (`move_keep_source_days`) در `exporting` و بی نوشتن می‌ماند و سپس با `tenant.purge` همان سلول پاک می‌شود.
+  - **ترتیب الزامی هر جابه‌جایی (RV-ARCH-07؛ ۰۱ §۵-۱۸-۴، INV-OPS-13):** فرمان `tenant.export` با هدف `move_placement` یا `move_to_onprem` فقط وقتی پذیرفته می‌شود که جای‌گذاری `moving` باشد، هدف با نوع جابه‌جایی بخواند، **نسخهٔ اعمال‌شدهٔ سلول** (`tenant_runtime.applied_version`) همان سند `exporting` باشد و payload `drain=true` داشته باشد (`HK_PLT_EXPORT_NOT_FENCED`). سلول پیش از snapshot `core.tenant_write_drain` را اجرا می‌کند، پس هیچ نوشتن commitشده‌ای بیرون از بسته نمی‌ماند.
+  - **نسخهٔ بازنشسته و سنگ قبر (RV-ARCH-07، RV-X2-11، RV-X4-10):** پایان جابه‌جایی از یک سلول ردیف `tenant_retired_copy` می‌سازد (تریگر؛ دستی ممکن نیست). سلول مبدأ دیگر سندی برای این مستأجر نمی‌گیرد، پس نسخه‌اش در `exporting` می‌ماند. `tenant.purge` روی سلول مبدأ فقط برای نسخهٔ پاک‌نشده، پس از `purge_after` (یا وقتی خود مستأجر در `purging` است) و بی توقیف قانونی پذیرفته می‌شود؛ ack موفقش نسخه را «پاک‌شده» علامت می‌زند. سلولی که نسخهٔ پاک‌نشدهٔ مستأجر را دارد مقصد جابه‌جایی او نمی‌شود، و `purging → purged` فقط وقتی ممکن است که هیچ نسخهٔ بازنشستهٔ پاک‌نشده‌ای نمانده باشد («پاک‌شده یعنی همه‌جا»). `v_tenant_tombstone` فهرست سنگ قبرها است: مستأجر پاک‌شده (همهٔ سلول‌ها) و نسخهٔ بازنشسته (فقط همان سلول؛ `purge` یا `keep_exporting`). ابزار بازیابی PITR یا کلون سلول پیش از سرویس‌دهی این فهرست را از صفحهٔ کنترل می‌گیرد، نه از پایگاه بازیابی‌شده (۰۲ §۵.۱۶).
 - **دلیل:** هیچ حالت میانی‌ای پیش نمی‌آید که در آن مستأجر هم‌زمان در دو سلول قابل‌نوشتن باشد. بسته و مقادیر کنترلی بخش ۰۲ (`.hkx`) تنها ابزار جابه‌جایی‌اند. **نکتهٔ مالیاتی جابه‌جایی:** آخرین سریال هر حافظهٔ مالیاتی و حالت کلید مؤدیان در ویزارد جابه‌جایی گام اجباری‌اند.
 - **ردشده:**
   - تکرار منطقی (logical replication) زنده بین سلول‌ها (پیچیدگی، تضمین سخت‌تر).
@@ -225,8 +229,9 @@
 - **تصمیم:**
   - **اسناد:** `desired_state` (هر مستأجر)، `cell_state` (هر سلول) و `routing_snapshot` (سراسری) فقط‌افزودنی‌اند. نسخه = جاری + ۱ (تریگر؛ `HK_PLT_VERSION_SEQUENCE`). بدنه، `sha256`، امضای Ed25519 و `kid` دارند و شکل سند با CHECK بررسی می‌شود (`format`، `version` و `tenant_id` درون سند برابر ستون‌ها).
   - **مدیریت نسخه:** `tenant_runtime.desired_version` مشتق است. `applied_version` (از ack سلول) هرگز کم نمی‌شود و ≤ `desired_version` می‌ماند.
-  - **فرمان:** `cell_command` امضاشده و تغییرناپذیر است، فقط به سلول خود مستأجر (یا مقصد جابه‌جایی برای import) می‌رود و برای هر مستأجر و هر نوع یک فرمان باز دارد. پیش‌شرط‌ها: `tenant.purge` فقط با وضعیت `purging`، و `tenant.provision` فقط با `provisioning`.
-  - **uplink:** `uplink_batch` با `batch_id` (UUIDv5 اولین رویداد). تکرار با همان محتوا بی‌اثر است و همان شناسه با محتوای دیگر `HK_PLT_UPLINK_BATCH_CONFLICT` می‌دهد.
+  - **شکل `hkstate/1` (قرارداد 02 §۵.۲۱؛ RV-X2-11):** `format`، `tenant_id`، `version` (یکنوا و بی‌فاصله)، `status` از `{active, read_only, suspended, exporting, archived}` و **هرگز `provisioning`** (هسته آن را فقط وضعیت آغاز می‌داند)، و `entitlements` آرایهٔ `[{key, enabled, limit, enforcement}]` با کلید همان `core.tenant_entitlement.feature_key` (نقطه‌دار)؛ کلیدهای شمارشی سقف سخت هسته `core.members.active`، `core.devices.active`، `core.branches` و `core.companies` هستند (`feature.data_plane_key`). CHECK `desired_state_document_shape` و `hkstate_entitlements_valid()` همین را اجبار می‌کنند و `hkstate_entitlements(tenant)` بلوک را از `effective_entitlements` می‌سازد. مستأجر در `provisioning` هیچ سندی نمی‌گیرد؛ نخستین سند پس از ack فرمان ساخت صادر می‌شود.
+  - **فرمان:** `cell_command` امضاشده و تغییرناپذیر است، فقط به سلول خود مستأجر (یا مقصد جابه‌جایی برای import، یا سلول نسخهٔ بازنشسته برای پاک‌سازی آن) می‌رود و برای هر مستأجر و هر نوع یک فرمان باز دارد. پیش‌شرط‌ها: `tenant.purge` فقط با وضعیت `purging` (یا برای نسخهٔ بازنشسته، D-P06)؛ `tenant.provision` فقط با `provisioning` و با payload همان آرگومان‌های `core.provision_tenant`: `command_id` (= شناسهٔ همین فرمان؛ کلید idempotency تحویل دوباره)، `slug` و `deployment` همان رجیستری، `display_name`، `owner_mobile`، `owner_name`، `company_code`، `company_name`، `locale`، `timezone`؛ ack با رویداد uplink `core.tenant.provisioned`. `tenant.export` هدفی از واژگان `core.tenant_export.purpose` دارد و صدور جابه‌جایی حصار و تخلیه می‌خواهد (D-P06).
+  - **uplink:** `uplink_batch` با `batch_id = UUIDv5(NS_HK_UPLINK, tenant_id | kind | شناسه‌های مرتب رویدادهای دسته)` (۰۱ §۵-۷؛ RV-ARCH-06). سلول هر تحویلی را که در دسته می‌آید پیش از POST claim می‌کند و دسته دقیقاً از همان مجموعه ساخته می‌شود؛ پس همان مجموعه همیشه همان شناسه و `payload_sha256` را دارد و مجموعهٔ دیگر شناسهٔ دیگر. تکرار با همان محتوا بی‌اثر است و همان شناسه با محتوای دیگر `HK_PLT_UPLINK_BATCH_CONFLICT` می‌دهد (فقط با جعل یا باگ). اقلام تکراری میان دو دستهٔ متفاوت (تکرار پس از «POST موفق، commit سلول ناموفق») با کلید هر قلم `(tenant_id, event_id[, metric])` بی‌اثرند.
   - **پیوند uplink به فرستنده (RV-X4-02؛ INV-PCTL-13):** فرستندهٔ دسته باید سلول بازنشسته‌نشده یا نصب زنده باشد و مستأجر اعلام‌شدهٔ دسته را «مالک» باشد. هر ردیفی که `hk_platform_ingest` در جدول‌های uplink می‌نویسد (مصرف، لنگر ممیزی، رضایت، آمار مؤدیان، فهرست ورود، آمار مهاجرت، رأی فرهنگ، تیکت، runtime، نشست ورود به‌جای کاربر، نصب، گزارش مصرف، فعال‌سازی، رضایت دستیار و جدول‌های سلامت سلول) به دستهٔ جاری بسته است (ستون `batch_id` یا GUC تراکنشی `app.uplink_batch_id`) و فقط اگر منبع همان دسته مالک مستأجر یا شیء باشد پذیرفته می‌شود: سلول = `cell_id` یا مقصد جابه‌جایی جای‌گذاری زنده؛ نصب = `installation.tenant_id`. وگرنه `HK_PLT_UPLINK_FOREIGN_TENANT` یا `HK_PLT_UPLINK_FOREIGN_SOURCE`. پس نصب On-prem یک مشتری نمی‌تواند مصرف صورتحساب‌شدهٔ مستأجر دیگری را بالا ببرد یا شاهد ممیزی او را با seq جعلی قفل کند.
   - **کاتالوگ رویدادهای uplink:** `uplink_event_type` نام دقیق رویدادهای outbox تولیدکننده (سه‌بخشی، همان CHECK `core.outbox_event.event_type`) و اثر هر کدام را دارد (§۵-۶-۳). رویداد ناشناخته ذخیره و نادیده گرفته می‌شود، نه رد.
   - **On-prem:** همین اسناد داخل فایل‌های HKSB می‌آیند (§۵-۱۴).
@@ -263,6 +268,8 @@
   - **افزوده:** حق‌های افزونه با `add` یا `add_per_unit × quantity`، به‌اضافهٔ «واحد اضافهٔ پلن» (`subscription_item.metric_key`).
   - **جایگزین مستأجر:** `set` پایه را عوض می‌کند و افزوده‌ها همچنان جمع می‌شوند. `add` جمع می‌شود. پرچم = جایگزین `set` اگر باشد، وگرنه OR.
   - **سخت‌گیری:** کمینهٔ `enforcement` (`hard` بر `soft` مقدم است) و بیشینهٔ `overage_pct`.
+  - **تنظیم سراسری پلتفرم (تصمیم مالک D3-3):** `platform_setting` ویژگی‌های `limit` غیرقابل‌فروش (`feature.billable = false`) را برای همهٔ مستأجرها پایه می‌کند؛ جایگزین مستأجر (`set`) برای یک مستأجر بر آن غالب است. نمونهٔ v1: `migration.rehearsal.retention_days` (مدت نگهداری شرکت آزمایشی انتقال داده؛ پیش‌فرض ۳۰، بازهٔ ۱..۳۶۵ با CHECK) که با `hkstate/1` به `core.tenant_entitlement` و `migration.rehearsal_retention` سلول می‌رسد. تغییرش مجوز `platform.settings.manage` می‌خواهد و حالت مطلوب همهٔ مستأجرهای زنده را بازسازی می‌کند. ویژگی غیرقابل‌فروش هرگز مؤلفهٔ قیمت، قلم اشتراک یا رزرو اعتبار نمی‌شود (`HK_PLT_PRICE_SHAPE`، `HK_PLT_ITEM_SHAPE`، `HK_PLT_RESERVATION_SHAPE`).
+  - **کلید صفحهٔ داده (RV-X2-11):** `feature.data_plane_key` همان `core.tenant_entitlement.feature_key` است (CHECK نقطه‌دار `feature_data_plane_key_core_shape`): `limit.users` ← `core.members.active`، `limit.companies` ← `core.companies`، `limit.branches` ← `core.branches`، `limit.pos_devices` ← `core.devices.active` (سقف سخت پایگاه داده‌ای هسته؛ شرکت آزمایشی و شعبه و دستگاه آن شمرده نمی‌شوند)، و `inventory.warehouses`، `sales.invoices_per_month`، `core.storage_gb`. مازاد مجاز (`overage_pct`) در `hkstate/1` به سقف سخت سلول افزوده می‌شود، چون قرارداد هسته فقط `{key, enabled, limit, enforcement}` را می‌شناسد.
   - **اجرا در صفحهٔ داده** (بخش ۰۲ و ماژول‌ها):
     - `hard`: ساخت کاربر یا شعبهٔ ششم رد می‌شود.
     - `soft`: تا `limit × (1+overage_pct/100)` مجاز است و مازاد در تمدید بعد صورتحساب می‌شود (الگوی GitLab ۱۰٪).
@@ -372,6 +379,7 @@
   - **سقف در سلول:** `cumulative_units` در حالت مطلوب می‌رود (`credit.sms_parts`). سلول تا این سقف تجمعی مصرف می‌کند و مصرف را با رویداد idempotent uplink می‌کند.
   - **آزادسازی (RV-PLT-01):** از ردیف **آخر** (نه بیشینهٔ تاریخی) خوانده می‌شود و حداکثر به اندازهٔ «رزرو باز − مصرف‌شده» مجاز است (`HK_PLT_RELEASE_EXCEEDS`). به **قیمتی که واقعاً پرداخت شده** برمی‌گردد: سهم نسبی پول رزرو باز (`trunc(units × cumulative_amount / cumulative_units)`؛ آزادسازی همهٔ واحدهای باز دقیقاً همهٔ پول باز است). قیمت اعلام‌شدهٔ برنامه اگر داده شود باید همان میانگین باشد (`HK_PLT_TARIFF_MISMATCH`). ستون‌های مشتق `amount` و `cumulative_amount` پول را پایسته نگه می‌دارند: جمع رزروها − جمع آزادسازی‌ها = پول باز.
   - **شارژ خودکار:** با رسیدن مصرف به ۸۰٪، رزرو تازه از کیف پول ساخته می‌شود (job). اگر موجودی نباشد، یادآور `low_wallet` می‌رود.
+  - **رزرو فقط برای اعتبار پیش‌خرید سلولی:** سنجهٔ قابل‌فروش با `data_plane_key` (سقف تجمعی در `hkstate/1`)؛ سنجهٔ صفحهٔ کنترل (`meter.invoices_issued` و …) و سنجهٔ هزینهٔ پلتفرم (`meter.sms_security_parts`) رزرو نمی‌شوند (`HK_PLT_RESERVATION_SHAPE`).
 - **دلیل:** سلول نباید برای هر پیامک صفحهٔ کنترل را صدا بزند (وابستگی زمان اجرا). سقف تجمعیِ امضاشده بیش‌مصرف را حتی هنگام قطع صفحهٔ کنترل محدود می‌کند.
 - **ردشده:**
   - کسر پسینی از کیف پول با uplink (منفی شدن کنترل‌ناپذیر).
@@ -386,6 +394,7 @@
   - **توزیع:** این پیکربندی (بدون راز) در `hkcellstate/1` به سلول‌ها می‌رود. failover در `integrations` اجرا می‌شود.
   - **هشدار سلامت:** `v_sms_template_coverage` باید خالی باشد، یعنی هر الگوی فعال نزد هر حساب فعال کد تأییدشده دارد.
   - **BYO:** اعتبارنامهٔ خود مستأجر در صفحهٔ داده نگه داشته می‌شود (بخش ۰۲) و پلتفرم آن را نمی‌بیند.
+  - **تمام شدن اعتبار (تصمیم مالک D3-5):** پیامک غیرامنیتی خط پلتفرم با رسیدن مصرف به سقف تجمعی `credit.sms_parts` متوقف می‌شود (سلول آن را `held` می‌کند و با شارژ دوباره می‌فرستد؛ ۰۲ §۵.۱۳). پیش از تمام شدن هشدار می‌رود: درون‌برنامه به کاربران مستأجر در ۸۰٪ (قابل‌تنظیم) و ۹۵٪ (`core.sms_credit_low`)، و به مخاطبان صورتحساب از پلتفرم (یادآور `sms_credit_low`؛ و `sms_credit_exhausted` هنگام تمام شدن)؛ شارژ خودکار از کیف پول در ۸۰٪. پیامک امنیتی (OTP، هشدار ورود) **همیشه** ارسال می‌شود، از سهمیهٔ اضطراری پلتفرم و با سنجهٔ جدای `meter.sms_security_parts` (هزینهٔ پلتفرم، غیرقابل‌فروش، بی سقف سلولی)، پس از اعتبار مستأجر کم نمی‌کند. `v_sms_credit_status` رزرو، مصرف، مانده، درصد مصرف، تمام شدن و بخش‌های امنیتی هر مستأجر را نشان می‌دهد.
 - **دلیل:** OTP و پیام تراکنشی باید با الگوی تأییدشده روی خط خدماتی بروند. failover بدون نگاشت از پیش آماده‌شده کار نمی‌کند. کسب‌وکار بزرگ پنل خودش را می‌خواهد.
 - **ردشده:**
   - نگه‌داشتن کد الگو در کد برنامه.
@@ -414,6 +423,7 @@
 ### D-P17 — دسترسی پشتیبانی: رضایت در سلول (مرجع)، آینه در پلتفرم، ادعای امضاشدهٔ یک‌بارمصرف
 - **تصمیم:**
   - **مرجع رضایت** `core.support_access_grant` در سلول است (بخش ۰۲). uplink آن را در `support_consent` آینه می‌کند و آینه همان قاعده را دارد: فقط کوتاه یا لغو می‌شود.
+  - **آینه از payload سه‌بخشی (RV-CORE-21):** رویدادهای `core.support_access.granted`، `.shortened` و `.revoked` (اشتراک `core.support_access.*` → `uplink` در `10_core.sql`) payload یکسان `{grant_id, grantee_kind, access_mode, starts_at, expires_at, max_session_minutes, revoked_at}` دارند و تنها مسیر نوشتن آینه `support_consent_mirror(tenant, payload)` است. چون اشتراک uplink نامرتب است، ادغام جابه‌جاپذیر و idempotent است: هر کدام از سه رویداد که اول برسد ردیف را می‌سازد؛ بعدی‌ها فقط `expires_at` را کوتاه‌تر (`least`) و نخستین `revoked_at` را ثبت می‌کنند؛ رویداد کهنه بی‌اثر است. محتوای ثابت (نوع گیرنده، حالت، مدت نشست، آغاز) باید با ردیف بخواند (`HK_PLT_IMMUTABLE_FIELD`). `reseller_id` در payload نیست: رضایت `reseller` همیشه برای نمایندهٔ ثبت‌شدهٔ همان مستأجر (`tenant.reseller_id`) است و بی نمایندهٔ ثبت‌شده رد می‌شود (`HK_PLT_CONSENT_GRANTEE`). نام‌های چهاربخشی پیشین (`core.support.grant.changed`، `core.support.ticket.opened`) کنار گذاشته شده‌اند؛ تیکت درون‌برنامه `core.support_ticket.opened` است.
   - **درخواست ورود:** `impersonation_request` با دلیل ≥ ۱۰ نویسه، تیکت، `max_minutes ≤ max_session_minutes` رضایت، و مجوز `platform.support.impersonate`. رضایت باید در لحظهٔ درخواست و صدور فعال باشد. `grantee_kind` با درخواست‌کننده (کارمند یا کاربر نماینده) جور است.
   - **حالت فقط‌خواندنی** خودکار `approved` می‌شود.
   - **حالت نوشتنی** فقط با رضایت `read_write`، کاربر هدف مشخص و تأیید دوم (`impersonation.write`) ممکن است.
@@ -479,8 +489,9 @@
   - **انتشار:** `release` با `release_date` و `channel` (`stable`، `lts`، `beta`).
   - **صلاحیت نصب:** هر نصب فقط نسخه‌ای را نصب می‌کند که `release_date ≤ license.updates_until` باشد و کانال بخواند. لایسنس `stable` نسخهٔ `lts` را هم می‌پذیرد. `hkctl` همین را محلی بررسی می‌کند (INV-OPS-08 بخش ۰۱).
   - **ویوی صلاحیت:** `v_installation_update_eligibility` آخرین نسخهٔ مجاز هر نصب را می‌دهد. پرتال دانلود فقط همین را نشان می‌دهد.
-  - **بستهٔ قواعد** با `distribution='support_required'` فقط به نصب‌هایی داده می‌شود که `support_until` آن‌ها از تاریخ انتشار بسته گذشته نباشد. `all_installations` برای اصلاح خطای قانونی است و تصمیمش با صاحب محصول است (§۱۱).
+  - **بستهٔ قواعد قانونی (تصمیم مالک D3-2):** `.hkrules` (نرخ مالیات، بیمه، پارامترهای حقوق) به **همهٔ** نصب‌های On-prem زنده می‌رسد، با یا بی پشتیبانی فعال، تا هیچ مشتری با پارامتر قانونی کهنه حساب نکند. فقط بستهٔ نرم‌افزار و امکانات (`.hku`) به `updates_until` گره خورده است. پس ستون `rules_package.distribution` و انتخاب `support_required` حذف شد (CR-PLT-08 رد شد) و `v_installation_rules_eligibility` هر بستهٔ منتشرشده را برای هر نصب زنده بی هیچ شرطی روی لایسنس فهرست می‌کند؛ فقط امضای HKSB و `min_engine_version` در خود نصب سنجیده می‌شوند (۰۷ D-CMP-30). نصبی که بستهٔ تازه را نگرفته پس از `covers_to` بستهٔ فعالش متوقف می‌شود، نه با پارامتر کهنه (۰۷ INV-RUL-19).
   - نسخه‌های قبلی برای همیشه کار می‌کنند.
+  - **ابزار انتقال داده روی ویندوز (تصمیم مالک D3-1):** کمینهٔ سیستم‌عامل Windows 10 / Windows Server 2016 (هستهٔ NT 10.0) است. هر نسخهٔ `client_release` با `app='migration_agent'` و `platform='windows'` باید `min_os_build` داشته باشد و هرگز بالاتر از ۱۰۲۴۰ (نخستین ساخت Windows 10) نباشد (CHECK `client_release_migration_agent_min_os`)، پس هیچ انتشاری Windows 10 یا Server 2016 را کنار نمی‌گذارد. پرتال دانلود برای سیستم قدیمی‌تر به‌جای ابزار، مسیر «بارگذاری دستی فایل پشتیبان در وب» (۰۸) را نشان می‌دهد.
 - **دلیل:** الگوی JetBrains و GitLab. فروش «پشتیبانی سالانه» بدون قفل داده.
 - **مرجع:** [۰۷ §۲-۵-۳](../research/07-saas-onprem-platform.md#۲-۵-۳-طرح-پیشنهادی-لایسنس-حسابکتاب)
 
@@ -502,7 +513,7 @@
   - **توزیع:**
     - SaaS: ارجاع بسته در `hkcellstate/1` و فرمان `cell.rules_apply` (`activate_at` اختیاری).
     - On-prem: فایل `.hkrules` (بار `hkrules/1` بخش ۰۷).
-    - وضعیت هر هدف در `rules_distribution` از uplink ثبت می‌شود (`installed`، `active`، `rejected`، `golden_ok`).
+    - وضعیت هر هدف در `rules_distribution` از uplink ثبت می‌شود (`installed`، `active`، `rejected`، `superseded`، `withdrawn` و `golden_ok` از `golden_verified`). **منبع فقط رویدادهای سطح سلول است (RV-X1-12؛ 07:CR-CMP-24):** عامل uplink سلول `rules.package.*` را از `rules.package_event` و `rules.golden_run` با `tenant_id` NULL می‌فرستد (`uplink_event_type.scope = 'cell'`) و `uplink_row_guard` نوشتن `rules_distribution` از هر دستهٔ مستأجری را رد می‌کند (`HK_PLT_UPLINK_FOREIGN_TENANT`). رونوشت‌های مستأجری `rules.package_fanout` فقط برای `rules.retro_scan` و `rules.calendar_sync` درون سلول‌اند و هیچ اشتراک uplink مستأجری برای رویدادهای بسته وجود ندارد.
   - **snapshot مرجع** (stuffid، کد شغل بیمه، بانک‌ها): بسته‌هایی با کد `ir.ref.*` و مقدار نشانگر `ref.<جدول>.snapshot` (`{snapshot_version, rows_sha256, row_count}`). ردیف‌ها در `reference_snapshots` بار می‌آیند و آزمون طلایی‌شان چند جست‌وجوی نمونه است. job همگام‌سازی stuffid صفحهٔ کنترل پیش‌نویس را خودکار می‌سازد و انسان بازبینی می‌کند.
 - **دلیل:** پارامترهای قانونی هرگز سخت‌کد نمی‌شوند. اشتباه ۱۰ برابری (ریال و تومان) یا ناسازگاری با موتور قدیمی‌تر یک نصب، فاجعه است.
 - **ردشده:**
@@ -523,7 +534,8 @@
 ### D-P22 — مرکز مهاجرت: آمار بی‌دادهٔ شخصی، ارتقا با آستانهٔ مستأجر متمایز، دروازهٔ نمونهٔ واقعی
 - **تصمیم:**
   - **آمار:** `migration_job_stat` از رویداد `migration.job.status_changed` ساخته می‌شود و فقط شمار، مدت و کد مشکل دارد. رویداد کهنه‌تر از وضعیت ذخیره‌شده بی‌اثر است. **واژگان همان سلول است (RV-MG-10):** `source_system` کد `migration.source_system` (`^[a-z][a-z0-9_]{1,40}$`؛ مثل `holoo`، `template`، `generic_tb`، `tadbir`)، کانال `api`/`agent`/`backup`/`file`، و «همراه کارشناس» پرچم جدای `assisted` (همان `migration.job.assisted`)، نه کانال. کد و نسخهٔ پروفایل هم همان `migration.profile` سلول‌اند (کد بی‌نقطه و نسخهٔ صحیح؛ `version` در manifest HIF).
-  - **نگاشت kind به dict_kind:** `column` ← `header_synonym` و هر `value_*` ← `value_alias` (`migration_dict_kind`؛ همان `dict_kind` که payload سلول می‌فرستد؛ ناسازگاری ← رویداد نادیده و هشدار). `account_mapping` و `unit_alias` فقط با تألیف کارمند پر می‌شوند.
+  - **نگاشت kind به dict_kind (RV-X1-06؛ 08:CR-MG29):** `platform.migration_dictionary_vote` از `dict_kind` payload رویداد `migration.mapping.confirmed` می‌خواند: `column` ← `header_synonym` و هر `value_*` ← `value_alias` (`migration_dict_kind`، همتای `migration.mapping_dict_kind` در 60؛ T34 هر ۱۴ نوع نگاشت سلول را می‌سنجد: حساب، بُعد، شخص، کالا، بانک، صندوق، انبار و ارز هرگز منتشر نمی‌شوند؛ ناسازگاری `dict_kind` با `kind` ← رویداد نادیده و هشدار). `account_mapping` و `unit_alias` فقط با تألیف کارمند پر می‌شوند. اشتراک صفحهٔ داده (`'migration.mapping.confirmed'`، `'uplink'`) را خود `60_migration.sql` ثبت می‌کند، نه این بخش.
+  - **کار تمرینی (تصمیم مالک D3-3):** `migration_job_stat.rehearsal` از `payload.rehearsal` (همان `migration.job.is_rehearsal` سلول) و پس از ثبت ثابت است (`HK_PLT_IMMUTABLE_FIELD`). شرکت آزمایشی رایگان است و در صورتحساب، سقف پلن، آمار پولی و قیف مهاجرت شمرده نمی‌شود: شمارهای `companies`/`branches`/`pos_devices` سلول همان شمارش سقف سخت هسته‌اند که شرکت آزمایشی را نمی‌شمارد، و `tenant_runtime.rehearsal_companies` فقط نمایش است. مدت نگهداری آن تنظیم پلتفرم است (D-P09).
   - **نامزد فرهنگ:** `migration.mapping.confirmed` ← `migration_dictionary_vote` (یکتا برای هر مستأجر) ← `migration_dictionary_candidate`. شمار مستأجر متمایز مشتق است و نامزد با رسیدن به آستانه (پیش‌فرض ۳) `eligible` می‌شود.
   - **انتشار فرهنگ:** تصمیم با `platform.migration.dictionary.publish`. انتشار `migration_dictionary_release` با سازنده ≠ تأییدکننده و در HKSB انجام می‌شود.
   - **پروفایل:** `migration_profile_release` در `draft → beta` (دیتاست طلایی) ← `published` (نمونهٔ واقعی با `sample_consent_ref`، یعنی رضایت کتبی صاحب داده؛ Q-G2).
@@ -553,7 +565,8 @@
 - **تصمیم:**
   - **ارائه‌دهنده:** `ai_provider` شامل `code` و `version` (+۱ با هر تغییر محتوا، مشتق)، اپراتور، `data_location` (`iran`، `cell_private`، `other`)، `network` (`public`، `cell_private`)، `base_url` و `fingerprint`.
     - `http` فقط با `cell_private`. شبکهٔ خصوصی ⇔ محل دادهٔ خصوصی. بدون اعتبارنامه یا query در URL. `auth_header='none'` ⇔ بی‌کلید.
-    - `fingerprint` ستون تولیدی با همان فرمول `assistant.provider_fingerprint` و بردار مشترک است.
+    - `fingerprint` ستون تولیدی با همان فرمول `assistant.provider_fingerprint` نسخهٔ **`hkllm2`** و بردار مشترک `assistant_fingerprint_v2.json` است (C-AS-21، RV-AST-16): `sha256('hkllm2|' + اپراتور متعارف + '|' + میزبان + '|' + محل داده + '|' + مدل)` که مدل در هر محل داده‌ای جز `cell_private` در آن است (واسط داخلی مدل داخلی و مدل خارجیِ بازفروش‌شده را روی یک میزبان می‌دهد). اپراتور متعارف: فقط فاصلهٔ ASCII دو سر بریده و فقط A–Z کوچک (`ai_canon_operator`؛ نه `lower()` یونیکد). نام اپراتور با نویسهٔ کنترل، tab، NBSP و فاصلهٔ یونیکد، bidi یا zero-width (جز ZWNJ) با CHECK `ai_provider_operator_clean` رد می‌شود. فرمول سه‌آرگومانی `hkllm1` حذف و ستون تولیدی درجا به فرمول تازه برده شد (پس رضایت‌های پیشین مستأجرها در `v_ai_consent_gap` بازمی‌آیند).
+    - **ویرایشی که فقط مدل را عوض کند** هم مقصد را عوض می‌کند: ارائه‌دهنده به `draft` برمی‌گردد و اثرانگشت تازه می‌گیرد؛ پنل پیش از انتشار هشدار «رضایت دوبارهٔ مستأجرها لازم است» را با شمار ردیف‌های `v_ai_consent_gap` نشان می‌دهد.
   - **چرخهٔ عمر:**
     - `draft → validated` فقط با probe موفق و `ai_eval_run` قبول‌شدهٔ **همان نسخه**.
     - `validated → active` با تأیید دونفرهٔ `ai_provider.activate`.
@@ -564,7 +577,7 @@
     - `ai_plan_policy` برای هر نسخهٔ پلن یا افزونه: ویژگی‌ها، ارائه‌دهنده و ثانویه‌ها، سهمیهٔ توکن و هزینه، هم‌روندی، سقف دور و ابزار، `allow_tenant_provider`. همراه نسخهٔ محصول منجمد می‌شود و حق `ai.assistant` را لازم دارد.
   - **استثنای مستأجر:** `ai_tenant_override` یک استثنای زنده برای هر مستأجر دارد (EXCLUDE). «خاموش خالص» (`enabled=false` با `kill_reason`) بی‌تأیید و فوری است. هر چیزی که دسترسی یا سقف را باز کند تأیید دونفرهٔ `ai.tenant_override` می‌خواهد.
   - **کلید قطع:** `ff.ai.assistant` از نوع `ops_kill_switch` (`flag_on_for_tenant(..., p_cell)`): خاموشی هر هدف منطبق (سلول، پلن، مستأجر) بر هر روشنی غالب است. پرچم در `hkcellstate/1` (`assistant_policy`) در ۳۰ ثانیه به سلول می‌رسد، بی‌آنکه حالت مطلوب همهٔ مستأجرها دوباره امضا شود.
-  - **سنجه‌ها:** `ai.tokens`، `ai.cost` و `ai.runs` از رویداد `assistant.run.metered`.
+  - **سنجه‌ها:** `ai.tokens`، `ai.cost` و `ai.runs` از رویداد `assistant.run.metered` (RV-AST-16): `ai.cost = assistant.cost_to_irr(cost, cost_unit, ضریب تاریخ‌دار currency.redenomination.factor در finished_at)` به ریال صحیح و رو به بالا (ceil؛ ضریب از موتور قواعد ⚠، هرگز ثابت)، و `ai.runs` **هر** اجرای پایان‌یافته را می‌شمارد، از جمله ناموفق، لغوشده و رهاشده؛ هر سه ردیف با همان `event_id` (idempotency بر `(tenant_id, event_id, metric)`).
 - **دلیل:** این تنها فراخوانی بیرونی مجاز محصول است و نباید هیچ اثری بر حسابداری داشته باشد. خطای خاموش ماندن ارزان است و خطای روشن ماندن گران.
 - **ردشده:**
   - کلید API در پایگاه داده.
@@ -757,14 +770,15 @@ erDiagram
 | `tenant_lifecycle_event` | فقط‌افزودنی | `seq` بی‌فاصله برای هر مستأجر (تریگر)، `from_status` (تریگر)، `to_status`، کنشگر، `reason_code`، `reason` (≥ ۱۰ برای کارمند)، `approval_id`. رویداد اول فقط از تریگر درج مستأجر. تریگر `trg_apply` وضعیت را اعمال و حالت مطلوب را صف می‌کند |
 | `tenant_legal_hold` | تغییرپذیر (فقط آزادسازی) | پرونده، مرجع، دلیل. آزادسازی با تأیید دونفرهٔ `tenant.legal_hold_release`. حذف ممنوع |
 | `tenant_offboarding` | تغییرپذیر | درخواست خروج: `requested_via`، `export_window_ends`، `export_id` و `export_sha256` (`core.tenant_export` سلول)، `export_delivered_at`، `written_request_ref` (نامهٔ کتبی برای پاک‌سازی زودتر)، `archive_object_ref` و `archive_sha256` و `archive_verified_at`، `retention_until` (پارامتر قانونی ⚠) |
-| `tenant_placement` | تغییرپذیر محدود | `mode`، `cell_id`، `state`، `move_target_*`. CHECKهای `placement_onprem_no_cell`، `placement_moving_target`، `placement_target_cell`. تریگر `placement_guard` (ماشین حالت، پذیرش سلول، جابه‌جایی اعلام‌شده) و `placement_sync_deployment` (هم‌راستایی `deployment` و صف نمای مسیریابی) |
-| `tenant_runtime` | مشتق و uplink | `desired_version` (مشتق از `desired_state`)، `applied_version` (کاهش‌ناپذیر، ≤ desired)، آخرین uplink و فعالیت، شمار کاربر، شرکت، شعبه و صندوق، حجم، `data_plane_status` گزارش‌شده |
+| `tenant_placement` | تغییرپذیر محدود | `mode`، `cell_id`، `state`، `move_target_*`، `move_keep_source_days` (۱..۳۶۵، پیش‌فرض ۳۰). CHECKهای `placement_onprem_no_cell`، `placement_moving_target`، `placement_target_cell`. تریگر `placement_guard` (ماشین حالت، پذیرش سلول، جابه‌جایی اعلام‌شده، مقصدی که نسخهٔ بازنشستهٔ پاک‌نشدهٔ مستأجر را دارد رد می‌شود) و `placement_sync_deployment` (هم‌راستایی `deployment`، صف نمای مسیریابی، ساخت `tenant_retired_copy` در پایان جابه‌جایی) |
+| `tenant_retired_copy` | مشتق (سنگ قبر) | نسخهٔ مبدأ هر جابه‌جایی تمام‌شده (RV-ARCH-07): `cell_id`، `retired_at`، `purge_after`، `purge_command_id` و `purged_at` (هر دو یا هیچ؛ یک بار). فقط تریگرها می‌نویسند (`HK_PLT_DERIVED_COLUMN`)، حذف ممنوع، یک نسخهٔ پاک‌نشده برای هر (مستأجر، سلول) |
+| `tenant_runtime` | مشتق و uplink | `desired_version` (مشتق از `desired_state`)، `applied_version` (کاهش‌ناپذیر، ≤ desired)، آخرین uplink و فعالیت، شمار کاربر، شرکت، شعبه و صندوق (شمارش سقف سخت هسته؛ بی شرکت آزمایشی)، `rehearsal_companies` (فقط نمایش؛ D3-3)، حجم، `data_plane_status` گزارش‌شده |
 | `login_directory` | uplink | `(mobile_hmac, tenant_id)`: پاسخ «فضای کاری من کجاست؟» (بخش ۰۱ D-04) بدون نگه‌داشتن شمارهٔ خام |
 | `routing_snapshot` | فقط‌افزودنی | `hkroute/1`. نسخه = بیشینه + ۱، و `entries` = تعداد کلیدهای سند |
-| `desired_state` | فقط‌افزودنی | `hkstate/1` برای هر مستأجر. نسخه = جاری + ۱ (قفل `tenant_runtime`). `status` درون سند ∈ وضعیت‌های صفحهٔ داده. `cause` (۱۱ مقدار) |
+| `desired_state` | فقط‌افزودنی | `hkstate/1` برای هر مستأجر. نسخه = جاری + ۱ (قفل `tenant_runtime`). `status` درون سند ∈ `{active, read_only, suspended, exporting, archived}` (هرگز `provisioning`؛ هیچ سندی پیش از ack ساخت). `entitlements` آرایهٔ `[{key, enabled, limit, enforcement}]` (`hkstate_entitlements_valid`). `cause` (۱۱ مقدار). قید شکل با `NOT VALID` دوباره ساخته شد تا اسناد تاریخی شکل پیشین (شیء) بمانند و هر سند تازه شکل نو داشته باشد |
 | `cell_state` | فقط‌افزودنی | `hkcellstate/1` برای هر سلول. نسخه = بیشینه + ۱ برای هر سلول |
-| `cell_command` | تغییرپذیر محدود | ۱۰ نوع فرمان. امضا و محتوا تغییرناپذیر. `queued → delivered → succeeded/failed/expired` یا `queued → cancelled`. یک فرمان باز برای هر (مستأجر، نوع). مقصد = سلول مستأجر (برای import، سلول مقصد جابه‌جایی) |
-| `uplink_batch` | فقط‌افزودنی (جز نتیجهٔ پردازش) | `batch_id` (PK)، منبع (`cell` یا `installation`)، `kind` (۷ نوع)، ≤ ۵۰۰۰ قلم، `payload_sha256` فرستنده باید شناخته‌شده و مالک مستأجر دسته باشد. ردیف‌های uplink با `batch_id` یا `app.uplink_batch_id` به دسته بسته‌اند (`uplink_row_guard`). کاتالوگ `uplink_event_type` نام رویدادهای مصرفی را دارد |
+| `cell_command` | تغییرپذیر محدود | ۱۰ نوع فرمان. امضا و محتوا تغییرناپذیر. `queued → delivered → succeeded/failed/expired` یا `queued → cancelled`. یک فرمان باز برای هر (مستأجر، نوع). مقصد = سلول مستأجر (برای import، سلول مقصد جابه‌جایی؛ برای `tenant.purge` نسخهٔ بازنشسته، سلول آن نسخه). payload `tenant.provision` همان آرگومان‌های `core.provision_tenant` با `command_id` = شناسهٔ فرمان؛ `tenant.export` هدف از واژگان هسته و برای جابه‌جایی حصار و `drain` (§۵-۶-۲). تریگر `cell_command_apply`: ack موفق پاک‌سازی نسخهٔ بازنشسته را علامت می‌زند |
+| `uplink_batch` | فقط‌افزودنی (جز نتیجهٔ پردازش) | `batch_id` (PK؛ UUIDv5 روی مستأجر، نوع و مجموعهٔ مرتب رویدادها)، منبع (`cell` یا `installation`)، `kind` (۷ نوع)، ≤ ۵۰۰۰ قلم، `payload_sha256` فرستنده باید شناخته‌شده و مالک مستأجر دسته باشد. ردیف‌های uplink با `batch_id` یا `app.uplink_batch_id` به دسته بسته‌اند (`uplink_row_guard`). کاتالوگ `uplink_event_type` نام رویدادهای مصرفی و دامنه (`tenant` یا `cell`) را دارد |
 
 ### ۴-۵. انتشار، کلاینت و پشتیبان (§SQL ۹)
 
@@ -772,7 +786,7 @@ erDiagram
 |---|---|---|
 | `release` | تغییرپذیر | CalVer، `channel`، `release_date` (معیار صلاحیت به‌روزرسانی)، `min_from_version ≤ version`، `schema_heads` (صفحهٔ داده و کنترل)، `contract_floor`، manifest و امضا (اجباری برای منتشرشده)، `support_status`، `lts_until` |
 | `cell_rollout` | ماشین حالت | `(release, cell)` و حلقهٔ ۰ تا ۲. حالت‌ها: `pending → expanding → expanded → rolling → rolled → verifying → done`، یا `failed`، یا `paused` (با `paused_from`). rolling هیچ سلولی پیش از expand همهٔ سلول‌ها ممکن نیست و حلقه‌های پایین‌تر باید `done` باشند. پایان حلقهٔ ۲ تأیید دستی مدیر انتشار می‌خواهد (بخش ۰۱ §۵-۱۴-۲) |
-| `client_release` | تغییرپذیر | نسخهٔ کلاینت‌ها (صندوق، وب، عامل مهاجرت، پل سخت‌افزار) برای هر پلتفرم، flavor و کانال: `min_supported_version`، artifact، sha256، امضا، درصد rollout |
+| `client_release` | تغییرپذیر | نسخهٔ کلاینت‌ها (صندوق، وب، عامل مهاجرت، پل سخت‌افزار) برای هر پلتفرم، flavor و کانال: `min_supported_version`، artifact، sha256، امضا، درصد rollout، `min_os_build` (عامل مهاجرت ویندوز: الزامی و ≤ ۱۰۲۴۰ = Windows 10 / Server 2016؛ D3-1) |
 | `cell_backup_status` | uplink | آخرین full، diff و incr، عمر آرشیو WAL، اندازهٔ مخزن، خطا (برای هر سلول و مخزن) |
 | `backup_drill` | فقط‌پایان‌پذیر | تمرین بازیابی سلول یا نصب. `succeeded` ⇒ `control_totals_match` (CHECK). تمرین پایان‌یافته تغییرناپذیر است |
 
@@ -780,7 +794,8 @@ erDiagram
 
 | جدول | نوع | توضیح |
 |---|---|---|
-| `feature` | کاتالوگ کدی | ۴۰ ویژگی: `flag` (ماژول‌ها، بسته‌های صنفی، `ai.assistant`، `sms.platform_line`، `sms.byo`، …)، `limit` (`limit.users`، `companies`، `branches`، `pos_devices`، `warehouses`، `invoices_per_month`، `storage_gb`، `support_sla_hours`)، `meter` (`meter.sms_parts`، `meter.inquiry_calls`، `meter.invoices_issued`، `meter.moadian_sent`، `ai.tokens`، `ai.cost`، `ai.runs`). `enforcement` (کجا اجرا می‌شود) و `data_plane_key` (کلید در `entitlements` حالت مطلوب) |
+| `feature` | کاتالوگ کدی | ۴۲ ویژگی: `flag` (ماژول‌ها، بسته‌های صنفی، `ai.assistant`، `sms.platform_line`، `sms.byo`، …)، `limit` (`limit.users`، `companies`، `branches`، `pos_devices`، `warehouses`، `invoices_per_month`، `storage_gb`، `support_sla_hours`، و تنظیم `migration.rehearsal.retention_days` با واحد `days`)، `meter` (`meter.sms_parts`، `meter.sms_security_parts`، `meter.inquiry_calls`، `meter.invoices_issued`، `meter.moadian_sent`، `ai.tokens`، `ai.cost`، `ai.runs`). `enforcement` (کجا اجرا می‌شود)، `data_plane_key` (کلید `core.tenant_entitlement` در `entitlements` حالت مطلوب؛ CHECK نقطه‌دار) و `billable` (تنظیم پلتفرم و هزینهٔ پلتفرم: false) |
+| `platform_setting` | تغییرپذیر محدود | تنظیم سراسری که پایهٔ حق استفادهٔ همهٔ مستأجرهاست (D3-3): `feature_key` (فقط `limit` غیرقابل‌فروش با `data_plane_key`)، `limit_value` در `[min_value, max_value]` (CHECK)، `updated_by` با مجوز `platform.settings.manage`. مرزها فقط با migration؛ حذف ممنوع؛ هر تغییر حالت مطلوب همهٔ مستأجرهای زنده را صف می‌کند |
 | `product` | تغییرپذیر | `kind` (`plan`، `addon`، `service`، `credit_pack`، `license`؛ لایسنس فقط `onprem`)، `deployment`، `sstid` (شناسهٔ خدمت برای سطر صورتحساب مؤدیان) |
 | `product_version` | ماشین حالت | `draft → in_review → published → retired`، با `in_review → draft`. شامل `available_from/to`، `trial_days` (فقط پلن)، `grace_days`، `read_only_days`، `export_window_days`، مدل لایسنس و مدت‌ها. پس از draft منجمد. انتشار با تأیید `price.publish`. فقط draft حذف‌شدنی است |
 | `price` | فرزند منجمد | یک قیمت برای هر (نسخه، دوره). ارز فقط IRR |
@@ -842,7 +857,7 @@ erDiagram
 | `usage_event` | فقط‌افزودنی | `(tenant_id, event_id, metric)` یکتا (`event_id` همان `core.outbox_event.id`؛ چند meter برای یک رویداد)، سنجه (meter یا limit؛ نه flag)، مقدار، زمان رخداد، روز محلی (≤ ۱ روز فاصله با رخداد)، `batch_id` (دستهٔ فرستنده) |
 | `usage_daily` | مشتق | `(tenant, metric, day)`. meter جمع می‌شود و limit (gauge) بیشینهٔ روز است. فقط از تریگر `usage_event` |
 | `ai_tenant_consent` | آینهٔ uplink | رضایت دستیار هر مستأجر از `assistant.consent.changed` (اقدام، کد متن، هدف‌ها، اثرانگشت‌ها)؛ رویداد کهنه بی‌اثر. ویوی `v_ai_consent_gap` |
-| `support_consent` | آینهٔ uplink | §D-P17. پنجره ≤ ۷ روز، سقف نشست ۵ تا ۴۸۰ دقیقه. فقط کوتاه یا لغو `batch_id` دستهٔ آخرین گزارش |
+| `support_consent` | آینهٔ uplink | §D-P17. پنجره ≤ ۷ روز، سقف نشست ۵ تا ۴۸۰ دقیقه. فقط کوتاه یا لغو، `batch_id` دستهٔ آخرین گزارش. تنها نویسنده `support_consent_mirror(tenant, payload)` از payload هفت‌فیلدی `core.support_access.*` (ادغام جابه‌جاپذیر؛ `reseller_id` از نمایندهٔ ثبت‌شدهٔ مستأجر) |
 | `impersonation_request` | ماشین حالت | `requested → approved → issued → used/expired`، یا رد، لغو یا انقضا. FK به `(tenant_id, grant_id)` آینه. CHECKهای `impersonation_write_needs_approval`، `impersonation_assertion_fields`، `impersonation_assertion_ttl` |
 | `ticket` | تغییرپذیر | `T-NNNNNN`، بازکنندهٔ مستأجر، کارمند، نماینده، سیستم یا مخاطب صورتحساب، ۱۰ دسته، اولویت، SLA (مهلت تغییرناپذیر)، سطح ارجاع (`l1_reseller` ⇔ نمایندهٔ مشخص)، `client_context` (نسخه، صفحه، کد خطا، `request_id`)، `first_response_at` (مشتق از اولین پیام عمومی کارمند). `closed` نهایی |
 | `ticket_message` | فقط‌افزودنی | `seq` برای هر تیکت. `visibility` (`public`، `partner`، `internal`؛ مستأجر و نماینده یادداشت داخلی نمی‌نویسند). پیوست‌ها |
@@ -858,22 +873,23 @@ erDiagram
 | `license_crl` | فقط‌افزودنی | `hkcrl/1`. نسخه = بیشینه + ۱. سند دقیقاً برابر مجموعهٔ ابطال‌ها |
 | `license_activation` | ماشین حالت | فایل درخواست `actreq/1` (یکتا با hash)، کانال دریافت (بارگذاری در پنل، پرتال، آنلاین، تلفن)، `received → verified → issued/rejected`. پاسخ = لایسنس صادرشدهٔ همان نصب |
 | `license_usage_report` | فقط‌افزودنی | `usage/1` ماهانه (`jy:YYYY-MM`). یکی برای هر دوره. `signature_ok` باید true باشد. شمارها و `over_limit` |
-| ویو `v_installation_update_eligibility` | | آخرین نسخهٔ مجاز هر نصب فعال (D-P19) |
+| ویو `v_installation_update_eligibility` | | آخرین نسخهٔ مجاز هر نصب فعال (D-P19؛ فقط بستهٔ نرم‌افزار، گره‌خورده به `updates_until`) |
+| ویو `v_installation_rules_eligibility` | | هر بستهٔ قواعد منتشرشده برای هر نصب زنده، بی شرط پشتیبانی یا لایسنس، با `engine_ok` (D3-2) |
 
 ### ۴-۱۱. قواعد، بستهٔ صنفی و مرکز مهاجرت (§SQL ۱۷–۱۹)
 
 | جدول | نوع | توضیح |
 |---|---|---|
 | `rules_param_catalog` | کاتالوگ کدی | کلید، `value_type` (۱۱ نوع)، واحد، بستهٔ مالک، نوع qualifier، مقادیر enum، نسخهٔ معرفی و منسوخی. همتای `rules.param_def` |
-| `rules_package` | ماشین حالت | §D-P20. `draft → in_review → approved → published → withdrawn`، یا `in_review → draft`، یا رهاشده. `seq` اکیداً صعودی برای هر کد. پس از draft منجمد. فیلدهای انتشار |
+| `rules_package` | ماشین حالت | §D-P20. `draft → in_review → approved → published → withdrawn`، یا `in_review → draft`، یا رهاشده. `seq` اکیداً صعودی برای هر کد. پس از draft منجمد. فیلدهای انتشار. ستون `distribution` حذف شد: بستهٔ قانونی همیشه برای همهٔ نصب‌هاست (D3-2) |
 | `rules_value` | فرزند منجمد | مقدار تایپ‌دار (شکل با تریگر)، بازه، منبع، hash سند رسمی، اطمینان، `unit_check_ack_by`. EXCLUDE بازه |
 | `rules_golden_test` | فرزند منجمد | ورودی و خروجی مورد انتظار برای یک ماشین‌حساب در تاریخ معین |
 | `rules_review` | فقط‌افزودنی | دور، بازبین واجد شرایط ≠ نویسنده، تصمیم (رد با توضیح ≥ ۱۰) |
 | `rules_golden_ci_run` | فقط‌افزودنی | اجرای کامل (total = تعداد آزمون‌های بسته) روی یک نسخهٔ موتور، `passed` ⇔ بدون شکست |
-| `rules_distribution` | uplink | وضعیت بسته در هر سلول یا نصب |
+| `rules_distribution` | uplink | وضعیت بسته در هر سلول یا نصب (`pending`، `delivered`، `installed`، `active`، `rejected`، `failed`، `superseded`، `withdrawn`؛ `golden_ok`). فقط از دستهٔ سطح سلول یا نصب (`tenant_id` NULL؛ RV-X1-12) |
 | ویو `v_supported_engine_version` | | نسخه‌های موتور مستقر: سلول‌ها، releaseهای پشتیبانی‌شده و نصب‌های فعال |
 | `industry_pack`، `industry_pack_version` | کاتالوگ و ماشین حالت | §D-P21 |
-| `migration_job_stat` | uplink | §D-P22. به‌روزرسانی کهنه‌تر بی‌اثر است واژگان سلول: `source_system` (کد)، `channel` ∈ api/agent/backup/file، `assisted`، `profile_code`/`profile_version` (صحیح)، `batch_id` |
+| `migration_job_stat` | uplink | §D-P22. به‌روزرسانی کهنه‌تر بی‌اثر است. واژگان سلول: `source_system` (کد)، `channel` ∈ api/agent/backup/file، `assisted`، `profile_code`/`profile_version` (صحیح)، `rehearsal` (کار شرکت آزمایشی؛ ثابت؛ رایگان و بیرون از آمار پولی؛ D3-3)، `batch_id` |
 | `migration_dictionary_candidate`، `migration_dictionary_vote`، `migration_dictionary_release` | مشتق، فقط‌افزودنی، تغییرپذیر | شمار مستأجر متمایز مشتق است. آستانه. تصمیم با مجوز. انتشار چهارچشمی |
 | `migration_profile_release` | ماشین حالت | دروازه‌های beta و published و رضایت نمونهٔ واقعی کد بی‌نقطه و نسخهٔ صحیح همان `migration.profile` |
 
@@ -903,13 +919,17 @@ erDiagram
 | `v_supported_engine_version` | §۴-۱۱ |
 | `v_sms_template_coverage` | **باید خالی باشد**: الگوی فعال بدون کد تأییدشده نزد حساب فعال |
 | `v_ai_usage_daily` | توکن، هزینه و اجرای روزانهٔ دستیار برای هر مستأجر |
+| `v_ai_consent_gap` | مستأجرانی که رضایت دستیارشان اثرانگشت مقصد ارائه‌دهندهٔ معتبر یا فعال را ندارد (هشدار پیش از فعال‌سازی و ویرایش مدل؛ RV-AST-16/18) |
+| `v_tenant_tombstone` | سنگ قبرها برای ابزار بازیابی PITR و کلون: مستأجر پاک‌شده (`scope=tenant`، همهٔ سلول‌ها) و نسخهٔ بازنشسته (`scope=cell_copy`، `purge` یا `keep_exporting`) (RV-X2-11، RV-ARCH-07، RV-X4-10) |
+| `v_installation_rules_eligibility` | §۴-۱۰ (D3-2) |
+| `v_sms_credit_status` | اعتبار پیامک هر مستأجر: رزرو، مصرف، مانده، درصد، تمام شدن، و بخش‌های پیامک امنیتی با هزینهٔ پلتفرم (D3-5) |
 
 ### ۴-۱۴. نقش‌ها و دسترسی (§SQL ۲۶)
 
 | نقش | خواندن | نوشتن |
 |---|---|---|
 | `hk_platform_app` | همهٔ جدول‌ها | تغییرپذیرها: INSERT و UPDATE. جدول‌هایی که پیش‌نویس حذف‌شدنی دارند (نسخهٔ محصول، قیمت، صورتحساب، مقدار قواعد، …): DELETE هم (تریگر فقط پیش‌نویس را می‌پذیرد). فقط‌افزودنی‌ها: فقط INSERT. کاتالوگ‌های کدی: هیچ |
-| `hk_platform_ingest` | فقط جدول‌های کانال کنترل، uplink، نصب و لایسنس (بدون صورتحساب و پرداخت؛ آزمون `T26 ingest cannot read billing`) | INSERT روی uplink، مصرف، لنگر، تمرین، گزارش مصرف، رأی فرهنگ، ممیزی (کنشگر سلول یا نصب)، پیام تیکت، job و درخواست فعال‌سازی. UPDATE ستونی روی `cell`، `cell_command`، `tenant_runtime`، `backup_drill`، `impersonation_request` و `installation` |
+| `hk_platform_ingest` | فقط جدول‌های کانال کنترل، uplink، نصب و لایسنس (بدون صورتحساب و پرداخت؛ آزمون `T26 ingest cannot read billing`) | INSERT روی uplink، مصرف، لنگر، تمرین، گزارش مصرف، رأی فرهنگ، ممیزی (کنشگر سلول یا نصب)، پیام تیکت، job و درخواست فعال‌سازی. UPDATE ستونی روی `cell`، `cell_command`، `tenant_runtime` (با `rehearsal_companies`)، `backup_drill`، `impersonation_request`، `installation` و `tenant_retired_copy` (فقط علامت پاک‌سازی از تریگر ack) |
 | `hk_partner_app` | کاتالوگ عمومی، و ۲۴ جدول با RLS `partner_own` | ممیزی (کنشگر نماینده)، درخواست فعال‌سازی، پیام تیکت، درخواست ورود، job `partner.*`، و تسویه (فقط ارسال یا لغو). همه با نگهبان `restricted_writer_guard` |
 | `hk_platform_readonly` | همه، جز `staff_session.token_hash` و `idempotency_key.response_body/headers` (GRANT ستونی) | هیچ |
 | `hk_platform_audit_writer` | `audit_chain_head` | UPDATE سر زنجیره (فقط از `audit_seal`) |
@@ -1059,14 +1079,16 @@ class ApprovalService:
 
 ```
 TenantService.create(signup: TenantSignup) -> TenantOut            # از ثبت‌نام عمومی، پرتال نماینده یا کارمند
-  1. INSERT tenant (provisioning) → تریگر: lifecycle event seq=1 و tenant_runtime
+  1. INSERT tenant (provisioning) → تریگر: lifecycle event seq=1 و tenant_runtime (رویداد ساخت حالت مطلوب صف نمی‌کند)
   2. INSERT tenant_placement (pending, mode, cell = CellPicker.pick(mode, region, capacity_hint))
   3. INSERT billing_account، subscription (trialing؛ trial_claim با HMAC موبایل/کد ملی)، subscription_term(trial)
-  4. INSERT desired_state v1 (status=provisioning، entitlements پلن)
-  5. INSERT cell_command('tenant.provision', payload={tenant_id, slug, owner: {mobile, name}, company: {...},
-                                                      industry_packs, locale, timezone}, expires_at=now+1h)
-  -- همه در یک تراکنش؛ سلول فرمان را می‌کشد، core.tenant و مالک اولیه را می‌سازد، بسته‌های صنفی را نصب می‌کند و ack می‌دهد
-  6. ack موفق ← placement active، رویداد provisioning→trial، desired_state v2 (status=active)
+     (jobهای ساخت حالت مطلوب این تریگرها برای مستأجر provisioning بی‌سند تمام می‌شوند: hkstate/1 هرگز provisioning ندارد)
+  4. id ← uuidv7()؛ INSERT cell_command(id, 'tenant.provision', payload={command_id: id, slug, display_name, owner_mobile,
+                                       owner_name, company_code, company_name, locale, timezone, deployment, industry_packs},
+                                       expires_at=now+1h)          -- قرارداد 02 §۵.۲۱ (RV-X2-11)؛ نگهبان شکل و slug/deployment را می‌سنجد
+  -- همه در یک تراکنش؛ سلول فرمان را می‌کشد و core.provision_tenant(command_id, …) و قلاب‌های ماژول‌ها را اجرا می‌کند
+  5. ack = رویداد uplink core.tenant.provisioned {command_id, tenant_id, owner_user_id, company_id} ← فرمان succeeded،
+     placement active، رویداد provisioning→trial (یا active)، و نخستین desired_state v1 (status=active)
 ```
 
 `TenantSignup` شامل `slug` (الگو `^[a-z0-9][a-z0-9-]{1,62}$` و **برچسب‌های رزرو**: `activate`، `admin`، `api`، `app`، `assets`، `auth`، `billing`، `cdn`، `docs`، `help`، `internal`، `login`، `mail`، `ops`، `partner`، `smtp`، `sso`، `static`، `status`، `support`، `www` و پیشوندهای `hk-` و `xn--`؛ CHECK `tenant_slug_not_reserved` روی `platform.tenant`، آینه روی `core.tenant.slug` و تقدم مسیرهای میزبان پلتفرم در Caddy؛ RV-ARCH-21)، `display_name`، `mobile` (OTP تأییدشده)، `national_id` اختیاری، `industry_codes ⊆ {general, cafe, retail_apparel, retail_electrical}` (Q-A)، `plan_code`، `billing_period`، `referral_code`، `province_code` و `city_code` است.
@@ -1079,7 +1101,7 @@ class MoveRequest(BaseModel):
     target_mode: Literal["pooled", "dedicated", "onprem"]
     target_cell_id: str | None               # NULL فقط برای onprem
     reason: constr(min_length=10)
-    keep_source_read_only_days: int = 30
+    keep_source_read_only_days: int = 30     # → tenant_placement.move_keep_source_days (۱..۳۶۵)؛ نسخهٔ مبدأ در exporting
 
 class PlacementService:
     async def start_move(self, uow, req: MoveRequest) -> MoveOut: ...
@@ -1087,12 +1109,13 @@ class PlacementService:
     async def on_import_verified(self, uow, tenant_id: UUID, control_totals: dict) -> None: ...
 ```
 
-**الگوریتم جابه‌جایی SaaS به SaaS** (pooled ← dedicated یا بین سلول‌ها):
-1. `placement.state: active → moving` با `move_target_*` (تریگر پذیرش سلول مقصد را بررسی می‌کند). حالت مطلوب با `status=exporting` ساخته می‌شود، یعنی سلول مبدأ فقط‌خواندنی است.
-2. فرمان `tenant.export` به سلول مبدأ (`.hkx` با مقادیر کنترلی: تراز آزمایشی هر شرکت و سال، موجودی کالا، شمار ردیف‌ها).
-3. فرمان `tenant.import` به سلول مقصد با `export_id` و `sha256`. مقصد مقادیر کنترلی را دوباره حساب می‌کند. اگر نابرابر باشد ← `failed` و مبدأ دست‌نخورده می‌ماند.
-4. `moving → active` با `mode` و `cell_id` مقصد (تنها مسیر تغییر سلول). نمای مسیریابی تازه ساخته می‌شود و حالت مطلوب نسخهٔ بعد `status=active` را در مقصد دارد.
-5. فرمان `tenant.purge` در مبدأ پس از `keep_source_read_only_days` (مبدأ تا آن زمان `frozen` و فقط‌خواندنی است).
+**الگوریتم جابه‌جایی SaaS به SaaS** (pooled ← dedicated یا بین سلول‌ها؛ ترتیب الزامی ۰۱ §۵-۱۸-۴، INV-OPS-13، RV-ARCH-07):
+1. `placement.state: active → moving` با `move_target_*` و `move_keep_source_days` (تریگر پذیرش سلول مقصد را بررسی می‌کند و مقصدی را که نسخهٔ بازنشستهٔ پاک‌نشدهٔ همین مستأجر را دارد رد می‌کند). حالت مطلوب با `status=exporting` ساخته و منتشر می‌شود.
+2. **صبر تا اعمال:** سلول مبدأ سند را با `core.apply_desired_state` اعمال و commit می‌کند و ack آن `tenant_runtime.applied_version` را به نسخهٔ همان سند می‌رساند. از این لحظه حصار نوشتن پایگاه داده هر نوشتن این مستأجر را رد می‌کند، حتی از podی که نمای مسیریابی کهنه دارد.
+3. فرمان `tenant.export` با `purpose='move_placement'` و `drain=true` به سلول مبدأ. نگهبان فرمان را فقط وقتی می‌پذیرد که نسخهٔ اعمال‌شده سند `exporting` باشد (`HK_PLT_EXPORT_NOT_FENCED`). کار صدور سلول `exporting` را می‌بیند، `core.tenant_write_drain(p_since)` را تا پایان همهٔ تراکنش‌های قدیمی‌تر صبر می‌کند و سپس snapshot `SERIALIZABLE READ ONLY DEFERRABLE` می‌گیرد (`.hkx` با مقادیر کنترلی: تراز آزمایشی هر شرکت و سال، موجودی کالا، شمار ردیف‌ها). پس هیچ نوشتن commitشده‌ای بیرون از بسته نمی‌ماند.
+4. فرمان `tenant.import` به سلول مقصد با `export_id` و `sha256`. مقصد مقادیر کنترلی را دوباره حساب می‌کند. اگر نابرابر باشد ← `failed` و مبدأ دست‌نخورده (در `exporting`) می‌ماند.
+5. `moving → active` با `mode` و `cell_id` مقصد (تنها مسیر تغییر سلول). نمای مسیریابی تازه ساخته می‌شود و حالت مطلوب نسخهٔ بعد `status=active` را در مقصد دارد. همان تریگر نسخهٔ مبدأ را `tenant_retired_copy` با `purge_after = now + move_keep_source_days` ثبت می‌کند.
+6. نسخهٔ مبدأ بازنشسته در آخرین وضعیت اعمال‌شده، یعنی **`exporting` (بی نوشتن)**، می‌ماند، چون سلول مبدأ دیگر سندی برای این مستأجر نمی‌گیرد. پس از `purge_after` فرمان `tenant.purge` همان سلول آن را پاک می‌کند و ack موفقش نسخه را «پاک‌شده» علامت می‌زند (سنگ قبر سلولی در `v_tenant_tombstone`).
 
 **SaaS به On-prem:**
 - گام‌های ۱ و ۲ مثل بالا. سپس `installation` و `license` صادر می‌شوند.
@@ -1121,10 +1144,10 @@ class TenantDesiredState(BaseModel, frozen=True):          # format = "hkstate/1
     version: int
     tenant_id: UUID
     slug: str
-    status: Literal["provisioning", "active", "read_only", "suspended", "exporting", "archived"]   # = core.tenant.status؛ purging ← archived
+    status: Literal["active", "read_only", "suspended", "exporting", "archived"]   # = core.tenant.status جز provisioning (هرگز در سند؛ RV-X2-11)؛ purging ← archived
     status_reason: str | None                              # past_due | grace | license_expired | non_payment | move | ...
     placement: PlacementView                               # cell_id، mode، state
-    entitlements: dict[str, EntitlementView]               # کلید = feature.data_plane_key (users، modules.pos، ...)
+    entitlements: list[EntitlementView]                    # [{key, enabled, limit, enforcement}]؛ key = feature.data_plane_key (core.members.active، modules.pos، ...)
     modules: frozenset[str]
     packs: frozenset[str]
     flags: dict[str, bool]                                 # flag_on_for_tenant(...) برای پرچم‌های غیر ops-kill
@@ -1136,13 +1159,11 @@ class TenantDesiredState(BaseModel, frozen=True):          # format = "hkstate/1
     issued_at: datetime
     effective_at: datetime
 
-class EntitlementView(BaseModel, frozen=True):
-    kind: Literal["flag", "limit", "meter"]
-    enabled: bool | None
-    limit: int | None                                      # None + unlimited=True
-    unlimited: bool
-    enforcement: Literal["hard", "soft"]
-    overage_pct: int
+class EntitlementView(BaseModel, frozen=True):          # قرارداد core.apply_desired_state (02 §۵.۲۱)؛ دقیقاً همین چهار فیلد
+    key: str                                               # = core.tenant_entitlement.feature_key (نقطه‌دار)
+    enabled: bool                                          # پرچم: روشن/خاموش؛ سقف: همیشه true
+    limit: int | None                                      # None = نامحدود یا پرچم؛ سقف سخت = limit + floor(limit × overage_pct / 100)
+    enforcement: Literal["hard", "soft"]                   # کلیدهای شمارشی سقف سخت هسته: core.members.active، core.devices.active، core.branches، core.companies
 
 class CellDesiredState(BaseModel, frozen=True):            # format = "hkcellstate/1"
     format: Literal["hkcellstate/1"]
@@ -1158,16 +1179,20 @@ class CellDesiredState(BaseModel, frozen=True):            # format = "hkcellsta
     sms: SmsPlatformLine                                   # حساب‌ها (secret_ref)، اولویت، شمار نویسه، الگو → کد
     login_directory_key_ref: str                           # ارجاع OpenBao کلید HMAC فهرست ورود
     client_releases: list[ClientReleaseRef]
+    tombstones: list[TombstoneRef]                         # v_tenant_tombstone همین سلول (RV-X4-10): {tenant_id, scope, action, since}
     issued_at: datetime
 ```
 
-**سازندهٔ حالت مطلوب** (job `control.desired_state.build`؛ `concurrency_key = 'ds:' || tenant_id` که `enqueue(..., p_concurrency)` در همان تراکنش می‌نویسد). صف‌کننده‌ها تریگرهای DB‌اند، نه حافظهٔ سرویس (RV-PLT-19): رویداد چرخهٔ عمر (جز `purged`)، `subscription`، `subscription_item`، `subscription_term`، `tenant_entitlement_override` و `ai_tenant_override`، هر کدام با `dedupe_key` یکتای همان تغییر:
+**سنگ قبر و بازیابی (RV-X2-11، RV-X4-10).** پاک‌سازی از پایگاه زنده فوری است ولی ردیف‌ها تا پایان نگهداری pgBackRest در پشتیبان می‌مانند. ابزار بازیابی PITR یا کلون تک‌مستأجر (۰۱ §۵-۱۸) پیش از سرویس‌دهی، فهرست تازهٔ سنگ قبرها را از `GET /internal/v1/control/tombstones?cell_id=` (یا آخرین `hkcellstate/1` که پیش از بازیابی کشیده شده) می‌گیرد، نه از خود پایگاه بازیابی‌شده: `scope=tenant` ← `core.purge_tenant` روی هر سلولی که آن مستأجر را دارد؛ `scope=cell_copy` با `purge` ← پاک‌سازی دوباره فقط در همان سلول؛ با `keep_exporting` ← نسخه در `exporting` می‌ماند و هرگز `active` سرویس داده نمی‌شود.
+
+**سازندهٔ حالت مطلوب** (job `control.desired_state.build`؛ `concurrency_key = 'ds:' || tenant_id` که `enqueue(..., p_concurrency)` در همان تراکنش می‌نویسد). صف‌کننده‌ها تریگرهای DB‌اند، نه حافظهٔ سرویس (RV-PLT-19): رویداد چرخهٔ عمر (جز `purged` و رویداد ساخت `provisioning`)، `subscription`، `subscription_item`، `subscription_term`، `tenant_entitlement_override`، `ai_tenant_override` و `platform_setting` (همهٔ مستأجرهای زنده)، هر کدام با `dedupe_key` یکتای همان تغییر:
 
 ```
 build(tenant_id, cause):
   t ← tenant, p ← placement, s ← subscription زنده
+  if t.status == 'provisioning': return                                # هیچ سندی پیش از ack فرمان ساخت (نگهبان هم رد می‌کند)
   status ← data_plane_status(t.status, p.state)
-  ents ← effective_entitlements(tenant_id, today)                      # تنها منبع (D-P09)
+  ents ← hkstate_entitlements(tenant_id, today)                        # آرایهٔ [{key, enabled, limit, enforcement}] از effective_entitlements (D-P09)
   flags ← {f: flag_on_for_tenant(f, tenant_id, plan_code, p.cell_id) for f in پرچم‌های active غیر ops_kill}
   credit ← {f.data_plane_key: cumulative_units of the LATEST credit_reservation row for each meter}   # نه بیشینه (RV-PLT-01)
   assistant ← AiPolicyService.desired(tenant_id)                        # §۵-۱۹
@@ -1185,10 +1210,10 @@ build(tenant_id, cause):
 
 | نوع | payload | پیش‌شرط DB | ack |
 |---|---|---|---|
-| `tenant.provision` | slug، مالک، شرکت، بسته‌ها، locale | وضعیت `provisioning` | `{core_tenant_id}` |
-| `tenant.export` | `purpose` (`move`، `offboarding`، `data_request`، `archive`)، کلید عمومی گیرنده برای رازها | — | `{export_id, sha256, size, control_totals, object_ref}` |
+| `tenant.provision` | `command_id` (= `cell_command.id`؛ کلید idempotency)، `slug`، `display_name`، `owner_mobile`، `owner_name`، `company_code`، `company_name`، `locale`، `timezone`، `deployment` (همان آرگومان‌های `core.provision_tenant`)، و اختیاری `industry_packs` | وضعیت `provisioning`؛ `slug` و `deployment` همان رجیستری؛ `command_id` = شناسهٔ فرمان (`HK_PLT_DOCUMENT_MISMATCH`) | رویداد uplink `core.tenant.provisioned` `{command_id, tenant_id, owner_user_id, company_id}` |
+| `tenant.export` | `purpose` از واژگان `core.tenant_export.purpose`: `move_placement`، `move_to_onprem`، `offboarding`، `archive`، `backup` (درخواست صدور داده)؛ برای جابه‌جایی `drain: true`؛ کلید عمومی گیرنده برای رازها | جابه‌جایی: `moving` با همان نوع، و نسخهٔ اعمال‌شدهٔ سلول سند `exporting` (`HK_PLT_EXPORT_NOT_FENCED`) | `{export_id, sha256, size, control_totals, object_ref}` |
 | `tenant.import` | `export_id`، `sha256`، `object_ref`، `expected_control_totals` | سلول = مقصد جابه‌جایی | `{control_totals, match}` |
-| `tenant.purge` | `archive_sha256` | وضعیت `purging` | `{deleted_rows, objects_deleted}` |
+| `tenant.purge` | `archive_sha256` | وضعیت `purging` روی سلول زنده؛ یا نسخهٔ بازنشستهٔ پاک‌نشده در همان سلول پس از `purge_after` (یا در `purging`)، بی توقیف قانونی | `{deleted_rows, objects_deleted}`؛ ack موفق نسخهٔ بازنشسته را «پاک‌شده» علامت می‌زند |
 | `tenant.freeze` / `tenant.unfreeze` | `reason` | — | — |
 | `tenant.rotate_kek` | `kek_ref` | — | — |
 | `support.revoke_sessions` | `grant_id` یا همه | — | `{ended_sessions}` |
@@ -1201,7 +1226,7 @@ build(tenant_id, cause):
 
 ```python
 class UplinkBatch(BaseModel):
-    batch_id: UUID                     # UUIDv5(namespace, first event id)
+    batch_id: UUID                     # UUIDv5(NS_HK_UPLINK, f"{tenant_id}|{kind}|{','.join(sorted(event_ids))}")؛ ۰۱ §۵-۷
     source_kind: Literal["cell", "installation"]
     source_id: str                     # cell id یا install id
     tenant_id: UUID | None
@@ -1212,6 +1237,8 @@ class UplinkBatch(BaseModel):
 class UplinkIngestor:
     async def ingest(self, conn, batch: UplinkBatch) -> UplinkResult: ...   # نقش hk_platform_ingest
 ```
+
+**شناسهٔ دسته (RV-ARCH-06؛ ۰۱ §۵-۷، INV-OPS-14):** سلول هر تحویلی را که در دسته می‌آید پیش از POST با `core.outbox_claim` در `running` و lease‌دار می‌کند و دسته را دقیقاً از همان مجموعه می‌سازد (اقلام به ترتیب `event_seq`، JSON کانونی RFC 8785، بی زمان ارسال). `batch_id` = UUIDv5 روی مستأجر، نوع و **مجموعهٔ مرتب** شناسه‌های رویداد (نه نخستین رویداد)، با فضای نام ثابت `NS_HK_UPLINK` در `contracts`. پس همان مجموعه همیشه همان شناسه و `payload_sha256` را دارد و مجموعهٔ دیگر شناسهٔ دیگر. «POST موفق، commit سلول ناموفق»: lease منقضی و تحویل‌ها `pending` می‌شوند؛ claim بعدی شاید مجموعهٔ تازه‌ای (با رویدادهای تازه) بسازد که شناسهٔ دیگری دارد، پس `HK_PLT_UPLINK_BATCH_CONFLICT` رخ نمی‌دهد و اقلام تکراری با کلید هر قلم `(tenant_id, event_id[, metric])` بی‌اثرند؛ همان مجموعه بی‌اثر پذیرفته می‌شود. آزمون دو پایگاه داده‌ای T35 همین را (و شکست فرمول پیشین «نخستین رویداد» را) نشان می‌دهد.
 
 **پردازش:** نخست امضا با `cell.control_pubkey` یا `installation.install_pubkey` بررسی می‌شود. سپس در یک تراکنش:
 
@@ -1235,14 +1262,17 @@ for item in items:
 | `moadian_stats` | upsert روی `moadian_tenant_stat` |
 | `login_directory` | upsert یا حذف `login_directory` |
 | `ack` | `cell_command.status`، `tenant_runtime.applied_version` (کاهش‌ناپذیر) |
-| `events: core.support_access.granted` / `.shortened` / `.revoked` | upsert روی `support_consent` (فقط کوتاه یا لغو؛ آینه) |
+| `events: core.tenant.provisioned` | ack فرمان `tenant.provision` (`command_id` = شناسهٔ فرمان) ← `succeeded`، جای‌گذاری `active` و گذار `provisioning → trial/active` (RV-X2-11) |
+| `events: core.support_access.granted` / `.shortened` / `.revoked` | `support_consent_mirror(tenant, payload)` با payload `{grant_id, grantee_kind, access_mode, starts_at, expires_at, max_session_minutes, revoked_at}` (ادغام جابه‌جاپذیر؛ فقط کوتاه یا لغو؛ RV-CORE-21) |
 | `events: core.impersonation.started` / `.ended` | `impersonation_request` (`used`، `session_*`) |
 | `events: core.support_ticket.opened` | `ticket` (درون‌برنامه) |
 | `events: core.audit.checkpoint_created` | `tenant_audit_anchor` (انشعاب یا عقب‌گرد ← رد و هشدار؛ `result='broken'` ← هشدار بحرانی) |
 | `events: migration.job.status_changed` | `migration_job_stat` (رویداد کهنه بی‌اثر؛ واژگان سلول) |
-| `events: migration.mapping.confirmed` | `migration_dictionary_candidate` و `vote` (`migration_dict_kind`) |
-| `events: rules.package.installed` / `.activated` / `.rejected` / `.superseded` / `.withdrawn` / `.golden_verified` (سلولی، `tenant_id` NULL) | `rules_distribution` (CR-CMP-24) |
-| `events: assistant.run.metered` | `usage_event` با سه meter (`ai.tokens`، `ai.cost`، `ai.runs`)، هر کدام یک ردیف با همان `event_id` |
+| `events: migration.job.status_changed` (`rehearsal`) | `migration_job_stat.rehearsal` ثابت؛ کار شرکت آزمایشی رایگان و بیرون از آمار پولی (D3-3) |
+| `events: migration.mapping.confirmed` | `migration_dictionary_candidate` و `vote` از `dict_kind` payload: `column` ← `header_synonym`، `value_*` ← `value_alias` (`migration_dict_kind`؛ RV-X1-06). اشتراک صفحهٔ داده را `60_migration.sql` ثبت می‌کند |
+| `events: rules.package.installed` / `.activated` / `.rejected` / `.superseded` / `.withdrawn` / `.golden_verified` (سلولی، `tenant_id` NULL؛ `scope='cell'`) | `rules_distribution` (CR-CMP-24، RV-X1-12): وضعیت فقط از دستهٔ بی مستأجر؛ دستهٔ مستأجری رد می‌شود. رونوشت‌های مستأجری `rules.package_fanout` فقط برای `rules.retro_scan` و `rules.calendar_sync` در سلول‌اند و uplink نمی‌شوند |
+| `events: assistant.run.metered` | `usage_event` با سه meter (`ai.tokens`، `ai.cost` = `assistant.cost_to_irr(cost, cost_unit, ضریب تاریخ‌دار حذف صفر در finished_at)` رو به بالا، `ai.runs` = هر اجرای پایان‌یافته از جمله ناموفق، لغوشده و رهاشده)، هر کدام یک ردیف با همان `event_id` |
+| `usage` با `meter.sms_security_parts` | پیامک امنیتی با هزینهٔ پلتفرم (D3-5)؛ هرگز از رزرو اعتبار مستأجر کم نمی‌کند |
 | `events: assistant.consent.changed` | upsert روی `ai_tenant_consent` (رویداد کهنه بی‌اثر)؛ `v_ai_consent_gap` پیش از فعال‌سازی یا تغییر ارائه‌دهنده مستأجرانی را نشان می‌دهد که رضایتشان اثرانگشت مقصد تازه را ندارد (RV-AST-18) |
 | رویداد ناشناخته | ذخیره در `uplink_batch` و نادیده؛ هرگز دسته را رد نمی‌کند |
 | `usage_report_file` (On-prem) | `license_usage_report` و `installation.max_seen_at` (عقب‌گرد ← `HK_PLT_CLOCK_ROLLBACK`) |
@@ -1286,9 +1316,9 @@ for c in components (by line_no):
 - هر سطر به `invoice_line` با `amount = trunc(qty × unit)` تبدیل می‌شود.
 - مثال‌های Q-H در D-P08 آمده است.
 
-**اجرای حق در صفحهٔ داده:** `EntitlementView` در حالت مطلوب می‌آید. سرویس‌های بخش ۰۲ و ماژول‌ها پیش از ساخت شیء شمارنده‌دار (`users`، `companies`، `branches`، `pos_devices`، `warehouses`) سقف را بررسی می‌کنند:
-- `hard`: `403 core.entitlement.limit_reached`.
-- `soft`: هشدار تا `limit × (1 + overage_pct/100)` و سپس رد.
+**اجرای حق در صفحهٔ داده:** `EntitlementView` (`{key, enabled, limit, enforcement}`) در حالت مطلوب می‌آید و `core.apply_desired_state` آن را جایگزین کامل `core.tenant_entitlement` می‌کند. سرویس‌های بخش ۰۲ و ماژول‌ها پیش از ساخت شیء شمارنده‌دار (`core.members.active`، `core.companies`، `core.branches`، `core.devices.active`، `inventory.warehouses`) سقف را با `EntitlementGate` بررسی می‌کنند و چهار کلید نخست در خود پایگاه دادهٔ سلول با تریگر deferred `entitlement_limit_check` هم اجبار می‌شوند (شرکت آزمایشی و شعبه و دستگاه آن شمرده نمی‌شوند؛ D3-3):
+- `hard`: `402 core.entitlement.limit_reached`؛ سقف ارسالی سلول خودش مازاد مجاز `overage_pct` را دارد (`hkstate_entitlements`).
+- `soft`: هشدار تا سقف و سپس رد در سرویس.
 - `invoices_per_month`: شمارندهٔ ماه جلالی جاری.
 
 **پرچم ویژگی:** `flag_on_for_tenant(flag, tenant, plan, cell)` قطعی است:
@@ -1482,7 +1512,7 @@ class RefundService:
 - **ترتیب بازپرداخت:** یادداشت اعتباری بخش پرداخت‌شده را به کیف پول می‌برد (بخش پرداخت‌نشده ماندهٔ صورتحساب را می‌بندد). بازپرداخت از کیف پول درخواست می‌شود و همان لحظه، زیر قفل کیف پول، مبلغ «در تعهد» گرفته می‌شود (`HK_PLT_INSUFFICIENT_BALANCE` اگر از «مانده − در تعهد» بیشتر باشد). پس از تأیید (پیوندخورده به همان بازپرداخت)، درگاه (`refunds.create` زرین‌پال اگر برای پذیرنده فعال است ⚠) یا واریز پایا به شبای مشتری اجرا می‌شود.
 - **آزادسازی اعتبار مصرفی** (`release_unused`): واحدها ≤ «رزرو باز (ردیف آخر) − مصرف تجمعی»، پول = سهم نسبی پول رزرو باز؛ ستون‌های `amount` و `cumulative_amount` را تریگر می‌نویسد. job آزادسازی ممکن است تکرار شود و هرگز همان واحدها را دو بار برنمی‌گرداند (RV-PLT-01).
 - **ثبت تکمیل:** کیف پول بدهکار و پرداخت `partially_refunded` یا `refunded` می‌شود. سند `refund` به مستأجر خانه می‌رود.
-- **مصرف پیامک در سلول:** پیام پلتفرم فقط تا `credit.sms_parts` حالت مطلوب ارسال می‌شود. شمار بخش‌ها با `single_part_chars` و `multi_part_chars` حساب‌شده در `hkcellstate/1` است. رسیدن به سقف ← پیام‌های غیرامنیتی صف می‌شوند و اعلان «اعتبار پیامک تمام شده» می‌رود. OTP و پیام امنیتی **هرگز** مسدود نمی‌شوند و از سهمیهٔ اضطراری پلتفرم (هزینهٔ پلتفرم) می‌روند.
+- **مصرف پیامک در سلول (تصمیم مالک D3-5):** پیام غیرامنیتی خط پلتفرم فقط تا `credit.sms_parts` حالت مطلوب ارسال می‌شود. شمار بخش‌ها با `single_part_chars` و `multi_part_chars` حساب‌شده در `hkcellstate/1` است. رسیدن به سقف ← پیام‌های غیرامنیتی `held` می‌شوند و با شارژ دوباره ارسال می‌شوند (۰۲ §۵.۱۳). **هشدار پیش از تمام شدن:** سلول در ۸۰٪ (تنظیم مستأجر) و ۹۵٪ اعلان درون‌برنامهٔ `core.sms_credit_low` و هنگام تمام شدن `core.sms_credit_exhausted` می‌دهد؛ پلتفرم از `v_sms_credit_status` شارژ خودکار (۸۰٪) و یادآورهای `sms_credit_low` و `sms_credit_exhausted` را به مخاطبان صورتحساب می‌فرستد (ایمیل و درون‌برنامه؛ نه پیامکی که خودش اعتبار می‌خواهد). OTP و پیام امنیتی **هرگز** مسدود نمی‌شوند: از سهمیهٔ اضطراری پلتفرم می‌روند و با سنجهٔ جدای `meter.sms_security_parts` (غیرقابل‌فروش، بی سقف سلولی، هزینهٔ پلتفرم) uplink می‌شوند، پس از اعتبار مستأجر کم نمی‌کنند و آزادسازی رزرو را هم جابه‌جا نمی‌کنند. سوءاستفاده (دستهٔ امنیتی غیرواقعی) ممکن نیست، چون `is_security` کاتالوگ کدی هسته است و مستأجر آن را تعریف نمی‌کند.
 - **BYO:** اگر `sms.byo` روشن باشد و مستأجر پنل خودش را وارد کرده باشد، `integrations` آن را جای خط پلتفرم به کار می‌برد و مصرفی uplink نمی‌شود.
 
 ### ۵-۱۲. نمایندگان
@@ -1554,7 +1584,7 @@ class ImpersonationService:
 ```
 
 - **تیکت:**
-  - **ثبت:** از داخل برنامهٔ مستأجر از راه uplink `events: core.support.ticket.opened` یا پرتال صورتحساب. `client_context` شامل نسخه، صفحه، `request_id` و کد خطا خودکار ضمیمه می‌شود.
+  - **ثبت:** از داخل برنامهٔ مستأجر از راه uplink `events: core.support_ticket.opened` (نام سه‌بخشی؛ RV-CORE-21) یا پرتال صورتحساب. `client_context` شامل نسخه، صفحه، `request_id` و کد خطا خودکار ضمیمه می‌شود.
   - **SLA:** `sla_hours` از حق `limit.support_sla_hours` پلن می‌آید.
   - **ارجاع:** سطح ۱ به نمایندهٔ منتسب (`l1_reseller`)، سطح ۲ و ۳ به تیم مرکزی.
   - **اولین پاسخ:** مشتق است.
@@ -1610,7 +1640,7 @@ ActivationService.receive(file, via, actor):
 
 **تمدید:** job `licensing.renewal_reminders` یادآورهای `license_expiry_30d/7d` و `support_expiry_30d` را می‌سازد. پرداخت صورتحساب تمدید (سطر `license` با `period_start`/`period_end` سال تازه) ← `issued_via='renewal_auto'` با همان شرایط، `renewal_invoice_line_id` = همان سطر، و `updates_until`/`support_until`/`valid_until` حداکثر تا `period_end` آن سطر (معاف از تأیید؛ هر سطر فقط یک تمدید). فایل تازه برای مشتری یا نماینده فرستاده می‌شود و نصب آنلاین آن را در check-in بعدی می‌گیرد.
 
-**check-in آنلاین** (`online_checkin ∈ {optional, required_30d}`): نصب هر ۲۴ ساعت `POST https://activate.{APP_DOMAIN}/api/v1/checkin` را با بدنهٔ امضاشده با کلید نصب می‌زند (`usage/1` جزئی و `max_seen_at`). پاسخ امضاشده شامل نسخهٔ CRL، لایسنس جانشین اگر صادر شده، آخرین `release` مجاز، فهرست `.hkrules` مجاز و زمان سرور است. برای `required_30d`، نبودِ check-in موفق به‌مدت ۳۰ روز ← `read_only`.
+**check-in آنلاین** (`online_checkin ∈ {optional, required_30d}`): نصب هر ۲۴ ساعت `POST https://activate.{APP_DOMAIN}/api/v1/checkin` را با بدنهٔ امضاشده با کلید نصب می‌زند (`usage/1` جزئی و `max_seen_at`). پاسخ امضاشده شامل نسخهٔ CRL، لایسنس جانشین اگر صادر شده، آخرین `release` مجاز (`v_installation_update_eligibility`؛ گره‌خورده به `updates_until`)، فهرست **همهٔ** `.hkrules` منتشرشده (`v_installation_rules_eligibility`؛ بی شرط پشتیبانی، D3-2) و زمان سرور است. برای `required_30d`، نبودِ check-in موفق به‌مدت ۳۰ روز ← `read_only`.
 
 **ابطال:** `UPDATE license SET status='revoked'` با تأیید دونفره ← `license_revocation` ← job `licensing.crl_publish` (نسخهٔ تازهٔ کامل). نصب آنلاین در check-in بعدی فقط‌خواندنی می‌شود (پیام: «لایسنس باطل شده؛ با پشتیبانی تماس بگیرید»). **داده دست‌نخورده می‌ماند.**
 
@@ -1667,6 +1697,7 @@ class RulesPublisher:
   - ساخت `migration_dictionary_release` (سازنده ≠ تأییدکننده) ← HKSB ← `hkcellstate/1`.
   - انتشار پروفایل با دروازه‌ها.
   - سفارش‌های مهاجرت همراه.
+  - **شرکت آزمایشی (D3-3):** کار تمرینی در فهرست با برچسب «آزمایشی» و بیرون از قیف و آمار پولی؛ مدت نگهداری آن از تنظیم پلتفرم `migration.rehearsal.retention_days` (صفحهٔ «تنظیمات پلتفرم»، مجوز `platform.settings.manage`) با `hkstate/1` به سلول می‌رسد و پاک‌سازی خودکار را خود ماژول migration در سلول انجام می‌دهد (۰۸). شرکت آزمایشی هرگز به مؤدیان یا دفاتر الکترونیکی نمی‌رود (۰۷) و در هیچ صورتحساب یا سقف پلن شمرده نمی‌شود.
 
 ### ۵-۱۷. پایش، پشتیبان و مؤدیان
 
@@ -1724,7 +1755,9 @@ class OffboardingService:
 | `validated`/`disabled` | `active` | تأیید `ai_provider.activate` | job `control.cell_state.build` |
 | `active` | `disabled` | `disabled_reason`؛ اگر پیش‌فرض است اول `is_default=false` | job ساخت حالت سلول؛ پروفایل در `killed_profiles` |
 | `draft`/`validated`/`disabled` | `retired` | — | منجمد |
-| هر غیر `active` و غیر `retired` | `draft` (خودکار) | تغییر مقصد | `version + 1`، پاک شدن probe و ارزیابی |
+| هر غیر `active` و غیر `retired` | `draft` (خودکار) | تغییر مقصد (اپراتور، میزبان، محل داده، شبکه، **مدل**، احراز) | `version + 1`، پاک شدن probe و ارزیابی؛ اثرانگشت `hkllm2` تازه |
+
+**هشدار ویرایش مدل (RV-AST-16):** چون مدل جزء مقصد `hkllm2` است (جز `cell_private`)، ویرایشی که فقط مدل را عوض کند هم اثرانگشت را عوض می‌کند. `AiProviderService.preview_edit` پیش از ذخیره اثرانگشت تازه را با `ai_provider_fingerprint(operator, base_url, data_location, model)` حساب و شمار مستأجرانی را که رضایتشان آن را ندارد (`v_ai_consent_gap` با اثرانگشت پیشنهادی) نشان می‌دهد: «این تغییر رضایت دوبارهٔ N مستأجر را لازم دارد؛ تا رضایت تازه، دستیار آن‌ها با این ارائه‌دهنده کار نمی‌کند». تأیید کارمند در ممیزی ثبت می‌شود.
 
 ```python
 class AiProviderService:
@@ -1769,6 +1802,7 @@ return AssistantDesiredState(entitled, enabled, ovr.kill_reason, features, profi
 | `HK_PLT_VERSION_SEQUENCE`، `HK_PLT_STALE_ACK`، `HK_PLT_DOCUMENT_MISMATCH` | `platform.control.version_conflict` | 409 |
 | `HK_PLT_UPLINK_BATCH_CONFLICT` | `platform.uplink.batch_conflict` | 409 |
 | `HK_PLT_COMMAND_WRONG_CELL` | `platform.control.wrong_cell` | 422 |
+| `HK_PLT_EXPORT_NOT_FENCED` | `platform.control.export_not_fenced` (صدور جابه‌جایی پیش از اعمال `exporting` در سلول یا بی `drain`؛ RV-ARCH-07) | 409 |
 | `HK_PLT_PLACEMENT_CELL_KIND`، `HK_PLT_CELL_NOT_ACCEPTING`، `HK_PLT_PLACEMENT_MOVE` | `platform.placement.invalid` | 422 |
 | `HK_PLT_OFFBOARDING_REQUIRED`، `HK_PLT_EXPORT_WINDOW_OPEN`، `HK_PLT_PURGE_PRECONDITION` | `platform.tenant.offboarding_precondition` | 409 |
 | `HK_PLT_LEGAL_HOLD` | `platform.tenant.legal_hold` | 409 |
@@ -1815,7 +1849,7 @@ return AssistantDesiredState(entitled, enabled, ovr.kill_reason, features, profi
 
 | kind | صف | سازنده | کار |
 |---|---|---|---|
-| `control.desired_state.build` | sync | تریگرهای DB (`concurrency_key = 'ds:' \|\| tenant_id`): رویداد چرخهٔ عمر (جز `purged`)، `subscription`، `subscription_item`، `subscription_term`، `tenant_entitlement_override`، `ai_tenant_override` | §۵-۶-۱ |
+| `control.desired_state.build` | sync | تریگرهای DB (`concurrency_key = 'ds:' \|\| tenant_id`): رویداد چرخهٔ عمر (جز `purged` و ساخت `provisioning`)، `subscription`، `subscription_item`، `subscription_term`، `tenant_entitlement_override`، `ai_tenant_override`، `platform_setting` | §۵-۶-۱ (مستأجر `provisioning` بی‌سند) |
 | `control.routing_snapshot.build` | sync | تریگر جای‌گذاری | نمای تازه |
 | `control.cell_state.build` | sync | تریگر ارائه‌دهندهٔ مدل؛ انتشار قواعد، بسته، فرهنگ، پیامک | سند همهٔ سلول‌ها |
 | `control.flag.propagate` | sync | تریگر پرچم | سند سلول‌ها و حالت مطلوب مستأجران متأثر |
@@ -1823,7 +1857,9 @@ return AssistantDesiredState(entitled, enabled, ovr.kill_reason, features, profi
 | `billing.house_sync` | house_sync | تریگر صدور صورتحساب و تأیید پرداخت؛ سرویس‌ها | §۵-۹ |
 | `billing.apply_plan_change` | billing | پرداخت صورتحساب تناسبی | §۵-۸ |
 | `commission.accrue`، `commission.reverse` | billing | پرداخت صورتحساب، صدور یادداشت اعتباری | §۵-۱۲ |
-| `notify.reminder`، `notify.sms`، `notify.email` | notify | یادآورها | ارسال با خط پلتفرم |
+| `notify.reminder`، `notify.sms`، `notify.email` | notify | یادآورها (از جمله `sms_credit_low`/`sms_credit_exhausted` از `v_sms_credit_status`؛ D3-5) | ارسال با خط پلتفرم |
+| `credit.auto_topup` | billing | زمان‌بند | `v_sms_credit_status.used_percent ≥ 80` ← رزرو تازه از کیف پول؛ نبود موجودی ← `low_wallet` و `sms_credit_low` (D-P14، D3-5) |
+| `control.tombstones.publish` | sync | ack موفق `tenant.purge`، پایان جابه‌جایی | `hkcellstate/1.tombstones` سلول‌های متأثر از `v_tenant_tombstone` (RV-X4-10) |
 | `licensing.crl_publish`، `licensing.renewal_reminders`، `licensing.checkin_watch` | signing / default | ابطال، زمان‌بند | §۵-۱۴ |
 | `rules.golden_ci`، `rules.publish_sign`، `rules.stuffid_sync` | signing / default | سرویس، زمان‌بند | §۵-۱۵ |
 | `audit.verify_nightly` | reports | زمان‌بند | `audit_verify` + همتای پایتون ← `audit_checkpoint` و لنگرها |
@@ -1838,7 +1874,7 @@ return AssistantDesiredState(entitled, enabled, ovr.kill_reason, features, profi
 | ساخت مستأجر | فرمان `tenant.provision` | `hkctl install` محلی + فایل `.lic` نخست (فعال‌سازی) | همان |
 | حق استفاده و وضعیت | `hkstate/1` با pull هر ۳۰ ثانیه | درون `.lic` (`desired_state`) | `.lic` + پاسخ check-in |
 | نمای مسیریابی | `hkroute/1` | ندارد (یک مستأجر) | ندارد |
-| قواعد، بستهٔ صنفی، فرهنگ | `hkcellstate/1` + `cell.rules_apply` | فایل `.hkrules` یا `.hku` (بارگذاری مدیر) | فهرست مجاز در پاسخ check-in؛ دانلود |
+| قواعد، بستهٔ صنفی، فرهنگ | `hkcellstate/1` + `cell.rules_apply` | فایل `.hkrules` (همهٔ نصب‌ها، با یا بی پشتیبانی؛ D3-2) یا `.hku` (فقط تا `updates_until`) با بارگذاری مدیر | فهرست مجاز در پاسخ check-in؛ دانلود |
 | پرچم و کلید قطع دستیار | `hkcellstate/1` | درون `.lic`؛ پیش‌فرض دستیار On-prem: فقط ارائه‌دهندهٔ خود مشتری | پاسخ check-in |
 | مصرف و سلامت | uplink دسته‌ای (mTLS) | فایل ماهانهٔ `usage/1` (بارگذاری در پنل یا پرتال نماینده) | check-in روزانه |
 | لنگر ممیزی | uplink | درون `usage/1` (`audit_checkpoints`) | check-in |
@@ -1957,7 +1993,10 @@ return AssistantDesiredState(entitled, enabled, ovr.kill_reason, features, profi
 | GET / POST | `/tariffs` | تعرفهٔ خدمات مصرفی (بازهٔ تازه) | `platform.catalog.manage` | **اجباری** |
 | GET / POST / PATCH | `/sms/accounts`، `/sms/templates`، `/sms/templates/{key}/codes` | خط پلتفرم | `platform.sms.manage` | اختیاری |
 | GET | `/sms/coverage` | `v_sms_template_coverage` | `platform.ops.read` | — |
+| GET | `/sms/credit?tenant_id=` | `v_sms_credit_status` (رزرو، مصرف، مانده، درصد، تمام شدن، پیامک امنیتی با هزینهٔ پلتفرم؛ D3-5) | `platform.billing.read` | — |
+| GET / PATCH | `/settings`، `/settings/{feature_key}` | تنظیم سراسری پلتفرم (`platform_setting`؛ مثلاً `migration.rehearsal.retention_days`؛ D3-3) با `If-Match` | `platform.settings.manage` (خواندن: `platform.catalog.read`) | اختیاری |
 | GET / POST / PATCH | `/ai/providers`، `/ai/providers/{id}` | ارائه‌دهندهٔ مدل (draft و ویرایش) | `platform.ai.manage` | اختیاری |
+| POST | `/ai/providers/{id}/preview-edit` | اثرانگشت `hkllm2` پیشنهادی و شمار مستأجرانی که رضایت دوباره می‌خواهند (هشدار ویرایش مدل؛ RV-AST-16) | `platform.ai.manage` | — |
 | POST | `/ai/providers/{id}/probe` | probe (job؛ cell_private با فرمان سلول) | `platform.ai.manage` | اختیاری |
 | POST | `/ai/providers/{id}/eval` | اجرای suite ارزیابی (job) | `platform.ai.manage` | **اجباری** |
 | POST | `/ai/providers/{id}/validate`، `/activate`، `/disable`، `/retire` | گذارها | `platform.ai.manage` (+ تأیید `ai_provider.activate` برای activate) | **اجباری** |
@@ -2046,7 +2085,7 @@ return AssistantDesiredState(entitled, enabled, ovr.kill_reason, features, profi
 | POST | `/licenses/{id}/revoke` | ابطال (+ تأیید `license.revoke`) | `platform.license.manage` | **اجباری** |
 | GET | `/crl/latest`، POST `/crl/publish` | CRL | `platform.license.read` / `.manage` | **اجباری** (POST) |
 | POST | `/usage-reports` | بارگذاری `.hkusage` | `platform.license.manage` | **اجباری** |
-| GET | `/installations/{id}/downloads` | `.hku` و `.hkrules` مجاز (صلاحیت) | `platform.license.read` | — |
+| GET | `/installations/{id}/downloads` | `.hku` مجاز (صلاحیت `updates_until`) و **همهٔ** `.hkrules` منتشرشده (بی شرط پشتیبانی؛ D3-2) | `platform.license.read` | — |
 
 ### ۶-۸. قواعد، بسته، مرکز مهاجرت، انتشار و عملیات
 
@@ -2104,7 +2143,8 @@ return AssistantDesiredState(entitled, enabled, ovr.kill_reason, features, profi
 | GET | `/internal/v1/control/routing-snapshot?after=` | `hkroute/1` | mTLS (ناوگان API) | — |
 | GET | `/internal/v1/control/commands?cell_id=&after=` | فرمان‌های باز | mTLS | — |
 | POST | `/internal/v1/control/commands/{id}/result` | نتیجهٔ فرمان | mTLS + امضای سلول | ذاتاً idempotent (`id`) |
-| POST | `/internal/v1/uplink/batches` | دستهٔ uplink | mTLS + امضای سلول | ذاتاً idempotent (`batch_id`) |
+| POST | `/internal/v1/uplink/batches` | دستهٔ uplink | mTLS + امضای سلول | ذاتاً idempotent (`batch_id` = UUIDv5 روی مستأجر، نوع و مجموعهٔ مرتب رویدادها؛ RV-ARCH-06) |
+| GET | `/internal/v1/control/tombstones?cell_id=` | سنگ قبرهای همان سلول (`v_tenant_tombstone`): ابزار بازیابی PITR یا کلون پیش از سرویس‌دهی می‌کشد (RV-X4-10) | mTLS (ابزار عملیات سلول) | — |
 | GET | `/internal/v1/control/crl?after=` | CRL (برای سلول‌های لبه در v2) | mTLS | — |
 | GET | `/internal/v1/directory/lookup?mobile_hmac=` | «فضای کاری من کجاست؟» | mTLS (ناوگان API) | — |
 
@@ -2172,33 +2212,40 @@ return AssistantDesiredState(entitled, enabled, ovr.kill_reason, features, profi
 | INV-PTNT-09 | رویدادهای چرخهٔ عمر فقط‌افزودنی‌اند (حتی برای مالک). رویداد ساخت فقط از تریگر درج مستأجر | `make_append_only`، `lifecycle_event_guard` | T06b: events are append-only؛ creation event only by trigger؛ T28: lifecycle events append-only even for owner |
 | INV-PTNT-10 | مستأجر حذف نمی‌شود. `purged` منجمد است. پرچم «خانه» فقط با migration است، یکتاست و هرگز On-prem نیست | `tenant_guard`، ایندکس `tenant_one_house`، CHECK | T06: tenants are never deleted؛ app cannot create the house tenant؛ T08: purged tenant frozen؛ T32: owner cannot delete tenant؛ T33: house flag not changeable by app |
 | INV-PTNT-11 | انتساب نماینده یا کامل است (شناسه، زمان، منبع) یا هیچ | CHECK | T06: reseller attribution complete |
-| INV-PTNT-12 | هر رویداد چرخهٔ عمر و هر ساخت مستأجر در همان تراکنش job بازسازی حالت مطلوب را صف می‌کند | `lifecycle_event_apply` → `enqueue` | T06: creation enqueues desired-state build؛ T06b: lifecycle enqueues desired-state build |
+| INV-PTNT-12 | هر رویداد چرخهٔ عمر در همان تراکنش job بازسازی حالت مطلوب را صف می‌کند، جز رویداد ساخت (`provisioning`؛ سند `hkstate/1` هرگز provisioning ندارد) و `purged` | `lifecycle_event_apply` → `enqueue` | T06: creation enqueues no desired-state build؛ T06b: lifecycle enqueues desired-state build؛ T34: the provision ack transition queues the first desired-state build |
 | INV-PTNT-13 | `tenant.deployment` فقط از جای‌گذاری عوض می‌شود و همیشه هم‌راستای `mode` است | `tenant_guard`، `placement_sync_deployment` | T06: deployment only via placement؛ deployment mirrors placement mode |
 | INV-PTNT-14 | جای‌گذاری `pending` شروع می‌شود و ماشین حالتش اجباری است. On-prem ⇔ بدون سلول، SaaS ⇔ سلول. `slug` برابر مستأجر است و جای‌گذاری حذف نمی‌شود | `placement_guard`، CHECK `placement_onprem_no_cell`، FK `(tenant_id, slug)` | T06: placement starts pending؛ SaaS placement needs a cell؛ onprem placement cannot use a cell؛ slug must match tenant؛ placement never deleted |
 | INV-PTNT-15 | سلول یا حالت فقط با پایان جابه‌جایی اعلام‌شده و فقط به همان مقصد عوض می‌شود | `placement_guard` (`HK_PLT_PLACEMENT_MOVE`)، CHECK `placement_moving_target`، `placement_target_cell` | T06: cell change without move؛ moving needs a target؛ complete move to undeclared cell؛ move completed |
 | INV-PTNT-16 | سلول مقصد یا جاری از نوع درست، `active` یا `provisioning`، و برای اختصاصی متعلق به همان مستأجر است | `placement_guard` | T06: dedicated mode on pooled cell؛ dedicated cell of another tenant؛ move target must accept tenant |
 | INV-PTNT-17 | سلول فقط ارجاع OpenBao به DSN دارد. سلول فعال کلید کنترل دارد | CHECK `cell_dsn_ref_check`، `cell_active_has_key` | T06: raw DSN in cell؛ active cell needs control key |
 | INV-PTNT-18 | هر تغییر جای‌گذاری بازسازی نمای مسیریابی را صف می‌کند | `placement_sync_deployment` | T06: placement change enqueues routing snapshot |
+| INV-PTNT-19 | پایان جابه‌جایی از یک سلول نسخهٔ مبدأ را «بازنشسته» ثبت می‌کند (`purge_after` = اکنون + `move_keep_source_days`). نسخهٔ بازنشسته فقط از تریگرها نوشته می‌شود، یک بار «پاک‌شده» می‌شود و حذف نمی‌شود. سلولی که نسخهٔ پاک‌نشدهٔ مستأجر را دارد مقصد جابه‌جایی او نیست (RV-ARCH-07) | `placement_sync_deployment`، `tenant_retired_copy_guard`، ایندکس `tenant_retired_copy_one_open`، `placement_guard` | T34: completing the move retires the source copy؛ retired copies follow the placement only؛ a retired copy is not marked purged by hand؛ retired copies are never deleted؛ a cell holding an unpurged copy is no move target؛ even a nested writer cannot rewrite a retired copy؛ T32: owner cannot delete tenant_retired_copy |
+| INV-PTNT-20 | نسخهٔ بازنشسته فقط پس از `purge_after` (یا وقتی مستأجر `purging` است) و بی توقیف قانونی با `tenant.purge` همان سلول پاک می‌شود و ack موفق آن را علامت می‌زند. `purging → purged` فقط وقتی هیچ نسخهٔ بازنشستهٔ پاک‌نشده‌ای نمانده باشد («پاک‌شده یعنی همه‌جا») | `cell_command_guard`، `cell_command_apply`، `lifecycle_event_guard` | T34: the retired copy is kept until purge_after؛ purge targets the live cell or a retired copy only؛ a retired copy under legal hold is not purged؛ the purge ack marks the retired copy purged؛ a retired copy is purged once؛ purged means purged everywhere |
+| INV-PTNT-21 | سنگ قبرها (`v_tenant_tombstone`) هر مستأجر پاک‌شده (همهٔ سلول‌ها) و هر نسخهٔ بازنشسته (همان سلول؛ `purge` یا `keep_exporting`) را دارند و ابزار بازیابی PITR یا کلون آن را از صفحهٔ کنترل می‌گیرد (RV-X2-11، RV-X4-10) | ویو؛ `GET /internal/v1/control/tombstones` | T34: a purged tenant is a tenant-wide tombstone؛ the retired source copy is a cell tombstone kept in exporting؛ a purged retired copy is a purge tombstone of its cell only؛ `tests/ops/test_restore_repurge.py` |
 
 ### ۷-۵. کانال کنترل (INV-PCTL)
 
 | شناسه | گزاره | اجرا | آزمون |
 |---|---|---|---|
 | INV-PCTL-01 | نسخهٔ حالت مطلوب هر مستأجر = جاری + ۱ (بی‌فاصله). `tenant_runtime.desired_version` مشتق است | `desired_state_guard`، `desired_state_apply`، `runtime_guard` | T07: runtime follows desired state؛ version gap؛ desired_version is derived |
-| INV-PCTL-02 | سند `hkstate/1` همان نسخه و مستأجر ستون‌ها را دارد و `status` آن وضعیت صفحهٔ داده است | CHECK `desired_state_document_shape`، تریگر | T07: document must name the tenant؛ desired status must be a data-plane status |
+| INV-PCTL-02 | سند `hkstate/1` همان نسخه و مستأجر ستون‌ها را دارد؛ `status` وضعیت صفحهٔ داده و **هرگز `provisioning`** است؛ `entitlements` آرایهٔ `[{key, enabled, limit, enforcement}]` با کلید نقطه‌دار یکتا، limit صحیح نامنفی یا null و enforcement سخت یا نرم است؛ مستأجر `provisioning` هیچ سندی ندارد (RV-X2-11؛ 02 §۵.۲۱) | CHECK `desired_state_document_shape` (`hkstate_entitlements_valid`)، `desired_state_guard` | T07: document must name the tenant؛ desired status must be a data-plane status؛ T34: hkstate never carries provisioning؛ entitlements is an array؛ keys are core feature keys؛ element has exactly four fields؛ enforcement is hard or soft؛ limit non-negative integer or null؛ keys unique؛ no desired state before the provision ack |
 | INV-PCTL-03 | اسناد امضاشده (حالت مطلوب، حالت سلول، نمای مسیریابی) فقط‌افزودنی‌اند و امضا ۶۴ بایت است | `make_append_only`، CHECK | T07: desired state append-only؛ signature length؛ T28: desired state append-only even for owner |
 | INV-PCTL-04 | `applied_version ≤ desired_version` و هرگز کم نمی‌شود | CHECK `runtime_applied_le_desired`، `runtime_guard` | T07: applied <= desired؛ stale ack |
 | INV-PCTL-05 | نگاشت وضعیت پلتفرم به صفحهٔ داده تابع کل و ثابت است و خروجی‌اش همیشه یکی از وضعیت‌های `core.tenant.status` است (`purging`/`purged` ← `archived`). `purged` سند حالت مطلوب ندارد | `data_plane_status()` IMMUTABLE، `desired_state_guard`، `lifecycle_event_apply` | T07: data-plane status mapping؛ mapping is total and within core.tenant.status؛ purge is not a desired data-plane status؛ T08: no desired state for a purged tenant؛ `test_control.py::test_status_mapping_total` (hypothesis) |
 | INV-PCTL-06 | نسخهٔ نمای مسیریابی و حالت سلول بی‌فاصله است. `entries` = شمار کلیدهای سند. سند نام سلول خودش را دارد | `routing_snapshot_guard`، `cell_state_guard`، CHECK | T07: routing version gap؛ routing entry count؛ cell state version gap؛ cell state names its cell |
-| INV-PCTL-07 | فرمان مستأجری فقط به سلول آن مستأجر (import: مقصد جابه‌جایی) می‌رود. provision فقط در `provisioning` و purge فقط در `purging` | `cell_command_guard`، CHECK | T08: command must target tenant cell؛ provision only for provisioning tenant؛ purge only for purging tenant؛ tenant command needs tenant |
+| INV-PCTL-07 | فرمان مستأجری فقط به سلول آن مستأجر (import: مقصد جابه‌جایی؛ purge: یا نسخهٔ بازنشسته) می‌رود. provision فقط در `provisioning` با payload همان آرگومان‌های `core.provision_tenant` و `command_id` = شناسهٔ فرمان (slug و deployment همان رجیستری)؛ purge فقط در `purging` | `cell_command_guard`، CHECK | T08: command must target tenant cell؛ provision only for provisioning tenant؛ purge only for purging tenant؛ tenant command needs tenant؛ T34: provision payload carries every core.provision_tenant argument؛ provision command_id is the command id؛ provision slug and deployment are the registry's |
 | INV-PCTL-08 | یک فرمان باز برای هر (مستأجر، نوع). محتوای امضاشده تغییرناپذیر است. ماشین حالت اجباری است، پایان نهایی است و `failed` خطا دارد | ایندکس `cell_command_one_open`، `cell_command_guard` | T08: one open command per tenant/kind؛ signed payload immutable؛ queued -> succeeded؛ finished command final؛ failed needs error؛ command timestamps |
-| INV-PCTL-09 | uplink idempotent است: همان `batch_id` و همان محتوا بی‌اثر، همان شناسه با محتوای دیگر رد. ≤ ۵۰۰۰ قلم. هویت دسته تغییرناپذیر | `uplink_batch_guard`، CHECK | T18: duplicate batch is a no-op؛ same batch id with other payload؛ batch size bounded؛ batch identity immutable |
+| INV-PCTL-09 | uplink idempotent است: همان `batch_id` و همان محتوا بی‌اثر، همان شناسه با محتوای دیگر رد. ≤ ۵۰۰۰ قلم. هویت دسته تغییرناپذیر. `batch_id` = UUIDv5 روی مستأجر، نوع و مجموعهٔ مرتب رویدادهای claim‌شده؛ تکرار پس از commit ناموفق سلول هرگز conflict نمی‌دهد و هر قلم یک بار شمرده می‌شود (RV-ARCH-06؛ ۰۱ INV-OPS-14) | `uplink_batch_guard`، CHECK، کلید هر قلم `(tenant_id, event_id, metric)`، رلهٔ سلول | T18: duplicate batch is a no-op؛ same batch id with other payload؛ batch size bounded؛ batch identity immutable؛ T35 (دو پایگاه داده): a different claimed set has a different batch id؛ retry after a failed cell commit؛ the same set again is a no-op؛ the first-event formula would turn the retry into a conflict |
 | INV-PCTL-10 | `hk_platform_app` دستهٔ uplink درج نمی‌کند و `usage_daily` نمی‌نویسد. ingest صورتحساب نمی‌خواند و مستأجر نمی‌نویسد | GRANT | T18: app cannot insert uplink batches؛ app cannot write usage_daily؛ T26: ingest cannot read billing؛ ingest cannot write tenants |
 | INV-PCTL-11 | هیچ schema رویداد uplink نام، کد ملی، موبایل خام یا مبلغ ریز سند ندارد | آزمون قرارداد روی `contracts/uplink/*` | `contracts/test_uplink_no_pii.py` |
 | INV-PCTL-12 | صفحهٔ کنترل هیچ اعتبارنامهٔ پایگاه دادهٔ صفحهٔ داده ندارد و هیچ کد `platform` به اتصال سلول دسترسی ندارد | CHECK `dsn_ref`، import-linter (`platform` ↛ `kernel.db.cell`) | T06: raw DSN in cell؛ `tests/arch/test_platform_isolation.py` |
 | INV-PCTL-13 | هر ردیف uplink به دستهٔ جاری بسته است و فقط اگر فرستندهٔ دسته (سلول جای‌گذاری زنده یا نصب همان مستأجر) مالک مستأجر یا شیء باشد پذیرفته می‌شود. دسته فقط از منبع شناخته‌شده و فقط برای مستأجر خودش (RV-X4-02) | `uplink_batch_guard`، `uplink_row_guard` (روی ۲۰ جدول) | T18: batch tenant must be owned by the sending cell؛ unknown uplink source؛ ingest writes are bound to a batch؛ a cell cannot write another cell's tenant؛ T24: another cell cannot anchor this tenant؛ T09: a cell reports only its own health؛ T20c: installation cannot inflate another tenant's billed usage / wedge another tenant's audit witness / rewrite another tenant's runtime / write another tenant's login directory / ack a cell command |
 | INV-PCTL-14 | نام رویدادهای مصرفی uplink همان نام سه‌بخشی outbox تولیدکننده است (`uplink_event_type`)؛ رویداد ناشناخته ذخیره و نادیده گرفته می‌شود | CHECK `uplink_event_type`، سرویس | T18: uplink event catalog uses producer names؛ `contracts/test_uplink_event_catalog.py` |
-| INV-PCTL-15 | هر تغییر حق استفاده یا پوشش (اشتراک، قلم، دوره، جایگزین، استثنای دستیار) در همان تراکنش بازسازی حالت مطلوب را با `concurrency_key = 'ds:'‖tenant` صف می‌کند | تریگر `desired_state_enqueue`، `enqueue(..., p_concurrency)` | T11: subscription item / term enqueues desired-state build؛ T13: entitlement override enqueues desired-state build؛ T08: purging lifecycle event did enqueue a build with the per-tenant concurrency key |
+| INV-PCTL-15 | هر تغییر حق استفاده یا پوشش (اشتراک، قلم، دوره، جایگزین، استثنای دستیار، تنظیم پلتفرم) در همان تراکنش بازسازی حالت مطلوب را با `concurrency_key = 'ds:'‖tenant` صف می‌کند | تریگر `desired_state_enqueue`، `platform_setting_apply`، `enqueue(..., p_concurrency)` | T11: subscription item / term enqueues desired-state build؛ T13: entitlement override enqueues desired-state build؛ T08: purging lifecycle event did enqueue a build with the per-tenant concurrency key؛ T34: the setting reaches every tenant entitlement and queues their desired-state builds |
+| INV-PCTL-16 | صدور جابه‌جایی (`move_placement`، `move_to_onprem`) فقط در جابه‌جایی اعلام‌شدهٔ همان نوع، فقط پس از آن‌که نسخهٔ اعمال‌شدهٔ سلول سند `exporting` باشد، و با `drain=true` پذیرفته می‌شود؛ هدف صدور از واژگان `core.tenant_export.purpose` است (RV-ARCH-07؛ ۰۱ INV-OPS-13) | `cell_command_guard` (`HK_PLT_EXPORT_NOT_FENCED`، `HK_PLT_DOCUMENT_MISMATCH`) | T34: export purpose from the core vocabulary؛ move export waits until the cell applied exporting؛ a published but unapplied exporting document is not enough؛ move export drains older writers؛ move export purpose matches the declared move |
+| INV-PCTL-17 | `feature.data_plane_key` همان `core.tenant_entitlement.feature_key` (نقطه‌دار) است و کلیدهای شمارشی کاربر، شرکت، شعبه و دستگاه همان کلیدهای سقف سخت هسته‌اند؛ `hkstate_entitlements` فقط پرچم و سقف صفحهٔ داده را با این کلیدها می‌فرستد (RV-X2-11) | CHECK `feature_data_plane_key_core_shape`، `hkstate_entitlements()` | T34: data-plane keys of the counted limits are the core hard-cap keys؛ plan entitlements map to core keys and pass the hkstate shape؛ entitlements of a tenant without a plan carry the platform setting only |
+| INV-PCTL-18 | آینهٔ رضایت پشتیبانی فقط از payload هفت‌فیلدی `core.support_access.*` با ادغام جابه‌جاپذیر ساخته می‌شود (کوتاه‌ترین `expires_at`، نخستین `revoked_at`)؛ محتوای ثابت باید بخواند؛ `reseller_id` نمایندهٔ ثبت‌شدهٔ مستأجر است (RV-CORE-21) | `support_consent_mirror()`، `support_consent_guard` | T34: consent payload carries all seven grant fields؛ a late granted event never extends the mirrored consent؛ the first revocation sticks؛ consent content must match the mirrored grant؛ a reseller consent is for the tenant's reseller of record؛ no reseller consent without a reseller of record |
+| INV-PCTL-19 | وضعیت توزیع بستهٔ قواعد فقط از دستهٔ سطح سلول یا نصب (`tenant_id` NULL) نوشته می‌شود؛ `rules.package.*` دامنهٔ `cell` دارند (RV-X1-12) | `uplink_row_guard`، `uplink_event_type.scope` | T34: a tenant batch never writes rules distribution status؛ cell-level rules.package events set distribution status؛ rules.package.* are cell-scoped catalog events |
 
 ### ۷-۶. انتشار، کلاینت و پشتیبان (INV-PREL)
 
@@ -2277,7 +2324,7 @@ return AssistantDesiredState(entitled, enabled, ovr.kill_reason, features, profi
 | INV-PWAL-04 | کیف پول `frozen` بدهکار نمی‌شود و `closed` هیچ ردیفی نمی‌گیرد | `wallet_entry_guard` | T14: frozen wallet cannot pay out |
 | INV-PWAL-05 | اصلاح دستی تأیید دونفره می‌خواهد | `wallet_entry_guard` | T14: adjustment needs approval |
 | INV-PWAL-06 | بازپرداخت از کیف پول است. درخواست‌دهنده کنشگر است. **مبلغ هنگام درخواست، زیر قفل کیف پول، از «مانده − وجه در تعهد» گرفته می‌شود** و هیچ برداشت دیگری آن را خرج نمی‌کند (RV-PLT-10). بازپرداخت درگاهی ≤ قابل‌بازپرداخت پرداختِ همان صاحب. تأیید لازم است. تکمیل `bank_ref` می‌خواهد، کیف پول را بدهکار و پرداخت را علامت‌گذاری می‌کند و نهایی است | `refund_guard`، `refund_apply` | T14: second refund of the same balance rejected at request؛ encumbered balance cannot be spent؛ cancelled refund releases the encumbrance؛ refund requester is actor؛ paya refund needs sheba؛ gateway refund above refundable؛ refund approval required؛ refund content immutable؛ completed refund needs bank ref؛ refunds debit wallet and mark payment؛ completed refund final |
-| INV-PWAL-07 | رزرو فقط برای meter، به تعرفهٔ جاری و بدهکارکنندهٔ کیف پول است. آزادسازی از ردیف آخر، ≤ رزرو باز − مصرف، به قیمت پرداخت‌شده (سهم نسبی پول باز)؛ تکرار همان واحدها ممکن نیست. دفتر فقط‌افزودنی و `cumulative_units`/`cumulative_amount`/`amount` مشتق؛ Σ رزرو − Σ آزادسازی = پول باز (RV-PLT-01) | `credit_reservation_guard` | T14: reservations are for meters؛ reservation debits wallet؛ release at most unused؛ release credits wallet؛ T14b: release after usage cannot exceed reserved - used؛ release priced at the reserved price؛ wallet credited once؛ second release of the same units rejected؛ release priced above the reservation rejected؛ money conserved |
+| INV-PWAL-07 | رزرو فقط برای meter قابل‌فروش با سقف سلولی (`data_plane_key`؛ نه سنجهٔ صفحهٔ کنترل و نه پیامک امنیتی D3-5)، به تعرفهٔ جاری و بدهکارکنندهٔ کیف پول است. آزادسازی از ردیف آخر، ≤ رزرو باز − مصرف، به قیمت پرداخت‌شده (سهم نسبی پول باز)؛ تکرار همان واحدها ممکن نیست. دفتر فقط‌افزودنی و `cumulative_units`/`cumulative_amount`/`amount` مشتق؛ Σ رزرو − Σ آزادسازی = پول باز (RV-PLT-01) | `credit_reservation_guard` | T14: reservations are for meters؛ T34: security SMS is never a tenant credit reservation؛ a control-plane meter is never reserved؛ reservation debits wallet؛ release at most unused؛ release credits wallet؛ T14b: release after usage cannot exceed reserved - used؛ release priced at the reserved price؛ wallet credited once؛ second release of the same units rejected؛ release priced above the reservation rejected؛ money conserved |
 
 ### ۷-۱۱. نمایندگان (INV-PRSL)
 
@@ -2335,6 +2382,8 @@ return AssistantDesiredState(entitled, enabled, ovr.kill_reason, features, profi
 | INV-PLIC-14 | `installation.max_seen_at` هرگز کم نمی‌شود (کشف عقب‌کشیدن ساعت) | `installation_guard` | T20: clock rollback detected |
 | INV-PLIC-15 | آخرین نسخهٔ مجاز = بزرگ‌ترین release منتشرشده با `release_date ≤ updates_until` و کانال سازگار | `v_installation_update_eligibility`؛ `hkctl` | T20: update eligibility view؛ `test_licensing.py::test_hkctl_and_view_agree` |
 | INV-PLIC-16 | لایسنس حذف نمی‌شود. دائمی منقضی نمی‌شود | `license_guard` | T20: perpetual never expires |
+| INV-PLIC-17 | هر بستهٔ قواعد قانونی منتشرشده برای **هر** نصب زنده قابل‌دریافت است، بی هیچ شرط پشتیبانی، `updates_until` یا لایسنس؛ گزینهٔ «فقط با پشتیبانی» وجود ندارد (تصمیم مالک D3-2) | حذف ستون `rules_package.distribution`؛ `v_installation_rules_eligibility` | T34: no support-gated rules distribution remains؛ every live installation is eligible for every published rules package؛ an installation whose support ended still gets every published rules package |
+| INV-PLIC-18 | هیچ نسخهٔ ویندوزی ابزار انتقال داده کمینه‌ای بالاتر از Windows 10 / Server 2016 (ساخت ۱۰۲۴۰) نمی‌خواهد و کمینه‌اش اعلام‌شده است (تصمیم مالک D3-1) | CHECK `client_release_migration_agent_min_os` | T34: migration agent declares its minimum Windows build؛ migration agent never drops early Windows 10 builds |
 
 ### ۷-۱۵. قواعد قانونی (INV-PRUL)
 
@@ -2358,6 +2407,8 @@ return AssistantDesiredState(entitled, enabled, ovr.kill_reason, features, profi
 | INV-PPKG-02 | فرهنگ: یک رأی برای هر مستأجر. شمار مستأجر مشتق است. `eligible` فقط در آستانه. تصمیم با مجوز. انتشار چهارچشمی | PK رأی، `dictionary_vote_apply`، CHECK `dictionary_threshold`، `dictionary_release_four_eyes` | T22: votes counted؛ one vote per tenant؛ tenant count derived؛ promotion below threshold؛ eligible at threshold؛ decision needs permission؛ dictionary release four eyes |
 | INV-PPKG-03 | پروفایل: beta دیتاست طلایی و HKSB می‌خواهد. published نمونهٔ واقعی و ناشر می‌خواهد. نمونهٔ واقعی رضایت کتبی می‌خواهد. کد، نسخه و منبع پروفایل و آمار کار مهاجرت واژگان `migration.*` سلول را دارند (کد بی‌نقطه، نسخهٔ صحیح، کانال `api/agent/backup/file`، `assisted` پرچم؛ RV-MG-10) | CHECK `profile_beta_gate`، `profile_published_gate`، `profile_sample_consent`، CHECKهای واژگان | T22: profile beta needs golden dataset؛ real sample needs written consent؛ publish needs real sample؛ profile code / source system follows the cell catalog؛ assisted is a flag, not a channel؛ dict kind mapping |
 | INV-PPKG-04 | رویداد کهنه‌تر کار مهاجرت وضعیت ذخیره‌شده را عوض نمی‌کند | `migration_job_stat_guard` | T22: stale job event ignored |
+| INV-PPKG-05 | پرچم کار تمرینی (شرکت آزمایشی) پس از ثبت ثابت است؛ شمار شرکت آزمایشی فقط نمایش است و هیچ ویژگی آزمایشی قابل‌فروش نیست؛ مدت نگهداری آن تنظیم پلتفرم با مرز ۱..۳۶۵ و مجوز جداست (تصمیم مالک D3-3) | `migration_job_stat_guard`، `platform_setting_guard`، CHECK `platform_setting_bounds`، `feature.billable` | T34: a rehearsal job stays a rehearsal job؛ the rehearsal company count is shown but never billed؛ changing a platform setting needs platform.settings.manage؛ rehearsal retention stays within 1..365 days؛ setting bounds change only by migration؛ a platform setting is never a pricing basis؛ a platform setting is a non-billable data-plane limit؛ setting bounds are fixed outside migrations؛ T32: owner cannot delete platform_setting |
+| INV-PPKG-06 | `migration_dict_kind` همتای `migration.mapping_dict_kind` در 60 است: `column` ← `header_synonym`، `value_*` ← `value_alias`، و هر نوع دیگر (حساب، بُعد، شخص، کالا، بانک، صندوق، انبار، ارز) هرگز منتشر نمی‌شود (RV-X1-06) | `migration_dict_kind()` | T34: migration mapping kinds map like migration.mapping_dict_kind |
 
 ### ۷-۱۷. درخواست داده (INV-PDRQ)
 
@@ -2369,7 +2420,7 @@ return AssistantDesiredState(entitled, enabled, ovr.kill_reason, features, profi
 
 | شناسه | گزاره | اجرا | آزمون |
 |---|---|---|---|
-| INV-PAI-01 | اثرانگشت ارائه‌دهنده = فرمول مشترک `hkllm1` (بردارهای `assistant_fingerprint_v1.json`) | `ai_provider_fingerprint()`، ستون تولیدی | T29: fingerprint vector 1..3؛ generated fingerprint = shared formula |
+| INV-PAI-01 | اثرانگشت ارائه‌دهنده = فرمول مشترک `hkllm2` (اپراتور متعارف ASCII، میزبان، محل داده و مدل جز برای `cell_private`؛ بردارهای `assistant_fingerprint_v2.json`: ۷ بردار و ۳ نام ردشدنی). نام اپراتور با نویسهٔ کنترل، tab، NBSP و فاصلهٔ یونیکد، bidi یا zero-width (جز ZWNJ) پذیرفته نمی‌شود. فرمول `hkllm1` وجود ندارد (C-AS-21، RV-AST-16) | `ai_provider_fingerprint()`، `ai_canon_operator()`، `ai_is_clean_operator()`، CHECK `ai_provider_operator_clean`، ستون تولیدی | T29: shared vectors are hkllm2؛ fingerprint vector (۷ بردار از فایل)؛ operator rejected before hashing (۳)؛ CHECK rejects operator؛ ZWNJ is allowed؛ only ASCII spaces are stripped and only A-Z lowered؛ model is part of the destination except cell_private؛ the hkllm1 three-argument formula is gone؛ generated fingerprint = shared formula |
 | INV-PAI-02 | `http` فقط برای `cell_private`. شبکهٔ خصوصی ⇔ محل دادهٔ خصوصی. `none` ⇔ بی‌کلید. URL بی‌اعتبارنامه | CHECK `ai_provider_http_private`، `_private_location`، `_auth_secret`، `ai_provider_base_url_check` | T29: http only inside the cell network؛ cell-private network means cell-private data؛ auth none carries no secret؛ no credentials in URL |
 | INV-PAI-03 | ارائه‌دهنده draft نسخهٔ ۱ با کنشگر جاری شروع می‌شود. `validated` probe موفق و ارزیابی قبول‌شدهٔ همان نسخه می‌خواهد. فعال‌سازی تأیید می‌خواهد. draft مستقیم فعال نمی‌شود. بازنشسته منجمد است و حذف ممنوع | `ai_provider_guard`، CHECK `ai_provider_validated_fields` | T29: created by acting staff؛ providers start as drafts؛ validation needs probe and eval؛ failed eval does not validate؛ activation needs four-eyes؛ draft cannot jump to active؛ retired provider frozen؛ providers never deleted |
 | INV-PAI-04 | مقصد ارائه‌دهندهٔ فعال منجمد است. تغییر مقصد در حالت‌های دیگر وضعیت را به draft برمی‌گرداند و نسخه را جلو می‌برد. `version` مشتق است | `ai_provider_guard` | T29: active destination frozen؛ version is derived؛ limit change bumps version and stays active؛ destination change resets validation |
@@ -2388,6 +2439,7 @@ return AssistantDesiredState(entitled, enabled, ovr.kill_reason, features, profi
 | INV-PSMS-01 | یک حساب `primary` فعال. نویسهٔ بخش چندتکه ≤ تک‌بخشی | ایندکس `sms_one_primary`، CHECK | T30: one active primary account؛ multipart part not longer than single |
 | INV-PSMS-02 | متغیرهای اعلام‌شدهٔ الگو دقیقاً برابر `{placeholder}`های متن‌اند. کلید و هدف تغییرناپذیرند | `sms_template_guard` | T30: body placeholder must be declared؛ declared variable must appear in the body؛ template purpose immutable |
 | INV-PSMS-03 | `v_sms_template_coverage` دقیقاً جفت‌های (الگوی فعال، حساب فعال) بدون کد تأییدشده را نشان می‌دهد | ویو | T30: coverage lists pending and missing codes |
+| INV-PSMS-04 | پیامک امنیتی سنجهٔ جدای هزینهٔ پلتفرم است (غیرقابل‌فروش، بی سقف سلولی) و از اعتبار مستأجر کم نمی‌کند؛ `v_sms_credit_status` مانده و تمام شدن اعتبار را فقط از مصرف غیرامنیتی حساب می‌کند (تصمیم مالک D3-5) | `feature.billable`/`data_plane_key`، `credit_reservation_guard`، ویو | T34: security SMS meter is platform cost؛ security SMS is counted apart from the tenant credit |
 
 ### ۷-۲۰. امنیت ساختاری (INV-PSEC)
 
@@ -2430,7 +2482,7 @@ return AssistantDesiredState(entitled, enabled, ovr.kill_reason, features, profi
 | E15 | تعویض مادربرد سرور On-prem | ۳ از ۵ مؤلفه (`machine_id`، `pg_sysid`، `rootfs_uuid`) برابر می‌مانند و لایسنس معتبر است. اگر دیسک هم عوض شده باشد ← هشدار ۳۰ روزه و درخواست rehost |
 | E16 | بازیابی کامل روی ماشین مجازی تازه | `pg_sysid` (بازیابی فیزیکی) و شاید `rootfs_uuid` برابرند. معمولاً نصب کمتر از ۳ مؤلفه دارد ← rehost (تا ۲ بار در سال بی‌تأیید) |
 | E17 | مشتری On-prem ساعت را عقب می‌کشد تا انقضا را دور بزند | در سرور، `max_seen_at` امضاشده یا HMAC در DB و بیش از ۴۸ ساعت عقب‌گرد ثبت سند را می‌بندد (بخش ۰۱). در پلتفرم، گزارش مصرف با `max_seen_at` کمتر `HK_PLT_CLOCK_ROLLBACK` می‌دهد و هشدار می‌شود |
-| E18 | نصب `online_checkin='never'` و لایسنس باطل شده | ابطال فنی به نصب نمی‌رسد و پیگیری حقوقی است. تمدید پشتیبانی و `.hkrules` دیگر داده نمی‌شوند |
+| E18 | نصب `online_checkin='never'` و لایسنس باطل شده | ابطال فنی به نصب نمی‌رسد و پیگیری حقوقی است. تمدید پشتیبانی و `.hku` دیگر داده نمی‌شوند؛ ولی `.hkrules` تا وقتی نصب زنده است (نه `replaced`/`deactivated`/`revoked`) داده می‌شود تا با پارامتر قانونی کهنه حساب نشود (D3-2) |
 | E19 | نماینده فایل درخواست مشتری دیگری را بارگذاری می‌کند | فایل با `install_pubkey` امضا شده و `tenant_id` از سفارش یا انتساب نماینده می‌آید. RLS نماینده نصب‌های دیگران را نمی‌بیند. صدور از سهمیه فقط برای مستأجر منتسب به همان نماینده |
 | E20 | دو نسخهٔ موتور در سلول‌ها و نصب‌ها مستقرند و بستهٔ قواعد روی یکی شکست می‌خورد | انتشار با `HK_PLT_GOLDEN_NOT_PASSED` رد می‌شود. راه حل: `min_engine_version` بالاتر (نصب‌های قدیمی بستهٔ قبلی را نگه می‌دارند و اعلان «ارتقا دهید» می‌گیرند) یا اصلاح بسته |
 | E21 | بستهٔ قواعد اشتباه منتشر شده | `withdrawn` با دلیل. بستهٔ اصلاحی با `seq` بالاتر منتشر می‌شود. صفحهٔ داده محاسبه‌های گذشته را با snapshot نسخه نگه می‌دارد و پیشنهاد بازمحاسبه می‌دهد (بخش ۰۷) |
@@ -2463,6 +2515,18 @@ return AssistantDesiredState(entitled, enabled, ovr.kill_reason, features, profi
 | E48 | دو owner هم‌زمان مالکیت هم را لغو می‌کنند، یا owner آخر غیرفعال می‌شود | قفل `lock_owner_set` دومی را تا commit اولی نگه می‌دارد و سپس `HK_PLT_LAST_OWNER` (RV-PLT-08) |
 | E49 | ثبت‌نام با slug برابر میزبان پلتفرم (`billing`، `partner`، …) | CHECK `tenant_slug_not_reserved`؛ همان فهرست در `core.tenant.slug` و Caddy (RV-ARCH-21) |
 | E50 | درخواست دوم با همان `Idempotency-Key` وقتی اولی هنوز در جریان است | `idempotency_begin` قفل advisory را نمی‌گیرد ← `409 core.idempotency.in_progress` با `Retry-After: 2`؛ پس از commit اولی بازپخش (RV-PLT-20) |
+| E51 | رلهٔ uplink سلول دسته را POST می‌کند، صفحهٔ کنترل می‌پذیرد، ولی commit سلول شکست می‌خورد و تا claim بعدی رویداد تازه‌ای آمده است (RV-ARCH-06) | `batch_id` تابع مجموعهٔ مرتب رویدادهاست، پس دستهٔ تازه شناسهٔ دیگری دارد و پذیرفته می‌شود؛ اقلام تکراری با کلید هر قلم بی‌اثرند و هر قلم یک بار شمرده می‌شود؛ تکرار همان مجموعه بی‌اثر است. `HK_PLT_UPLINK_BATCH_CONFLICT` فقط برای جعل یا باگ می‌ماند (T35) |
+| E52 | کارمند پیش از آن‌که سلول سند `exporting` را اعمال کند فرمان صدور جابه‌جایی می‌فرستد، یا بی `drain` | `HK_PLT_EXPORT_NOT_FENCED`؛ سرویس پس از ack سند (`applied_version`) دوباره می‌فرستد. نوشتنی که پیش از `exporting` آغاز شده با تخلیه در بسته می‌آید (RV-ARCH-07) |
+| E53 | جابه‌جایی تمام شده و ۲ هفته بعد سلول مبدأ به زمانی پیش از جابه‌جایی PITR می‌شود | ابزار بازیابی پیش از سرویس‌دهی `v_tenant_tombstone` همان سلول را از صفحهٔ کنترل می‌گیرد: نسخهٔ بازنشستهٔ پاک‌نشده در `exporting` می‌ماند (`keep_exporting`) و هرگز `active` نمی‌شود، و نسخهٔ پاک‌شده یا مستأجر پاک‌شده دوباره پاک می‌شود. هیچ job (مثل ارسال مؤدیان) برای نسخهٔ کهنه اجرا نمی‌شود |
+| E54 | مستأجری که از سلول A رفته، پیش از پاک‌سازی نسخهٔ بازنشسته‌اش دوباره به A برمی‌گردد | `HK_PLT_PLACEMENT_MOVE`: نخست `tenant.purge` نسخهٔ بازنشستهٔ A (که پس از `purge_after` یا در `purging` مجاز است)، سپس جابه‌جایی؛ پس هرگز دو `core.tenant` با یک شناسه در یک سلول نیست |
+| E55 | مستأجر در `purging` است ولی نسخهٔ بازنشسته‌اش در سلول دیگری هنوز پاک نشده | `purging → purged` با `HK_PLT_PURGE_PRECONDITION` رد می‌شود تا `tenant.purge` آن نسخه (بی صبر برای `purge_after`) ack شود؛ «پاک‌شده» یعنی همه‌جا |
+| E56 | رویدادهای `core.support_access.*` نامرتب می‌رسند (لغو پیش از اعطا، یا «کوتاه شد» پس از «داده شد» تکراری) | `support_consent_mirror` جابه‌جاپذیر است: کوتاه‌ترین `expires_at` و نخستین `revoked_at` می‌ماند؛ رویداد کهنه هرگز رضایت را تمدید نمی‌کند؛ محتوای ناسازگار کل دسته را رد می‌کند (RV-CORE-21) |
+| E57 | دستهٔ مستأجری (مثلاً رونوشت `rules.package_fanout`) وضعیت توزیع بسته را گزارش می‌کند | `HK_PLT_UPLINK_FOREIGN_TENANT` و rollback دسته: وضعیت توزیع فقط از رویداد سطح سلول یا نصب است (RV-X1-12) |
+| E58 | کارمند فقط مدل ارائه‌دهندهٔ دستیار را عوض می‌کند (مثلاً از مدل داخلی به مدل خارجیِ بازفروش‌شده روی همان میزبان) | اثرانگشت `hkllm2` عوض می‌شود، ارائه‌دهنده به `draft` برمی‌گردد و پنل پیش از ذخیره شمار مستأجرانی را که رضایت دوباره می‌خواهند نشان می‌دهد؛ تا رضایت تازه، دستیار آن‌ها با این ارائه‌دهنده کار نمی‌کند (RV-AST-16) |
+| E59 | اعتبار پیامک مستأجر تمام می‌شود و هم‌زمان کاربر رمز یک‌بارمصرف ورود می‌خواهد (D3-5) | پیامک‌های عادی `held` می‌شوند و با شارژ دوباره می‌روند؛ OTP از سهمیهٔ اضطراری پلتفرم بی‌درنگ می‌رود و با `meter.sms_security_parts` (هزینهٔ پلتفرم) uplink می‌شود؛ مخاطب صورتحساب پیش‌تر در ۸۰٪ و ۹۵٪ هشدار گرفته و هنگام تمام شدن یادآور `sms_credit_exhausted` می‌گیرد |
+| E60 | نصب On-prem بی‌پشتیبانی (یا با لایسنس منقضی) بستهٔ قواعد سال تازه را می‌خواهد (D3-2) | `.hkrules` همیشه در فهرست دانلود و پاسخ check-in هست؛ فقط `.hku` به `updates_until` گره خورده است. نصبی که بسته را نگرفته پس از `covers_to` با «بستهٔ قواعد تازه را نصب کنید» متوقف می‌شود، نه با پارامتر کهنه (۰۷) |
+| E61 | شرکت آزمایشی انتقال داده شمار شرکت‌های مستأجر را از سقف پلن بالاتر می‌برد (D3-3) | شرکت آزمایشی، شعبه و دستگاه آن در سقف سخت هسته و در شمارهای uplink و صورتحساب شمرده نمی‌شوند؛ فقط `rehearsal_companies` برای نمایش می‌آید. پس از مدت نگهداری (تنظیم پلتفرم، پیش‌فرض ۳۰ روز) سلول آن را خودکار پاک می‌کند |
+| E62 | کاربری با Windows 7 ابزار انتقال داده را دانلود می‌کند (D3-1) | پرتال از `min_os_build` می‌فهمد ابزار روی این سیستم اجرا نمی‌شود و مسیر «بارگذاری دستی فایل پشتیبان در وب» را نشان می‌دهد؛ هیچ انتشاری کمینه را بالاتر از Windows 10 / Server 2016 نمی‌برد (CHECK) |
 
 ---
 
@@ -2470,7 +2534,7 @@ return AssistantDesiredState(entitled, enabled, ovr.kill_reason, features, profi
 
 ### ۹-۱. سطح پایگاه داده (اجراشده و سبز)
 
-فایل: [`sql/tests/70_platform_test.sql`](sql/tests/70_platform_test.sql). ۸۱۲ فراخوان ادعای نام‌دار (`plt_t.fails`/`plt_t.ok`؛ پیش از دور بازبینی ۶۸۹) در ۳۳ گروه و زیرگروه‌های تازهٔ این دور (T02b، T02c، T03b، T05b، T10b، T14b، T14c، T16b، T20b، T20c). اجرا با یک نشست psql: fixture با `postgres`، سپس `SET ROLE` به هر نقش. چهار آزمون **هم‌روندی با دو نشست واقعی** (`dblink` در اسکیمای آزمون) دارد: T02c (دو لغو هم‌زمان owner)، T05b (idempotency در جریان)، T16b (دو ارسال هم‌زمان تسویه). fixture یک بستهٔ قواعد منتشرشدهٔ `ir.tax@1405.0` (نرخ ارزش افزوده) را مانند بار اولیهٔ migration بار می‌کند و شماره‌ها و سری‌ها از `jalali_year(tehran_today())` می‌آیند، پس آزمون به سال اجرا وابسته نیست.
+فایل: [`sql/tests/70_platform_test.sql`](sql/tests/70_platform_test.sql). ۸۸۸ محل فراخوان ادعای نام‌دار (`plt_t.fails`/`plt_t.ok`؛ پیش از دور آشتی ۸۱۰، پیش از دور بازبینی ۶۸۹؛ حلقه‌های بردار مشترک بیش از این اجرا می‌شوند) در ۳۵ گروه و زیرگروه‌ها (T02b، T02c، T03b، T05b، T10b، T14b، T14c، T16b، T20b، T20c، و در دور آشتی T34a–f و T35). اجرا با یک نشست psql: fixture با `postgres`، سپس `SET ROLE` به هر نقش. بردار مشترک اثرانگشت دستیار با `-v fp_vectors_file=…` (پیش‌فرض `docs/design/sql/tests/assistant_fingerprint_v2.json`، نسبت به ریشهٔ مخزن) خوانده می‌شود. چهار آزمون **هم‌روندی با دو نشست واقعی** (`dblink` در اسکیمای آزمون) دارد: T02c (دو لغو هم‌زمان owner)، T05b (idempotency در جریان)، T16b (دو ارسال هم‌زمان تسویه)، و یک آزمون **دو پایگاه داده‌ای** T35 (پایگاه موقت سلول `<نام پایگاه>_cell` با `uuid-ossp` که در پایان حذف می‌شود). fixture یک بستهٔ قواعد منتشرشدهٔ `ir.tax@1405.0` (نرخ ارزش افزوده) را مانند بار اولیهٔ migration بار می‌کند و شماره‌ها و سری‌ها از `jalali_year(tehran_today())` می‌آیند، پس آزمون به سال اجرا وابسته نیست.
 
 | گروه | موضوع | نقش |
 |---|---|---|
@@ -2491,11 +2555,15 @@ return AssistantDesiredState(entitled, enabled, ovr.kill_reason, features, profi
 | T26 | جداسازی نماینده‌ها (همتای «جداسازی بین‌مستأجری») و نوشتن‌های محدود؛ محدودیت ingest | partner، ingest |
 | T27 | ستون‌های راز برای readonly | readonly |
 | T28 | lint امنیتی، فقط‌افزودنی حتی برای مالک، سازگاری کلی (وضعیت = آخرین رویداد، کیف پول، تسویه، پرداخت)، کشف دستکاری زنجیره با `session_replication_role=replica` | postgres |
-| T29 | دستیار: اثرانگشت (بردار مشترک)، چرخهٔ عمر، ارزیابی، قیمت، سیاست، استثنا، کلید قطع | app |
+| T29 | دستیار: اثرانگشت `hkllm2` (۷ بردار و ۳ نام ردشدنی از `assistant_fingerprint_v2.json`)، چرخهٔ عمر، ارزیابی، قیمت، سیاست، استثنا، کلید قطع | app |
 | T30 | پیامک خط پلتفرم | app |
 | T31 | پلن دورهٔ بعد | app |
-| T32 | حذف ممنوع حتی برای مالک پایگاه داده (۲۸ جدول، پیام دقیق هر نگهبان)؛ شاخه‌های دفاع در عمق که از برنامه دسترس‌پذیر نیستند، با دور زدن آگاهانه و rollback: شمارنده از درون تریگر، رویداد نخست، تأیید منقضی، بازپرداخت بیش از مبلغ (نگهبان هم‌روندی)، لغو رضایت پیش از صدور ادعا | postgres |
+| T32 | حذف ممنوع حتی برای مالک پایگاه داده (۳۰ جدول، پیام دقیق هر نگهبان)؛ شاخه‌های دفاع در عمق که از برنامه دسترس‌پذیر نیستند، با دور زدن آگاهانه و rollback: شمارنده از درون تریگر، رویداد نخست، تأیید منقضی، بازپرداخت بیش از مبلغ (نگهبان هم‌روندی)، لغو رضایت پیش از صدور ادعا | postgres |
 | T33 | پوشش جهش: هر شاخهٔ نگهبانی که پیش‌تر فقط با پیشوند کد آزموده می‌شد یا آزمونی نداشت، با **پیام دقیق** | app |
+| T34a | دور آشتی: قرارداد `tenant.provision` و `hkstate/1` (هرگز provisioning، آرایهٔ entitlements با کلیدهای هسته)، تنظیم پلتفرم (D3-3)، ویژگی غیرقابل‌فروش، پیامک امنیتی (D3-5)، کمینهٔ ویندوز (D3-1)، بستهٔ قواعد برای همه (D3-2)، نگاشت فرهنگ (RV-X1-06)، صدور جابه‌جایی با حصار و نسخهٔ بازنشسته (RV-ARCH-07) | app |
+| T34b | آینهٔ رضایت از payload سه‌بخشی با رویدادهای نامرتب (RV-CORE-21)، وضعیت توزیع قواعد فقط از دستهٔ سلولی (RV-X1-12)، کار تمرینی، پیامک امنیتی | ingest |
+| T34c–f | نسخهٔ بازنشسته پس از `purge_after` و «پاک‌شده یعنی همه‌جا»، بستهٔ قواعد بی پشتیبانی، شاخه‌های دفاع در عمق تازه، توقیف قانونی روی نسخهٔ بازنشسته، نمای اعتبار پیامک | postgres (rollback)، app |
+| T35 | **دو پایگاه داده** (RV-ARCH-06): سلول موقت با رلهٔ claim پیش از POST و `batch_id` = UUIDv5 مجموعهٔ مرتب؛ «POST موفق، commit ناموفق» ← دستهٔ تازه بی conflict و هر قلم یک بار؛ همان مجموعه بی‌اثر؛ فرمول پیشین «نخستین رویداد» همین سناریو را با conflict می‌شکست | postgres (dblink)، ingest |
 
 **آزمون جهش (mutation)، هم‌سو با C-L19 بخش ۰۳ — اجراشده:**
 - **روش:** هر یک از ۳۷۰ دستور `PERFORM platform.fail(...)` جدا با `NULL;` جایگزین شد. سپس روی پایگاه دادهٔ تازه `70_platform.sql` اعمال و کل فایل آزمون اجرا شد. جهش «کشته» یعنی دست‌کم یک ادعا شکست خورد. اجرا ۴ کارگر موازی داشت و حدود ۳ دقیقه طول کشید.
@@ -2505,7 +2573,8 @@ return AssistantDesiredState(entitled, enabled, ovr.kill_reason, features, profi
   - شاخه‌ای که آزمون نداشت.
 - **دور دوم** (پس از T32، T33 و دو ادعای T26): **۳۷۰ از ۳۷۰ کشته؛ هیچ جهش زنده‌ای نماند.** شاخه‌های «دسترس‌ناپذیر از برنامه» (شمارنده از درون تریگر، رویداد نخست بدون تریگر ساخت، بازپرداخت هم‌زمان) هم با دور زدن آگاهانه در T32 آزموده شدند، پس استثنای «اثبات دسترس‌ناپذیری» لازم نشد.
 - **دور بازبینی یکپارچه‌سازی (RV-PLT-13):** بازبینی نشان داد جهش نقاط `platform.fail` شرط‌های **درون** نگهبان را نمی‌سنجد: حذف سقف rehost، نادیده‌گرفتن مصرف در آزادسازی اعتبار و اعمال کف مانده روی بستانکاری، همه سبز می‌ماندند. پس ۳۰ جهش شرطی هدفمند روی همهٔ اصلاح‌های این دور اجرا شد (جایگزینی شرط با `true`/`false`، حذف قفل، حذف تریگر، برگرداندن نگاشت قدیمی؛ اسکریپت در `backend/tests/db/mutation/run_condition_mutants.py`): **۳۰ از ۳۰ کشته**، از جمله سقف rehost (T20b)، مصرف و ردیف آخر در آزادسازی (T14b)، کف مانده (T16)، قفل owner و قفل تسویه (T02c، T16b؛ آزمون هم‌روندی)، پیوند تأیید (T03b)، پیوند uplink (T18، T20c)، قفل idempotency (T05b) و نقش ممتاز بی‌پرچم (T32). دو بازماندهٔ اولیه (M14 پرچم نقش ممتاز، M16 قفل idempotency) با آزمون تازهٔ T32 و اصلاح خود جهش کشته شدند.
-- **نقاط `fail` تازه:** این دور ۳۱ نقطهٔ `platform.fail` تازه افزود (۴۰۱ در کل). همه آزمون منفی با پیام دقیق دارند، ولی اجرای کامل دوبارهٔ جهش نقاط `fail` (حدود ۴۰۰ اجرا) در CI انجام می‌شود، نه در این دور.
+- **نقاط `fail` تازه:** دور بازبینی ۳۱ نقطهٔ `platform.fail` تازه افزود (۴۰۱ در کل). همه آزمون منفی با پیام دقیق دارند، ولی اجرای کامل دوبارهٔ جهش نقاط `fail` (حدود ۴۰۰ اجرا) در CI انجام می‌شود، نه در آن دور.
+- **دور آشتی بخش‌ها و تصمیم‌های دور سوم (اجراشده):** ۲۸ نقطهٔ `platform.fail` تازه یا بازنوشته (۴۲۶ در کل) هر کدام جدا با تابع بی‌اثر جایگزین و روی پایگاه تازه با کل آزمون اجرا شد: **۲۸ از ۲۸ کشته**. اجرای نخست ۵ بازمانده داشت (نگهبان‌های `platform_setting` و `tenant_retired_copy` که GRANT جلوی برنامه را می‌گیرد، و توقیف قانونی روی پاک‌سازی نسخهٔ بازنشسته) که با T32 (حذف برای مالک)، T34e (نوشتن تودرتوی عمدی با تریگر آزمون و درج و تغییر مرز با نقش مالک) و T34f کشته شدند.
 - **CI:** اسکریپتی با همین روش (`backend/tests/db/mutation/run_fail_sites.py`؛ تجزیهٔ پرانتز و رشته برای یافتن کل دستور، یک پایگاه دادهٔ تازه برای هر جهش، و `ALTER ROLE` جدا از اعمال جهش) به‌اضافهٔ جهش‌های شرطی روی هر تغییر `70_platform.sql` اجرا می‌شود و هر جهش زنده build را می‌شکند. جهش CHECKهای نام‌دار (حذف یک‌به‌یک قید) و جهش زیرعبارت‌های بولی و حسابی نگهبان‌ها (CR-PLT-14، R-QUALITY) در قرارداد CI است.
 
 ### ۹-۲. واحد (`backend/tests/platform/unit`)
@@ -2542,14 +2611,16 @@ return AssistantDesiredState(entitled, enabled, ovr.kill_reason, features, profi
 ### ۹-۴. یکپارچگی (`backend/tests/platform/integration`؛ PostgreSQL واقعی، سلول آزمایشی واقعی)
 
 - `test_control_loop.py`: ساخت مستأجر ← فرمان provision در سلول آزمایشی (صفحهٔ دادهٔ واقعی با `00..80`) ← ack ← حالت مطلوب v2 ← سلول `core.tenant.status = active`.
-- `test_move_cells.py`: جابه‌جایی pooled ← dedicated با `.hkx` و برابری مقادیر کنترلی. شکست import ← مبدأ دست‌نخورده.
+- `test_move_cells.py`: جابه‌جایی pooled ← dedicated با `.hkx` و برابری مقادیر کنترلی. شکست import ← مبدأ دست‌نخورده. `::test_export_waits_for_exporting_ack` (فرمان صدور پیش از ack سند `exporting` رد می‌شود؛ نویسندهٔ باز پیش از `exporting` تا commit تخلیه و ردیفش در بسته است؛ همتای ۰۱ `test_tenant_move.py::test_move_race_no_lost_write`)، `::test_source_copy_stays_exporting_until_purged` و `::test_pitr_restore_repurges_tombstones` (RV-ARCH-07، RV-X4-10).
+- `test_provision_contract.py`: فرمان `tenant.provision` با payload قرارداد 02 §۵.۲۱ روی سلول واقعی، تحویل دوباره با همان `command_id` بی‌اثر، ack با `core.tenant.provisioned`، و `core.apply_desired_state` نخستین سند (آرایهٔ entitlements با کلیدهای سقف سخت) را می‌پذیرد (RV-X2-11).
 - `test_billing_flow.py`: اشتراک ← صدور ← پرداخت شبیه‌سازی‌شدهٔ زرین‌پال (سرور ساختگی محلی) ← دوره فعال ← `house_sync` به مستأجر خانهٔ آزمایشی ← فاکتور فروش و سند مالیاتی پیش‌نویس در آن.
 - `test_dunning_flow.py`: ساعت مجازی (`freezegun`) و گذارها تا بایگانی. پرداخت در پنجره ← بازگشت.
 - `test_reconcile.py`: فایل تسویهٔ درگاه با موارد گم‌شده یا اضافه ← اقلام درست.
 - `test_impersonation.py`: رضایت در سلول ← آینه ← درخواست ← ادعا ← نشست سلول ← لغو رضایت ← نشست بسته و آینه به‌روز.
 - `test_license_offline.py`: `hkctl` واقعی: install ← `.hkreq` ← بارگذاری ← `.lic` ← فعال. تعویض دو مؤلفه ← معتبر. سه مؤلفه ← هشدار و rehost.
 - `test_rules_publish.py`: پیش‌نویس ← بازبینی ← CI روی دو ایمیج موتور ← انتشار ← سلول آزمایشی `installed → active` ← `rules_distribution`.
-- `test_uplink_ingest.py`: دسته‌های تکراری، نامرتب و امضای نادرست.
+- `test_uplink_ingest.py`: دسته‌های تکراری، نامرتب و امضای نادرست؛ رویدادهای `core.support_access.*` نامرتب ← آینهٔ یکسان؛ رونوشت مستأجری بسته ← رد.
+- `test_uplink.py` (دو پایگاه داده؛ همتای ۰۱ §۵-۷): `::test_retry_after_commit_failure_new_set_no_conflict`، `::test_same_set_same_batch_id_and_hash`، `::test_unclaimed_delivery_never_batched` (نسخهٔ SQL همین در T35).
 - `test_ai_kill.py`: کلید قطع سراسری ← سند سلول ≤ ۳۰ ثانیه ← دستیار سلول `PLATFORM_KILLED`.
 - `test_partner_rls.py`: API پرتال با دو نماینده ← هیچ نشتی (همان T26 از مسیر HTTP).
 
@@ -2575,7 +2646,7 @@ return AssistantDesiredState(entitled, enabled, ovr.kill_reason, features, profi
   - replay ادعای ورود ← `jti` تکراری در سلول رد می‌شود.
   - CSRF روی پنل ← SameSite و توکن.
 - **بار:** ۵۰٬۰۰۰ مستأجر، ساخت حالت مطلوب کامل برای همه کمتر از ۱۰ دقیقه با ۴ worker، و uplink با ۲۰۰۰ دسته در ثانیه.
-- **ASVS 5.0.0:** چک‌لیست V2 (احراز)، V4 (دسترسی)، V7 (نشست)، V8 (داده) و V11 (منطق کسب‌وکار) برای پنل مالک.
+- **ASVS 5.0.0 (RV-X4-12؛ ۰۱ §۹-۹):** پنل مالک در **سطح L3** در `deploy/security/asvs-5.0.0.yaml` ثبت می‌شود (هر الزام L3 همهٔ فصل‌ها: شناسهٔ الزام، بخش مالک ۰۹، کنترل، شناسهٔ آزمون خودکار یا استثنای تاریخ‌دار؛ گام CI `asvs-trace`). شماره‌های فصل نسخهٔ 5.0.0: **V6** احراز هویت (Keycloak، ۲FA اجباری، MFA تازه برای کار بحرانی؛ D-P02)، **V7** مدیریت نشست (نشست ≤ ۱۲ ساعت، لغو، ادعای یک‌بارمصرف ورود به‌جای کاربر)، **V8** مجوز و دسترسی (مجوز `platform.*`، تأیید چهارچشمی در DB، RLS نماینده)، **V14** حفاظت داده (ستون‌های راز، `secret_ref` به‌جای کلید، بی دادهٔ مستأجر در uplink)، و **V2** اعتبارسنجی و منطق کسب‌وکار (ماشین‌های حالت، نگهبان‌های پول، idempotency). شماره‌های پیشین (V2 احراز، V4 دسترسی، V8 داده، V11 منطق) مال ASVS 4 بودند.
 
 ---
 
@@ -2587,6 +2658,7 @@ return AssistantDesiredState(entitled, enabled, ovr.kill_reason, features, profi
 | رجیستری مستأجر، چرخهٔ عمر، جای‌گذاری pooled، خروج، توقیف، پاک‌سازی | ● | | | |
 | سلول اختصاصی و جابه‌جایی بین سلول‌ها | ● (پروتکل و آزمون) | | ● (عملیاتی با چند سلول) | |
 | جابه‌جایی SaaS ⇄ On-prem | ● | | | |
+| صدور جابه‌جایی با حصار `exporting` و تخلیه، نسخهٔ بازنشستهٔ مبدأ و سنگ قبر برای بازیابی PITR (RV-ARCH-07، RV-X4-10) | ● | | | |
 | کانال کنترل (حالت مطلوب، حالت سلول، نمای مسیریابی، فرمان، uplink) | ● | | | |
 | کاتالوگ نسخه‌دار، مؤلفهٔ قیمت (Q-H)، حق استفاده، جایگزین مستأجر | ● | | | |
 | feature flag: kill switch و هدف‌گیری | ● | | | |
@@ -2598,6 +2670,7 @@ return AssistantDesiredState(entitled, enabled, ovr.kill_reason, features, profi
 | درگاه: زرین‌پال + یک پشتیبان (زیبال یا وندار)؛ واریز بانکی؛ استعلام؛ تطبیق شبانه | ● | | | |
 | درگاه بانکی (سامان، ملت، سداد) | | ● | | |
 | کیف پول، بازپرداخت، رزرو اعتبار؛ پیامک خط پلتفرم و BYO | ● | | | |
+| توقف پیامک عادی با تمام شدن اعتبار، هشدار پیش از آن، پیامک امنیتی همیشه با سهمیهٔ اضطراری و سنجهٔ جدا (D3-5) | ● | | | |
 | کوپن و دورهٔ آزمایشی | ● | | | |
 | تحلیل درآمد (MRR، churn، cohort) و تطبیق با مستأجر خانه | ● (پایه: MRR، معوق، درآمد روزانه) | ● (cohort، LTV، پیش‌بینی) | | |
 | سنجش مصرف و اجرای حد سخت و نرم | ● | | | |
@@ -2605,6 +2678,8 @@ return AssistantDesiredState(entitled, enabled, ovr.kill_reason, features, profi
 | پرتال نماینده (`partner.{APP_DOMAIN}`) | | ● (Q-E) | | |
 | White-label پرتال نماینده | | | | ● |
 | لایسنس On-prem: فعال‌سازی آفلاین، کد تلفنی، rehost، ابطال، CRL، گزارش مصرف، صلاحیت به‌روزرسانی | ● | | | |
+| بستهٔ قواعد قانونی (`.hkrules`) برای همهٔ نصب‌ها بی شرط پشتیبانی؛ فقط `.hku` با پشتیبانی فعال (D3-2) | ● | | | |
+| کمینهٔ ویندوز ابزار انتقال داده Windows 10 / Server 2016 در کاتالوگ انتشار کلاینت؛ مسیر بارگذاری دستی برای سیستم قدیمی‌تر (D3-1) | ● | | | |
 | check-in آنلاین On-prem | ● | | | |
 | لایسنس روی توکن سخت‌افزاری USB | | | | ● (اگر نمایندگان بخواهند) |
 | On-prem روی Windows Server (`os_family='windows'`) | | | ● (Q-B) | |
@@ -2616,9 +2691,12 @@ return AssistantDesiredState(entitled, enabled, ovr.kill_reason, features, profi
 | بستهٔ صنفی: general، cafe، retail_apparel، retail_electrical | ● (Q-A) | | | |
 | بسته‌های صنفی دیگر (تولیدی، پخش، پیمانکاری، داروخانه، طلا) | | | ● | ● |
 | مرکز مهاجرت (آمار، فرهنگ، پروفایل، مهاجرت همراه) | ● (Q-G) | | | |
+| شرکت آزمایشی انتقال داده: رایگان، بیرون از سقف و صورتحساب، مدت نگهداری به‌عنوان تنظیم پلتفرم (D3-3) | ● | | | |
+| صفحهٔ «تنظیمات پلتفرم» (`platform_setting`) | ● | | | |
 | پایش: وابستگی‌ها، مؤدیان همهٔ مستأجران، پشتیبان و تمرین | ● | | | |
 | درخواست‌های داده | ● | | | |
 | دستیار: ارائه‌دهنده، ارزیابی، قیمت، سیاست، استثنا، کلید قطع، داشبورد مصرف | ● (Q-F) | | | |
+| اثرانگشت `hkllm2` (مدل در مقصد) و هشدار رضایت دوباره پیش از ویرایش مدل (RV-AST-16) | ● | | | |
 | ارزیابی خودکار دوره‌ای ارائه‌دهندگان و مقایسهٔ کیفیت | | ● | | |
 | حسابداران مستقل چندمستأجری در پنل | | | ● | |
 | سلول لبهٔ فروشگاه: CRL و فرمان (بخش ۰۱ D-11) | | | ● | |
@@ -2637,8 +2715,11 @@ return AssistantDesiredState(entitled, enabled, ovr.kill_reason, features, profi
 | **Q-F** (پاسخ: دستیار در محصول؛ API سازگار با OpenAI) | `ai_*`، `ff.ai.assistant`، سنجه‌ها، `hkcellstate/1.assistant_policy` | خاموش بودن پیش‌فرض (بدون ارائه‌دهندهٔ فعال ← دستیار در دسترس نیست). On-prem به‌طور پیش‌فرض فقط ارائه‌دهندهٔ خود مشتری |
 | **Q-G / Q-G2** (پاسخ: هلو، سپیدار، حسابفا، اکسل در v1؛ نمونهٔ واقعی با رضایت کتبی) | `migration_profile_release.sample_consent_ref` و دروازه‌ها | `published` بدون رضایت کتبی ممکن نیست (CHECK) |
 | **Q-H** (تصمیم: مبنای قیمت **قابل‌پیکربندی می‌ماند**؛ عمداً ثابت نشده) | `price_component`، `product_entitlement`، `subscription_item`، `PricingEngine` | هر مبنا (کاربر، شرکت، شعبه، صندوق، ماژول، حجم فاکتور یا ترکیب) داده است و صاحب محصول آن را در پنل تنظیم می‌کند. پیش‌نمایش قیمت در پنل. تغییر مبنا = نسخهٔ تازهٔ محصول با تأیید «انتشار قیمت»، بدون کد تازه |
-| **پرسش صاحب محصول ۲** (`change-requests.md`؛ CR-PLT-08، تصمیم‌گیری نشده): بستهٔ قواعد قانونی On-prem فقط با پشتیبانی فعال؟ | `rules_package.distribution` | پیش‌فرض `support_required`. پیشنهاد ما: بستهٔ «اصلاح خطای قانونی» `all_installations` باشد تا مشتری بی‌پشتیبانی جریمه نشود. هر دو حالت در اسکیما هست و تصمیم فقط دادهٔ بسته را عوض می‌کند |
-| **پرسش صاحب محصول ۵** (`change-requests.md`؛ CR-PLT-06، تصمیم‌گیری نشده): قطع پیامک خط پلتفرم در پایان اعتبار؟ | `credit_reservation`، `hkstate/1.credit` | سازوکار سقف تجمعی پذیرفته شده است؛ سیاست قطع (صف کردن یا ارسال با هزینهٔ پلتفرم) پارامتر است. OTP و امنیتی در هر دو حالت معاف‌اند |
+| **D3-1** (دور سوم؛ پاسخ: کمینهٔ ابزار انتقال داده Windows 10 / Server 2016؛ قدیمی‌تر ← بارگذاری دستی فایل پشتیبان در وب) | `client_release.min_os_build` | CHECK `client_release_migration_agent_min_os`: هر انتشار ویندوزی ابزار کمینه‌اش را اعلام می‌کند و هرگز از ۱۰۲۴۰ بالاتر نمی‌برد؛ پرتال برای سیستم قدیمی‌تر مسیر بارگذاری دستی را نشان می‌دهد (INV-PLIC-18) |
+| **D3-2** (دور سوم؛ پاسخ پرسش صاحب محصول ۲، CR-PLT-08: بستهٔ قواعد قانونی برای همهٔ نصب‌ها، حتی بی پشتیبانی؛ فقط امکانات و نرم‌افزار با پشتیبانی) | `rules_package`، دانلود و check-in | ستون `distribution` و گزینهٔ `support_required` حذف شد؛ `v_installation_rules_eligibility` بی شرط لایسنس؛ `.hku` همچنان با `updates_until` (D-P19؛ INV-PLIC-17). باز با ۰۷ (Q-CMP-16): «وصلهٔ انطباق قانونی» موتور برای کلید تازه هم رایگان باشد؟ پیشنهاد ما: بله، به‌شکل `.hku` کمینه‌ای که فقط کلید قانونی تازه را اضافه می‌کند و صلاحیتش مثل `.hkrules` است |
+| **D3-3** (دور سوم؛ پاسخ: شرکت آزمایشی رایگان، بیرون از سقف، خودکار پاک‌شونده پس از مدت محدود = تنظیم پلتفرم، هرگز به مؤدیان یا دفاتر الکترونیکی) | `platform_setting`، `feature.billable`، `migration_job_stat.rehearsal`، `tenant_runtime.rehearsal_companies` | مدت نگهداری `migration.rehearsal.retention_days` (پیش‌فرض ۳۰، مرز ۱..۳۶۵) با `hkstate/1` به سلول؛ پاک‌سازی، شمارش سقف و رد ارسال دولتی در صفحهٔ داده (۰۲، ۰۸، ۰۷)؛ این بخش آن را از صورتحساب، سقف پلن و آمار پولی کنار می‌گذارد (INV-PPKG-05) |
+| **D3-5** (دور سوم؛ پاسخ پرسش صاحب محصول ۵، CR-PLT-06: پیامک عادی با تمام شدن اعتبار متوقف، با هشدار پیش از آن؛ امنیتی همیشه) | `credit_reservation`، `hkstate/1.credit`، `meter.sms_security_parts`، `reminder`، `v_sms_credit_status` | سقف تجمعی همان سازوکار است و سیاست دیگر پارامتر نیست: توقف (`held` در سلول) برای غیرامنیتی، ارسال همیشگی امنیتی با سهمیهٔ اضطراری و هزینهٔ پلتفرم (سنجهٔ جدا؛ INV-PSMS-04)، هشدار درون‌برنامه در ۸۰٪/۹۵٪ و یادآور مخاطب صورتحساب، شارژ خودکار در ۸۰٪ |
+| **D3-4، D3-6، D3-7** (دور سوم: تسعیر ارز v1، شمارهٔ رسید صندوق = شمارهٔ فاکتور، سرفصل کامل) | — | اثر مستقیم بر صفحهٔ کنترل ندارند (مالک: ۰۳، ۰۶، ۰۵، ۰۷، ۰۴). صورتحساب پلتفرم فقط ریالی است؛ مستأجر خانه همان سرفصل پیش‌فرض کامل را دارد |
 | **باز:** مدت نگهداری قانونی بستهٔ بایگانی (`retention_until`) | ⚠ مدت تأییدنشده | پارامتر `retention.accounting_records.years` در موتور قواعد (بخش ۰۲ و ۰۷)، نه عدد ثابت |
 | **باز:** «شارژ کیف پول = فروش؟» برای صورتحساب الکترونیکی | ⚠ با مشاور مالیاتی | پارامتر `billing.wallet_topup_is_sale` (پیش‌فرض false؛ بستهٔ اعتبار همیشه فروش) |
 | **باز:** فعال بودن API بازپرداخت زرین‌پال برای پذیرنده | ⚠ | `refund.method='gateway_refund'` فقط اگر `gateway_account` آن را اعلام کند، وگرنه پایا |
@@ -2660,7 +2741,10 @@ return AssistantDesiredState(entitled, enabled, ovr.kill_reason, features, profi
 |---|---|---|---|
 | `tenant.id` | `core.tenant.id` | پلتفرم می‌سازد (فرمان provision) | ack فرمان؛ `tenant_runtime.data_plane_status` از uplink؛ گزارش شبانهٔ «مستأجر بدون سلول یا سلول بدون مستأجر» از health |
 | `installation.id` | `core.deployment_info.install_id` | نصب می‌سازد | امضای `actreq/1` و `usage/1` با `install_pubkey` |
-| `support_consent.grant_id` | `core.support_access_grant.id` | سلول مرجع است | آینه از uplink؛ فقط کوتاه‌شونده |
+| `support_consent.grant_id` | `core.support_access_grant.id` | سلول مرجع است | آینه از uplink با `support_consent_mirror` (payload هفت‌فیلدی `core.support_access.*`)؛ فقط کوتاه‌شونده؛ `reseller_id` = نمایندهٔ ثبت‌شدهٔ مستأجر |
+| `cell_command.id` (`tenant.provision`) | `core.tenant_provisioning.command_id` | پلتفرم می‌سازد | `payload.command_id` = شناسهٔ فرمان (نگهبان)؛ تحویل دوباره بی‌اثر؛ ack `core.tenant.provisioned` |
+| `feature.data_plane_key`، `platform_setting.feature_key` | `core.tenant_entitlement.feature_key` (کلیدهای سقف سخت `core.members.active`، `core.devices.active`، `core.branches`، `core.companies`؛ `migration.rehearsal.retention_days` برای `migration.rehearsal_retention`) | پلتفرم | CHECK نقطه‌دار؛ `hkstate_entitlements_valid` روی سند؛ `core.apply_desired_state` جایگزین کامل |
+| `tenant_retired_copy (tenant_id, cell_id)`، `v_tenant_tombstone` | `core.tenant` در سلول مبدأ یا پشتیبان بازیابی‌شده | پلتفرم | فرمان `tenant.purge` همان سلول؛ ابزار بازیابی پیش از سرویس‌دهی `core.purge_tenant` را دوباره اجرا یا نسخه را در `exporting` نگه می‌دارد |
 | `impersonation_request.assertion_jti` | `core.impersonation_session.assertion_jti` | پلتفرم می‌سازد | یکتایی `jti` در هر دو طرف؛ رویداد started/ended |
 | `tenant_offboarding.export_id`، `data_request.data_plane_request_id` | `core.tenant_export.id`، `core.data_subject_request.id` | سلول می‌سازد | ack فرمان با `sha256` |
 | `service_order.consent_ref`، `service_order.migration_job_ref`، `migration_job_stat.job_id` | `core.support_access_grant.id`، `migration.job.id` | سلول | uplink |
@@ -2687,10 +2771,10 @@ return AssistantDesiredState(entitled, enabled, ovr.kill_reason, features, profi
 | **CR-PLT-03** | بخش ۰۱ (C-07، HKSB) | فایل‌هایی که نصب امضا می‌کند (`.hkreq`، `.hkusage`) | HKSB نوع `state` با `signer.kind = installation` و کلید `install_pubkey`. زنجیرهٔ اعتماد: ریشه ← کلید `license` ← `.lic` که `binding.install_pubkey` را دارد ← فایل نصب | **پذیرفته**؛ اجرا با ۰۱ (باز) |
 | **CR-PLT-04** | بخش ۰۲ (core) | پرتال صورتحساب و SSO | (۱) مجوز `core.billing.manage`. (۲) endpoint `POST /api/v1/core/billing/portal-assertion` با ادعای JWS ≤ ۶۰ ثانیه با کلید Ed25519 سلول. (۳) بنر اشتراک از `hkstate/1.subscription` | **پذیرفته**؛ اجرا با ۰۲ (باز) |
 | **CR-PLT-05** | بخش ۰۲ | رویدادهای uplink لازم پلتفرم | **اصلاح‌شده با نام‌های تولیدکننده (RV-PLT-07، RV-CORE-20، RV-X1-04):** `core.support_access.granted/shortened/revoked`، `core.impersonation.started/ended`، `core.support_ticket.opened` و `core.audit.checkpoint_created` (`result='broken'` همان هشدار `chain_broken` است) با اشتراک `uplink`. نام‌های چهاربخشی پیشین (`core.support.grant.changed`، `core.support.ticket.opened`) و `core.audit.checkpoint` کنار گذاشته شدند؛ کاتالوگ `uplink_event_type` همین نام‌ها را دارد. شمارهای مصرف (کاربر فعال، شرکت، شعبه، صندوق، GB) رویداد outbox نیستند و با دستهٔ `usage`/`health` می‌آیند | **پذیرفته**؛ ۰۲ اشتراک‌ها را در `10_core.sql` ثبت کرده است (انجام‌شده) |
-| **CR-PLT-06** | بخش ۰۲ (اعلان) | مصرف پیامک خط پلتفرم در سقف رزرو | `core.notification` پیش از ارسال با خط پلتفرم شمار بخش‌های مصرف‌شده را با `hkstate/1.credit['credit.sms_parts']` مقایسه کند. OTP و دستهٔ امنیتی معاف‌اند | **سازوکار پذیرفته**؛ سیاست قطع = پرسش صاحب محصول ۵ (§۱۱) |
+| **CR-PLT-06** | بخش ۰۲ (اعلان) | مصرف پیامک خط پلتفرم در سقف رزرو | `core.notification` پیش از ارسال با خط پلتفرم شمار بخش‌های مصرف‌شده را با `hkstate/1.credit['credit.sms_parts']` مقایسه کند. OTP و دستهٔ امنیتی معاف‌اند | **پذیرفته؛ سیاست با تصمیم مالک D3-5 بسته شد:** غیرامنیتی `held`، امنیتی همیشه با سهمیهٔ اضطراری؛ ۰۲ اجرا کرده (`notification_hold_guard`)؛ این بخش: `meter.sms_security_parts`، یادآورها و `v_sms_credit_status` |
 | **CR-PLT-07** | بخش ۰۸ | مسیر API و نام جدول | مسیرهای `/platform/v1/migration/*` بخش ۰۸ در این بخش `https://admin.{OPS_DOMAIN}/api/v1/migration/*` هستند. `platform.assisted_migration_order` همان `platform.service_order` با `kind='assisted_migration'` است | **پذیرفته**؛ اجرا با ۰۸ (متن؛ باز) |
-| **CR-PLT-08** | بخش ۰۷ | نصب `.hkrules` در On-prem و پشتیبانی | نصب‌کنندهٔ قواعد برای بسته‌های `distribution='support_required'` بررسی کند `license.support_until ≥ package.published_at` | **به تعویق** (پرسش صاحب محصول ۲؛ §۱۱) |
-| **CR-PLT-09** | بخش ۰۷ | snapshot مرجع | بسته‌های مرجع کد `ir.ref.*` و مقدار نشانگر `ref.<table>.snapshot` دارند تا دروازهٔ «دست‌کم یک مقدار و یک آزمون طلایی» یکسان بماند | **پذیرفته**؛ اجرا با ۰۷ (باز) |
+| **CR-PLT-08** | بخش ۰۷ | نصب `.hkrules` در On-prem و پشتیبانی | نصب‌کنندهٔ قواعد برای بسته‌های `distribution='support_required'` بررسی کند `license.support_until ≥ package.published_at` | **رد با تصمیم مالک D3-2:** `.hkrules` به همهٔ نصب‌ها؛ ستون `distribution` حذف شد؛ ۰۷ (D-CMP-30) هم هیچ بررسی پشتیبانی ندارد |
+| **CR-PLT-09** | بخش ۰۷ | snapshot مرجع | بسته‌های مرجع کد `ir.ref.*` و مقدار نشانگر `ref.<table>.snapshot` دارند تا دروازهٔ «دست‌کم یک مقدار و یک آزمون طلایی» یکسان بماند | **پذیرفته؛ انجام‌شده در 50 (RV-X1-12):** دامنهٔ `param_def` = `ref`، CHECK `param_def_ref_marker` و نشانگرهای `ref.sstid_vat_rate.snapshot`، `ref.ssi_job_code.snapshot` و `ref.iran_bank.snapshot` |
 | **CR-PLT-10** | بخش ۱۰ (C-AS-07) | پاسخ به درخواست | پذیرفته و پیاده‌سازی شد. **دو تفاوت:** (۱) `CellAssistantPolicy` بلوک `assistant_policy` درون `hkcellstate/1` است. (۲) `ai_tenant_override`: فقط خاموش خالص بی‌تأیید است | **پذیرفته**؛ متن ۱۰ (باز) |
 | **CR-PLT-11** | بخش ۰۱ | قرارداد §۴-۸ | پیاده‌سازی superset است (اطلاعی) | **پذیرفته**؛ انجام‌شده |
 | **CR-PLT-12** | بخش ۰۱ | دامنه‌های عمومی پلتفرم | `billing.{APP_DOMAIN}` و `activate.{APP_DOMAIN}` به جدول دامنه‌ها، Caddy و گواهی‌ها افزوده شوند | **پذیرفته**؛ اجرا با ۰۱ (باز). تکمیل در CR-PLT-18 |
@@ -2700,7 +2784,10 @@ return AssistantDesiredState(entitled, enabled, ovr.kill_reason, features, profi
 | **CR-PLT-16** | بخش ۰۲ (`security_lint`) | تکرار توابع کمکی | `platform.touch_row`، `forbid_mutation` و `make_append_only` (و اکنون `jalali_year`) همتای foundation یا kernel‌اند. هر تغییر در یکی باید در دیگری هم بیاید (`tests/db/test_helper_parity.py`) | **پذیرفته**؛ آزمون برابری (باز، ۰۹) |
 | **CR-PLT-17** | یکپارچه‌ساز (`00_foundation.sql`) | slug رزرو (RV-ARCH-21) | CHECK هم‌ارز `tenant_slug_not_reserved` روی `core.tenant.slug`: نداشتن پیشوند `hk-` یا `xn-` و نبودن در فهرست `activate، admin، api، app، assets، auth، billing، cdn، docs، help، internal، login، mail، ops، partner، smtp، sso، static، status، support، www` | تازه (این دور) |
 | **CR-PLT-18** | بخش ۰۱ (D-03) | برچسب‌های رزرو و تقدم مسیر (RV-ARCH-21) | همین فهرست در D-03 بیاید و در Caddy مسیرهای میزبان پلتفرم (`billing.`، `activate.`، `partner.`) پیش از wildcard مستأجر match شوند | تازه (این دور) |
-| **CR-PLT-19** | بخش ۱۰ | کلید idempotency سنجش دستیار (RV-PLT-06) | متن 10 §۵-۱۹ و جدول 10:1191: idempotency بر `(tenant_id, event_id, metric)`؛ یک `assistant.run.metered` سه ردیف (`ai.tokens`، `ai.cost`، `ai.runs`) با همان `event_id` | تازه (این دور) |
+| **CR-PLT-19** | بخش ۱۰ | کلید idempotency سنجش دستیار (RV-PLT-06) | متن 10 §۵-۱۹ و جدول 10:1191: idempotency بر `(tenant_id, event_id, metric)`؛ یک `assistant.run.metered` سه ردیف (`ai.tokens`، `ai.cost`، `ai.runs`) با همان `event_id` | تازه (دور بازبینی) |
+| **CR-PLT-20** | بخش ۰۲ (core) | ack فرمان ساخت مستأجر (RV-X2-11) | اشتراک `('core.tenant.provisioned', 'uplink')` در `core.event_subscription` (`10_core.sql`) تا ack فرمان `tenant.provision` به صفحهٔ کنترل برسد؛ این بخش کاتالوگ `uplink_event_type` را دارد | تازه (دور آشتی) |
+| **CR-PLT-21** | بخش‌های ۰۱ و ۰۲ (ابزار بازیابی) | سنگ قبر پس از PITR یا کلون (RV-X4-10، RV-ARCH-07) | runbook و ابزار بازیابی سلول پیش از سرویس‌دهی `GET /internal/v1/control/tombstones?cell_id=` را بخواند: `scope=tenant` و `cell_copy/purge` ← `core.purge_tenant`؛ `cell_copy/keep_exporting` ← وضعیت `exporting` و بی job | تازه (دور آشتی) |
+| **CR-PLT-22** | بخش ۰۲ (uplink سلول) | شمار شرکت آزمایشی (D3-3) | دستهٔ `health` شمار `rehearsal_companies` را جدا بفرستد و `companies`/`branches`/`pos_devices` همان شمارش `entitlement_limit_check` (بی شرکت آزمایشی) باشد؛ پیامک امنیتی با سنجهٔ `meter.sms_security_parts` و غیرامنیتی با `meter.sms_parts` uplink شود (D3-5) | تازه (دور آشتی) |
 
 ### ۱۳-۲. درخواست‌های دیگران از این بخش
 
@@ -2708,8 +2795,17 @@ return AssistantDesiredState(entitled, enabled, ovr.kill_reason, features, profi
 |---|---|---|---|---|
 | 07:CR-CMP-11 | انطباق | الزامات تألیف بستهٔ قواعد | پذیرفته | پوشش داده شده (D-P20، §۵-۱۵) |
 | 07:CR-CMP-21 | انطباق | هشدار استفادهٔ یک حافظهٔ مؤدیان در دو مستأجر با hash شناسه | پذیرفته | باز: فقط hash در `moadian_tenant_stat` (v1.1 با ۰۲) |
-| 07:CR-CMP-24 | انطباق | `rules_distribution` از رویدادهای سطح سلول `rules.package.*` | در جدول حکم‌ها نیامده (درخواست پس از تریاژ)؛ این بخش آن را می‌پذیرد | انجام‌شده: کاتالوگ `uplink_event_type` و §۵-۶-۳ |
+| 07:CR-CMP-24 | انطباق | `rules_distribution` از رویدادهای سطح سلول `rules.package.*` | در جدول حکم‌ها نیامده (درخواست پس از تریاژ)؛ این بخش آن را می‌پذیرد | انجام‌شده: کاتالوگ `uplink_event_type` (`scope='cell'`)، §۵-۶-۳، و در دور آشتی رد دستهٔ مستأجری (RV-X1-12؛ INV-PCTL-19) |
+| 07:CR-CMP-30 | انطباق | D3-2: `.hkrules` برای همهٔ نصب‌ها؛ `covers_to` و بستهٔ سال بعد؛ داشبورد نصب‌های نزدیک پایان پوشش؛ Q-CMP-16 | پذیرفته (تصمیم مالک) | انجام‌شده: (۱) حذف `distribution` و `v_installation_rules_eligibility`؛ (۲) `covers_to` در `rules_package` هست و انتشار بستهٔ سال بعد در تقویم تألیف (§۵-۱۵)؛ (۳) داشبورد از `v_installation_rules_eligibility.covers_to` و `rules_distribution`؛ (۴) Q-CMP-16 در §۱۱ |
 | 08:CR-MG10 | مهاجرت | جدول‌های مهاجرت، اشتراک uplink، مجوز و payload | پذیرفته با نگاشت CR-PLT-07 | انجام‌شده؛ واژگان در این دور با سلول یکی شد (RV-MG-10) |
 | 10:C-AS-07 | دستیار | گسترش `ai_provider` و جدول‌های AI | پذیرفته | انجام‌شده؛ آینهٔ رضایت `ai_tenant_consent` افزوده شد (RV-AST-18) |
 | RV-IT-14 | یکپارچه‌ساز | نقش‌های `hk_platform_*` با `LOGIN PASSWORD` ثابت | پذیرفته (R-ROLE) | انجام‌شده: `NOLOGIN` بی‌رمز؛ T28 |
 | RV-IT-08 | یکپارچه‌ساز | `key_reused` ← ۴۲۲ | پذیرفته (R-IDEM) | انجام‌شده: §۵-۲۰، §۶ و `idempotency_begin` |
+| RV-CORE-21 | core | نام سه‌بخشی رویدادها و آینهٔ `support_consent` از payload هفت‌فیلدی | پذیرفته | انجام‌شده: نام‌ها در کاتالوگ و متن (§۵-۱۳ اصلاح شد)؛ `support_consent_mirror` با ادغام جابه‌جاپذیر و `reseller_id` از نمایندهٔ ثبت‌شده؛ T34b؛ INV-PCTL-18 |
+| RV-X2-11 | core | فرمان `tenant.provision` و `hkstate/1` طبق 02 §۵.۲۱؛ فهرست سنگ قبر | پذیرفته | انجام‌شده: payload و `command_id`، ack `core.tenant.provisioned` (اشتراک سلول: CR-PLT-20)، سند بی `provisioning` و با آرایهٔ entitlements و کلیدهای سقف سخت هسته، `v_tenant_tombstone` و `tenant_retired_copy`؛ T34a/c؛ INV-PCTL-02/07/17، INV-PTNT-21 |
+| RV-X1-12 | compliance | وضعیت توزیع فقط از رویدادهای سلولی؛ CR-PLT-09 در 50 | پذیرفته | انجام‌شده: `uplink_event_type.scope`، رد دستهٔ مستأجری در `uplink_row_guard`، وضعیت‌های `superseded`/`withdrawn`؛ CR-PLT-09 بسته؛ T34b؛ INV-PCTL-19 |
+| RV-X1-06 | migration | اشتراک صفحهٔ داده در 60؛ نگاشت `dict_kind` | پذیرفته (رفتار از پیش درست بود) | انجام‌شده: متن D-P22 و §۵-۶-۳؛ آزمون برابری با ۱۴ نوع نگاشت 60 (T34a؛ INV-PPKG-06) |
+| RV-AST-16 | assistant | `hkllm2`، نام اپراتور تمیز، مدل در مقصد جز `cell_private`، بردار v2، `ai.cost`/`ai.runs`، هشدار ویرایش مدل | پذیرفته | انجام‌شده: تابع چهارآرگومانی و ستون تولیدی (ارتقای درجا با `SET EXPRESSION`)، CHECK `ai_provider_operator_clean`، T29 از `assistant_fingerprint_v2.json` (۷ بردار و ۳ ردشدنی)، `assistant_fingerprint_v1.json` حذف شد؛ D-P25، §۵-۱۹، INV-PAI-01 |
+| RV-ARCH-06 | architecture | `batch_id` روی مجموعهٔ مرتب رویدادها؛ آزمون دو پایگاه داده‌ای | پذیرفته | انجام‌شده: D-P07، §۵-۶-۳، §۶-۱۰؛ T35 (سلول موقت + کنترل)؛ INV-PCTL-09 |
+| RV-ARCH-07 | architecture | صدور جابه‌جایی پس از اعمال `exporting` و با تخلیه؛ مبدأ در `exporting` تا پاک‌سازی | پذیرفته | انجام‌شده: `HK_PLT_EXPORT_NOT_FENCED`، `tenant_retired_copy`، پاک‌سازی نسخهٔ بازنشسته، «پاک‌شده یعنی همه‌جا»؛ D-P06، §۵-۵؛ T34a/c/e/f؛ INV-PCTL-16، INV-PTNT-19/20 |
+| RV-X4-12 | architecture | شماره‌های فصل ASVS 5.0.0 و ثبت پنل در L3 | پذیرفته | انجام‌شده در §۹-۶؛ ردیف‌های L3 پنل در `deploy/security/asvs-5.0.0.yaml` هنگام ساخت آن فایل (۰۱ §۹-۹؛ فایل هنوز در مخزن نیست) |

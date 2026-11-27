@@ -91,7 +91,9 @@ END $$;
 
 -- صورتحساب الکترونیکی آزمایشی (در تولید: TaxDocumentService). همهٔ مقادیر را سازگار می‌سازد مگر کلید «خرابی» داده شود.
 -- p: {"invoice","issue_no","indatim","lines":[{"sstid","am","fee","dis","vra"}],"setm","buyer_type","buyer_tin","buyer_nid",
---     "buyer_postal","irtaxid", خرابی‌ها: "bad_taxid","drop_last_line_from_header","tamper_tbill","no_lines","serial_doc"}
+--     "buyer_postal","irtaxid", "snapshot" (snapshot قواعد دیگر)، "device"+"serial" (صدور دستگاهی: سریال با number_record_external
+--     روی سری دستگاهی حافظه؛ allocation = "allocation" یا device)، خرابی‌ها: "bad_taxid","drop_last_line_from_header","tamper_tbill",
+--     "no_lines","serial_doc"}
 CREATE OR REPLACE FUNCTION public.cp_issue(p jsonb) RETURNS uuid
 LANGUAGE plpgsql AS $$
 DECLARE inv tax.invoice; m tax.memory; v_id uuid := coalesce((p->>'id')::uuid, uuidv7()); n record; v_day int; v_taxid text;
@@ -101,9 +103,15 @@ DECLARE inv tax.invoice; m tax.memory; v_id uuid := coalesce((p->>'id')::uuid, u
 BEGIN
   SELECT * INTO inv FROM tax.invoice WHERE id = (p->>'invoice')::uuid;
   SELECT * INTO m FROM tax.memory WHERE id = inv.memory_ref;
-  SELECT id INTO v_snap FROM rules.calc_snapshot WHERE calculator = 'tax.moadian_invoice' ORDER BY created_at LIMIT 1;
-  SELECT * INTO n FROM core.number_next(m.serial_series_id, 'all', '{seq}', 'tax.moadian_serial',
-                                        CASE WHEN p ? 'serial_doc' THEN (p->>'serial_doc')::uuid ELSE v_id END);
+  v_snap := coalesce((p->>'snapshot')::uuid,
+                     (SELECT id FROM rules.calc_snapshot WHERE calculator = 'tax.moadian_invoice' ORDER BY created_at LIMIT 1));
+  IF p ? 'device' THEN
+    SELECT core.number_record_external(m.serial_series_id, 'all', (p->>'serial')::bigint, 'MD-' || (p->>'serial'), 'tax.moadian_serial',
+                                       v_id, (p->>'device')::uuid) AS number_id, (p->>'serial')::bigint AS value INTO n;
+  ELSE
+    SELECT * INTO n FROM core.number_next(m.serial_series_id, 'all', '{seq}', 'tax.moadian_serial',
+                                          CASE WHEN p ? 'serial_doc' THEN (p->>'serial_doc')::uuid ELSE v_id END);
+  END IF;
   v_day := (v_ind / 86400000)::int;
   v_taxid := coalesce(p->>'bad_taxid', tax.taxid_build(m.memory_id, v_day, n.value));
   v_n_lines := jsonb_array_length(p->'lines');
@@ -124,9 +132,10 @@ BEGIN
                                            'vra', (l->>'vra')::numeric, 'vam', v_vam, 'tsstam', v_adis + v_vam, 'mu', '1627');
   END LOOP;
   INSERT INTO tax.invoice_issue (tenant_id, id, company_id, invoice_id, issue_no, memory_ref, memory_id, serial, number_issued_id, allocation,
-       indatim_ms, issue_date, taxid, irtaxid, subject, inv_type, pattern, setm, tprdis, tdis, tadis, tvam, todam, tolam, tbill,
+       device_id, indatim_ms, issue_date, taxid, irtaxid, subject, inv_type, pattern, setm, tprdis, tdis, tadis, tvam, todam, tolam, tbill,
        seller_tin, branch_id, seller_branch_code, buyer_type, buyer_national_id, buyer_tin, buyer_postal_code, payload, payload_sha256, rule_snapshot_id, send_deadline_at)
-  VALUES (inv.tenant_id, v_id, inv.company_id, inv.id, coalesce((p->>'issue_no')::smallint, 1), m.id, m.memory_id, n.value, n.number_id, 'server',
+  VALUES (inv.tenant_id, v_id, inv.company_id, inv.id, coalesce((p->>'issue_no')::smallint, 1), m.id, m.memory_id, n.value, n.number_id,
+       CASE WHEN p ? 'device' THEN coalesce(p->>'allocation', 'device') ELSE 'server' END, (p->>'device')::uuid,
        v_ind, (to_timestamp(v_ind / 1000.0) AT TIME ZONE 'Asia/Tehran')::date, v_taxid, p->>'irtaxid', inv.subject, inv.inv_type, inv.pattern,
        v_setm, t_prdis, t_dis, t_adis, t_vam, 0, 0, t_tsstam, '14003778990', (p->>'branch_id')::uuid, p->>'sbc',
        (p->>'buyer_type')::smallint, p->>'buyer_nid', p->>'buyer_tin', p->>'buyer_postal',
@@ -2977,5 +2986,510 @@ BEGIN
   PERFORM cp_c.dblink_disconnect('a'); PERFORM cp_c.dblink_disconnect('b');
 END $$;
 DROP SCHEMA IF EXISTS cp_c CASCADE;
+
+-- =====================================================================
+-- بخش ۷: دور آشتی بخش‌ها و تصمیم‌های دور سوم مالک (G13، T23..T28)
+--   G13 (postgres): value_fields پروفایل دفاتر الکترونیکی و قاعدهٔ نوع صورتحساب، کلیدهای تازه، تکلیف کد پلمپ، بستهٔ کهنه
+--   (D3-2)، بستهٔ صنفی سراسری (INV-PCK-01/02؛ RV-COM-26). T23..T28 (hk_app): شمارهٔ قانونی و تعویض صندوق (D3-6، RV-X2-04)،
+--   قاعدهٔ نوع و دستهٔ توضیح تطبیق (RV-X2-16)، امضاکننده = امانت (RV-AST-19)، ثبت خرید سطری تنخواه (RV-TP-10)، شرکت آزمایشی
+--   (D3-3)، نگهبان دستیار (RV-AST-19)، اقلام تاریخچهٔ منتقل‌شده (RV-MG-20)، بستهٔ صنفی مستأجری (INV-PCK-03..06).
+-- =====================================================================
+RESET ROLE;
+INSERT INTO core.company (tenant_id, id, code, name, kind) VALUES
+  ('c5a00000-0000-7000-8000-000000000001', 'c5a00000-0000-7000-8000-0000000000c3', 'C3', 'شرکت آزمایشی انتقال داده', 'rehearsal');
+
+-- ---------- G13: کلیدها، value_fields و تکلیف تازه ----------
+DO $$
+BEGIN
+  PERFORM public.cp_assert((SELECT value_fields = '{"requires_books_registration_code":"boolean"}'::jsonb FROM rules.param_def WHERE key = 'tax.eledger.format'),
+                           'INV-RUL-18 RV-LEDGER-30 the e-ledger format profile carries the dated boolean requires_books_registration_code');
+  PERFORM public.cp_assert((SELECT domain = 'tax' AND frequency = 'annual' AND applies_to = 'company' AND frequency_rule_key IS NULL AND enabled_rule_key IS NULL
+                              FROM rules.obligation_def WHERE code = 'tax.eledger.books_registration'),
+                           'INV-RUL-14 RV-LEDGER-30 an annual company obligation reminds the books registration (plomb) code');
+  PERFORM public.cp_assert((SELECT package_code = 'ir.tax' AND value_type = 'enum' AND enum_values = '{as_financed_goods,general_rate,exempt}'
+                                   AND override_policy = 'none' FROM rules.param_def WHERE key = 'tax.installment_markup.vat_basis'),
+                           'INV-RUL-18 RV-X3-04 installment markup VAT basis is a dated ir.tax rule');
+  PERFORM public.cp_assert((SELECT package_code = 'ir.tax' AND value_type = 'json'
+                                   AND value_fields = '{"anonymous_inty":"number","identified_inty":"number","on_account_inty":"number","pos_inp":"number"}'::jsonb
+                              FROM rules.param_def WHERE key = 'tax.moadian.invoice_type_rule'),
+                           'INV-RUL-18 RV-X2-16 the invoice type/pattern rule is a dated ir.tax rule with required fields');
+  PERFORM public.cp_assert((SELECT domain = 'migration' AND package_code = 'ir.general' AND value_type = 'decimal' AND unit = 'per_second'
+                                   AND override_policy = 'none' AND NOT EXISTS (SELECT 1 FROM rules.param_value v WHERE v.key = d.key AND v.package_id NOT IN
+                                       (SELECT id FROM rules.package WHERE installed_via = 'test_fixture'))
+                              FROM rules.param_def d WHERE key = 'migration.hesabfa.max_rps'),
+                           'INV-RUL-18 RV-MG-23 migration.hesabfa.max_rps is a dated definition without a value in SQL');
+  PERFORM public.cp_expect_error('INV-RUL-18 value_fields only on json keys',
+    $q$INSERT INTO rules.param_def (key, domain, package_code, value_type, unit, override_policy, override_levels, description_key, introduced_in, value_fields)
+       VALUES ('tax.test.vf', 'tax', 'ir.tax', 'integer', 'count', 'none', '{}', 'x', '1.0', '{"a":"number"}')$q$, 'chk:param_def_value_fields');
+  PERFORM public.cp_expect_error('INV-RUL-18 value_fields names jsonb types only',
+    $q$INSERT INTO rules.param_def (key, domain, package_code, value_type, override_policy, override_levels, description_key, introduced_in, value_fields)
+       VALUES ('tax.test.vf', 'tax', 'ir.tax', 'json', 'none', '{}', 'x', '1.0', '{"a":"bool"}')$q$, 'chk:param_def_value_fields');
+  PERFORM public.cp_expect_error('INV-RUL-18 a migration-domain key carries the migration prefix',
+    $q$INSERT INTO rules.param_def (key, domain, package_code, value_type, unit, override_policy, override_levels, description_key, introduced_in)
+       VALUES ('tax.test.rps', 'migration', 'ir.general', 'decimal', 'per_second', 'none', '{}', 'x', '1.0')$q$, '23514');
+  -- مقدارهای بسته: فیلدهای اجباری، enum و qualifier (کاوش در بستهٔ installing و برگشت)
+  BEGIN
+    INSERT INTO rules.package (id, code, version, seq, covers_from, min_engine_version, payload_sha256, hksb_sha256, signer_kid,
+                               published_at, authored_by, approved_by, changelog_fa, installed_via)
+    VALUES ('c5000000-0000-7000-8000-00000000f00d', 'ir.formats', '1405.7', 7, '2026-03-21', '2026.1.0', sha256('pd'), sha256('hd'), 'rules-test-a',
+            now(), 'author@platform', '{approver@platform}', 'کاوش قالب TEST-ONLY', 'test_fixture');
+    PERFORM public.cp_expect_error('INV-RUL-18 RV-LEDGER-30 an e-ledger profile without requires_books_registration_code is refused',
+      $q$INSERT INTO rules.param_value (package_id, key, qualifier, effective_from, value, source_ref, confidence)
+         VALUES ('c5000000-0000-7000-8000-00000000f00d', 'tax.eledger.format', 'v1405', '2026-03-21', '{"v":{"kind":"xml"}}', 'TEST-ONLY', 'medium')$q$,
+      'HK_RULES_VALUE_INVALID');
+    PERFORM public.cp_expect_error('INV-RUL-18 RV-LEDGER-30 requires_books_registration_code is a boolean, not text',
+      $q$INSERT INTO rules.param_value (package_id, key, qualifier, effective_from, value, source_ref, confidence)
+         VALUES ('c5000000-0000-7000-8000-00000000f00d', 'tax.eledger.format', 'v1405', '2026-03-21',
+                 '{"v":{"kind":"xml","requires_books_registration_code":"true"}}', 'TEST-ONLY', 'medium')$q$, 'HK_RULES_VALUE_INVALID');
+    INSERT INTO rules.param_value (package_id, key, qualifier, effective_from, value, source_ref, confidence)
+    VALUES ('c5000000-0000-7000-8000-00000000f00d', 'tax.eledger.format', 'v1405', '2026-03-21',
+            '{"v":{"kind":"xml","requires_books_registration_code":true}}', 'TEST-ONLY', 'medium');
+    PERFORM public.cp_expect_error('INV-RUL-18 RV-X2-16 an invoice type rule without pos_inp is refused',
+      $q$INSERT INTO rules.param_value (package_id, key, effective_from, value, source_ref, confidence)
+         VALUES ('c5000000-0000-7000-8000-00000000f00d', 'tax.moadian.invoice_type_rule', '2026-03-21',
+                 '{"v":{"anonymous_inty":2,"identified_inty":1,"on_account_inty":1}}', 'TEST-ONLY', 'medium')$q$, 'HK_RULES_VALUE_INVALID');
+    PERFORM public.cp_expect_error('INV-RUL-18 RV-X3-04 the installment markup basis is one of the defined options',
+      $q$INSERT INTO rules.param_value (package_id, key, effective_from, value, source_ref, confidence)
+         VALUES ('c5000000-0000-7000-8000-00000000f00d', 'tax.installment_markup.vat_basis', '2026-03-21', '{"v":"zero"}', 'TEST-ONLY', 'low')$q$,
+      'HK_RULES_VALUE_INVALID');
+    PERFORM public.cp_expect_error('INV-RUL-18 RV-MG-23 the Hesabfa rate cap has no qualifier',
+      $q$INSERT INTO rules.param_value (package_id, key, qualifier, effective_from, value, source_ref, confidence)
+         VALUES ('c5000000-0000-7000-8000-00000000f00d', 'migration.hesabfa.max_rps', 'x', '2026-03-21', '{"v":"1"}', 'TEST-ONLY', 'low')$q$,
+      'HK_RULES_QUALIFIER');
+    RAISE EXCEPTION USING ERRCODE = 'HKG13', MESSAGE = 'rollback G13 probe';
+  EXCEPTION WHEN SQLSTATE 'HKG13' THEN NULL;
+  END;
+END $$;
+
+-- ---------- G13: D3-2 — بسته با پوشش اعلام‌شده (covers_to) پس از آن مقدار نمی‌دهد ----------
+INSERT INTO rules.package (id, code, version, seq, covers_from, covers_to, min_engine_version, payload_sha256, hksb_sha256, signer_kid,
+                           published_at, authored_by, approved_by, changelog_fa, installed_via) VALUES
+  ('c5000000-0000-7000-8000-00000000f00b', 'ir.general', '1405.1', 1, '2026-03-21', '2027-03-21', '2026.1.0', sha256('pb'), sha256('hb'), 'rules-test-a',
+   now(), 'author@platform', '{approver@platform}', 'بستهٔ عمومی TEST-ONLY با پوشش تا پایان ۱۴۰۵', 'test_fixture');
+INSERT INTO rules.param_value (id, package_id, key, effective_from, value, source_ref, confidence) VALUES
+  ('c5000000-0000-7000-8000-00000000fb01', 'c5000000-0000-7000-8000-00000000f00b', 'migration.hesabfa.max_rps', '2026-03-21', '{"v":"1"}',
+   'TEST-ONLY copy of: Hesabfa API docs, 60 or 120 requests per minute', 'low');
+INSERT INTO rules.golden_test (package_id, code, calculator, as_of, input, expected, signed_by) VALUES
+  ('c5000000-0000-7000-8000-00000000f00b', 'hesabfa-rps', 'migration.rate_limit', '2026-04-20', '{}', '{"rps":"1"}', 'حسابدار آزمون');
+UPDATE rules.package SET status = 'installed' WHERE id = 'c5000000-0000-7000-8000-00000000f00b';
+INSERT INTO rules.golden_run (package_id, engine_version, runner, total, passed, failed, outcome, started_at)
+VALUES ('c5000000-0000-7000-8000-00000000f00b', :'engine', 'install', 1, 1, 0, 'passed', now());
+UPDATE rules.package SET status = 'active' WHERE id = 'c5000000-0000-7000-8000-00000000f00b';
+-- ir.tax نسخهٔ ۲: قاعدهٔ نوع صورتحساب و مبنای اضافه‌بهای اقساط (TEST-ONLY؛ ارقام ساختگی)
+INSERT INTO rules.package (id, code, version, seq, covers_from, min_engine_version, payload_sha256, hksb_sha256, signer_kid,
+                           published_at, authored_by, approved_by, changelog_fa, installed_via) VALUES
+  ('c5000000-0000-7000-8000-00000000f00c', 'ir.tax', '1405.2', 2, '2026-03-21', '2026.1.0', sha256('pc'), sha256('hc'), 'rules-test-a',
+   now(), 'author@platform', '{approver@platform}', 'بستهٔ آزمایشی مالیات ۲ TEST-ONLY', 'test_fixture');
+INSERT INTO rules.param_value (id, package_id, key, effective_from, value, source_ref, confidence) VALUES
+  ('c5000000-0000-7000-8000-00000000fc01', 'c5000000-0000-7000-8000-00000000f00c', 'tax.moadian.invoice_type_rule', '2026-03-21',
+   '{"v":{"anonymous_inty":2,"identified_inty":1,"on_account_inty":1,"pos_inp":1}}', 'TEST-ONLY', 'medium'),
+  ('c5000000-0000-7000-8000-00000000fc02', 'c5000000-0000-7000-8000-00000000f00c', 'tax.installment_markup.vat_basis', '2026-03-21',
+   '{"v":"as_financed_goods"}', 'TEST-ONLY', 'low'),
+  ('c5000000-0000-7000-8000-00000000fc03', 'c5000000-0000-7000-8000-00000000f00c', 'tax.moadian.send_deadline_days', '2026-03-21', '{"v":7}', 'TEST-ONLY', 'high');
+INSERT INTO rules.golden_test (package_id, code, calculator, as_of, input, expected, signed_by) VALUES
+  ('c5000000-0000-7000-8000-00000000f00c', 'pos-anon', 'tax.invoice_type', '2026-04-20', '{"buyer":null,"setm":1}', '{"inty":2}', 'حسابدار آزمون');
+UPDATE rules.package SET status = 'installed' WHERE id = 'c5000000-0000-7000-8000-00000000f00c';
+INSERT INTO rules.golden_run (package_id, engine_version, runner, total, passed, failed, outcome, started_at)
+VALUES ('c5000000-0000-7000-8000-00000000f00c', :'engine', 'install', 1, 1, 0, 'passed', now());
+UPDATE rules.package SET status = 'active' WHERE id = 'c5000000-0000-7000-8000-00000000f00c';
+DO $$
+BEGIN
+  PERFORM public.cp_assert((SELECT is_mandatory AND default_channels @> '{in_app,email}' AND NOT ('sms' = ANY (default_channels))
+                              FROM core.notification_category WHERE code = 'rules.package_expiring'),
+                           'INV-RUL-19 D3-2 the package-expiring alert is mandatory and does not depend on SMS credit (D3-5)');
+  PERFORM public.cp_assert((rules.value_at('migration.hesabfa.max_rps', '2027-03-20')).value ->> 'v' = '1'
+                           AND (rules.value_at('migration.hesabfa.max_rps', '2026-06-01')).confidence = 'low',
+                           'INV-RUL-19 RV-MG-23 the Hesabfa cap comes from the signed package with low confidence');
+  PERFORM public.cp_expect_error('INV-RUL-19 D3-2 a package whose declared coverage ended gives no value (never computes with outdated parameters)',
+    $q$SELECT rules.value_at('migration.hesabfa.max_rps', '2027-03-21')$q$, 'HK_RULES_PACKAGE_STALE');
+  PERFORM public.cp_expect_error('INV-RUL-19 D3-2 the effective value follows the same coverage',
+    $q$SELECT rules.effective_value('migration.hesabfa.max_rps', '2027-06-01')$q$, 'HK_RULES_PACKAGE_STALE');
+  -- بستهٔ صنفی سراسری (INV-PCK-01/02؛ RV-COM-26، هم‌ارز T61 بخش ۰۵)
+  INSERT INTO rules.industry_pack (code, name_fa, kind, introduced_in) VALUES ('zz_pck', 'بستهٔ آزمون صنفی', 'industry', '1.0');
+  PERFORM public.cp_expect_error('INV-PCK-01 the manifest names its own pack and version',
+    $q$INSERT INTO rules.industry_pack_version (pack_code, version, manifest, manifest_sha256, min_app_version)
+       VALUES ('zz_pck', '1.0.0', '{"format":"hkpack/1","pack":"other","version":"1.0.0"}', sha256('m'), '1.0')$q$, '23514');
+  PERFORM public.cp_expect_error('INV-PCK-01 the manifest format is hkpack/1',
+    $q$INSERT INTO rules.industry_pack_version (pack_code, version, manifest, manifest_sha256, min_app_version)
+       VALUES ('zz_pck', '1.0.0', '{"format":"hkpack/2","pack":"zz_pck","version":"1.0.0"}', sha256('m'), '1.0')$q$, '23514');
+  PERFORM public.cp_expect_error('INV-PCK-02 publishing needs a reviewer, a publish time and the signed HKSB hash',
+    $q$INSERT INTO rules.industry_pack_version (pack_code, version, manifest, manifest_sha256, min_app_version, status, published_at)
+       VALUES ('zz_pck', '1.0.0', '{"format":"hkpack/1","pack":"zz_pck","version":"1.0.0"}', sha256('m'), '1.0', 'published', now())$q$, '23514');
+  INSERT INTO rules.industry_pack_version (pack_code, version, manifest, manifest_sha256, hksb_sha256, min_app_version, status, published_at, reviewed_by)
+  VALUES ('zz_pck', '1.0.0', '{"format":"hkpack/1","pack":"zz_pck","version":"1.0.0"}', sha256('m'), sha256('h'), '1.0', 'published', now(), 'reviewer');
+  -- D3-7: سرفصل پیش‌فرض همهٔ کلیدهای نگاشت این بخش را بی‌تنظیم پوشش می‌دهد (توقف پیشاپیش فقط وقتی حسابدار نگاشتی را حذف کند)
+  PERFORM public.cp_assert(NOT EXISTS (SELECT 1 FROM ledger.posting_key_coverage('ir.general', 1, ARRAY['tax','payroll','assets'])
+                                        WHERE owner_module IN ('tax','payroll','assets')),
+                           'INV-CMP-11 D3-7 the default chart maps every tax/payroll/assets posting key');
+  PERFORM public.cp_assert(NOT EXISTS (SELECT 1 FROM ledger.mapping_gaps('c5a00000-0000-7000-8000-0000000000c1', DATE '2026-06-01', NULL, ARRAY['tax','payroll','assets'])
+                                        WHERE owner_module IN ('tax','payroll','assets')),
+                           'INV-CMP-11 D3-7 a company on the default chart has no setup task for tax/payroll/assets postings');
+END $$;
+
+SET ROLE hk_app;
+
+-- ---------- T23: D3-6 شمارهٔ رسید = شمارهٔ قانونی = شمارهٔ سند مؤدیان؛ RV-X2-04 تعویض = دو سند مؤدیان ----------
+DO $$
+DECLARE t uuid := 'c5a00000-0000-7000-8000-000000000001'; c uuid := 'c5a00000-0000-7000-8000-0000000000c1';
+        u1 uuid := 'c5000000-0000-7000-8000-0000000000e1'; d1 uuid := 'c5a00000-0000-7000-8000-0000000000d1'; d2 uuid := 'c5a00000-0000-7000-8000-0000000000d2';
+        br uuid := 'c5a00000-0000-7000-8000-0000000000b1'; md uuid := 'c5a00000-0000-7000-8000-00000000e201';
+        spki bytea := decode(repeat('30', 294), 'hex'); n1 uuid; n2 uuid; n3 uuid; n4 uuid; tx_orig text;
+        l1 jsonb := '[{"sstid":"2710000138624","am":"2","fee":"10000","dis":"500","vra":"9"}]';
+BEGIN
+  PERFORM set_config('app.tenant_id', t::text, true);
+  -- snapshot قواعد با قاعدهٔ نوع صورتحساب (ir.tax نسخهٔ ۲)
+  INSERT INTO rules.calc_snapshot (tenant_id, id, company_id, calculator, engine_version, as_of_from, as_of_to, package_ids, value_ids, content, min_confidence, content_sha256)
+  VALUES (t, 'c5a00000-0000-7000-8000-00000000e501', c, 'tax.moadian_invoice', current_setting('cp.engine'), '2026-04-01', '2026-06-30',
+          ARRAY['c5000000-0000-7000-8000-00000000f00c']::uuid[], ARRAY['c5000000-0000-7000-8000-00000000fc01']::uuid[], '{}', 'medium', '\x00');
+  -- سری رسید دو صندوق (پیشوندداری D3-6 در core) و سری سریال حافظهٔ اختصاصی صندوق ۱
+  INSERT INTO core.number_series (tenant_id, id, company_id, code, name, doc_type, scope, device_id, allocation, pattern, reset_policy, start_value, is_default) VALUES
+    (t, 'c5a00000-0000-7000-8000-00000000e101', c, 'pos-k1', 'رسید صندوق ۱', 'pos.ticket', 'device', d1, 'device', 'K1-{seq}', 'never', 1, true),
+    (t, 'c5a00000-0000-7000-8000-00000000e102', c, 'pos-k2', 'رسید صندوق ۲', 'pos.ticket', 'device', d2, 'device', 'K2-{seq}', 'never', 1, true),
+    (t, 'c5a00000-0000-7000-8000-00000000e103', c, 'tax-md1', 'سریال حافظهٔ صندوق ۱', 'tax.moadian_serial', 'device', d1, 'device', 'MD1-{seq}', 'never', 1, false);
+  INSERT INTO tax.memory (tenant_id, id, company_id, memory_id, label, send_mode, adapter, environment, key_custody, allocation, device_id, serial_series_id, created_by)
+  VALUES (t, md, c, 'A3K7PX', 'حافظهٔ اختصاصی صندوق ۱', 'taxpayer', 'direct_v1_self_tsp', 'production', 'server_kms', 'device', d1,
+          'c5a00000-0000-7000-8000-00000000e103', u1);
+  INSERT INTO tax.memory_key (tenant_id, id, memory_ref, kind, custody, public_key_spki, key_bits, fingerprint_sha256, private_key_sealed,
+                              custody_contract_version, custody_contract_accepted_by, custody_contract_accepted_at)
+  VALUES (t, 'c5a00000-0000-7000-8000-00000000e202', md, 'rsa_key', 'server_kms', spki, 2048, sha256('k-e202'), '\x05', 'custody-v1', u1, now());
+  UPDATE tax.memory_key SET status = 'active', activated_at = now(), registered_confirmed_at = now() WHERE id = 'c5a00000-0000-7000-8000-00000000e202';
+  UPDATE tax.memory SET status = 'active', activated_at = now() WHERE id = md;
+  INSERT INTO tax.send_batch (tenant_id, id, company_id, memory_ref, adapter, environment, item_count, max_items)
+  VALUES (t, 'c5a00000-0000-7000-8000-00000000e203', c, md, 'direct_v1_self_tsp', 'production', 10, 1000);
+  -- شماره‌های رسید (در تولید: pos با number_record_external هنگام پردازش فرمان)
+  n1 := core.number_record_external('c5a00000-0000-7000-8000-00000000e101', 'all', 1, 'K1-1', 'pos.ticket', 'c5a00000-0000-7000-8000-00000000e801', d1);
+  n2 := core.number_record_external('c5a00000-0000-7000-8000-00000000e101', 'all', 2, 'K1-2', 'pos.ticket', 'c5a00000-0000-7000-8000-00000000e802', d1);
+  n3 := core.number_record_external('c5a00000-0000-7000-8000-00000000e101', 'all', 3, 'K1-3', 'pos.ticket', 'c5a00000-0000-7000-8000-00000000e803', d1);
+  n4 := core.number_record_external('c5a00000-0000-7000-8000-00000000e102', 'all', 1, 'K2-1', 'pos.ticket', 'c5a00000-0000-7000-8000-00000000e804', d2);
+  -- شمارهٔ رسید K1-4 برای آزمون الگوی رسید در T24 (تنظیم نشست، نه تراکنش)
+  PERFORM set_config('cp.n5', core.number_record_external('c5a00000-0000-7000-8000-00000000e101', 'all', 4, 'K1-4', 'pos.ticket',
+                                                          'c5a00000-0000-7000-8000-00000000e805', d1)::text, false);
+  INSERT INTO tax.invoice (tenant_id, id, company_id, memory_ref, source_kind, sales_invoice_id, source_doc_no, source_number_issued_id,
+                           subject, inv_type, pattern, instruction_version)
+  VALUES (t, 'c5a00000-0000-7000-8000-00000000e301', c, md, 'sales_invoice', 'c5a00000-0000-7000-8000-0000000b0020', 'K1-1', n1, 1, 2, 1, 'RC_IITP.IS-7.8');
+  PERFORM public.cp_expect_error('INV-TAX-26 D3-6 the Moadian document carries the printed text of the legal invoice number',
+    format($q$INSERT INTO tax.invoice (tenant_id, company_id, memory_ref, source_kind, sales_invoice_id, source_doc_no, source_number_issued_id,
+                                       subject, inv_type, pattern, instruction_version)
+              VALUES (%L, %L, %L, 'sales_invoice', 'c5a00000-0000-7000-8000-0000000b0021', 'K1-02', %L, 1, 2, 1, 'RC_IITP.IS-7.8')$q$, t, c, md, n2),
+    'HK_TAX_SOURCE_NUMBER');
+  PERFORM public.cp_expect_error('INV-TAX-26 D3-6 a legal number needs its printed text (trigger layer before CHECK invoice_source_number)',
+    format($q$INSERT INTO tax.invoice (tenant_id, company_id, memory_ref, source_kind, sales_invoice_id, source_number_issued_id,
+                                       subject, inv_type, pattern, instruction_version)
+              VALUES (%L, %L, %L, 'sales_invoice', 'c5a00000-0000-7000-8000-0000000b0021', %L, 1, 2, 1, 'RC_IITP.IS-7.8')$q$, t, c, md, n2),
+    'HK_TAX_SOURCE_NUMBER');
+  PERFORM public.cp_expect_error('INV-TAX-26 D3-6 migrated history has no legal number of this system',
+    format($q$INSERT INTO tax.invoice (tenant_id, company_id, memory_ref, source_kind, source_doc_no, source_number_issued_id,
+                                       subject, inv_type, pattern, instruction_version)
+              VALUES (%L, %L, %L, 'migration', 'K1-2', %L, 1, 2, 1, 'RC_IITP.IS-7.8')$q$, t, c, md, n2), 'chk:invoice_source_number');
+  PERFORM public.cp_expect_error('INV-TAX-26 D3-6 one live Moadian document per legal number and subject',
+    format($q$INSERT INTO tax.invoice (tenant_id, company_id, memory_ref, source_kind, sales_invoice_id, source_doc_no, source_number_issued_id,
+                                       subject, inv_type, pattern, instruction_version)
+              VALUES (%L, %L, %L, 'sales_invoice', 'c5a00000-0000-7000-8000-0000000b0029', 'K1-1', %L, 1, 2, 1, 'RC_IITP.IS-7.8')$q$, t, c, md, n1),
+    'chk:invoice_one_live_per_source_number');
+  -- صدور دستگاهی فقط برای رسید همان دستگاه
+  PERFORM public.cp_issue(jsonb_build_object('id', 'c5a00000-0000-7000-8000-00000000e401', 'invoice', 'c5a00000-0000-7000-8000-00000000e301',
+                                             'indatim', public.cp_ms('2026-05-10 07:00:00+00'), 'lines', l1, 'branch_id', br, 'sbc', '0007',
+                                             'device', d1, 'serial', 1));
+  PERFORM public.cp_flush();
+  INSERT INTO tax.invoice (tenant_id, id, company_id, memory_ref, source_kind, sales_invoice_id, source_doc_no, source_number_issued_id,
+                           subject, inv_type, pattern, instruction_version) VALUES
+    (t, 'c5a00000-0000-7000-8000-00000000e304', c, md, 'sales_invoice', 'c5a00000-0000-7000-8000-0000000b0023', 'K2-1', n4, 1, 2, 1, 'RC_IITP.IS-7.8');
+  INSERT INTO tax.invoice (tenant_id, id, company_id, memory_ref, source_kind, sales_invoice_id, subject, inv_type, pattern, instruction_version) VALUES
+    (t, 'c5a00000-0000-7000-8000-00000000e305', c, md, 'sales_invoice', 'c5a00000-0000-7000-8000-0000000b0024', 1, 2, 1, 'RC_IITP.IS-7.8');
+  PERFORM public.cp_expect_error('INV-TAX-26 D3-6 a device-issued e-invoice belongs to a receipt numbered by the same device',
+    format($q$SELECT public.cp_issue(jsonb_build_object('invoice', 'c5a00000-0000-7000-8000-00000000e304', 'indatim', %s, 'lines', %L::jsonb,
+              'branch_id', %L, 'sbc', '0007', 'device', %L, 'serial', 9))$q$, public.cp_ms('2026-05-10 08:00:00+00'), l1, br, d1), 'HK_TAX_DEVICE_NUMBER');
+  PERFORM public.cp_expect_error('INV-TAX-26 D3-6 a device-issued e-invoice needs the receipt (legal) number',
+    format($q$SELECT public.cp_issue(jsonb_build_object('invoice', 'c5a00000-0000-7000-8000-00000000e305', 'indatim', %s, 'lines', %L::jsonb,
+              'branch_id', %L, 'sbc', '0007', 'device', %L, 'serial', 9))$q$, public.cp_ms('2026-05-10 08:00:00+00'), l1, br, d1), 'HK_TAX_DEVICE_NUMBER');
+  PERFORM public.cp_assert((SELECT allocation = 'device' AND serial = 1 AND substr(taxid, 1, 6) = 'A3K7PX' FROM tax.invoice_issue
+                             WHERE id = 'c5a00000-0000-7000-8000-00000000e401')
+                           AND (SELECT i.source_doc_no = n.formatted AND n.device_id = d1 FROM tax.invoice i JOIN core.number_issued n
+                                  ON n.tenant_id = i.tenant_id AND n.id = i.source_number_issued_id WHERE i.id = 'c5a00000-0000-7000-8000-00000000e301'),
+                           'INV-TAX-26 D3-6 the receipt number K1-1 is the number of the Moadian document; inno/taxid stay the memory serial');
+  -- ثبت فروش اصلی، سپس تعویض: رسید برگشت (ins=4) + رسید فروش تازه (ins=1)
+  PERFORM public.cp_sign('c5a00000-0000-7000-8000-00000000e401');
+  PERFORM public.cp_attempt('c5a00000-0000-7000-8000-00000000e401', 'c5a00000-0000-7000-8000-00000000e203', 'accepted', 'REF-POS1');
+  PERFORM public.cp_inquiry('c5a00000-0000-7000-8000-00000000e401', 'SUCCESS', 'REF-POS1');
+  SELECT taxid INTO tx_orig FROM tax.invoice_issue WHERE id = 'c5a00000-0000-7000-8000-00000000e401';
+  INSERT INTO tax.invoice (tenant_id, id, company_id, memory_ref, source_kind, sales_invoice_id, source_doc_no, source_number_issued_id,
+                           subject, inv_type, pattern, instruction_version, ref_invoice_id, root_invoice_id) VALUES
+    (t, 'c5a00000-0000-7000-8000-00000000e302', c, md, 'sales_invoice', 'c5a00000-0000-7000-8000-0000000b0021', 'K1-2', n2, 4, 2, 1, 'RC_IITP.IS-7.8',
+     'c5a00000-0000-7000-8000-00000000e301', 'c5a00000-0000-7000-8000-00000000e301');
+  INSERT INTO tax.invoice (tenant_id, id, company_id, memory_ref, source_kind, sales_invoice_id, source_doc_no, source_number_issued_id,
+                           subject, inv_type, pattern, instruction_version) VALUES
+    (t, 'c5a00000-0000-7000-8000-00000000e303', c, md, 'sales_invoice', 'c5a00000-0000-7000-8000-0000000b0022', 'K1-3', n3, 1, 2, 1, 'RC_IITP.IS-7.8');
+  PERFORM public.cp_issue(jsonb_build_object('id', 'c5a00000-0000-7000-8000-00000000e402', 'invoice', 'c5a00000-0000-7000-8000-00000000e302',
+                                             'indatim', public.cp_ms('2026-05-11 07:00:00+00'), 'irtaxid', tx_orig, 'branch_id', br, 'sbc', '0007',
+                                             'lines', '[{"sstid":"2710000138624","am":"1","fee":"10000","dis":"0","vra":"9"}]'::jsonb, 'device', d1, 'serial', 2));
+  -- فروش تازهٔ تعویض با snapshot دارای قاعدهٔ نوع: خریدار ناشناس، نقد ← نوع ۲، الگوی رسید ۱ (RV-X2-16، مثبت)
+  PERFORM public.cp_issue(jsonb_build_object('id', 'c5a00000-0000-7000-8000-00000000e403', 'invoice', 'c5a00000-0000-7000-8000-00000000e303',
+                                             'indatim', public.cp_ms('2026-05-11 07:01:00+00'), 'branch_id', br, 'sbc', '0007',
+                                             'snapshot', 'c5a00000-0000-7000-8000-00000000e501',
+                                             'lines', '[{"sstid":"2710000138625","am":"1","fee":"25000","dis":"0","vra":"9"}]'::jsonb, 'device', d1, 'serial', 3));
+  PERFORM public.cp_flush();
+  PERFORM public.cp_assert((SELECT count(*) = 2 AND count(*) FILTER (WHERE subject = 4 AND ref_invoice_id = 'c5a00000-0000-7000-8000-00000000e301') = 1
+                                   AND count(*) FILTER (WHERE subject = 1 AND ref_invoice_id IS NULL) = 1
+                              FROM tax.invoice WHERE source_number_issued_id IN (n2, n3))
+                           AND (SELECT count(*) = 2 FROM tax.invoice_issue WHERE invoice_id IN ('c5a00000-0000-7000-8000-00000000e302','c5a00000-0000-7000-8000-00000000e303')),
+                           'INV-TAX-27 RV-X2-04 a POS exchange is two Moadian submissions: ins=4 for the return ticket and ins=1 for the new sale ticket');
+  PERFORM public.cp_expect_error('INV-TAX-27 RV-X2-04 one Moadian document cannot be both the return and the new sale',
+    format($q$INSERT INTO tax.invoice (tenant_id, company_id, memory_ref, source_kind, sales_invoice_id, subject, inv_type, pattern, instruction_version,
+                                       ref_invoice_id, root_invoice_id)
+              VALUES (%L, %L, %L, 'sales_invoice', 'c5a00000-0000-7000-8000-0000000b0029', 1, 2, 1, 'RC_IITP.IS-7.8', %L, %L)$q$,
+           t, c, md, 'c5a00000-0000-7000-8000-00000000e301', 'c5a00000-0000-7000-8000-00000000e301'), 'chk:invoice_ref_shape');
+  PERFORM public.cp_expect_error('INV-TAX-27 RV-X2-04 the return ticket has one live return document',
+    format($q$INSERT INTO tax.invoice (tenant_id, company_id, memory_ref, source_kind, sales_invoice_id, source_doc_no, source_number_issued_id,
+                                       subject, inv_type, pattern, instruction_version, ref_invoice_id, root_invoice_id)
+              VALUES (%L, %L, %L, 'sales_invoice', 'c5a00000-0000-7000-8000-0000000b0029', 'K1-2', %L, 4, 2, 1, 'RC_IITP.IS-7.8', %L, %L)$q$,
+           t, c, md, n2, 'c5a00000-0000-7000-8000-00000000e302', 'c5a00000-0000-7000-8000-00000000e301'), 'chk:invoice_one_live_per_source_number');
+END $$;
+
+-- ---------- T24: RV-X2-16 قاعدهٔ تاریخ‌دار نوع/الگو، دستهٔ توضیح pos_late_ticket؛ RV-AST-19 امضاکننده = امانت کلید ----------
+DO $$
+DECLARE t uuid := 'c5a00000-0000-7000-8000-000000000001'; c uuid := 'c5a00000-0000-7000-8000-0000000000c1';
+        c2 uuid := 'c5a00000-0000-7000-8000-0000000000c2'; m1 uuid := 'c5a00000-0000-7000-8000-000000006001';
+        br uuid := 'c5a00000-0000-7000-8000-0000000000b1'; snap uuid := 'c5a00000-0000-7000-8000-00000000e501';
+        l1 jsonb := '[{"sstid":"2710000138624","am":"2","fee":"10000","dis":"500","vra":"9"}]';
+BEGIN
+  PERFORM set_config('app.tenant_id', t::text, true);
+  INSERT INTO tax.invoice (tenant_id, id, company_id, memory_ref, source_kind, sales_invoice_id, source_doc_no, source_number_issued_id,
+                           subject, inv_type, pattern, instruction_version) VALUES
+    (t, 'c5a00000-0000-7000-8000-00000000e306', c, m1, 'sales_invoice', 'c5a00000-0000-7000-8000-0000000b0025', NULL, NULL, 1, 2, 1, 'RC_IITP.IS-7.8'),
+    (t, 'c5a00000-0000-7000-8000-00000000e307', c, m1, 'sales_invoice', 'c5a00000-0000-7000-8000-0000000b0026', NULL, NULL, 1, 2, 1, 'RC_IITP.IS-7.8'),
+    (t, 'c5a00000-0000-7000-8000-00000000e308', c, m1, 'sales_invoice', 'c5a00000-0000-7000-8000-0000000b0027', 'K1-4', current_setting('cp.n5')::uuid, 1, 2, 3, 'RC_IITP.IS-7.8'),
+    (t, 'c5a00000-0000-7000-8000-00000000e309', c, m1, 'sales_invoice', 'c5a00000-0000-7000-8000-0000000b0028', NULL, NULL, 1, 1, 1, 'RC_IITP.IS-7.8');
+  PERFORM public.cp_expect_error('INV-TAX-28 RV-X2-16 an identified buyer gets the type the dated rule names (type 1)',
+    format($q$SELECT public.cp_issue(jsonb_build_object('invoice', 'c5a00000-0000-7000-8000-00000000e306', 'indatim', %s, 'lines', %L::jsonb,
+              'branch_id', %L, 'sbc', '0007', 'snapshot', %L, 'buyer_type', 2, 'buyer_tin', '10100302746'))$q$,
+           public.cp_ms('2026-05-12 07:00:00+00'), l1, br, snap), 'HK_TAX_INVOICE_TYPE_RULE');
+  PERFORM public.cp_expect_error('INV-TAX-28 RV-X2-16 an on-account sale is the type the rule names for credit (type 1 with an identified buyer)',
+    format($q$SELECT public.cp_issue(jsonb_build_object('invoice', 'c5a00000-0000-7000-8000-00000000e307', 'indatim', %s, 'lines', %L::jsonb,
+              'branch_id', %L, 'sbc', '0007', 'snapshot', %L, 'setm', 2))$q$, public.cp_ms('2026-05-12 07:00:00+00'), l1, br, snap), 'HK_TAX_INVOICE_TYPE_RULE');
+  PERFORM public.cp_expect_error('INV-TAX-28 RV-X2-16 a POS receipt (device legal number) uses the dated POS pattern',
+    format($q$SELECT public.cp_issue(jsonb_build_object('invoice', 'c5a00000-0000-7000-8000-00000000e308', 'indatim', %s, 'lines', %L::jsonb,
+              'branch_id', %L, 'sbc', '0007', 'snapshot', %L))$q$, public.cp_ms('2026-05-12 07:00:00+00'), l1, br, snap), 'HK_TAX_INVOICE_TYPE_RULE');
+  PERFORM public.cp_issue(jsonb_build_object('id', 'c5a00000-0000-7000-8000-00000000e409', 'invoice', 'c5a00000-0000-7000-8000-00000000e309',
+                                             'indatim', public.cp_ms('2026-05-12 07:00:00+00'), 'lines', l1, 'branch_id', br, 'sbc', '0007',
+                                             'snapshot', snap, 'buyer_type', 2, 'buyer_tin', '10100302746'));
+  PERFORM public.cp_flush();
+  PERFORM public.cp_assert((SELECT inv_type = 1 AND rule_snapshot_id = snap FROM tax.invoice_issue WHERE id = 'c5a00000-0000-7000-8000-00000000e409'),
+                           'INV-TAX-28 RV-X2-16 an identified cash buyer under the rule gets a type-1 e-invoice');
+  -- رسید دیررس صندوق در سال قفل: سند مؤدیان تاریخ دستگاه را دارد، دفتر کل با prior_period_adjustment (RV-X2-13)
+  PERFORM public.cp_expect_error('INV-TAX-28 RV-X2-16 a prior-period-adjustment booking names its GL date',
+    format($q$INSERT INTO tax.invoice (tenant_id, company_id, memory_ref, source_kind, sales_invoice_id, subject, inv_type, pattern, instruction_version, gl_booking)
+              VALUES (%L, %L, %L, 'sales_invoice', 'c5a00000-0000-7000-8000-0000000b0033', 1, 2, 1, 'RC_IITP.IS-7.8', 'prior_period_adjustment')$q$, t, c, m1),
+    'chk:invoice_gl_booking');
+  PERFORM public.cp_expect_error('INV-TAX-28 RV-X2-16 migrated history is never a late POS booking',
+    format($q$INSERT INTO tax.invoice (tenant_id, company_id, memory_ref, source_kind, subject, inv_type, pattern, instruction_version, gl_booking, gl_booked_on)
+              VALUES (%L, %L, %L, 'migration', 1, 2, 1, 'RC_IITP.IS-7.8', 'prior_period_adjustment', '2027-04-01')$q$, t, c, m1), 'chk:invoice_gl_booking');
+  INSERT INTO tax.invoice (tenant_id, id, company_id, memory_ref, source_kind, sales_invoice_id, subject, inv_type, pattern, instruction_version, gl_booking, gl_booked_on)
+  VALUES (t, 'c5a00000-0000-7000-8000-00000000e311', c, m1, 'sales_invoice', 'c5a00000-0000-7000-8000-0000000b0033', 1, 2, 1, 'RC_IITP.IS-7.8',
+          'prior_period_adjustment', '2027-04-01');
+  INSERT INTO tax.vat_return (tenant_id, id, company_id, period_key, period_start, period_end)
+  VALUES (t, 'c5a00000-0000-7000-8000-00000000e601', c2, 'jq:1405Q2', '2026-06-22', '2026-09-22');
+  INSERT INTO tax.vat_return_line (tenant_id, vat_return_id, section, category, base_amount, vat_amount, doc_count) VALUES
+    (t, 'c5a00000-0000-7000-8000-00000000e601', 'reconciliation', 'pos_late_ticket', 1000000, 90000, 1),
+    (t, 'c5a00000-0000-7000-8000-00000000e601', 'output', 'rate:9', 1000000, 90000, 1);
+  PERFORM public.cp_expect_error('INV-TAX-28 RV-X2-16 a GL-vs-Moadian difference is explained only by a catalogued category',
+    $q$INSERT INTO tax.vat_return_line (tenant_id, vat_return_id, section, category, base_amount, vat_amount, doc_count)
+       VALUES (current_setting('app.tenant_id')::uuid, 'c5a00000-0000-7000-8000-00000000e601', 'reconciliation', 'misc', 1, 0, 1)$q$,
+    'chk:vat_return_line_reconciliation');
+  -- RV-AST-19 / Q-C: حافظهٔ با کلید روی دستگاه مشتری فقط با RemoteDeviceSigner امضا می‌شود
+  INSERT INTO tax.invoice (tenant_id, id, company_id, memory_ref, source_kind, sales_invoice_id, subject, inv_type, pattern, instruction_version) VALUES
+    (t, 'c5a00000-0000-7000-8000-00000000e310', c, 'c5a00000-0000-7000-8000-000000006003', 'sales_invoice', 'c5a00000-0000-7000-8000-0000000b0032', 1, 2, 1, 'RC_IITP.IS-7.8');
+  PERFORM public.cp_issue(jsonb_build_object('id', 'c5a00000-0000-7000-8000-00000000e410', 'invoice', 'c5a00000-0000-7000-8000-00000000e310',
+                                             'indatim', public.cp_ms('2026-05-12 08:00:00+00'), 'lines', l1, 'branch_id', br, 'sbc', '0007'));
+  PERFORM public.cp_flush();
+  PERFORM public.cp_expect_error('INV-TAX-12 RV-AST-19 a device-custody memory is never signed with a server key',
+    $q$SELECT public.cp_sign('c5a00000-0000-7000-8000-00000000e410')$q$, 'HK_TAX_SIGNER_CUSTODY');
+  UPDATE tax.invoice_issue SET status = 'signed', signed_at = now(), signer = 'device_agent', jws_sha256 = sha256('device-jws')
+   WHERE id = 'c5a00000-0000-7000-8000-00000000e410';
+  PERFORM public.cp_assert((SELECT status = 'signed' AND signer = 'device_agent' FROM tax.invoice_issue WHERE id = 'c5a00000-0000-7000-8000-00000000e410'),
+                           'INV-TAX-12 RV-AST-19 the RemoteDeviceSigner signature is stored for a device-custody memory');
+  -- D3-2: snapshot پس از پوشش اعلام‌شدهٔ بسته ساخته نمی‌شود
+  PERFORM public.cp_expect_error('INV-RUL-19 D3-2 a snapshot cannot extend past the declared coverage of its package',
+    format($q$INSERT INTO rules.calc_snapshot (tenant_id, company_id, calculator, engine_version, as_of_from, as_of_to, package_ids, value_ids, content, min_confidence, content_sha256)
+              VALUES (%L, %L, 'migration.rate_limit', %L, '2026-04-01', '2027-03-21', ARRAY['c5000000-0000-7000-8000-00000000f00b']::uuid[],
+                      ARRAY['c5000000-0000-7000-8000-00000000fb01']::uuid[], '{}', 'low', '\x00')$q$, t, c, current_setting('cp.engine')), 'HK_RULES_PACKAGE_STALE');
+  INSERT INTO rules.calc_snapshot (tenant_id, company_id, calculator, engine_version, as_of_from, as_of_to, package_ids, value_ids, content, min_confidence, content_sha256)
+  VALUES (t, c, 'migration.rate_limit', current_setting('cp.engine'), '2026-04-01', '2027-03-20', ARRAY['c5000000-0000-7000-8000-00000000f00b']::uuid[],
+          ARRAY['c5000000-0000-7000-8000-00000000fb01']::uuid[], '{}', 'low', '\x00');
+END $$;
+
+-- ---------- T25: RV-TP-10 دفتر خرید سطری صورت‌خرج تنخواه؛ RV-MG-20 اقلام تاریخچهٔ منتقل‌شده با برش مؤدیان ----------
+DO $$
+DECLARE t uuid := 'c5a00000-0000-7000-8000-000000000001'; c uuid := 'c5a00000-0000-7000-8000-0000000000c1';
+        sup uuid := 'c5a00000-0000-7000-8000-00000000a104'; claim uuid := 'c5a00000-0000-7000-8000-00000000e710';
+        l1 uuid := 'c5a00000-0000-7000-8000-00000000e711'; l2 uuid := 'c5a00000-0000-7000-8000-00000000e712';
+BEGIN
+  PERFORM set_config('app.tenant_id', t::text, true);
+  INSERT INTO tax.purchase_entry (tenant_id, id, company_id, source_module, source_doc_type, source_doc_id, source_line_id, entry_kind, supplier_party_id,
+                                  supplier_tin, doc_date, period_key, sign, net_amount, vat_amount, moadian_taxid, moadian_inv_type) VALUES
+    (t, 'c5a00000-0000-7000-8000-00000000e701', c, 'treasury', 'treasury.petty_cash_claim', claim, l1, 'invoice', sup, '14003778990', '2026-05-01',
+     'jq:1405Q1', 1, 1000000, 100000, tax.taxid_build('DEF5GH', 20574, 901), 1),
+    (t, 'c5a00000-0000-7000-8000-00000000e702', c, 'treasury', 'treasury.petty_cash_claim', claim, l2, 'invoice', sup, '14003778990', '2026-05-01',
+     'jq:1405Q1', 1, 500000, 50000, tax.taxid_build('DEF5GH', 20574, 902), 1);
+  PERFORM public.cp_assert((SELECT count(*) = 2 FROM tax.purchase_entry WHERE source_doc_type = 'treasury.petty_cash_claim' AND source_doc_id = claim),
+                           'INV-TAX-30 RV-TP-10 a petty cash claim records one tax purchase entry per input-credit line');
+  PERFORM public.cp_expect_error('INV-TAX-30 RV-TP-10 one entry per claim line',
+    format($q$INSERT INTO tax.purchase_entry (tenant_id, company_id, source_module, source_doc_type, source_doc_id, source_line_id, entry_kind, supplier_party_id,
+                                              doc_date, period_key, sign, net_amount, vat_amount, moadian_taxid, moadian_inv_type)
+              VALUES (%L, %L, 'treasury', 'treasury.petty_cash_claim', %L, %L, 'invoice', %L, '2026-05-01', 'jq:1405Q1', 1, 1, 0, %L, 1)$q$,
+           t, c, claim, l1, sup, tax.taxid_build('DEF5GH', 20574, 903)), 'chk:purchase_entry_source_key');
+  PERFORM public.cp_expect_error('INV-TAX-30 RV-TP-10 a petty cash entry names its claim line',
+    format($q$INSERT INTO tax.purchase_entry (tenant_id, company_id, source_module, source_doc_type, source_doc_id, entry_kind, supplier_party_id,
+                                              doc_date, period_key, sign, net_amount, vat_amount, moadian_taxid, moadian_inv_type)
+              VALUES (%L, %L, 'treasury', 'treasury.petty_cash_claim', %L, 'invoice', %L, '2026-05-01', 'jq:1405Q1', 1, 1, 0, %L, 1)$q$,
+           t, c, uuidv7(), sup, tax.taxid_build('DEF5GH', 20574, 904)), 'chk:purchase_entry_source_shape');
+  PERFORM public.cp_expect_error('INV-TAX-30 RV-TP-10 only a Moadian-registered invoice enters the register from petty cash',
+    format($q$INSERT INTO tax.purchase_entry (tenant_id, company_id, source_module, source_doc_type, source_doc_id, source_line_id, entry_kind, supplier_party_id,
+                                              doc_date, period_key, sign, net_amount, vat_amount)
+              VALUES (%L, %L, 'treasury', 'treasury.petty_cash_claim', %L, %L, 'invoice', %L, '2026-05-01', 'jq:1405Q1', 1, 1, 0)$q$,
+           t, c, uuidv7(), uuidv7(), sup), 'chk:purchase_entry_source_shape');
+  PERFORM public.cp_expect_error('INV-TAX-30 RV-TP-10 the source document type belongs to the source module',
+    format($q$INSERT INTO tax.purchase_entry (tenant_id, company_id, source_module, source_doc_type, source_doc_id, entry_kind, supplier_party_id,
+                                              doc_date, period_key, sign, net_amount, vat_amount)
+              VALUES (%L, %L, 'treasury', 'purchase.invoice', %L, 'invoice', %L, '2026-05-01', 'jq:1405Q1', 1, 1, 0)$q$, t, c, uuidv7(), sup),
+    'chk:purchase_entry_source_shape');
+  -- RV-MG-20: اقلام منتقل‌شده همان فرمول برش (tax.moadian_part) را دارند تا اصلاحی/برگشتی بعدی درست صادر شود
+  PERFORM public.cp_expect_error('INV-TAX-16 RV-MG-20 a migrated line keeps vam = moadian_part(adis, vra)',
+    format($q$INSERT INTO tax.invoice_issue_line (tenant_id, issue_id, line_no, sstid, sstt, mu, am, fee, amount_scale, prdis, dis, adis, vra, vam, tsstam, rate_source)
+              VALUES (%L, 'c5a00000-0000-7000-8000-000000007120', 2, '2710000138624', 'منتقل‌شده', '1627', 1, 1000, 0, 1000, 0, 1000, 10, 99, 1099, 'migration')$q$, t),
+    'chk:line_vam');
+  PERFORM public.cp_expect_error('INV-TAX-16 RV-MG-20 a migrated line keeps odam = moadian_part(adis, odr)',
+    format($q$INSERT INTO tax.invoice_issue_line (tenant_id, issue_id, line_no, sstid, sstt, mu, am, fee, amount_scale, prdis, dis, adis, vra, vam,
+                                                  odt, odr, odam, tsstam, rate_source)
+              VALUES (%L, 'c5a00000-0000-7000-8000-000000007120', 2, '2710000138624', 'منتقل‌شده', '1627', 1, 1000, 0, 1000, 0, 1000, 10, 100,
+                      'MUN', 3, 31, 1131, 'migration')$q$, t), 'chk:line_odam');
+  PERFORM public.cp_expect_error('INV-TAX-16 RV-MG-20 a migrated levy rate names its levy (olt)',
+    format($q$INSERT INTO tax.invoice_issue_line (tenant_id, issue_id, line_no, sstid, sstt, mu, am, fee, amount_scale, prdis, dis, adis, vra, vam,
+                                                  olr, olam, tsstam, rate_source)
+              VALUES (%L, 'c5a00000-0000-7000-8000-000000007120', 2, '2710000138624', 'منتقل‌شده', '1627', 1, 1000, 0, 1000, 0, 1000, 10, 100,
+                      2, 20, 1120, 'migration')$q$, t), 'chk:line_olam');
+  PERFORM public.cp_expect_error('INV-TAX-16 RV-MG-20 a migrated line total is adis + vam + odam + olam',
+    format($q$INSERT INTO tax.invoice_issue_line (tenant_id, issue_id, line_no, sstid, sstt, mu, am, fee, amount_scale, prdis, dis, adis, vra, vam, tsstam, rate_source)
+              VALUES (%L, 'c5a00000-0000-7000-8000-000000007120', 2, '2710000138624', 'منتقل‌شده', '1627', 1, 1000, 0, 1000, 0, 1000, 10, 100, 1101, 'migration')$q$, t),
+    'chk:line_total');
+  PERFORM public.cp_assert((SELECT i.allocation = 'migration' AND i.status = 'success' AND i.payload -> 'header' ->> 'inno' = substr(i.taxid, 12, 10)
+                                   AND (SELECT count(*) FROM tax.invoice_issue_line l WHERE l.issue_id = i.id AND l.rate_source = 'migration') = 1
+                              FROM tax.invoice_issue i WHERE i.id = 'c5a00000-0000-7000-8000-000000007120'),
+                           'INV-TAX-16 RV-MG-20 migrated history keeps the header, inno and full lines for later referencing invoices');
+END $$;
+
+-- ---------- T26: D3-3 شرکت آزمایشی انتقال داده هرگز به مؤدیان/کارپوشه/سامانهٔ دولتی نمی‌فرستد ----------
+DO $$
+DECLARE t uuid := 'c5a00000-0000-7000-8000-000000000001'; c3 uuid := 'c5a00000-0000-7000-8000-0000000000c3';
+        u1 uuid := 'c5000000-0000-7000-8000-0000000000e1'; r uuid := 'c5a00000-0000-7000-8000-00000000e602';
+BEGIN
+  PERFORM set_config('app.tenant_id', t::text, true);
+  INSERT INTO core.number_series (tenant_id, id, company_id, code, name, doc_type, scope, allocation, pattern, reset_policy, start_value, is_default)
+  VALUES (t, 'c5a00000-0000-7000-8000-00000000e104', c3, 'tax-reh', 'سریال آزمایشی', 'tax.moadian_serial', 'company', 'server', '{seq}', 'never', 1, false);
+  PERFORM public.cp_expect_error('INV-TAX-29 D3-3 a rehearsal company never gets a Moadian memory',
+    format($q$INSERT INTO tax.memory (tenant_id, company_id, memory_id, label, send_mode, adapter, key_custody, serial_series_id)
+              VALUES (%L, %L, 'A3K7PY', 'آزمایشی', 'taxpayer', 'direct_v1_self_tsp', 'server_kms', 'c5a00000-0000-7000-8000-00000000e104')$q$, t, c3),
+    'HK_TAX_REHEARSAL');
+  PERFORM public.cp_expect_error('INV-TAX-29 D3-3 a rehearsal company never enables Moadian',
+    format($q$INSERT INTO tax.taxpayer_profile (tenant_id, company_id, moadian_enabled) VALUES (%L, %L, true)$q$, t, c3), 'HK_TAX_REHEARSAL');
+  INSERT INTO tax.taxpayer_profile (tenant_id, company_id, moadian_enabled) VALUES (t, c3, false);
+  INSERT INTO tax.vat_return (tenant_id, id, company_id, period_key, period_start, period_end) VALUES (t, r, c3, 'jq:1405Q1', '2026-03-21', '2026-06-21');
+  UPDATE tax.vat_return SET status = 'computed', computed_at = now(), rule_snapshot_id = 'c5a00000-0000-7000-8000-000000005004',
+         output_vat_registered = 0, output_vat_unregistered = 0, output_vat_gl = 0, input_vat_eligible = 0, input_vat_ineligible = 0,
+         input_vat_gl = 0, other_tax_output = 0, payable_amount = 0 WHERE id = r;
+  PERFORM public.cp_expect_error('INV-TAX-29 D3-3 a rehearsal company never files a VAT return on the tax portal',
+    format($q$UPDATE tax.vat_return SET status = 'filed', filed_at = now(), filed_by = %L, portal_output_vat = 0, portal_input_credit = 0 WHERE id = %L$q$, u1, r),
+    'HK_TAX_REHEARSAL');
+  PERFORM public.cp_assert((SELECT count(*) = 6 FROM pg_trigger g WHERE g.tgname = 'trg_rehearsal'
+                              AND g.tgrelid IN ('tax.memory'::regclass, 'tax.taxpayer_profile'::regclass, 'tax.submission_attempt'::regclass,
+                                                'tax.vat_return'::regclass, 'tax.legal_report'::regclass, 'payroll.gov_file'::regclass)),
+                           'INV-TAX-29 D3-3 memory, profile, submission, VAT return, legal report and government file all refuse a rehearsal company');
+END $$;
+
+-- ---------- T27: RV-AST-19 (10:C-AS-02) نگهبان دستیار روی ثبت قطعی tax/payroll/assets/rules؛ پیش‌نویس آزاد ----------
+DO $$
+DECLARE t uuid := 'c5a00000-0000-7000-8000-000000000001'; c2 uuid := 'c5a00000-0000-7000-8000-0000000000c2'; v_ok boolean := false;
+BEGIN
+  PERFORM set_config('app.tenant_id', t::text, true);
+  PERFORM set_config('app.actor_via', 'assistant', true);
+  PERFORM public.cp_expect_error('INV-CMP-07 RV-AST-19 an assistant transaction cannot record a tax purchase entry',
+    format($q$INSERT INTO tax.purchase_entry (tenant_id, company_id, source_module, source_doc_type, source_doc_id, entry_kind, supplier_party_id,
+                                              doc_date, period_key, sign, net_amount, vat_amount)
+              VALUES (%L, %L, 'purchase', 'purchase.invoice', uuidv7(), 'invoice', 'c5a00000-0000-7000-8000-00000000a104', '2026-05-01', 'jq:1405Q1', 1, 1, 0)$q$, t, c2),
+    'HK_CORE_ACTOR_VIA');
+  PERFORM public.cp_expect_error('INV-CMP-07 RV-AST-19 an assistant transaction cannot post an asset transaction',
+    format($q$INSERT INTO assets.asset_txn (tenant_id) VALUES (%L)$q$, t), 'HK_CORE_ACTOR_VIA');
+  PERFORM public.cp_expect_error('INV-CMP-07 RV-AST-19 an assistant transaction cannot compute or file a VAT return',
+    $q$UPDATE tax.vat_return SET status = 'computed' WHERE id = 'c5a00000-0000-7000-8000-00000000e601'$q$, 'HK_CORE_ACTOR_VIA');
+  PERFORM public.cp_expect_error('INV-CMP-07 RV-AST-19 an assistant transaction cannot approve a payroll run',
+    $q$UPDATE payroll.run SET status = 'approved' WHERE status = 'calculated'$q$, 'HK_CORE_ACTOR_VIA');
+  BEGIN
+    INSERT INTO tax.vat_return (tenant_id, company_id, period_key, period_start, period_end) VALUES (t, c2, 'jq:1406Q1', '2027-03-21', '2027-06-21');
+    v_ok := true;
+    RAISE EXCEPTION USING ERRCODE = 'HKA19', MESSAGE = 'rollback draft probe';
+  EXCEPTION WHEN SQLSTATE 'HKA19' THEN NULL;
+  END;
+  PERFORM public.cp_assert(v_ok, 'INV-CMP-07 RV-AST-19 drafts stay unguarded (a draft VAT return is not a posting)');
+  PERFORM set_config('app.actor_via', 'assistant_confirm', true);
+  PERFORM public.cp_expect_error('INV-CMP-07 RV-AST-19 a human-confirmed assistant transaction cannot write a payslip',
+    format($q$INSERT INTO payroll.payslip (tenant_id) VALUES (%L)$q$, t), 'HK_CORE_ACTOR_VIA');
+  PERFORM set_config('app.actor_via', 'robot', true);
+  PERFORM public.cp_expect_error('INV-CMP-07 RV-AST-19 an unknown actor_via value is rejected',
+    format($q$INSERT INTO tax.inquiry_log (tenant_id) VALUES (%L)$q$, t), 'HK_CORE_ACTOR_VIA');
+  PERFORM set_config('app.actor_via', '', true);
+  PERFORM public.cp_assert((SELECT count(DISTINCT g.tgrelid) = 33 FROM pg_trigger g JOIN pg_class k ON k.oid = g.tgrelid JOIN pg_namespace n ON n.oid = k.relnamespace
+                             WHERE g.tgname = '0_actor_via_guard' AND n.nspname IN ('tax','payroll','assets','rules')
+                               AND g.tgfoid = 'core.forbid_actor_via()'::regprocedure),
+                           'INV-CMP-07 RV-AST-19 every final tax/payroll/assets/rules table carries the core assistant guard');
+END $$;
+
+-- ---------- T28: بستهٔ صنفی مستأجری (INV-PCK-03..06؛ RV-COM-26، هم‌ارز T61 بخش ۰۵ بدون وابستگی به 30) ----------
+DO $$
+DECLARE t uuid := 'c5a00000-0000-7000-8000-000000000001'; c uuid := 'c5a00000-0000-7000-8000-0000000000c1';
+        c2 uuid := 'c5a00000-0000-7000-8000-0000000000c2'; tp uuid := 'c5a00000-0000-7000-8000-00000000e901';
+BEGIN
+  PERFORM set_config('app.tenant_id', t::text, true);
+  INSERT INTO rules.tenant_pack (tenant_id, id, company_id, pack_code, installed_version, status) VALUES (t, tp, c, 'zz_pck', '1.0.0', 'active');
+  PERFORM public.cp_expect_error('INV-PCK-03 one install per company and pack',
+    format($q$INSERT INTO rules.tenant_pack (tenant_id, company_id, pack_code, installed_version) VALUES (%L, %L, 'zz_pck', '1.0.0')$q$, t, c), '23505');
+  INSERT INTO rules.tenant_pack (tenant_id, company_id, pack_code, installed_version) VALUES (t, NULL, 'zz_pck', '1.0.0');
+  PERFORM public.cp_expect_error('INV-PCK-03 one tenant-level install (NULLS NOT DISTINCT)',
+    format($q$INSERT INTO rules.tenant_pack (tenant_id, company_id, pack_code, installed_version) VALUES (%L, NULL, 'zz_pck', '1.0.0')$q$, t), '23505');
+  PERFORM public.cp_expect_error('INV-PCK-06 the installed version is a published version that exists',
+    format($q$INSERT INTO rules.tenant_pack (tenant_id, company_id, pack_code, installed_version) VALUES (%L, %L, 'zz_pck', '9.9.9')$q$, t, c2), '23503');
+  INSERT INTO rules.pack_artifact (tenant_id, tenant_pack_id, module, entity_type, artifact_key, entity_id, installed_version, content_sha256)
+  VALUES (t, tp, 'sales', 'sales.pricing_rule', 'HAPPY_HOUR', 'c5a00000-0000-7000-8000-00000000e902', '1.0.0', sha256('a'));
+  PERFORM public.cp_expect_error('INV-PCK-04 an object has at most one managing pack artifact',
+    format($q$INSERT INTO rules.pack_artifact (tenant_id, tenant_pack_id, module, entity_type, artifact_key, entity_id, installed_version, content_sha256)
+              VALUES (%L, %L, 'sales', 'sales.pricing_rule', 'HAPPY_HOUR2', 'c5a00000-0000-7000-8000-00000000e902', '1.0.0', sha256('b'))$q$, t, tp),
+    'chk:pack_artifact_one_owner');
+  PERFORM public.cp_expect_error('INV-PCK-04 an artifact entity belongs to its module',
+    format($q$INSERT INTO rules.pack_artifact (tenant_id, tenant_pack_id, module, entity_type, artifact_key, entity_id, installed_version, content_sha256)
+              VALUES (%L, %L, 'inventory', 'sales.pricing_rule', 'X', uuidv7(), '1.0.0', sha256('c'))$q$, t, tp), '23514');
+  INSERT INTO rules.tenant_pack_event (tenant_id, id, tenant_pack_id, action, to_version, outcome, plan)
+  VALUES (t, 'c5a00000-0000-7000-8000-00000000e903', tp, 'install', '1.0.0', 'succeeded', '{}');
+  PERFORM public.cp_expect_error('INV-PCK-05 the install history is append-only for the application role',
+    $q$UPDATE rules.tenant_pack_event SET outcome = 'failed' WHERE id = 'c5a00000-0000-7000-8000-00000000e903'$q$, '42501');
+END $$;
+RESET ROLE;
+DO $$
+BEGIN
+  PERFORM set_config('app.tenant_id', 'c5a00000-0000-7000-8000-000000000001', true);
+  PERFORM public.cp_expect_error('INV-PCK-05 the install history is append-only even for the owner (forbid_mutation)',
+    $q$UPDATE rules.tenant_pack_event SET outcome = 'failed' WHERE id = 'c5a00000-0000-7000-8000-00000000e903'$q$, 'HK_IMMUTABLE');
+END $$;
+
+-- RV-TP-10: کلید (tenant_id, id, source_line_id) هدف FK سه‌ستونی سطر صورت‌خرج است؛ سطر فقط به ثبت ساخته‌شده برای خودش اشاره می‌کند
+CREATE TABLE public.cp_petty_line_probe (
+  tenant_id uuid NOT NULL, id uuid NOT NULL, tax_purchase_entry_id uuid,
+  FOREIGN KEY (tenant_id, tax_purchase_entry_id, id) REFERENCES tax.purchase_entry (tenant_id, id, source_line_id)
+);
+DO $$
+BEGIN
+  INSERT INTO public.cp_petty_line_probe VALUES ('c5a00000-0000-7000-8000-000000000001', 'c5a00000-0000-7000-8000-00000000e711', 'c5a00000-0000-7000-8000-00000000e701');
+  PERFORM public.cp_expect_error('INV-TAX-30 RV-TP-10 a claim line cannot point at the purchase entry of another line (3-column FK target)',
+    $q$INSERT INTO public.cp_petty_line_probe VALUES ('c5a00000-0000-7000-8000-000000000001', 'c5a00000-0000-7000-8000-00000000e712',
+                                                       'c5a00000-0000-7000-8000-00000000e701')$q$, '23503');
+END $$;
+DROP TABLE public.cp_petty_line_probe;
 
 \echo 'ALL 50_compliance TESTS PASSED'

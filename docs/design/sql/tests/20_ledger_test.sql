@@ -51,7 +51,13 @@ INSERT INTO core.company (tenant_id, id, code, name) VALUES
   ('0a000000-0000-7000-8000-000000000001', '0a000000-0000-7000-8000-0000000000c7', 'C7', 'شرکت الف ۷'),
   ('0a000000-0000-7000-8000-000000000001', '0a000000-0000-7000-8000-0000000000c8', 'C8', 'شرکت الف ۸'),
   -- CA9: ترتیب قطعی کردن اسناد منتقل‌شده، آینهٔ نادرست و claim_source (T25، T26)
-  ('0a000000-0000-7000-8000-000000000001', '0a000000-0000-7000-8000-0000000000c9', 'C9', 'شرکت الف ۹');
+  ('0a000000-0000-7000-8000-000000000001', '0a000000-0000-7000-8000-0000000000c9', 'C9', 'شرکت الف ۹'),
+  -- دور سوم (T30): CAA نگهبان سرفصل کامل D3-7 و تسعیر D3-4؛ CAB دامنهٔ ماژول، قالب‌ها و قرارداد حساب‌های کنترلی
+  ('0a000000-0000-7000-8000-000000000001', '0a000000-0000-7000-8000-0000000000ca', 'C10', 'شرکت الف ۱۰'),
+  ('0a000000-0000-7000-8000-000000000001', '0a000000-0000-7000-8000-0000000000cb', 'C11', 'شرکت الف ۱۱');
+-- شرکت آزمایشی تمرین انتقال داده (تصمیم مالک D3-3؛ T30): هرگز دفاتر الکترونیکی قانونی ندارد
+INSERT INTO core.company (tenant_id, id, code, name, kind) VALUES
+  ('0a000000-0000-7000-8000-000000000001', '0a000000-0000-7000-8000-0000000000cc', 'C12', 'شرکت آزمایشی انتقال', 'rehearsal');
 -- ارز آزمایشی «ریال جدید» (کد واقعی هنوز قطعی نیست، C-L10) برای آزمون تبدیل در بستن سال (T23)
 INSERT INTO ref.currency (code, name_fa, name_en, minor_unit) VALUES ('XRN', 'ریال جدید (آزمون)', 'New Rial (test)', 2);
 -- اگر 10_core اعمال شده: کاربر آزمون عضو هر دو مستأجر است (FKهای کنشگر 99 و core؛ C-L18)
@@ -145,13 +151,13 @@ BEGIN
 END $$;
 
 -- ثبت سند آزمایشی (در تولید: LedgerPostingService). سطرها: [{"a":کد|"aid":uuid,"dr":..,"cr":..,"d1".."d3":uuid,
--- "br":uuid,"cur":"USD","rate":..,"dtx":..,"ctx":..,"kind":"..","ln":..}]
+-- "br":uuid,"cur":"USD","rate":..,"dtx":..,"ctx":..,"kind":"..","ln":..,"key":کلید نگاشت}]؛ p_doc_type نوع سند مبدأ (پیش‌فرض <ماژول>.doc)
 CREATE OR REPLACE FUNCTION public.t_post(p_company uuid, p_date date, p_lines jsonb, p_type text DEFAULT 'manual',
                                          p_source text DEFAULT 'ledger', p_doc_id uuid DEFAULT NULL, p_event text DEFAULT 'post',
                                          p_soft boolean DEFAULT false, p_unit core.amount_unit DEFAULT NULL,
                                          p_count integer DEFAULT NULL, p_total numeric DEFAULT NULL,
                                          p_no_source boolean DEFAULT false, p_id uuid DEFAULT NULL, p_ref bigint DEFAULT NULL,
-                                         p_number_id uuid DEFAULT NULL)
+                                         p_number_id uuid DEFAULT NULL, p_doc_type text DEFAULT NULL)
 RETURNS uuid LANGUAGE plpgsql AS $$
 DECLARE v_id uuid := COALESCE(p_id, uuidv7()); v_fy uuid; v_base char(3); v_ref bigint; v_n int; v_tot numeric; v_memo numeric;
 BEGIN
@@ -175,16 +181,16 @@ BEGIN
                               total_debit_base, total_credit_base, memo_debit_base, memo_credit_base, soft_close_override,
                               input_amount_unit, description, number_issued_id)
   VALUES (core.current_tenant_id(), v_id, p_company, v_fy, p_date, p_type, 'temporary', v_ref, 'T-' || v_ref,
-          p_source, CASE WHEN p_doc_id IS NOT NULL THEN p_source || '.doc' END, p_doc_id, p_event, COALESCE(v_base, 'IRR'),
+          p_source, CASE WHEN p_doc_id IS NOT NULL THEN COALESCE(p_doc_type, p_source || '.doc') END, p_doc_id, p_event, COALESCE(v_base, 'IRR'),
           COALESCE(p_count, v_n), COALESCE(p_total, v_tot), COALESCE(p_total, v_tot), v_memo, v_memo, p_soft, p_unit, 'آزمون',
           p_number_id);
   INSERT INTO ledger.journal_line (tenant_id, journal_id, line_no, account_id, branch_id, dim1_id, dim2_id, dim3_id, currency,
-                                   exchange_rate, debit_txn, credit_txn, debit_base, credit_base, line_kind)
+                                   exchange_rate, debit_txn, credit_txn, debit_base, credit_base, line_kind, posting_key)
   SELECT core.current_tenant_id(), v_id, COALESCE((o.l->>'ln')::int, o.ord::int), COALESCE((o.l->>'aid')::uuid, a.id),
          (o.l->>'br')::uuid, (o.l->>'d1')::uuid, (o.l->>'d2')::uuid, (o.l->>'d3')::uuid,
          COALESCE(o.l->>'cur', v_base, 'IRR'), COALESCE((o.l->>'rate')::numeric, 1),
          COALESCE((o.l->>'dtx')::numeric, (o.l->>'dr')::numeric, 0), COALESCE((o.l->>'ctx')::numeric, (o.l->>'cr')::numeric, 0),
-         COALESCE((o.l->>'dr')::numeric, 0), COALESCE((o.l->>'cr')::numeric, 0), COALESCE(o.l->>'kind', 'normal')
+         COALESCE((o.l->>'dr')::numeric, 0), COALESCE((o.l->>'cr')::numeric, 0), COALESCE(o.l->>'kind', 'normal'), o.l->>'key'
     FROM jsonb_array_elements(p_lines) WITH ORDINALITY o(l, ord)
     LEFT JOIN ledger.account a ON a.company_id = p_company AND a.code = o.l->>'a';
   RETURN v_id;
@@ -244,8 +250,25 @@ LANGUAGE sql STABLE AS $$
   SELECT i.account_id, i.party_dim, i.currency, sum(i.amount), sum(COALESCE(i.amount_txn, i.amount))
     FROM public.t_party_items i WHERE i.company_id = p_company_id AND i.as_of_date <= p_as_of GROUP BY 1, 2, 3
 $$;
+-- روی پایگاه یکپارچه (INTEGRATED_TESTS=1) نوع party را 40_treasury_pos ثبت کرده است؛ آزمون روی کپی همان پایگاه اجرا می‌شود و
+-- تابع زیردفتر جعلی را جایگزین می‌کند (آزمون قرارداد subledger_source است، نه زیردفتر treasury). در زنجیرهٔ مستقل درج عادی است.
 INSERT INTO ledger.subledger_source (subledger_kind, owner_module, balance_function, dim_slot, compare_txn, introduced_in)
-VALUES ('party', 'tests', 'public.t_party_subledger', 1, true, 'test');
+VALUES ('party', 'tests', 'public.t_party_subledger', 1, true, 'test')
+ON CONFLICT (subledger_kind) DO UPDATE SET owner_module = EXCLUDED.owner_module, balance_function = EXCLUDED.balance_function,
+   dim_slot = EXCLUDED.dim_slot, compare_txn = EXCLUDED.compare_txn, introduced_in = EXCLUDED.introduced_in;
+
+-- زیردفتر جعلی موجودی (به‌جای inventory) برای تبدیل ادواری به دائمی مهاجرت (08:CR-MG27، T30)؛ سطح حساب (dim_slot NULL)
+CREATE TABLE public.t_stock_items (tenant_id uuid NOT NULL, company_id uuid NOT NULL, account_id uuid NOT NULL, amount numeric NOT NULL,
+                                   as_of_date date NOT NULL);
+ALTER TABLE public.t_stock_items ENABLE ROW LEVEL SECURITY;
+CREATE POLICY p ON public.t_stock_items USING (tenant_id = core.current_tenant_id()) WITH CHECK (tenant_id = core.current_tenant_id());
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.t_stock_items TO hk_app;
+CREATE OR REPLACE FUNCTION public.t_stock_subledger(p_company_id uuid, p_as_of date)
+RETURNS TABLE (account_id uuid, dim_value_id uuid, currency char(3), balance_base numeric, balance_txn numeric)
+LANGUAGE sql STABLE AS $$
+  SELECT i.account_id, NULL::uuid, 'IRR'::char(3), sum(i.amount), sum(i.amount)
+    FROM public.t_stock_items i WHERE i.company_id = p_company_id AND i.as_of_date <= p_as_of GROUP BY 1
+$$;   -- ثبت آن در ledger.subledger_source پیش از T30 (پس از آزمون no_subledger گروه T14)
 
 -- سرسند خام با مقادیر قابل‌بازنویسی (برای آزمون مستقیم هر بررسی journal_before_insert؛ T20)
 -- p_over: jsonb با نام ستون‌های ledger.journal؛ دو سطر ۵۱۰۱ بدهکار ۱ / ۵۲۰۱ بستانکار ۱
@@ -376,11 +399,11 @@ INSERT INTO ledger.coa_template (code, version, industry_pack, extends_code, ext
   ('test.nocover', 1, 'test', NULL, NULL, 'آزمون پوشش', 'free', '[{"level":1,"name_fa":"گروه","segment_length":2}]', 'test', 'low');
 INSERT INTO ledger.coa_template_account (template_code, template_version, code, parent_code, level, name_fa, kind, account_type, nature, tags, dimension_rules) VALUES
   ('test.cafe', 1, '61',   '6',  2, 'فروش', 'group', 'income', 'credit', '{}', '{}'),
-  ('test.cafe', 1, '6106', '61', 3, 'فروش منوی کافه', 'posting', 'income', 'credit', '{pl.revenue}', '{"cost_center":"optional"}'),
+  ('test.cafe', 1, '6190', '61', 3, 'فروش منوی کافه', 'posting', 'income', 'credit', '{pl.revenue}', '{"cost_center":"optional"}'),
   ('test.badext', 1, '6101', '61', 3, 'فروش کالا (گروه!)', 'group', 'income', 'credit', '{}', '{}'),
   ('test.nocover', 1, '10', NULL, 1, 'حساب', 'posting', 'asset', 'debit', '{}', '{}');
 INSERT INTO ledger.coa_template_posting_rule (template_code, template_version, posting_key, priority, conditions, account_code) VALUES
-  ('test.cafe', 1, 'sales.revenue', 50, '{"attr:item_posting_group":"menu"}', '6106'),
+  ('test.cafe', 1, 'sales.revenue', 50, '{"attr:item_posting_group":"menu"}', '6190'),
   ('test.cafe', 1, 'sales.revenue', 100, '{}', '6101');
 INSERT INTO ledger.report_template (code, version, kind, name_fa) VALUES ('test.badformula', 1, 'custom', 'آزمون فرمول');
 INSERT INTO ledger.report_template_row (template_code, template_version, row_code, sort_order, label_fa, row_type, formula)
@@ -892,9 +915,14 @@ DO $$
 DECLARE CA uuid := '0a000000-0000-7000-8000-0000000000c1';
 BEGIN
   PERFORM t_ctx('A');
-  DELETE FROM ledger.posting_rule WHERE company_id = CA AND posting_key = 'ledger.suspense';
-  PERFORM expect_error(format($q$SELECT * FROM ledger.resolve_account(%L, 'ledger.suspense', '2026-05-01', '{}')$q$, CA),
-     'HK_LEDGER_MAPPING_MISSING', 'T12 missing mapping is an error (no silent default)');
+  -- D3-7: حذف تنها نگاشت پیش‌فرضِ کلیدی از دامنهٔ شرکت در commit رد می‌شود (توقف پیشاپیش با کار راه‌اندازی، نه شکست هنگام ثبت)
+  PERFORM expect_error(format($q$DELETE FROM ledger.posting_rule WHERE company_id = %L AND posting_key = 'ledger.suspense'$q$, CA),
+     '^HK_LEDGER_MAPPING_REQUIRED: the change leaves company 0a000000-0000-7000-8000-0000000000c1 without a default account mapping '
+     '\(setup task\) for: ledger\.suspense \(unmapped 2026-03-21\)$', 'T12 D3-7 removing the only default mapping is refused at commit');
+  -- آخرین سد هنگام ثبت برقرار می‌ماند: درون همان تراکنشِ حذف (پیش از commit) حل حساب پیش‌فرض بی‌صدا نمی‌گیرد
+  PERFORM expect_error(format($q$DELETE FROM ledger.posting_rule WHERE company_id = %1$L AND posting_key = 'ledger.suspense';
+                                 SELECT * FROM ledger.resolve_account(%1$L, 'ledger.suspense', '2026-05-01', '{}')$q$, CA),
+     '^HK_LEDGER_MAPPING_MISSING: no account mapping for key ledger\.suspense on 2026-05-01$', 'T12 missing mapping is an error (no silent default)');
   PERFORM expect_error(format($q$INSERT INTO ledger.posting_rule (tenant_id, company_id, posting_key, priority, conditions, account_id)
      VALUES (core.current_tenant_id(), %L, 'sales.revenue', 100, '{}', %L)$q$, CA, t_acc(CA, '6102')),
      'conflicting key value violates exclusion constraint "posting_rule_tenant_id_company_id_posting_key_priority_md5_excl"',
@@ -1453,17 +1481,24 @@ BEGIN
   PERFORM expect_error(format($q$INSERT INTO ledger.fx_revaluation_run (tenant_id, company_id, period_id, as_of_date, rate_type_id, status, rates_snapshot)
      VALUES (core.current_tenant_id(), %L, %L, '2026-04-20', %L, 'voided', '{}')$q$, CA, p1, rt),
      '^HK_LEDGER_RUN_TRANSITION: a revaluation run is inserted as posted', 'T21 a revaluation run starts posted');
-  INSERT INTO ledger.fx_revaluation_run (tenant_id, company_id, period_id, as_of_date, rate_type_id, rates_snapshot)
-  VALUES (core.current_tenant_id(), CA, p1, '2026-04-20', rt, '{"USD":500000}') RETURNING id INTO fx;
-  PERFORM expect_error(format($q$UPDATE ledger.fx_revaluation_run SET rates_snapshot = '{"USD":1}' WHERE id = %L$q$, fx),
-     '^HK_LEDGER_RUN_IMMUTABLE: revaluation run content is immutable', 'T21 revaluation rates snapshot is immutable');
-  UPDATE ledger.fx_revaluation_run SET reversal_journal_id = (SELECT id FROM ledger.journal WHERE company_id = CA ORDER BY id LIMIT 1) WHERE id = fx;
-  PERFORM expect_error(format($q$UPDATE ledger.fx_revaluation_run SET reversal_journal_id = (SELECT id FROM ledger.journal WHERE company_id = %L
-     ORDER BY id DESC LIMIT 1) WHERE id = %L$q$, CA, fx),
-     '^HK_LEDGER_RUN_IMMUTABLE: revaluation run content is immutable \(the reversal journal is set once\)', 'T21 revaluation reversal is set once');
-  UPDATE ledger.fx_revaluation_run SET status = 'voided' WHERE id = fx;
-  PERFORM expect_error(format($q$UPDATE ledger.fx_revaluation_run SET status = 'posted' WHERE id = %L$q$, fx),
-     '^HK_LEDGER_RUN_TRANSITION: revaluation run transition voided -> posted', 'T21 voided revaluation run is final');
+  -- نگهبان ردیفی اجرای تسعیر (BEFORE)؛ این اجرای ساختگی سند ندارد و سنجش deferred محتوای آن (fx_revaluation_verify، D3-4؛ T30) در
+  -- commit ردش می‌کرد، پس این تکه در زیرتراکنشی اجرا و برگردانده می‌شود (رویدادهای deferred زیرتراکنش برگشته دور ریخته می‌شوند)
+  BEGIN
+    INSERT INTO ledger.fx_revaluation_run (tenant_id, company_id, period_id, as_of_date, rate_type_id, rates_snapshot)
+    VALUES (core.current_tenant_id(), CA, p1, '2026-04-20', rt, '{"USD":500000}') RETURNING id INTO fx;
+    PERFORM expect_error(format($q$UPDATE ledger.fx_revaluation_run SET rates_snapshot = '{"USD":1}' WHERE id = %L$q$, fx),
+       '^HK_LEDGER_RUN_IMMUTABLE: revaluation run content is immutable', 'T21 revaluation rates snapshot is immutable');
+    UPDATE ledger.fx_revaluation_run SET reversal_journal_id = (SELECT id FROM ledger.journal WHERE company_id = CA ORDER BY id LIMIT 1) WHERE id = fx;
+    PERFORM expect_error(format($q$UPDATE ledger.fx_revaluation_run SET reversal_journal_id = (SELECT id FROM ledger.journal WHERE company_id = %L
+       ORDER BY id DESC LIMIT 1) WHERE id = %L$q$, CA, fx),
+       '^HK_LEDGER_RUN_IMMUTABLE: revaluation run content is immutable \(the reversal journal is set once\)', 'T21 revaluation reversal is set once');
+    UPDATE ledger.fx_revaluation_run SET status = 'voided' WHERE id = fx;
+    PERFORM expect_error(format($q$UPDATE ledger.fx_revaluation_run SET status = 'posted' WHERE id = %L$q$, fx),
+       '^HK_LEDGER_RUN_TRANSITION: revaluation run transition voided -> posted', 'T21 voided revaluation run is final');
+    RAISE EXCEPTION 't21_fx_rollback';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 't21_fx_rollback' THEN RAISE; END IF;
+  END;
 
   -- RV-LEDGER-19: سال و دوره حذف نمی‌شوند؛ دورهٔ تازه در سال ساخته‌شده یا هم‌پوشان است یا بیرون از سال
   PERFORM expect_error(format($q$DELETE FROM ledger.fiscal_period WHERE fiscal_year_id = %L AND period_no = 12$q$, fy),
@@ -1498,6 +1533,20 @@ BEGIN
   PERFORM set_config('app.actor_via', 'robot', true);
   PERFORM expect_error(format($q$SELECT t_post(%L, '2026-10-05', '[{"a":"5101","dr":1},{"a":"5201","cr":1}]')$q$, CA), v_via,
      'T21 an unknown actor_via value is rejected (fail-closed)');
+  -- RV-AST-19: جدول ثبت قطعی journal_line هم نگهبان خودش را دارد (پیش از هر تریگر دیگر؛ بی آن HK_LEDGER_LINE_SLOT می‌آمد)
+  PERFORM set_config('app.actor_via', 'assistant_confirm', true);
+  PERFORM expect_error(format($q$INSERT INTO ledger.journal_line (tenant_id, journal_id, line_no, account_id, currency, exchange_rate,
+                                                                 debit_txn, credit_txn, debit_base, credit_base)
+     SELECT j.tenant_id, j.id, j.line_count + 1, %L, 'IRR', 1, 1, 0, 1, 0 FROM ledger.journal j WHERE j.company_id = %L ORDER BY j.id LIMIT 1$q$,
+     t_acc(CA, '5101'), CA), v_via || ': INSERT on ledger\.journal_line ', 'T21 an assistant-originated transaction cannot write a journal line');
+  PERFORM assert_true((SELECT t.tgfoid::regprocedure::text FROM pg_trigger t
+                        WHERE t.tgrelid = 'ledger.journal_line'::regclass AND t.tgname = '0_actor_via_guard' AND NOT t.tgisinternal)
+                      = CASE WHEN to_regprocedure('core.forbid_actor_via()') IS NOT NULL THEN 'core.forbid_actor_via()'
+                             ELSE 'ledger.forbid_actor_via()' END,
+                      'T21 journal_line guard uses core.attach_actor_via_guard when 10_core is applied');
+  PERFORM assert_true(NOT EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgname = '0_actor_via_guard'
+                                     AND t.tgrelid IN ('ledger.journal_draft'::regclass, 'ledger.journal_draft_line'::regclass)),
+                      'T21 drafts stay unguarded (an assistant proposal is realised as a draft)');
   PERFORM set_config('app.actor_via', '', true);
   DELETE FROM ledger.journal_draft WHERE id = d;
 
@@ -1736,7 +1785,7 @@ BEGIN
   PERFORM assert_true(n = 2, 'T24 the extension adds its account and its conditional rule: ' || n);
   PERFORM assert_true(ledger.apply_coa_extension(CA6, 'test.cafe', 1) = 0, 'T24 re-applying an extension is a no-op');
   PERFORM assert_true((SELECT account_id FROM ledger.resolve_account(CA6, 'sales.revenue', '2026-05-01', '{"attr:item_posting_group":"menu"}'))
-                      = t_acc(CA6, '6106'), 'T24 the extension rule maps menu revenue to its own account');
+                      = t_acc(CA6, '6190'), 'T24 the extension rule maps menu revenue to its own account');
   PERFORM assert_true((SELECT account_id FROM ledger.resolve_account(CA6, 'sales.revenue', '2026-05-01', '{}')) = t_acc(CA6, '6101'),
                       'T24 the base rule still maps other revenue');
   PERFORM assert_true((SELECT (accounts_added, rules_added) = (1, 1) FROM ledger.coa_extension_applied
@@ -1809,6 +1858,334 @@ BEGIN
   PERFORM t_ctx('');
   PERFORM expect_error(format($q$SELECT * FROM ledger.claim_source(%L, 'sales', 'sales.doc', uuidv7(), 'post')$q$,
      '0a000000-0000-7000-8000-0000000000c9'), '^HK_LEDGER_TENANT_CONTEXT', 'T26 claim_source requires a tenant context');
+END $$;
+
+-- ---------- T30: دور سوم — سرفصل کامل (D3-7)، تسعیر در v1 (D3-4) و درخواست‌های بخش‌ها (شرکت‌های CAA و CAB) ----------
+-- 05:CR-C15/C16/C17 (RV-IT2-01، RV-IT2-09، RV-X3-04، RV-COM-09، RV-LEDGER-28)، 06:CR-T17/T18 (RV-X2-06، RV-IT2-04)، 08:CR-MG27
+-- (RV-MG-21)، RV-X4-07. پیش از آن، با نقش مالک: زیردفتر جعلی موجودی (پس از آزمون no_subledger گروه T14) و کمک‌تابع سند تسعیر.
+RESET ROLE;
+INSERT INTO ledger.subledger_source (subledger_kind, owner_module, balance_function, dim_slot, compare_txn, introduced_in)
+VALUES ('inventory', 'tests', 'public.t_stock_subledger', NULL, false, 'test')
+ON CONFLICT (subledger_kind) DO UPDATE SET owner_module = EXCLUDED.owner_module, balance_function = EXCLUDED.balance_function,
+   dim_slot = EXCLUDED.dim_slot, compare_txn = EXCLUDED.compare_txn, introduced_in = EXCLUDED.introduced_in;
+-- سند تسعیر پایان دورهٔ ۱ (۱۴۰۵/۱/۳۱ = 2026-04-20) و اجرای آن؛ نسخه‌های نادرست برای آزمون منفی fx_revaluation_verify
+CREATE OR REPLACE FUNCTION public.t30_reval(p_variant text) RETURNS uuid
+LANGUAGE plpgsql AS $$
+DECLARE CAA uuid := '0a000000-0000-7000-8000-0000000000ca'; rt uuid; p1 uuid; j uuid; r uuid;
+        v_bank numeric := 10000000; v_gain numeric := 11000000; v_gain_key text := 'ledger.fx.unrealized_gain';
+BEGIN
+  SELECT id INTO rt FROM ledger.rate_type WHERE code = 't30_rates';
+  SELECT p.id INTO p1 FROM ledger.fiscal_period p JOIN ledger.fiscal_year f ON f.id = p.fiscal_year_id
+   WHERE f.company_id = CAA AND p.period_no = 1;
+  IF p_variant = 'wrong_delta' THEN v_bank := 9000000; v_gain := 10000000; END IF;
+  IF p_variant = 'gain_unkeyed' THEN v_gain_key := NULL; END IF;
+  IF p_variant = 'netted' THEN v_gain := 9000000; END IF;   -- سود و زیان خالص روی کلید سود (بی سطر زیان)
+  j := t_post(CAA, '2026-04-20', jsonb_build_array(
+         jsonb_build_object('a','1102','dr',v_bank,'dtx',0,'ctx',0,'cur','USD','rate',600000,'kind','base_adjustment','d1',t_dim('bank_account','BK1')),
+         jsonb_build_object('a','1201','dr',1000000,'dtx',0,'ctx',0,'cur','USD','rate',600000,'kind','base_adjustment','d1',t_dim('party','P1')),
+         jsonb_build_object('a','3101','cr',2000000,'dtx',0,'ctx',0,'cur','USD','rate',600000,'kind','base_adjustment','d1',t_dim('party','P2')),
+         jsonb_build_object('a','6201','cr',v_gain,'key',v_gain_key),
+         jsonb_build_object('a','7302','dr',2000000,'key','ledger.fx.unrealized_loss')) - CASE WHEN p_variant = 'netted' THEN 4 ELSE 99 END,
+         'fx_revaluation');
+  INSERT INTO ledger.fx_revaluation_run (tenant_id, company_id, period_id, as_of_date, rate_type_id, reversal_date, rates_snapshot, journal_id)
+  VALUES (core.current_tenant_id(), CAA, p1, '2026-04-20', rt, CASE WHEN p_variant <> 'no_reversal' THEN DATE '2026-04-21' END,
+          CASE WHEN p_variant = 'bad_snapshot' THEN '{"USD":610000}' ELSE '{"USD":600000}' END::jsonb, j)
+  RETURNING id INTO r;
+  RETURN r;
+END $$;
+SET ROLE hk_app;
+
+DO $$
+DECLARE CAA uuid := '0a000000-0000-7000-8000-0000000000ca'; CAB uuid := '0a000000-0000-7000-8000-0000000000cb';
+BEGIN
+  PERFORM t_ctx('A');
+  PERFORM ledger.apply_coa_template(CAA, 'ir.general', 1);
+  PERFORM t_make_year(CAA, '1405', '2026-03-21', NULL);
+  PERFORM ledger.apply_coa_template(CAB, 'ir.general', 1, '{sales,purchase,inventory,treasury,tax}');
+  PERFORM t_make_year(CAB, '1405', '2026-03-21', NULL);
+END $$;
+
+-- D3-7: سرفصل پیش‌فرض کامل؛ حساب‌ها و کلیدهای تازهٔ این دور
+DO $$
+DECLARE CAA uuid := '0a000000-0000-7000-8000-0000000000ca'; CAB uuid := '0a000000-0000-7000-8000-0000000000cb'; k record; a ledger.account;
+BEGIN
+  PERFORM t_ctx('A');
+  PERFORM assert_true(NOT EXISTS (SELECT 1 FROM ledger.mapping_gaps(CAA)), 'T30 D3-7 a fresh ir.general company has no setup task');
+  PERFORM assert_true((SELECT mapped_modules IS NULL FROM ledger.company_config WHERE company_id = CAA)
+                      AND (SELECT mapped_modules FROM ledger.company_config WHERE company_id = CAB) = '{sales,purchase,inventory,treasury,tax}',
+                      'T30 D3-7 apply_coa_template records the modules whose keys must stay mapped');
+  FOR k IN SELECT * FROM (VALUES ('purchase.grni','3103'), ('purchase.purchases','7105'), ('treasury.cheque_bounced','1204'),
+             ('treasury.cash_over_short','7210'), ('pos.tips_payable','3210'), ('payroll.eidi_provision','3207'),
+             ('payroll.severance_provision','4102'), ('payroll.leave_provision','3208'), ('tax.vat_settlement','3214'),
+             ('assets.disposal_clearing','1306'), ('ledger.fx.unrealized_gain','6201'), ('ledger.fx.unrealized_loss','7302'),
+             ('sales.installment_unearned','3302'), ('sales.installment_income','6106'), ('treasury.bad_debt_expense','7211'),
+             ('inventory.waste','7103')) v(key, code) LOOP
+    PERFORM assert_true((SELECT account_id FROM ledger.resolve_account(CAA, k.key, '2026-05-01', '{}')) = t_acc(CAA, k.code),
+                        'T30 D3-7 ' || k.key || ' posts out of the box to ' || k.code);
+  END LOOP;
+  -- 05:CR-C17(2)، RV-COM-09: کلید موجودی ابتدای دوره و حساب 7103 قدیم حذف؛ ضایعات 7103 و 7104 برای افزونهٔ کافه آزاد
+  PERFORM assert_true(NOT EXISTS (SELECT 1 FROM ledger.coa_template_posting_rule WHERE posting_key = 'inventory.opening_stock')
+                      AND (SELECT name FROM ledger.account WHERE id = t_acc(CAA, '7103')) = 'ضایعات کالا' AND t_acc(CAA, '7104') IS NULL,
+                      'T30 CR-C17(2) the periodic close has no opening-stock expense key; 7104 is free for the cafe extension');
+  IF to_regclass('inventory.periodic_close') IS NULL THEN
+    PERFORM assert_true(NOT EXISTS (SELECT 1 FROM ledger.posting_key WHERE key = 'inventory.opening_stock'),
+                        'T30 CR-C17(2) inventory.opening_stock is not in the key catalog');
+  END IF;
+  -- 05:CR-C17(1): حساب‌های اختصاصی فروش اقساطی
+  SELECT * INTO a FROM ledger.account WHERE id = t_acc(CAA, '3302');
+  PERFORM assert_true(a.account_type = 'liability' AND a.kind = 'posting' AND a.tags = '{bs.cl.advances}' AND a.parent_id = t_acc(CAA, '33'),
+                      'T30 CR-C17(1) unearned installment income is a current liability of its own');
+  SELECT * INTO a FROM ledger.account WHERE id = t_acc(CAA, '6106');
+  PERFORM assert_true(a.account_type = 'income' AND a.tags = '{pl.revenue}', 'T30 CR-C17(1) installment sales income is an income account of its own');
+  -- 06:CR-T17: سوخت مطالبات
+  PERFORM assert_true((SELECT owner_module = 'treasury' AND expected_account_types = '{expense}' FROM ledger.posting_key
+                        WHERE key = 'treasury.bad_debt_expense')
+                      AND (SELECT parent_id = t_acc(CAA, '72') AND account_type = 'expense' FROM ledger.account WHERE id = t_acc(CAA, '7211')),
+                      'T30 CR-T17 bad-debt expense key maps to an expense account under 72');
+  -- D3-4: فقط اقلام پولی تسعیر می‌شوند؛ پیش‌پرداخت و پیش‌دریافت غیرپولی‌اند
+  PERFORM assert_true(NOT (SELECT revalue_fx FROM ledger.account WHERE id = t_acc(CAA, '1501'))
+                      AND NOT (SELECT revalue_fx FROM ledger.account WHERE id = t_acc(CAA, '3301'))
+                      AND (SELECT bool_and(revalue_fx) FROM ledger.account WHERE company_id = CAA AND code IN ('1101','1102','1201','3101')),
+                      'T30 D3-4 only monetary items are revalued');
+  -- 06:CR-T18: حساب‌های زیردفتر party فقط از ماژول‌های ثبت‌کنندهٔ قلم باز
+  FOR a IN SELECT * FROM ledger.account WHERE company_id = CAB AND code IN ('1201','3101') LOOP
+    PERFORM assert_true(a.posting_policy = 'subledger_only' AND a.subledger_kind = 'party'
+                        AND a.allowed_source_modules = '{sales,purchase,treasury,payroll,migration}',
+                        'T30 CR-T18 ' || a.code || ' accepts only the modules that register open items');
+  END LOOP;
+  PERFORM assert_true(NOT EXISTS (SELECT 1 FROM ledger.report_coverage(CAA, ARRAY['ir.bs','ir.pl'], ARRAY[1,1])),
+                      'T30 every new leaf account sits in exactly one statement row');
+END $$;
+
+-- D3-7: نگهبان deferred — هیچ تغییری کلیدِ درون دامنه را بی‌نگاشت پیش‌فرض نمی‌گذارد؛ جایگزینی در یک تراکنش آزاد است
+DO $$
+DECLARE CAA uuid := '0a000000-0000-7000-8000-0000000000ca';
+BEGIN
+  PERFORM t_ctx('A');
+  PERFORM expect_error(format($q$UPDATE ledger.posting_rule SET is_active = false
+                                  WHERE company_id = %L AND posting_key = 'sales.revenue' AND conditions = '{}'$q$, CAA),
+     '^HK_LEDGER_MAPPING_REQUIRED: the change leaves company 0a000000-0000-7000-8000-0000000000ca without a default account mapping '
+     '\(setup task\) for: sales\.revenue \(unmapped 2026-03-21\)$', 'T30 D3-7 deactivating the default mapping is refused');
+  PERFORM expect_error(format($q$UPDATE ledger.posting_rule SET valid_to = '2026-09-22'
+                                  WHERE company_id = %L AND posting_key = 'sales.revenue' AND conditions = '{}'$q$, CAA),
+     '^HK_LEDGER_MAPPING_REQUIRED: .* for: sales\.revenue \(mapping_gap 2026-09-23\)$', 'T30 D3-7 ending a mapping without a successor is refused');
+  PERFORM expect_error(format($q$UPDATE ledger.account SET is_active = false WHERE company_id = %L AND code = '7303'$q$, CAA),
+     '^HK_LEDGER_MAPPING_REQUIRED: .* for: ledger\.rounding \(account_inactive 7303\)$', 'T30 D3-7 deactivating a mapped account is refused');
+  PERFORM expect_error(format($q$DELETE FROM ledger.posting_rule WHERE company_id = %1$L AND posting_key = 'ledger.suspense';
+                                 INSERT INTO ledger.posting_rule (tenant_id, company_id, posting_key, account_id, valid_from)
+                                 VALUES (core.current_tenant_id(), %1$L, 'ledger.suspense', %2$L, '2026-04-01')$q$, CAA, t_acc(CAA, '1305')),
+     '^HK_LEDGER_MAPPING_REQUIRED: .* for: ledger\.suspense \(unmapped 2026-03-21\)$',
+     'T30 D3-7 the default mapping must cover the whole open year (a backdated document never fails at posting time)');
+  -- قاعدهٔ شرط‌دار پوشش نیست و آزادانه حذف می‌شود
+  INSERT INTO ledger.posting_rule (tenant_id, company_id, posting_key, priority, conditions, account_id)
+  VALUES (core.current_tenant_id(), CAA, 'sales.revenue', 40, '{"attr:channel":"pos"}', t_acc(CAA, '6102'));
+  DELETE FROM ledger.posting_rule WHERE company_id = CAA AND posting_key = 'sales.revenue' AND priority = 40;
+  -- حسابدار نگاشت را عوض می‌کند (D3-7): پایان قاعدهٔ قدیم و قاعدهٔ تازه در همان تراکنش
+  UPDATE ledger.posting_rule SET valid_to = '2026-09-22' WHERE company_id = CAA AND posting_key = 'sales.revenue' AND conditions = '{}';
+  INSERT INTO ledger.posting_rule (tenant_id, company_id, posting_key, account_id, valid_from)
+  VALUES (core.current_tenant_id(), CAA, 'sales.revenue', t_acc(CAA, '6102'), '2026-09-23');
+  EXECUTE 'SET CONSTRAINTS ALL IMMEDIATE';
+  PERFORM assert_true((SELECT account_id FROM ledger.resolve_account(CAA, 'sales.revenue', '2026-09-22', '{}')) = t_acc(CAA, '6101')
+                      AND (SELECT account_id FROM ledger.resolve_account(CAA, 'sales.revenue', '2026-09-23', '{}')) = t_acc(CAA, '6102')
+                      AND NOT EXISTS (SELECT 1 FROM ledger.mapping_gaps(CAA, '2026-03-21')),
+                      'T30 D3-7 an accountant can replace a mapping (old rule ended, successor starts the next day)');
+END $$;
+
+-- D3-7: دامنهٔ ماژول‌های شرکت و آمادگی پیشاپیش (کار راه‌اندازی)
+DO $$
+DECLARE CAB uuid := '0a000000-0000-7000-8000-0000000000cb'; g record;
+BEGIN
+  PERFORM t_ctx('A');
+  DELETE FROM ledger.posting_rule WHERE company_id = CAB AND posting_key = 'payroll.eidi_provision';
+  EXECUTE 'SET CONSTRAINTS ALL IMMEDIATE';   -- payroll در دامنهٔ CAB نیست
+  SELECT * INTO g FROM ledger.mapping_gaps(CAB, '2026-05-01', '{payroll.eidi_provision,payroll.eidi_expense}');
+  PERFORM assert_true(g.posting_key = 'payroll.eidi_provision' AND g.problem = 'unmapped' AND g.detail = '2026-05-01'
+                      AND (SELECT count(*) FROM ledger.mapping_gaps(CAB, '2026-05-01', '{payroll.eidi_provision,payroll.eidi_expense}')) = 1,
+                      'T30 D3-7 readiness of an operation lists exactly its unmapped keys (setup task before work starts)');
+  PERFORM assert_true((SELECT string_agg(posting_key, ',') FROM ledger.mapping_gaps(CAB, '2026-05-01', NULL, '{payroll}')) = 'payroll.eidi_provision'
+                      AND NOT EXISTS (SELECT 1 FROM ledger.mapping_gaps(CAB)), 'T30 D3-7 module readiness vs the enabled scope');
+  PERFORM expect_error(format($q$UPDATE ledger.company_config SET mapped_modules = mapped_modules || '{payroll}' WHERE company_id = %L$q$, CAB),
+     '^HK_LEDGER_MAPPING_REQUIRED: .* for: payroll\.eidi_provision \(unmapped 2026-03-21\)$',
+     'T30 D3-7 a module is enabled for the company only when all its keys are mapped');
+  PERFORM expect_error(format($q$DELETE FROM ledger.posting_rule WHERE company_id = %L AND posting_key = 'ledger.rounding'$q$, CAB),
+     '^HK_LEDGER_MAPPING_REQUIRED: .* for: ledger\.rounding \(unmapped 2026-03-21\)$', 'T30 D3-7 required keys stay mapped in every scope');
+  INSERT INTO ledger.posting_rule (tenant_id, company_id, posting_key, account_id)
+  VALUES (core.current_tenant_id(), CAB, 'payroll.eidi_provision', t_acc(CAB, '3207'));
+  UPDATE ledger.company_config SET mapped_modules = mapped_modules || '{payroll}' WHERE company_id = CAB;
+  EXECUTE 'SET CONSTRAINTS ALL IMMEDIATE';
+  PERFORM assert_true((SELECT mapped_modules FROM ledger.company_config WHERE company_id = CAB) @> '{payroll}',
+                      'T30 D3-7 after the setup task the module is enabled');
+END $$;
+
+-- Q-A، D-L28، 05:CR-C17(3) (RV-LEDGER-28): افزونه‌های چهار بستهٔ صنفی v1
+DO $$
+DECLARE CAB uuid := '0a000000-0000-7000-8000-0000000000cb'; n integer; t text;
+BEGIN
+  PERFORM t_ctx('A');
+  FOREACH t IN ARRAY ARRAY['ir.cafe','ir.apparel','ir.electrical'] LOOP
+    PERFORM assert_true(NOT EXISTS (SELECT 1 FROM ledger.posting_key_coverage(t, 1)), 'T30 ' || t || ' inherits the complete base coverage');
+  END LOOP;
+  n := ledger.apply_coa_extension(CAB, 'ir.cafe', 1);
+  PERFORM assert_true(n = 2 AND (SELECT name = 'بهای تمام‌شدهٔ منو' AND account_type = 'expense' AND tags = '{pl.cogs}'
+                                   FROM ledger.account WHERE id = t_acc(CAB, '7104')),
+                      'T30 RV-LEDGER-28 ir.cafe adds expense account 7104 cost of menu items and its rule: ' || n);
+  PERFORM assert_true((SELECT account_id FROM ledger.resolve_account(CAB, 'inventory.cogs', '2026-05-01', '{"attr:item_posting_group":"MENU"}'))
+                      = t_acc(CAB, '7104')
+                      AND (SELECT account_id FROM ledger.resolve_account(CAB, 'inventory.cogs', '2026-05-01', '{}')) = t_acc(CAB, '7101'),
+                      'T30 RV-LEDGER-28 the cafe pack maps inventory.cogs of MENU items to 7104');
+  PERFORM assert_true(ledger.apply_coa_extension(CAB, 'ir.apparel', 1) = 8 AND ledger.apply_coa_extension(CAB, 'ir.electrical', 1) = 2,
+                      'T30 Q-A apparel and electrical extensions apply on the same company');
+  PERFORM assert_true((SELECT account_id FROM ledger.resolve_account(CAB, 'sales.revenue', '2026-05-01',
+                                                                     '{"attr:item_posting_group":"SHOES","attr:customer_group":"CONTRACTOR"}'))
+                      = t_acc(CAB, '6111')
+                      AND (SELECT account_id FROM ledger.resolve_account(CAB, 'sales.revenue', '2026-05-01', '{"attr:customer_group":"CONTRACTOR"}'))
+                      = t_acc(CAB, '6121')
+                      AND (SELECT account_id FROM ledger.resolve_account(CAB, 'sales.revenue', '2026-05-01', '{}')) = t_acc(CAB, '6101'),
+                      'T30 D3-7 several packs on one company never tie (item group 50 beats party group 60)');
+  PERFORM assert_true(NOT EXISTS (SELECT 1 FROM ledger.report_coverage(CAB, ARRAY['ir.bs','ir.pl'], ARRAY[1,1]))
+                      AND NOT EXISTS (SELECT 1 FROM ledger.mapping_gaps(CAB)), 'T30 extended chart still covered and mapped');
+END $$;
+
+-- 06:CR-T18 (RV-IT2-04) و 05:CR-C15 (RV-IT2-01): قرارداد حساب‌های کنترلی
+DO $$
+DECLARE CAB uuid := '0a000000-0000-7000-8000-0000000000cb'; d uuid := uuidv7(); p1 text;
+BEGIN
+  PERFORM t_ctx('A');
+  p1 := t_dim('party','P1')::text;
+  PERFORM expect_error(format($q$SELECT t_post(%L, '2026-05-01', '[{"a":"1201","dr":100,"d1":"%s"},{"a":"6101","cr":100}]')$q$, CAB, p1),
+     '^HK_LEDGER_CONTROL_ACCOUNT: account 1201 accepts postings only from sales,purchase,treasury,payroll,migration',
+     'T30 CR-T18 a manual journal cannot open a gap between the party subledger and the GL');
+  PERFORM expect_error(format($q$SELECT t_post(%L, '2026-05-01', '[{"a":"7206","dr":100},{"a":"3101","cr":100,"d1":"%s"}]', 'module', 'pos')$q$, CAB, p1),
+     '^HK_LEDGER_CONTROL_ACCOUNT: account 3101 accepts postings only from sales,purchase,treasury,payroll,migration',
+     'T30 CR-T18 a module that registers no open items cannot post to trade payables');
+  PERFORM t_post(CAB, '2026-05-01', jsonb_build_array(jsonb_build_object('a','1201','dr',100,'d1',p1), jsonb_build_object('a','6101','cr',100)),
+                 'module', 'treasury');
+  -- دو سند برای یک سند تجاری: سند فروش (بی سطر موجودی) و سند جدای inventory با همان مرجع
+  PERFORM t_post(CAB, '2026-05-02', jsonb_build_array(jsonb_build_object('a','1201','dr',1000,'d1',p1), jsonb_build_object('a','6101','cr',1000)),
+                 'module', 'sales', d, p_doc_type => 'sales.invoice');
+  PERFORM t_post(CAB, '2026-05-02', jsonb_build_array(jsonb_build_object('a','7101','dr',600), jsonb_build_object('a','1401','cr',600)),
+                 'module', 'inventory', d, p_doc_type => 'sales.invoice');
+  PERFORM expect_error(format($q$SELECT t_post(%L, '2026-05-02', '[{"a":"7101","dr":600},{"a":"1401","cr":600}]', 'module', 'sales', %L,
+                                               p_event => 'cogs', p_doc_type => 'sales.invoice')$q$, CAB, d),
+     '^HK_LEDGER_CONTROL_ACCOUNT: account 1401 accepts postings only from inventory,migration',
+     'T30 CR-C15 a sales journal carries no inventory lines (inventory control account)');
+  PERFORM assert_true((SELECT array_agg(source_module ORDER BY source_module) FROM ledger.journal WHERE company_id = CAB AND source_doc_id = d)
+                      = '{inventory,sales}', 'T30 CR-C15 the commercial document has a sales journal and a separate inventory journal');
+END $$;
+
+-- 08:CR-MG27 (RV-MG-21): سند تبدیل ادواری به دائمی مهاجرت (history_import در D-1) تطبیق موجودی را صفر می‌کند
+DO $$
+DECLARE CAA uuid := '0a000000-0000-7000-8000-0000000000ca'; j uuid;
+BEGIN
+  PERFORM t_ctx('A');
+  PERFORM t_post(CAA, '2026-04-01', '[{"a":"1401","dr":1000000},{"a":"5101","cr":1000000}]', 'history_import', 'migration',
+                 p_unit => 'IRR', p_doc_type => 'migration.voucher');
+  PERFORM t_post(CAA, '2026-04-01', jsonb_build_array(jsonb_build_object('a','7105','dr',600000),
+                 jsonb_build_object('a','3101','cr',600000,'d1',t_dim('party','P2'))), 'history_import', 'migration',
+                 p_unit => 'IRR', p_doc_type => 'migration.voucher');
+  INSERT INTO public.t_stock_items (tenant_id, company_id, account_id, amount, as_of_date)
+  VALUES (core.current_tenant_id(), CAA, t_acc(CAA, '1401'), 1100000, '2026-04-01');
+  PERFORM assert_true(EXISTS (SELECT 1 FROM ledger.check_control_accounts(CAA, '2026-04-01')
+                               WHERE subledger_kind = 'inventory' AND problem = 'difference' AND gl_base = 1000000 AND sub_base = 1100000),
+                      'T30 CR-MG27 a periodic source leaves the perpetual inventory subledger unreconciled');
+  j := t_post(CAA, '2026-04-01', '[{"a":"1401","dr":100000},{"a":"7101","dr":500000},{"a":"7105","cr":600000}]', 'history_import', 'migration',
+              p_unit => 'IRR', p_doc_type => 'migration.inventory_conversion');
+  PERFORM assert_true(NOT EXISTS (SELECT 1 FROM ledger.check_control_accounts(CAA, '2026-04-01') WHERE subledger_kind = 'inventory')
+                      AND (SELECT source_doc_type FROM ledger.journal WHERE id = j) = 'migration.inventory_conversion',
+                      'T30 CR-MG27 the conversion journal on inventory, purchases and COGS reconciles inventory to zero');
+END $$;
+
+-- D3-3: شرکت آزمایشی تمرین انتقال داده هرگز دفاتر الکترونیکی قانونی تولید یا ارسال نمی‌کند
+DO $$
+DECLARE CRH uuid := '0a000000-0000-7000-8000-0000000000cc'; fy uuid;
+BEGIN
+  PERFORM t_ctx('A');
+  PERFORM ledger.apply_coa_template(CRH, 'ir.general', 1);
+  fy := t_make_year(CRH, '1405', '2026-03-21', NULL);
+  PERFORM expect_error(format($q$INSERT INTO ledger.eledger_export (tenant_id, company_id, fiscal_year_id, from_date, to_date, format_rule_key,
+                                   format_version, row_count, total_debit, total_credit, file_sha256)
+     VALUES (core.current_tenant_id(), %L, %L, '2026-03-21', '2026-06-21', 'tax.eledger.format', '1404-02-document', 0, 0, 0, '\x01')$q$, CRH, fy),
+     '^HK_LEDGER_EXPORT_REHEARSAL: a migration rehearsal company never produces or submits commercial e-ledger books$',
+     'T30 D3-3 a rehearsal company never produces e-ledger books');
+END $$;
+
+-- D3-4: تسعیر پایان دوره در v1 — پیش‌نمایش قطعی و سنجش deferred سند تسعیر (شرکت CAA، نرخ‌های t30_rates)
+DO $$
+DECLARE CAA uuid := '0a000000-0000-7000-8000-0000000000ca'; rt uuid; bk text; p1 text; p2 text; r record;
+BEGIN
+  PERFORM t_ctx('A');
+  INSERT INTO ledger.rate_type (tenant_id, code, name) VALUES (core.current_tenant_id(), 't30_rates', 'نرخ آزمون T30') RETURNING id INTO rt;
+  INSERT INTO ledger.exchange_rate (tenant_id, rate_type_id, currency, base_currency, rate_date, rate)
+  VALUES (core.current_tenant_id(), rt, 'USD', 'IRR', '2026-04-20', 600000);
+  bk := t_dim('bank_account','BK1')::text; p1 := t_dim('party','P1')::text; p2 := t_dim('party','P2')::text;
+  PERFORM t_post(CAA, '2026-04-05', jsonb_build_array(
+     jsonb_build_object('a','1102','dr',50000000,'dtx',100,'cur','USD','rate',500000,'d1',bk), jsonb_build_object('a','5101','cr',50000000)));
+  PERFORM t_post(CAA, '2026-04-05', jsonb_build_array(
+     jsonb_build_object('a','1201','dr',5000000,'dtx',10,'cur','USD','rate',500000,'d1',p1), jsonb_build_object('a','6101','cr',5000000)), 'module', 'sales');
+  PERFORM t_post(CAA, '2026-04-05', jsonb_build_array(jsonb_build_object('a','7206','dr',10000000),
+     jsonb_build_object('a','3101','cr',10000000,'ctx',20,'cur','USD','rate',500000,'d1',p2)), 'module', 'purchase');
+  PERFORM t_post(CAA, '2026-04-05', jsonb_build_array(jsonb_build_object('a','5101','dr',2000000),
+     jsonb_build_object('a','3301','cr',2000000,'ctx',4,'cur','USD','rate',500000,'d1',p1)));
+  PERFORM assert_true((SELECT count(*) = 3 AND sum(delta_base) = 9000000 FROM ledger.fx_revaluation_preview(CAA, '2026-04-20', rt)),
+                      'T30 D3-4 the preview revalues the three monetary keys (not the advance)');
+  SELECT * INTO r FROM ledger.fx_revaluation_preview(CAA, '2026-04-20', rt) WHERE account_id = t_acc(CAA, '3101');
+  PERFORM assert_true(r.balance_txn = -20 AND r.balance_base = -10000000 AND r.rate = 600000 AND r.target_base = -12000000
+                      AND r.delta_base = -2000000 AND r.dim1_id = p2::uuid, 'T30 D3-4 a liability key: delta = round(T x rate) - B (negative = loss)');
+  SELECT * INTO r FROM ledger.fx_revaluation_preview(CAA, '2026-04-20', rt) WHERE account_id = t_acc(CAA, '1102');
+  PERFORM assert_true(r.target_base = 60000000 AND r.delta_base = 10000000, 'T30 D3-4 an asset key: positive delta = gain');
+  PERFORM expect_error($q$SELECT t30_reval('wrong_delta')$q$,
+     '^HK_LEDGER_FX_REVALUATION: revaluation lines do not bring the balances to the closing rate: ',
+     'T30 D3-4 a revaluation journal must bring every key exactly to the closing rate');
+  PERFORM expect_error($q$SELECT t30_reval('gain_unkeyed')$q$,
+     '^HK_LEDGER_FX_REVALUATION: other revaluation lines must be base-currency credits on ledger\.fx\.unrealized_gain',
+     'T30 D3-4 the counter lines go to the unrealized gain and loss keys only');
+  PERFORM expect_error($q$SELECT t30_reval('netted')$q$,
+     '^HK_LEDGER_FX_REVALUATION: unrealized gain 9000000\.0000 / loss 0 must equal the upward 11000000\.0000 / downward 2000000\.0000 adjustments$',
+     'T30 D3-4 gains and losses are posted gross on their own keys (not netted)');
+  PERFORM expect_error(format($q$SELECT * FROM ledger.fx_revaluation_preview(%L, '2026-04-20', %L)$q$, CAA, uuidv7()),
+     '^HK_LEDGER_FX_RATE_MISSING: unknown rate type$', 'T30 D3-4 the revaluation rate type must exist');
+  PERFORM expect_error($q$SELECT t30_reval('bad_snapshot')$q$,
+     '^HK_LEDGER_FX_REVALUATION: rates_snapshot differs from the run rate type rate on 2026-04-20 for: USD$',
+     'T30 D3-4 the rates snapshot is the rate table on the revaluation date');
+  PERFORM expect_error($q$SELECT t30_reval('no_reversal')$q$,
+     '^HK_LEDGER_FX_REVALUATION: a revaluation run points at its own fx_revaluation journal dated at the end of its period, reversed the next day$',
+     'T30 D3-4 every revaluation is reversed on the first day of the next period');
+  PERFORM t30_reval('good');
+END $$;
+
+DO $$
+DECLARE CAA uuid := '0a000000-0000-7000-8000-0000000000ca'; rt uuid; run ledger.fx_revaluation_run; rv uuid := uuidv7(); other uuid;
+BEGIN
+  PERFORM t_ctx('A');
+  SELECT id INTO rt FROM ledger.rate_type WHERE code = 't30_rates';
+  SELECT * INTO run FROM ledger.fx_revaluation_run WHERE company_id = CAA;
+  PERFORM assert_true(NOT EXISTS (SELECT 1 FROM ledger.fx_revaluation_preview(CAA, '2026-04-20', rt)),
+                      'T30 D3-4 after the revaluation every key stands at the closing rate (preview empty)');
+  -- 05:CR-C16 (RV-IT2-09): کلید نگاشت در ویوی منتشرشده
+  PERFORM assert_true((SELECT string_agg(posting_key, ',' ORDER BY account_code) FROM ledger.v_journal_line
+                        WHERE journal_id = run.journal_id AND posting_key IS NOT NULL) = 'ledger.fx.unrealized_gain,ledger.fx.unrealized_loss',
+                      'T30 CR-C16 ledger.v_journal_line publishes posting_key');
+  PERFORM expect_error(format($q$UPDATE ledger.fx_revaluation_run SET status = 'voided' WHERE id = %L$q$, run.id),
+     '^HK_LEDGER_FX_REVALUATION: a revaluation run is voided only together with its journal', 'T30 D3-4 a run is voided with its journal');
+  SELECT id INTO other FROM ledger.journal WHERE company_id = CAA AND journal_type = 'manual' ORDER BY id LIMIT 1;
+  PERFORM expect_error(format($q$UPDATE ledger.fx_revaluation_run SET reversal_journal_id = %L WHERE id = %L$q$, other, run.id),
+     '^HK_LEDGER_FX_REVALUATION: the reversal must be the fx_revaluation_reversal of the run journal on reversal_date',
+     'T30 D3-4 the recorded reversal is the mirror of the run journal');
+  PERFORM ledger.reverse_journal(run.journal_id, rv, '2026-04-21', t_ref(CAA, '2026-04-21'), 'FXR-T30', p_source_event => 'fx_reverse');
+  UPDATE ledger.fx_revaluation_run SET reversal_journal_id = rv WHERE id = run.id;
+  EXECUTE 'SET CONSTRAINTS ALL IMMEDIATE';
+  -- برگشت روز بعد ماندهٔ تاریخی را برمی‌گرداند؛ تسعیر دورهٔ بعد از نرخ تاریخی حساب می‌شود
+  INSERT INTO ledger.exchange_rate (tenant_id, rate_type_id, currency, base_currency, rate_date, rate)
+  VALUES (core.current_tenant_id(), rt, 'USD', 'IRR', '2026-05-21', 550000);
+  PERFORM assert_true((SELECT delta_base FROM ledger.fx_revaluation_preview(CAA, '2026-05-21', rt) WHERE account_id = t_acc(CAA, '1102')) = 5000000,
+                      'T30 D3-4 after the automatic reversal the next period revalues from the historical base');
+  PERFORM expect_error(format($q$SELECT * FROM ledger.fx_revaluation_preview(%L, '2026-06-15', %L)$q$, CAA, rt),
+     '^HK_LEDGER_FX_RATE_MISSING: no USD rate within 7 days before 2026-06-15 \(last: 2026-05-21\)$',
+     'T30 D3-4 a missing or stale closing rate stops the revaluation');
+  -- RV-X4-07: شاخهٔ انتظامی check_trial_balance ایندکس جزئی دارد
+  PERFORM assert_true(EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = 'ledger' AND indexname = 'journal_line_memo_idx'
+                               AND indexdef LIKE '%(tenant_id, company_id, fiscal_year_id) INCLUDE (debit_base, credit_base) WHERE is_memo%'),
+                      'T30 RV-X4-07 memo lines of a company year are indexed');
 END $$;
 
 -- ---------- T28: گروه‌های وابسته به core (فقط اگر 10_core پیش‌تر اعمال شده؛ شرکت CA8) ----------

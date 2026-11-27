@@ -819,11 +819,18 @@ CREATE TABLE IF NOT EXISTS core.number_series (
   -- دقیقاً یک توکن {seq} یا {seq:N}، و فقط توکن‌های مجاز
   CHECK (array_length(regexp_split_to_array(pattern, '\{seq(:[1-9][0-9]?)?\}'), 1) = 2),
   CHECK (regexp_replace(pattern, '\{(seq(:[1-9][0-9]?)?|prefix|company|branch|device|fy|jy|jy2|jm|gy)\}', '', 'g') !~ '[{}]'),
-  CHECK (char_length(pattern) <= 80)
+  CHECK (char_length(pattern) <= 80),
+  -- سری دستگاه «پیشونددار» است (تصمیم مالک D3-6): شمارهٔ رسید صندوق همان شمارهٔ فاکتور در دفاتر و سامانهٔ مؤدیان است،
+  -- پس پیش از {seq}، جدا از توکن‌های تاریخ، باید پیشوند ثابت (حرف یا رقم) یا {device}/{branch} باشد، و الگو با هیچ
+  -- سری دستگاه دیگرِ همان شرکت و نوع سند برابر نیست (number_series_device_pattern_uniq؛ حتی سری غیرفعال دستگاه جایگزین‌شده).
+  CHECK (scope <> 'device'
+         OR regexp_replace(split_part(pattern, '{seq', 1), '\{(fy|jy|jy2|jm|gy|company)\}', '', 'g') ~ '([[:alnum:]]|\{(device|branch)\})')
 );
 SELECT core.enable_tenant_rls('core.number_series');
 CREATE UNIQUE INDEX IF NOT EXISTS number_series_one_default ON core.number_series
   (tenant_id, company_id, doc_type, branch_id, device_id) NULLS NOT DISTINCT WHERE is_default AND is_active;
+CREATE UNIQUE INDEX IF NOT EXISTS number_series_device_pattern_uniq ON core.number_series (tenant_id, company_id, doc_type, pattern)
+  WHERE scope = 'device';
 
 CREATE TABLE IF NOT EXISTS core.number_counter (
   tenant_id    uuid NOT NULL REFERENCES core.tenant(id),
@@ -1347,6 +1354,38 @@ CREATE TABLE IF NOT EXISTS core.system_task_run (
   PRIMARY KEY (task, fire_at),
   CHECK ((finished_at IS NULL) = (outcome IS NULL))
 );
+-- پاک‌سازی دوره‌ای (RV-ARCH-24): succeeded پس از ۷ روز، failed پس از ۹۰ روز؛ ردیف در حال اجرا هرگز
+CREATE INDEX IF NOT EXISTS system_task_run_finished_idx ON core.system_task_run (finished_at) WHERE finished_at IS NOT NULL;
+
+-- فهرست مجاز مجری‌های مستأجر غیرفعال (۰۱ §۴-۵-ج و §۵-۶؛ RV-ARCH-07، RV-ARCH-03، RV-X2-09). کاتالوگ کدمحور (R-REF)،
+-- آینهٔ deploy/ci/read-only-allowlist.toml که هر افزوده‌اش بازبینی دونفرهٔ امنیتی دارد. دو مصرف‌کننده:
+--   (۱) برداشتن کار: core.job_claim، core.outbox_claim و core.schedule_due کار/تحویل/زمان‌بندی مستأجر غیر active را فقط
+--       وقتی برمی‌دارند که ردیفی (write یا read) با همان وضعیت بخواند؛ بقیه («ردهٔ pause») بی‌افزایش attempts می‌مانند؛
+--   (۲) حصار نوشتن core.tenant_write_fence: فقط ردیف write اجازهٔ نوشتن در دادهٔ مستأجر می‌دهد (route هرگز در exporting).
+-- name_pattern الگوی LIKE است که «_» در آن حرفی است (core.tenant_executor_allowed آن را escape می‌کند).
+CREATE TABLE IF NOT EXISTS core.tenant_write_allowlist (
+  executor_kind text NOT NULL CHECK (executor_kind IN ('job','subscriber','route')),
+  name_pattern  text NOT NULL CHECK (name_pattern ~ '^[a-z][a-z0-9_.%:-]{1,120}$'),
+  mode          text NOT NULL CHECK (mode IN ('write','read')),
+  statuses      text[] NOT NULL CHECK (statuses <@ ARRAY['read_only','suspended','exporting']::text[] AND cardinality(statuses) > 0),
+  reason        text NOT NULL CHECK (char_length(reason) >= 10),
+  PRIMARY KEY (executor_kind, name_pattern),
+  -- مسیر HTTP را پایگاه داده نمی‌تواند بسنجد (فقط lock_token و lease سنجیدنی‌اند)؛ پس در exporting هیچ مسیری
+  CHECK (executor_kind <> 'route' OR NOT ('exporting' = ANY (statuses))),
+  CHECK (executor_kind <> 'route' OR mode = 'write')
+);
+
+-- آیا مجری (job kind، نام مشترک، یا نام مسیر) در این وضعیت مستأجر مجاز است؟ active/provisioning همیشه.
+-- p_write_only = true فقط ردیف‌های write را می‌پذیرد (حصار نوشتن)؛ false ردیف read را هم (برداشتن کار).
+CREATE OR REPLACE FUNCTION core.tenant_executor_allowed(p_kind text, p_name text, p_status text, p_write_only boolean DEFAULT false)
+RETURNS boolean
+LANGUAGE sql STABLE AS $$
+  SELECT p_status IN ('active','provisioning')
+      OR EXISTS (SELECT 1 FROM core.tenant_write_allowlist a
+                  WHERE a.executor_kind = p_kind AND p_status = ANY (a.statuses)
+                    AND (NOT p_write_only OR a.mode = 'write')
+                    AND p_name LIKE replace(a.name_pattern, '_', '\_'))
+$$;
 
 CREATE TABLE IF NOT EXISTS core.deployment_info (
   singleton       boolean PRIMARY KEY DEFAULT true CHECK (singleton),
@@ -1368,9 +1407,13 @@ CREATE TABLE IF NOT EXISTS core.notification_category (
   code              text PRIMARY KEY CHECK (code ~ '^[a-z][a-z0-9_]*\.[a-z][a-z0-9_.]*$'),
   module            text NOT NULL,
   is_mandatory      boolean NOT NULL DEFAULT false,
+  -- پیام امنیتی (OTP، هشدار ورود؛ تصمیم مالک D3-5): همیشه ارسال می‌شود، حتی وقتی اعتبار پیامک خط پلتفرم تمام شده
+  -- (از سهمیهٔ اضطراری پلتفرم)؛ هرگز held نمی‌شود (notification_hold_guard). امنیتی ⇒ اجباری.
+  is_security       boolean NOT NULL DEFAULT false,
   default_channels  text[] NOT NULL CHECK (default_channels <@ ARRAY['in_app','sms','email']::text[]),
   description_key   text NOT NULL,
-  CHECK (split_part(code, '.', 1) = module)
+  CHECK (split_part(code, '.', 1) = module),
+  CHECK (NOT is_security OR is_mandatory)
 );
 
 CREATE TABLE IF NOT EXISTS core.notification_template_def (
@@ -1427,7 +1470,10 @@ CREATE TABLE IF NOT EXISTS core.notification (
   rendered_subject     text,
   rendered_body        text,
   status               text NOT NULL DEFAULT 'pending'
-                       CHECK (status IN ('pending','sending','sent','delivered','failed','read','cancelled')),
+                       CHECK (status IN ('pending','held','sending','sent','delivered','failed','read','cancelled')),
+  -- held (D3-5): پیامک غیرامنیتی خط پلتفرم که اعتبار پیش‌خرید مستأجر (credit.sms_parts حالت مطلوب) برایش نمانده؛
+  -- با شارژ دوباره ← pending و دوباره صف ارسال. فقط کانال sms و هرگز دستهٔ امنیتی.
+  held_reason          text CHECK (held_reason IN ('sms_credit_exhausted')),
   priority             smallint NOT NULL DEFAULT 100,
   dedupe_key           text,
   provider             text,
@@ -1450,7 +1496,9 @@ CREATE TABLE IF NOT EXISTS core.notification (
   CHECK (recipient_user_id IS NOT NULL OR recipient_address IS NOT NULL),
   CHECK (channel <> 'in_app' OR recipient_user_id IS NOT NULL),
   CHECK ((status = 'read') = (read_at IS NOT NULL)),
-  CHECK (status <> 'read' OR channel = 'in_app')
+  CHECK (status <> 'read' OR channel = 'in_app'),
+  CHECK ((status = 'held') = (held_reason IS NOT NULL)),
+  CHECK (status <> 'held' OR channel = 'sms')
 );
 SELECT core.enable_tenant_rls('core.notification');
 CREATE INDEX IF NOT EXISTS notification_inbox_idx ON core.notification (tenant_id, recipient_user_id, created_at) WHERE channel = 'in_app';
@@ -1576,7 +1624,12 @@ CREATE TABLE IF NOT EXISTS core.retention_class (
   min_period       interval,
   action           text NOT NULL CHECK (action IN ('delete','anonymize','archive_then_delete')),
   description_key  text NOT NULL,
-  CHECK (default_period IS NOT NULL OR rules_param_key IS NOT NULL)
+  -- سقف دورهٔ قابل تنظیم مستأجر (10:C-AS-20، RV-AST-22؛ مثلاً گفت‌وگوی دستیار حداکثر ۳۶۵ روز): override بلندتر را
+  -- retention_override_guard رد می‌کند و core.retention_period هم دوره را به آن محدود می‌کند (لایهٔ دوم)
+  max_period       interval,
+  CHECK (default_period IS NOT NULL OR rules_param_key IS NOT NULL),
+  CHECK (max_period IS NULL OR min_period IS NULL OR max_period >= min_period),
+  CHECK (max_period IS NULL OR default_period IS NULL OR default_period <= max_period)
 );
 
 CREATE TABLE IF NOT EXISTS core.retention_override (
@@ -2755,6 +2808,9 @@ CREATE TRIGGER trg_guard BEFORE UPDATE ON core.number_series FOR EACH ROW EXECUT
 
 -- همهٔ نوشتن‌ها در شمارنده، رزرو و دفتر شماره فقط از این توابع می‌گذرند (RV-CORE-05): SECURITY DEFINER با مالک
 -- بدون BYPASSRLS (hk_core_definer)، پس RLS مستأجر جاری همچنان برقرار است؛ hk_app روی این سه جدول فقط SELECT دارد.
+-- شرط ۴ D-32: هر تابع سری/رزرو را خودش با tenant_id = core.current_tenant_id() می‌خواند و به RLS تنها تکیه نمی‌کند
+-- (policy «definer_read USING (true)» مالک روی جدول‌های دیگر یا بازنویسی آیندهٔ RLS نباید بی‌صدا عبور دهد؛ T30).
+-- بدون زمینهٔ مستأجر هیچ سری‌ای پیدا نمی‌شود (HK_NUM_SERIES_NOT_FOUND).
 -- گرفتن شمارهٔ بعدی در همان تراکنش ثبت سند (قفل ردیف شمارنده تا پایان تراکنش)
 CREATE OR REPLACE FUNCTION core.number_next(p_series_id uuid, p_period_key text, p_template text,
                                             p_doc_type text, p_doc_id uuid)
@@ -2762,7 +2818,7 @@ RETURNS TABLE (number_id uuid, value bigint, formatted text)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE s core.number_series; v bigint; f text; nid uuid;
 BEGIN
-  SELECT * INTO s FROM core.number_series x WHERE x.id = p_series_id;
+  SELECT * INTO s FROM core.number_series x WHERE x.id = p_series_id AND x.tenant_id = core.current_tenant_id();
   IF NOT FOUND THEN PERFORM core.raise_hk('HK_NUM_SERIES_NOT_FOUND', 'number series not found'); END IF;
   IF NOT s.is_active THEN PERFORM core.raise_hk('HK_NUM_SERIES_INACTIVE', 'number series is inactive'); END IF;
   IF s.allocation <> 'server' THEN PERFORM core.raise_hk('HK_NUM_NOT_SERVER_ALLOCATED', 'series is allocated by device/ranges'); END IF;
@@ -2788,7 +2844,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE s core.number_series; v_start bigint; r core.number_reservation;
 BEGIN
   IF p_size IS NULL OR p_size < 1 OR p_size > 100000 THEN PERFORM core.raise_hk('HK_NUM_RANGE_SIZE', 'range size must be 1..100000'); END IF;
-  SELECT * INTO s FROM core.number_series x WHERE x.id = p_series_id;
+  SELECT * INTO s FROM core.number_series x WHERE x.id = p_series_id AND x.tenant_id = core.current_tenant_id();
   IF NOT FOUND OR NOT s.is_active THEN PERFORM core.raise_hk('HK_NUM_SERIES_NOT_FOUND', 'active series not found'); END IF;
   IF s.allocation <> 'reserved_ranges' THEN PERFORM core.raise_hk('HK_NUM_NOT_RANGE_ALLOCATED', 'series does not use reserved ranges'); END IF;
   IF NOT EXISTS (SELECT 1 FROM core.device d WHERE d.tenant_id = s.tenant_id AND d.id = p_device_id AND d.status = 'active') THEN
@@ -2816,7 +2872,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE s core.number_series; r core.number_reservation; nid uuid; v_next bigint; v_window bigint;
 BEGIN
   IF p_device_id IS NULL THEN PERFORM core.raise_hk('HK_NUM_DEVICE', 'device-issued numbers need the issuing device'); END IF;
-  SELECT * INTO s FROM core.number_series x WHERE x.id = p_series_id;
+  SELECT * INTO s FROM core.number_series x WHERE x.id = p_series_id AND x.tenant_id = core.current_tenant_id();
   IF NOT FOUND THEN PERFORM core.raise_hk('HK_NUM_SERIES_NOT_FOUND', 'number series not found'); END IF;
   IF s.doc_type <> p_doc_type THEN PERFORM core.raise_hk('HK_NUM_DOC_TYPE', 'doc_type does not match the series'); END IF;
   IF s.allocation = 'device' THEN
@@ -2833,7 +2889,7 @@ BEGIN
     UPDATE core.number_counter c SET next_value = greatest(c.next_value, p_value + 1), updated_at = now()
      WHERE c.tenant_id = s.tenant_id AND c.series_id = s.id AND c.period_key = p_period_key;
   ELSIF s.allocation = 'reserved_ranges' THEN
-    SELECT * INTO r FROM core.number_reservation x WHERE x.id = p_reservation_id FOR SHARE;
+    SELECT * INTO r FROM core.number_reservation x WHERE x.id = p_reservation_id AND x.tenant_id = core.current_tenant_id() FOR SHARE;
     IF NOT FOUND OR r.series_id <> s.id OR r.period_key <> p_period_key OR r.device_id IS DISTINCT FROM p_device_id
        OR r.status <> 'active' OR p_value NOT BETWEEN r.range_start AND r.range_end THEN
       PERFORM core.raise_hk('HK_NUM_NOT_IN_RESERVATION', 'value is not inside an active reservation of this device');
@@ -2856,7 +2912,7 @@ RETURNS integer
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE s core.number_series; n integer;
 BEGIN
-  SELECT * INTO s FROM core.number_series x WHERE x.id = p_series_id;
+  SELECT * INTO s FROM core.number_series x WHERE x.id = p_series_id AND x.tenant_id = core.current_tenant_id();
   IF NOT FOUND THEN PERFORM core.raise_hk('HK_NUM_SERIES_NOT_FOUND', 'number series not found'); END IF;
   IF s.allocation = 'server' THEN PERFORM core.raise_hk('HK_NUM_SERVER_ALLOCATED', 'server-allocated numbers are never voided'); END IF;
   IF p_reason IS NULL OR char_length(btrim(p_reason)) < 5 THEN PERFORM core.raise_hk('HK_NUM_VOID_REASON', 'reason required'); END IF;
@@ -2888,7 +2944,7 @@ DECLARE nid uuid;
 BEGIN
   PERFORM core.number_void_range(p_series_id, p_period_key, p_value, p_value, p_reason);
   SELECT i.id INTO nid FROM core.number_issued i
-   WHERE i.series_id = p_series_id AND i.period_key = p_period_key AND i.value = p_value;
+   WHERE i.tenant_id = core.current_tenant_id() AND i.series_id = p_series_id AND i.period_key = p_period_key AND i.value = p_value;
   RETURN nid;
 END $$;
 
@@ -2898,7 +2954,7 @@ RETURNS integer
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE r core.number_reservation; n integer;
 BEGIN
-  SELECT * INTO r FROM core.number_reservation x WHERE x.id = p_reservation_id FOR UPDATE;
+  SELECT * INTO r FROM core.number_reservation x WHERE x.id = p_reservation_id AND x.tenant_id = core.current_tenant_id() FOR UPDATE;
   IF NOT FOUND OR r.status <> 'active' THEN PERFORM core.raise_hk('HK_NUM_RESERVATION', 'active reservation not found'); END IF;
   IF p_reason IS NULL OR char_length(btrim(p_reason)) < 5 THEN PERFORM core.raise_hk('HK_NUM_VOID_REASON', 'reason required'); END IF;
   INSERT INTO core.number_issued (tenant_id, series_id, period_key, value, formatted, status, void_reason,
@@ -3314,6 +3370,8 @@ CREATE TRIGGER trg_dead_letter AFTER UPDATE OF status ON core.job FOR EACH ROW E
 -- برداشتن job (روی اتصال hk_dispatcher): نوبت‌گردشی بین (مستأجر، صف) با last_claimed_at، سقف هم‌روندی
 -- هر مستأجر (job_tenant_state یا پیش‌فرض صف)، حذف نامزد دارای concurrency_key در حال اجرا،
 -- و قفل ردیف وضعیت با SKIP LOCKED تا سقف دقیق بماند.
+-- مستأجر غیر active/provisioning (RV-ARCH-03، ۰۱ §۵-۶): فقط kind منطبق با ردیف core.tenant_write_allowlist (write یا read)
+-- همان وضعیت برداشته می‌شود؛ کار ردهٔ pause «queued» می‌ماند، attempts بالا نمی‌رود و هرگز dead نمی‌شود.
 CREATE OR REPLACE FUNCTION core.job_claim(p_queues text[], p_worker text, p_max integer,
                                           p_lease_seconds integer DEFAULT 60, p_per_tenant integer DEFAULT 1)
 RETURNS SETOF core.job
@@ -3324,9 +3382,10 @@ BEGIN
     PERFORM core.raise_hk('HK_JOB_ARGS', 'invalid claim arguments');
   END IF;
   FOR t IN
-    SELECT q.tenant_id, q.queue, coalesce(s.max_running, jq.per_tenant_cap) AS cap
-      FROM (SELECT DISTINCT x.tenant_id, x.queue FROM core.job x
-             WHERE x.queue = ANY (p_queues) AND x.status = 'queued' AND x.run_after <= now()) q
+    SELECT q.tenant_id, q.queue, q.tstatus, coalesce(s.max_running, jq.per_tenant_cap) AS cap
+      FROM (SELECT DISTINCT x.tenant_id, x.queue, tn.status AS tstatus FROM core.job x JOIN core.tenant tn ON tn.id = x.tenant_id
+             WHERE x.queue = ANY (p_queues) AND x.status = 'queued' AND x.run_after <= now()
+               AND core.tenant_executor_allowed('job', x.kind, tn.status)) q
       JOIN core.job_queue jq ON jq.queue = q.queue
       LEFT JOIN core.job_tenant_state s ON s.tenant_id = q.tenant_id AND s.queue = q.queue
      ORDER BY s.last_claimed_at NULLS FIRST, q.tenant_id, q.queue
@@ -3344,6 +3403,7 @@ BEGIN
                           attempts = attempts + 1, started_at = now()
        WHERE id = (SELECT j2.id FROM core.job j2
                     WHERE j2.tenant_id = t.tenant_id AND j2.queue = t.queue AND j2.status = 'queued' AND j2.run_after <= now()
+                      AND core.tenant_executor_allowed('job', j2.kind, t.tstatus)
                       AND (j2.concurrency_key IS NULL OR NOT EXISTS (
                              SELECT 1 FROM core.job r WHERE r.tenant_id = j2.tenant_id
                                 AND r.concurrency_key = j2.concurrency_key AND r.status = 'running'))
@@ -3360,34 +3420,46 @@ BEGIN
   END LOOP;
 END $$;
 
--- بازگرداندن jobها و تحویل‌هایی که lease آن‌ها گذشته (کارگر مرده) — hk_dispatcher
+-- بازگرداندن jobها و تحویل‌هایی که lease آن‌ها گذشته (کارگر مرده) — hk_dispatcher.
+-- کار/تحویلِ ردهٔ pause مستأجری که در این میان غیر active شده «مکث» است، نه شکست (RV-ARCH-03): بی‌شمردن همان تلاش
+-- (attempts − 1) به queued/pending برمی‌گردد و هرگز dead نمی‌شود؛ پس از بازگشت مستأجر به active اجرا می‌شود.
 CREATE OR REPLACE FUNCTION core.job_reap_expired(p_limit integer DEFAULT 500) RETURNS integer
 LANGUAGE plpgsql AS $$
 DECLARE n integer; m integer;
 BEGIN
   UPDATE core.job j
-     SET status = CASE WHEN j.attempts >= j.max_attempts THEN 'dead' ELSE 'queued' END,
-         run_after = now() + make_interval(secs => core.job_backoff_seconds(j.attempts, j.backoff_base_s, j.backoff_cap_s)),
-         finished_at = CASE WHEN j.attempts >= j.max_attempts THEN now() END,
+     SET status = CASE WHEN p.paused THEN 'queued' WHEN j.attempts >= j.max_attempts THEN 'dead' ELSE 'queued' END,
+         attempts = CASE WHEN p.paused THEN j.attempts - 1 ELSE j.attempts END,
+         run_after = CASE WHEN p.paused THEN now()
+                          ELSE now() + make_interval(secs => core.job_backoff_seconds(j.attempts, j.backoff_base_s, j.backoff_cap_s)) END,
+         finished_at = CASE WHEN NOT p.paused AND j.attempts >= j.max_attempts THEN now() END,
          lock_token = NULL, lease_owner = NULL, lease_expires_at = NULL,
-         last_error = jsonb_build_object('code', 'lease_expired', 'worker', j.lease_owner, 'at', now())
-   WHERE j.id IN (SELECT x.id FROM core.job x WHERE x.status = 'running' AND x.lease_expires_at < now()
-                   ORDER BY x.lease_expires_at LIMIT p_limit FOR UPDATE SKIP LOCKED);
+         last_error = jsonb_build_object('code', CASE WHEN p.paused THEN 'tenant_' || p.tstatus ELSE 'lease_expired' END,
+                                         'worker', j.lease_owner, 'at', now())
+    FROM (SELECT x.id, tn.status AS tstatus, NOT core.tenant_executor_allowed('job', x.kind, tn.status) AS paused
+            FROM core.job x JOIN core.tenant tn ON tn.id = x.tenant_id
+           WHERE x.status = 'running' AND x.lease_expires_at < now()
+           ORDER BY x.lease_expires_at LIMIT p_limit FOR UPDATE OF x SKIP LOCKED) p
+   WHERE j.id = p.id;
   GET DIAGNOSTICS n = ROW_COUNT;
   UPDATE core.outbox_delivery d
-     SET status = CASE WHEN d.attempts >= s.max_attempts THEN 'dead' ELSE 'pending' END,
-         next_attempt_at = now() + make_interval(secs => core.job_backoff_seconds(d.attempts, 15, 21600)),
+     SET status = CASE WHEN p.paused THEN 'pending' WHEN d.attempts >= s.max_attempts THEN 'dead' ELSE 'pending' END,
+         attempts = CASE WHEN p.paused THEN d.attempts - 1 ELSE d.attempts END,
+         next_attempt_at = CASE WHEN p.paused THEN now() ELSE now() + make_interval(secs => core.job_backoff_seconds(d.attempts, 15, 21600)) END,
          lease_owner = NULL, lease_expires_at = NULL,
-         last_error = jsonb_build_object('code', 'lease_expired', 'worker', d.lease_owner, 'at', now())
-    FROM core.event_subscriber s
-   WHERE s.subscriber = d.subscriber
-     AND (d.tenant_id, d.event_id, d.subscriber) IN (
-           SELECT x.tenant_id, x.event_id, x.subscriber FROM core.outbox_delivery x
-            WHERE x.status = 'running' AND x.lease_expires_at < now()
-            ORDER BY x.lease_expires_at LIMIT p_limit FOR UPDATE SKIP LOCKED);
+         last_error = jsonb_build_object('code', CASE WHEN p.paused THEN 'tenant_' || p.tstatus ELSE 'lease_expired' END,
+                                         'worker', d.lease_owner, 'at', now())
+    FROM core.event_subscriber s,
+         (SELECT x.tenant_id, x.event_id, x.subscriber, tn.status AS tstatus,
+                 NOT core.tenant_executor_allowed('subscriber', x.subscriber, tn.status) AS paused
+            FROM core.outbox_delivery x JOIN core.tenant tn ON tn.id = x.tenant_id
+           WHERE x.status = 'running' AND x.lease_expires_at < now()
+           ORDER BY x.lease_expires_at LIMIT p_limit FOR UPDATE OF x SKIP LOCKED) p
+   WHERE s.subscriber = d.subscriber AND d.tenant_id = p.tenant_id AND d.event_id = p.event_id AND d.subscriber = p.subscriber;
   GET DIAGNOSTICS m = ROW_COUNT;
   RETURN n + m;
 END $$;
+
 
 -- ---------- outbox: fan-out هم‌تراکنش و رله‌گر ----------
 -- هر رویداد در همان تراکنش برای هر مشترک فعال منطبق یک ردیف تحویل می‌گیرد (قرارداد ۰۱ §۴-۲؛
@@ -3477,13 +3549,15 @@ CREATE TRIGGER trg_guard BEFORE INSERT OR UPDATE ON core.outbox_delivery FOR EAC
 -- مستأجر حداکثر p_per_tenant تحویلِ سررسیده را به ترتیب (next_attempt_at, event_seq) با SKIP LOCKED برمی‌دارد.
 -- مشترک ordered: تحویلی برداشته می‌شود که هیچ تحویل نا-done با event_seq کوچک‌تر در همان (مشترک، مستأجر، aggregate)
 -- ندارد؛ با قفل ترتیب outbox_event_order این شرط commit-safe است (RV-CORE-08).
+-- مستأجر غیر active/provisioning (RV-ARCH-03): فقط مشترکی که در core.tenant_write_allowlist با همان وضعیت آمده برداشته
+-- می‌شود؛ تحویل بقیه pending می‌ماند (بی‌افزایش attempts) و مکان نوبت از روی آن مستأجر رد می‌شود.
 CREATE OR REPLACE FUNCTION core.outbox_claim(p_subscribers text[], p_worker text, p_n integer,
                                              p_lease_seconds integer DEFAULT 60, p_per_tenant integer DEFAULT 10)
 RETURNS TABLE (tenant_id uuid, event_id uuid, subscriber text, event_seq bigint, attempts integer)
 LANGUAGE plpgsql AS $$
 #variable_conflict use_column
 DECLARE
-  v_sub text; v_ordered boolean; v_start uuid; v_t uuid; v_last uuid; v_wrapped boolean;
+  v_sub text; v_ordered boolean; v_start uuid; v_t uuid; v_last uuid; v_wrapped boolean; v_tstatus text;
   v_taken integer := 0; v_probes integer; d record; v_now timestamptz := now();
 BEGIN
   IF p_n IS NULL OR p_n < 1 OR p_per_tenant IS NULL OR p_per_tenant < 1 OR p_lease_seconds NOT BETWEEN 10 AND 3600 THEN
@@ -3510,6 +3584,8 @@ BEGIN
       END IF;
       EXIT WHEN v_wrapped AND v_t > v_start;          -- یک دور کامل
       v_last := v_t;
+      SELECT tn.status INTO v_tstatus FROM core.tenant tn WHERE tn.id = v_t;
+      CONTINUE WHEN NOT core.tenant_executor_allowed('subscriber', v_sub, v_tstatus);
       FOR d IN
         SELECT x.tenant_id AS t_id, x.event_id AS e_id FROM core.outbox_delivery x
          WHERE x.subscriber = v_sub AND x.tenant_id = v_t AND x.status = 'pending' AND x.next_attempt_at <= v_now
@@ -3536,19 +3612,42 @@ BEGIN
   END LOOP;
 END $$;
 
--- اعلان پیامکی/ایمیلی ← job ارسال در همان تراکنش
+-- اعلان پیامکی/ایمیلی ← job ارسال در همان تراکنش؛ پیامک held (D3-5) با بازگشت به pending (شارژ دوباره) دوباره صف می‌شود
 CREATE OR REPLACE FUNCTION core.notification_enqueue() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
-  IF NEW.channel IN ('sms','email') AND NEW.status = 'pending' THEN
+  IF NEW.channel IN ('sms','email') AND NEW.status = 'pending' AND (TG_OP = 'INSERT' OR OLD.status = 'held') THEN
     INSERT INTO core.job (tenant_id, queue, kind, payload, dedupe_key, max_attempts, created_by)
     VALUES (NEW.tenant_id, 'notify', 'core.notification.send', jsonb_build_object('notification_id', NEW.id),
-            'ntf:' || NEW.id::text, 8, core.current_user_id());
+            'ntf:' || NEW.id::text, 8, core.current_user_id())
+    ON CONFLICT DO NOTHING;
   END IF;
   RETURN NULL;
 END $$;
 DROP TRIGGER IF EXISTS trg_enqueue ON core.notification;
-CREATE TRIGGER trg_enqueue AFTER INSERT ON core.notification FOR EACH ROW EXECUTE FUNCTION core.notification_enqueue();
+CREATE TRIGGER trg_enqueue AFTER INSERT OR UPDATE OF status ON core.notification FOR EACH ROW EXECUTE FUNCTION core.notification_enqueue();
+
+-- پیام امنیتی هرگز held نمی‌شود (تصمیم مالک D3-5؛ INV-NTF-03): OTP و هشدار ورود همیشه ارسال می‌شوند، حتی با اعتبار
+-- پیامک تمام‌شده. held فقط از pending (پیش از ارسال) و فقط به pending یا cancelled برمی‌گردد.
+CREATE OR REPLACE FUNCTION core.notification_hold_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.status = 'held' AND (TG_OP = 'INSERT' OR OLD.status IS DISTINCT FROM 'held') THEN
+    IF EXISTS (SELECT 1 FROM core.notification_category c WHERE c.code = NEW.category AND c.is_security) THEN
+      PERFORM core.raise_hk('HK_NTF_SECURITY_HELD', format('security notification %s is never held for SMS credit', NEW.template_code));
+    END IF;
+    IF TG_OP = 'UPDATE' AND OLD.status <> 'pending' THEN
+      PERFORM core.raise_hk('HK_CORE_INVALID_TRANSITION', format('notification %s -> held', OLD.status));
+    END IF;
+  END IF;
+  IF TG_OP = 'UPDATE' AND OLD.status = 'held' AND NEW.status NOT IN ('held','pending','cancelled') THEN
+    PERFORM core.raise_hk('HK_CORE_INVALID_TRANSITION', format('notification held -> %s', NEW.status));
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS trg_hold_guard ON core.notification;
+CREATE TRIGGER trg_hold_guard BEFORE INSERT OR UPDATE OF status ON core.notification
+  FOR EACH ROW EXECUTE FUNCTION core.notification_hold_guard();
 
 CREATE OR REPLACE FUNCTION core.notification_preference_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -3586,6 +3685,9 @@ BEGIN
   END IF;
   IF c.min_period IS NOT NULL AND NEW.period < c.min_period THEN
     PERFORM core.raise_hk('HK_RET_TOO_SHORT', format('retention for %s must be >= %s', c.code, c.min_period));
+  END IF;
+  IF c.max_period IS NOT NULL AND NEW.period > c.max_period THEN
+    PERFORM core.raise_hk('HK_RET_TOO_LONG', format('retention for %s must be <= %s', c.code, c.max_period));
   END IF;
   RETURN NEW;
 END $$;
@@ -3916,12 +4018,14 @@ CREATE TRIGGER trg_guard BEFORE INSERT OR UPDATE ON core.tenant_desired_state
 
 -- اعمال سند در یک تراکنش سیستمی همان مستأجر (UoW بدون کاربر): وضعیت مستأجر (با گذار مجاز)، حق استفاده‌ها و ردیف
 -- ممیزی. نسخهٔ ≤ نسخهٔ اعمال‌شده 'ignored' برمی‌گرداند (ضد بازپخش و عقب‌گرد). تنها مسیر زمان اجرا برای تغییر
--- core.tenant.status (R-GRANT: hk_app روی status امتیاز UPDATE ندارد).
+-- core.tenant.status (R-GRANT: hk_app روی status امتیاز UPDATE ندارد). status_since را تریگر پایه (trg_status_since)
+-- با هر تغییر status خودش now() می‌کند (RV-ARCH-03). ردیف ممیزی پس از تغییر وضعیت (مثلاً active → suspended) از حصار
+-- نوشتن با حوزهٔ 'desired_state' می‌گذرد که پایگاه داده آن را با applied_at = now() ردیف حالت مطلوب همین تراکنش می‌سنجد.
 CREATE OR REPLACE FUNCTION core.apply_desired_state(p_document text, p_signature bytea, p_kid text)
 RETURNS text
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE v_tenant uuid := core.current_tenant_id(); d jsonb; v_version bigint; v_status text; v_old text;
-        cur core.tenant_desired_state; e jsonb;
+        cur core.tenant_desired_state; e jsonb; v_scope text := coalesce(current_setting('hk.tenant_write_scope', true), '');
 BEGIN
   IF v_tenant IS NULL THEN PERFORM core.raise_hk('HK_TENANT_CONTEXT_MISSING', 'apply_desired_state needs app.tenant_id'); END IF;
   IF core.current_user_id() IS NOT NULL THEN
@@ -3966,15 +4070,19 @@ BEGIN
       SET enabled = EXCLUDED.enabled, limit_value = EXCLUDED.limit_value, enforcement = EXCLUDED.enforcement,
           source_version = EXCLUDED.source_version, updated_at = now();
   END LOOP;
+  PERFORM set_config('hk.tenant_write_scope', 'desired_state', true);
   INSERT INTO core.audit_log (tenant_id, actor_kind, action, resource_type, resource_id, details)
   VALUES (v_tenant, 'system', 'core.tenant.desired_state_applied', 'core.tenant', v_tenant,
           jsonb_build_object('version', v_version, 'status', coalesce(v_status, v_old), 'kid', p_kid,
                              'sha256', encode(sha256(convert_to(p_document, 'UTF8')), 'hex'))::text);
+  PERFORM set_config('hk.tenant_write_scope', v_scope, true);
   RETURN 'applied';
 END $$;
 
 -- سقف سخت حق استفاده در خود پایگاه داده (D-P09): شمارش پس از قفل ردیف مستأجر در زمان commit؛ دو فعال‌سازی
 -- هم‌زمان در ۵/۵ نمی‌توانند هر دو بگذرند. TG_ARGV[0] = feature_key؛ بدون ردیف حق استفاده یا soft ← بدون مانع.
+-- شرکت آزمایشی تمرین انتقال داده (core.company.kind = 'rehearsal'؛ تصمیم مالک D3-3) رایگان و بیرون از سقف پلن است: نه
+-- خودش در core.companies شمرده می‌شود، نه شعبه و دستگاه آن در core.branches و core.devices.active.
 CREATE OR REPLACE FUNCTION core.entitlement_limit_check() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE v_key text := TG_ARGV[0]; v_limit bigint; v_count bigint;
@@ -3987,9 +4095,11 @@ BEGIN
     WHEN 'core.members.active' THEN (SELECT count(*) FROM core.tenant_membership m
                                        WHERE m.tenant_id = NEW.tenant_id AND m.status = 'active'
                                          AND NOT EXISTS (SELECT 1 FROM core.app_user u WHERE u.id = m.user_id AND u.kind = 'service'))
-    WHEN 'core.devices.active' THEN (SELECT count(*) FROM core.device x WHERE x.tenant_id = NEW.tenant_id AND x.status = 'active')
-    WHEN 'core.branches'       THEN (SELECT count(*) FROM core.branch x WHERE x.tenant_id = NEW.tenant_id AND x.is_active)
-    WHEN 'core.companies'      THEN (SELECT count(*) FROM core.company x WHERE x.tenant_id = NEW.tenant_id AND x.is_active)
+    WHEN 'core.devices.active' THEN (SELECT count(*) FROM core.device x JOIN core.company c ON c.tenant_id = x.tenant_id AND c.id = x.company_id
+                                       WHERE x.tenant_id = NEW.tenant_id AND x.status = 'active' AND c.kind = 'live')
+    WHEN 'core.branches'       THEN (SELECT count(*) FROM core.branch x JOIN core.company c ON c.tenant_id = x.tenant_id AND c.id = x.company_id
+                                       WHERE x.tenant_id = NEW.tenant_id AND x.is_active AND c.kind = 'live')
+    WHEN 'core.companies'      THEN (SELECT count(*) FROM core.company x WHERE x.tenant_id = NEW.tenant_id AND x.is_active AND x.kind = 'live')
   END;
   IF v_count > v_limit THEN
     PERFORM core.raise_hk('HK_CORE_ENTITLEMENT_LIMIT', format('%s: %s exceeds the plan limit %s', v_key, v_count, v_limit));
@@ -4251,7 +4361,8 @@ CREATE TRIGGER trg_guard BEFORE INSERT OR UPDATE ON core.print_template FOR EACH
 --   foreign_tenant_row: ردیفی که همین تراکنش با tenant_id دیگر نوشته است (xmin)؛
 --   dangling_fk: هر FK از ردیف‌های مستأجر مقصد که ردیف مقصد ندارد (FKها در replica بررسی نشده‌اند)؛
 --   audit:<problem>، number_gap، security_lint:<problem>.
--- قلاب‌های هر ماژول (ledger، inventory، tax، …؛ R-IMPORT) پس از این و پیش از COMMIT اجرا می‌شوند.
+-- قلاب‌های هر ماژول (ledger، inventory، tax، assistant، …؛ R-IMPORT) پیش از این تابع اجرا می‌شوند تا راستی‌آزمایی نهایی حالت
+-- پس از قلاب‌ها را بسنجد (RV-AST-01)؛ پس از آن فقط COMMIT.
 CREATE OR REPLACE FUNCTION core.import_verify(p_tenant uuid) RETURNS TABLE (object text, problem text)
 LANGUAGE plpgsql AS $$
 #variable_conflict use_column
@@ -4372,11 +4483,14 @@ END $$;
 -- =====================================================================
 -- ۲۰. زمان‌بند، پاک‌سازی (اجرا با hk_dispatcher؛ SECURITY INVOKER) و حل توکن (SECURITY DEFINER)
 -- =====================================================================
--- زمان‌بندی‌های سررسیده (قفل SKIP LOCKED تا پایان تراکنش زمان‌بند)
+-- زمان‌بندی‌های سررسیده (قفل SKIP LOCKED تا پایان تراکنش زمان‌بند). زمان‌بندی مستأجر غیر active/provisioning فقط وقتی
+-- سررسیده است که kind آن در core.tenant_write_allowlist با همان وضعیت باشد (RV-ARCH-03)؛ بقیه آتش نمی‌شوند و
+-- next_fire_at جلو نمی‌رود، پس پس از بازگشت به active طبق سیاست misfire یک بار اجرا می‌شوند.
 CREATE OR REPLACE FUNCTION core.schedule_due(p_limit integer DEFAULT 100) RETURNS SETOF core.job_schedule
 LANGUAGE sql AS $$
-  SELECT * FROM core.job_schedule WHERE is_enabled AND next_fire_at <= now()
-   ORDER BY next_fire_at LIMIT p_limit FOR UPDATE SKIP LOCKED
+  SELECT s.* FROM core.job_schedule s JOIN core.tenant tn ON tn.id = s.tenant_id
+   WHERE s.is_enabled AND s.next_fire_at <= now() AND core.tenant_executor_allowed('job', s.kind, tn.status)
+   ORDER BY s.next_fire_at LIMIT p_limit FOR UPDATE OF s SKIP LOCKED
 $$;
 
 -- یک نوبت: job با dedupe_key = '<schedule_id>:<fire_at به UTC با میکروثانیه>' (قرارداد ۰۱)، سپس پیشبرد next_fire_at.
@@ -4445,8 +4559,9 @@ LANGUAGE sql STABLE AS $$
 $$;
 CREATE OR REPLACE FUNCTION core.retention_period(p_tenant uuid, p_class text) RETURNS interval
 LANGUAGE sql STABLE AS $$
-  SELECT coalesce((SELECT o.period FROM core.retention_override o WHERE o.tenant_id = p_tenant AND o.class_code = p_class),
-                  (SELECT c.default_period FROM core.retention_class c WHERE c.code = p_class))
+  SELECT least(coalesce((SELECT o.period FROM core.retention_override o WHERE o.tenant_id = p_tenant AND o.class_code = p_class),
+                        c.default_period), c.max_period)
+    FROM core.retention_class c WHERE c.code = p_class
 $$;
 
 -- پاک‌سازی دوره‌ای دادهٔ گذرا (همهٔ مستأجرها؛ کار سیستمی maintenance.purge_ephemeral؛ hk_dispatcher).
@@ -4510,6 +4625,14 @@ BEGIN
   GET DIAGNOSTICS n = ROW_COUNT; r := r || jsonb_build_object('auth_event', n);
   DELETE FROM core.rate_limit_counter WHERE window_start < now() - interval '1 day';
   GET DIAGNOSTICS n = ROW_COUNT; r := r || jsonb_build_object('rate_limit_counter', n);
+  -- کارهای سیستمی پایان‌یافته (RV-ARCH-24): موفق پس از ۷ روز، ناموفق پس از ۹۰ روز؛ در حال اجرا (finished_at NULL) هرگز
+  DELETE FROM core.system_task_run WHERE (task, fire_at) IN (
+    SELECT x.task, x.fire_at FROM core.system_task_run x
+     WHERE x.finished_at IS NOT NULL
+       AND ((x.outcome = 'succeeded' AND x.finished_at < now() - interval '7 days')
+         OR (x.outcome = 'failed'    AND x.finished_at < now() - interval '90 days'))
+     LIMIT p_limit);
+  GET DIAGNOSTICS n = ROW_COUNT; r := r || jsonb_build_object('system_task_run', n);
   RETURN r;
 END $$;
 
@@ -4643,6 +4766,115 @@ COMMENT ON FUNCTION core.audit_checkpoint_create(boolean) IS
   'HK_DEFINER_REVIEWED: 2026-11-18 section 02; NOBYPASSRLS owner hk_audit_writer, writes only audit_checkpoint of app.tenant_id, fixed search_path';
 
 -- =====================================================================
+-- ۲۰-ب. حصار نوشتن مستأجر غیرفعال و تخلیه پیش از snapshot صدور (۰۱ §۴-۵-ج؛ RV-ARCH-07، RV-ARCH-03، RV-X2-09، D-05)
+-- =====================================================================
+-- لایهٔ ۱ (UoW، تراکنش READ ONLY) وضعیت را از نمای مسیریابی می‌خواند که تا ۳۰ ثانیه کهنه است؛ این حصار لایهٔ مرجع است
+-- و وضعیت را از خود core.tenant می‌خواند. تریگر سطح دستور (نه policy محدودکننده) تا هر دستور نوشتنی، حتی بی‌ردیف، خطای
+-- صریح 25006 بدهد (← 423 core.tenant.read_only). عبور:
+--   • بی‌زمینهٔ مستأجر (hk_dispatcher، نگهداری؛ RLS خودش نوشتن hk_app را رد می‌کند)، یا وضعیت active/provisioning؛
+--   • دستوری که تریگر دیگری اجرا کرده (pg_trigger_depth() > 1): دستور بیرونی‌اش پیش‌تر از همین حصار گذشته است؛ پس
+--     صف مرده، fan-out رویداد و تریگرهای ردیفی هزینهٔ دوباره ندارند و تصمیم دستور بیرونی را به ارث می‌برند؛
+--   • hk.tenant_write_scope (R-GUC؛ فقط UnitOfWork آن را تنظیم می‌کند) که پایگاه داده خودش می‌سنجد:
+--       'job:<id>'                    core.job همین مستأجر running با lock_token = app.job_lock_token؛ جدول core.job (تکمیل)
+--                                     برای هر kind، جدول دیگر فقط اگر kind ردیف write همین وضعیت در فهرست مجاز داشته باشد؛
+--       'delivery:<event>:<subscriber>' همان قاعده با core.outbox_delivery running و lease_owner = app.worker_id؛
+--       'route:<name>'                ردیف route همین وضعیت (هرگز exporting؛ مسیر را پایگاه داده نمی‌تواند بسنجد)؛
+--       'desired_state'               فقط درون core.apply_desired_state: ردیف حالت مطلوب همین مستأجر در همین تراکنش
+--                                     نوشته شده است (applied_at = now()؛ فقط آن تابع این جدول را می‌نویسد)؛
+--   • وگرنه RAISE 'HK_TENANT_READ_ONLY' با 25006. وضعیت archived فقط حوزهٔ desired_state را می‌پذیرد.
+-- معاف (هرگز تریگر ندارند): core.tenant (بی tenant_id)، core.tenant_desired_state و core.tenant_entitlement، چون
+-- apply_desired_state در هر وضعیتی باید بتواند مستأجر را برگرداند. نصب: core.enable_tenant_rls (پایه) برای هر جدول پس از
+-- این فایل، و حلقهٔ پایین برای جدول‌های core و پایه که پیش از این ساخته شده‌اند. lint: tenant_table_without_write_fence.
+CREATE OR REPLACE FUNCTION core.tenant_write_fence() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE v_tenant uuid := core.current_tenant_id(); v_status text; v_scope text; v_id uuid; v_sub text; v_ok boolean := false;
+        v_core_job boolean := TG_TABLE_SCHEMA = 'core' AND TG_TABLE_NAME = 'job';
+        v_core_delivery boolean := TG_TABLE_SCHEMA = 'core' AND TG_TABLE_NAME = 'outbox_delivery';
+BEGIN
+  IF v_tenant IS NULL OR pg_catalog.pg_trigger_depth() > 1 THEN RETURN NULL; END IF;
+  SELECT t.status INTO v_status FROM core.tenant t WHERE t.id = v_tenant;
+  IF v_status IN ('active','provisioning') THEN RETURN NULL; END IF;
+  v_scope := coalesce(current_setting('hk.tenant_write_scope', true), '');
+  IF v_scope = 'desired_state' THEN
+    v_ok := EXISTS (SELECT 1 FROM core.tenant_desired_state d WHERE d.tenant_id = v_tenant AND d.applied_at = now());
+  ELSIF v_status IN ('read_only','suspended','exporting') THEN
+    IF v_scope ~ '^job:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
+      v_id := substr(v_scope, 5)::uuid;
+      v_ok := EXISTS (SELECT 1 FROM core.job j
+                       WHERE j.tenant_id = v_tenant AND j.id = v_id AND j.status = 'running'
+                         AND j.lock_token::text = coalesce(current_setting('app.job_lock_token', true), '')
+                         AND (v_core_job OR core.tenant_executor_allowed('job', j.kind, v_status, true)));
+    ELSIF v_scope ~ '^delivery:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[a-z][a-z0-9_.:-]{2,120}$' THEN
+      v_id := substr(v_scope, 10, 36)::uuid;
+      v_sub := substr(v_scope, 47);
+      v_ok := EXISTS (SELECT 1 FROM core.outbox_delivery d
+                       WHERE d.tenant_id = v_tenant AND d.event_id = v_id AND d.subscriber = v_sub AND d.status = 'running'
+                         AND d.lease_owner = coalesce(current_setting('app.worker_id', true), '')
+                         AND (v_core_delivery OR core.tenant_executor_allowed('subscriber', v_sub, v_status, true)));
+    ELSIF v_scope LIKE 'route:%' AND v_status <> 'exporting' THEN
+      v_ok := core.tenant_executor_allowed('route', substr(v_scope, 7), v_status, true);
+    END IF;
+  END IF;
+  IF v_ok THEN RETURN NULL; END IF;
+  RAISE EXCEPTION 'HK_TENANT_READ_ONLY: tenant is %; % on %.% is not allowed (write scope: %)',
+    coalesce(v_status, 'unknown'), TG_OP, TG_TABLE_SCHEMA, TG_TABLE_NAME, coalesce(nullif(v_scope, ''), 'none')
+    USING ERRCODE = '25006';
+END $$;
+ALTER FUNCTION core.tenant_write_fence() OWNER TO hk_core_definer;
+REVOKE ALL ON FUNCTION core.tenant_write_fence() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION core.tenant_write_fence() TO hk_migrator;     -- CREATE TRIGGER در migrationها
+COMMENT ON FUNCTION core.tenant_write_fence() IS
+  'HK_DEFINER_REVIEWED: 2026-11-21 section 02; trigger only, NOBYPASSRLS owner, reads core.tenant/job/outbox_delivery/tenant_desired_state of app.tenant_id and the allowlist, writes nothing, fixed search_path, no dynamic SQL';
+GRANT SELECT (tenant_id, id, kind, status, lock_token) ON core.job TO hk_core_definer;
+GRANT SELECT (tenant_id, event_id, subscriber, status, lease_owner) ON core.outbox_delivery TO hk_core_definer;
+
+-- نصب روی جدول‌های مستأجری core و پایه که پیش از تابع ساخته شده‌اند (idempotent). جدول‌های ماژول‌های بعدی را
+-- core.enable_tenant_rls خودش حصار می‌کند؛ این حلقه فقط اسکیمای core را می‌پیماید تا اجرای دوبارهٔ این فایل روی پایگاه
+-- یکپارچه جدول ماژول دیگری را بی‌صدا تغییر ندهد (جدول بی‌حصار ماژول دیگر را security_lint گزارش می‌کند).
+DO $$
+DECLARE r record;
+BEGIN
+  FOR r IN SELECT c.oid::regclass AS rel
+             FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'core'
+             JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped
+            WHERE c.relkind IN ('r','p')
+              AND c.oid NOT IN ('core.tenant_desired_state'::regclass, 'core.tenant_entitlement'::regclass)
+              AND NOT EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid = c.oid AND t.tgname = 'trg_tenant_write_fence' AND NOT t.tgisinternal)
+  LOOP
+    EXECUTE format('CREATE TRIGGER trg_tenant_write_fence BEFORE INSERT OR UPDATE OR DELETE ON %s '
+                   'FOR EACH STATEMENT EXECUTE FUNCTION core.tenant_write_fence()', r.rel);
+  END LOOP;
+END $$;
+
+-- تخلیه (drain) پیش از snapshot صدور برای جابه‌جایی یا بستن حساب: پس از commit وضعیت exporting، کار core.export.build در
+-- تراکنش تازه‌ای که exporting را می‌بیند p_since := clock_timestamp() را ثبت و این تابع را صدا می‌زند. true وقتی هیچ backend
+-- کلاینت این پایگاه (جز خود فراخوان) تراکنشی آغازشده پیش از p_since ندارد، یعنی هر نویسنده‌ای که ممکن است حصار را با
+-- وضعیت active گذرانده باشد تمام شده است؛ false پس از p_timeout (← core.export.drain_timeout، قابل تکرار). مالک
+-- hk_stats_reader (NOLOGIN، عضو pg_read_all_stats، بی هیچ امتیاز جدولی) تا xact_start همهٔ backendها دیده شود. هیچ دادهٔ
+-- مستأجری نمی‌خواند؛ فقط شمارش. هر دور pg_stat_clear_snapshot() تا آمار تازه خوانده شود.
+CREATE OR REPLACE FUNCTION core.tenant_write_drain(p_since timestamptz, p_timeout interval) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE v_deadline timestamptz := clock_timestamp() + least(greatest(coalesce(p_timeout, interval '0'), interval '0'), interval '30 minutes');
+BEGIN
+  IF p_since IS NULL THEN RETURN false; END IF;
+  LOOP
+    PERFORM pg_catalog.pg_stat_clear_snapshot();
+    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_stat_activity a
+                    WHERE a.datname = pg_catalog.current_database() AND a.backend_type = 'client backend'
+                      AND a.pid <> pg_catalog.pg_backend_pid() AND a.xact_start < p_since) THEN
+      RETURN true;
+    END IF;
+    IF clock_timestamp() >= v_deadline THEN RETURN false; END IF;
+    PERFORM pg_catalog.pg_sleep(0.05);
+  END LOOP;
+END $$;
+ALTER FUNCTION core.tenant_write_drain(timestamptz, interval) OWNER TO hk_stats_reader;
+REVOKE ALL ON FUNCTION core.tenant_write_drain(timestamptz, interval) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION core.tenant_write_drain(timestamptz, interval) TO hk_app;
+COMMENT ON FUNCTION core.tenant_write_drain(timestamptz, interval) IS
+  'HK_DEFINER_REVIEWED: 2026-11-21 section 02; NOLOGIN owner hk_stats_reader (pg_read_all_stats only), counts backends of this database, returns boolean, reads no tenant data, fixed search_path, no dynamic SQL';
+
+-- =====================================================================
 -- ۲۱. بازرسی امنیتی ساختار (اجرا در CI؛ خروجی باید خالی باشد)
 -- =====================================================================
 -- فهرست اسکیماها و نقش‌ها از کاتالوگ می‌آید، نه فهرست ثابت (RV-IT-05): اسکیمای ماژول تازه (مثل assistant) و هر
@@ -4670,7 +4902,7 @@ WITH app_schemas AS (
     'core.permission','core.role_template','core.role_template_permission','core.field_guard','core.setting_def',
     'core.custom_field_entity','core.event_subscriber','core.event_subscription','core.job_queue','core.notification_category',
     'core.notification_template_def','core.export_table_registry','core.retention_class','core.print_model',
-    'core.print_template_def']) x
+    'core.print_template_def','core.tenant_write_allowlist']) x
 )
 SELECT name, 'rls_not_enabled_or_forced' FROM tenant_tables WHERE NOT relrowsecurity OR NOT relforcerowsecurity
 UNION ALL
@@ -4745,8 +4977,19 @@ SELECT r.schema_name || '.' || r.table_name || '.' || x, 'dispatcher_reads_secre
    AND has_column_privilege('hk_dispatcher', to_regclass(quote_ident(r.schema_name) || '.' || quote_ident(r.table_name)), x, 'SELECT')
 UNION ALL
 SELECT 'core.tenant.' || col, 'app_can_update_tenant_control_column'
-  FROM unnest(ARRAY['status','slug','deployment']) col
- WHERE has_column_privilege('hk_app', 'core.tenant', col, 'UPDATE')
+  FROM unnest(ARRAY['status','status_since','slug','deployment']) col
+ WHERE to_regclass('core.tenant') IS NOT NULL
+   AND EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = 'core.tenant'::regclass AND a.attname = col AND NOT a.attisdropped)
+   AND has_column_privilege('hk_app', 'core.tenant', col, 'UPDATE')
+UNION ALL
+-- حصار نوشتن مستأجر غیرفعال (۰۱ §۴-۵-ج، RV-ARCH-07): هر جدول مستأجری جز دو جدول حالت مطلوب، تریگر سطح دستور
+-- BEFORE INSERT OR UPDATE OR DELETE با core.tenant_write_fence() دارد
+SELECT name, 'tenant_table_without_write_fence' FROM tenant_tables t
+ WHERE to_regprocedure('core.tenant_write_fence()') IS NOT NULL
+   AND t.name NOT IN ('core.tenant_desired_state','core.tenant_entitlement')
+   AND NOT EXISTS (SELECT 1 FROM pg_trigger g
+                    WHERE g.tgrelid = t.oid AND NOT g.tgisinternal AND g.tgfoid = to_regprocedure('core.tenant_write_fence()')
+                      AND (g.tgtype & 1) = 0 AND (g.tgtype & 2) = 2 AND (g.tgtype & (4|8|16)) = (4|8|16))
 $$;
 
 -- =====================================================================
@@ -4868,22 +5111,29 @@ INSERT INTO core.setting_def (key, module, value_type, enum_values, min_value, m
   ('core.attachment.allow_unscanned',   'core', 'bool', NULL, NULL, NULL, '{tenant}', 'false', NULL, 'core.security.manage', 'setting.core.attachment.allow_unscanned', '1.0'),
   ('core.idempotency.retention_s',      'core', 'duration_s', NULL, 86400, 7776000, '{tenant}', '604800', NULL, 'core.setting.manage', 'setting.core.idempotency.retention_s', '1.0'),
   ('core.notification.sms_enabled',     'core', 'bool', NULL, NULL, NULL, '{tenant,company,branch}', 'true', NULL, 'core.setting.manage', 'setting.core.notification.sms_enabled', '1.0'),
+  -- D3-5: هشدار پیش از تمام شدن اعتبار پیامک خط پلتفرم (درصد مصرف از credit.sms_parts؛ هشدار دوم در ۹۵٪ ثابت)
+  ('core.notification.sms_credit_warn_percent', 'core', 'int', NULL, 50, 94, '{tenant}', '80', NULL, 'core.setting.manage', 'setting.core.notification.sms_credit_warn_percent', '1.0'),
   ('core.audit.business_hours',         'core', 'json', NULL, NULL, NULL, '{tenant,company,branch}', '{"start":"08:00","end":"20:00","weekend":[5]}', NULL, 'core.setting.manage', 'setting.core.audit.business_hours', '1.0')
 ON CONFLICT (key) DO NOTHING;
 
-INSERT INTO core.notification_category (code, module, is_mandatory, default_channels, description_key) VALUES
-  ('core.security',   'core', true,  '{in_app,sms}', 'ntf.core.security'),
-  ('core.approval',   'core', false, '{in_app}',     'ntf.core.approval'),
-  ('core.support',    'core', true,  '{in_app,sms}', 'ntf.core.support'),
-  ('core.system',     'core', false, '{in_app}',     'ntf.core.system')
+INSERT INTO core.notification_category (code, module, is_mandatory, is_security, default_channels, description_key) VALUES
+  ('core.security',   'core', true,  true,  '{in_app,sms}', 'ntf.core.security'),
+  ('core.approval',   'core', false, false, '{in_app}',     'ntf.core.approval'),
+  ('core.support',    'core', true,  false, '{in_app,sms}', 'ntf.core.support'),
+  ('core.system',     'core', false, false, '{in_app}',     'ntf.core.system'),
+  ('core.billing',    'core', true,  false, '{in_app}',     'ntf.core.billing')          -- D3-5: هشدار اعتبار پیامک
 ON CONFLICT DO NOTHING;
+-- اجرای دوباره روی پایگاه پیشین: دستهٔ امنیتی (D3-5) از روی کد، نه از اپ
+UPDATE core.notification_category SET is_security = true WHERE code = 'core.security' AND NOT is_security;
 
 INSERT INTO core.notification_template_def (code, category, channel, locale, subject, body, sms_pattern_code, variables, tenant_overridable) VALUES
   ('core.otp',                 'core.security', 'sms',    'fa-IR', NULL, 'کد ورود شما: {code}', 'hk-otp', '{code,otp_challenge_id}', false),
   ('core.new_login',           'core.security', 'in_app', 'fa-IR', 'ورود جدید', 'ورود جدید از {client} در {time}', NULL, '{client,time}', false),
   ('core.impersonation_start', 'core.support',  'in_app', 'fa-IR', 'دسترسی پشتیبانی', 'پشتیبان {staff} به دلیل «{reason}» تا {until} وارد حساب شد.', NULL, '{staff,reason,until}', false),
   ('core.approval_needed',     'core.approval', 'in_app', 'fa-IR', 'درخواست تأیید', '{subject} منتظر تأیید شماست.', NULL, '{subject}', true),
-  ('core.job_dead',            'core.system',   'in_app', 'fa-IR', 'خطای پردازش', 'کار {kind} پس از {attempts} تلاش متوقف شد.', NULL, '{kind,attempts}', true)
+  ('core.job_dead',            'core.system',   'in_app', 'fa-IR', 'خطای پردازش', 'کار {kind} پس از {attempts} تلاش متوقف شد.', NULL, '{kind,attempts}', true),
+  ('core.sms_credit_low',      'core.billing',  'in_app', 'fa-IR', 'اعتبار پیامک رو به پایان', '{percent} درصد اعتبار پیامک مصرف شده است ({remaining} بخش مانده). پس از تمام شدن اعتبار، پیامک‌های عادی تا شارژ دوباره ارسال نمی‌شوند؛ پیامک‌های امنیتی همیشه ارسال می‌شوند.', NULL, '{percent,remaining}', false),
+  ('core.sms_credit_exhausted', 'core.billing', 'in_app', 'fa-IR', 'اعتبار پیامک تمام شد', 'اعتبار پیامک تمام شده و {held} پیامک عادی تا شارژ دوباره در صف مانده است. پیامک‌های امنیتی همچنان ارسال می‌شوند.', NULL, '{held}', false)
 ON CONFLICT DO NOTHING;
 -- کد OTP فقط هنگام ارسال از otp_challenge_id (با کلید OTP بیرون از پایگاه داده) بازسازی می‌شود و ذخیره نمی‌شود (RV-CORE-03)
 UPDATE core.notification_template_def SET runtime_variables = '{code}' WHERE code = 'core.otp' AND runtime_variables <> '{code}';
@@ -4911,6 +5161,28 @@ INSERT INTO core.job_queue (queue, per_tenant_cap, description) VALUES
   ('moadian', 1, 'tax submissions; plus one per concurrency_key'), ('notify', 8, 'sms/email'), ('sync', 2, 'pos sync'),
   ('migration', 1, 'data migration'), ('webhook', 8, 'webhook delivery'), ('maintenance', 1, 'per-tenant maintenance')
 ON CONFLICT DO NOTHING;
+
+-- فهرست مجاز v1 مجری‌های مستأجر غیرفعال (۰۱ §۵-۶؛ RV-ARCH-03، RV-X2-09). نام‌ها همان kind/مشترک/مسیر کد است
+-- (اعلان: core.notification.send، که ۰۱ با نام core.notify.send آورده). هر افزوده بازبینی دونفرهٔ امنیتی دارد.
+INSERT INTO core.tenant_write_allowlist (executor_kind, name_pattern, mode, statuses, reason) VALUES
+  ('job',        'tax.moadian.%',                 'write', '{read_only,suspended}',           'legal deadline for invoices issued before the suspension'),
+  ('route',      'pos.sync.push',                 'write', '{read_only,suspended}',           'offline POS sales signed before the tenant left active must not be lost (06 INV-SYNC-14); stores the batch and enqueues pos.command.process'),
+  ('job',        'pos.command.process',           'write', '{read_only,suspended}',           'posts only commands with occurred_at <= core.tenant.status_since (sales invoice, Moadian document, treasury receipt in one UoW); later ones go to review'),
+  ('job',        'core.export.%',                 'write', '{read_only,suspended,exporting}', 'data export is always available; core.export.build drains writers before its snapshot'),
+  ('job',        'core.diagnostics.%',            'write', '{read_only,suspended}',           'support diagnostics'),
+  ('job',        'core.audit.verify',             'write', '{read_only,suspended}',           'core bookkeeping rows only (audit checkpoint)'),
+  ('job',        'core.job.dead_letter_notify',   'write', '{read_only,suspended}',           'core bookkeeping rows only (dead-letter event and notice)'),
+  ('job',        'core.notification.send',        'write', '{read_only,suspended}',           'core bookkeeping rows only (notification status); security messages are always sent (D3-5)'),
+  ('subscriber', 'uplink',                        'write', '{read_only,suspended,exporting}', 'usage and health of committed events must reach the control plane; writes only core.outbox_delivery, which is not exported'),
+  ('subscriber', 'core.webhooks',                 'write', '{read_only,suspended}',           'deliver events committed before the suspension'),
+  ('subscriber', 'platform_link.audit_anchor',    'write', '{read_only,suspended}',           'deliver audit anchors committed before the suspension'),
+  ('subscriber', 'core.authz.cache_invalidate',   'write', '{read_only,suspended}',           'deliver authorization changes committed before the suspension'),
+  ('route',      'core.export.request',           'write', '{read_only,suspended}',           'a tenant may always request its data export'),
+  ('route',      'core.billing.portal_claim',     'write', '{read_only,suspended}',           'sign-in to the subscription payment portal to pay and reactivate'),
+  ('job',        'reports.%.export',              'read',  '{read_only,suspended}',           'reports and Excel/PDF exports; a tenant in dunning can still see its data'),
+  ('job',        'ledger.report.%',               'read',  '{read_only,suspended}',           'ledger reports; a tenant in dunning can still see its data')
+ON CONFLICT (executor_kind, name_pattern) DO UPDATE
+  SET mode = EXCLUDED.mode, statuses = EXCLUDED.statuses, reason = EXCLUDED.reason;
 
 INSERT INTO core.retention_class (code, basis, default_period, rules_param_key, min_period, action, description_key) VALUES
   ('accounting_records', 'fiscal_year_end', NULL, 'retention.accounting_records.years', NULL, 'archive_then_delete', 'ret.accounting_records'),
@@ -4998,8 +5270,10 @@ UPDATE core.export_table_registry SET secret_columns = '{response_body,response_
 GRANT SELECT ON core.permission, core.role_template, core.role_template_permission, core.field_guard,
                 core.setting_def, core.custom_field_entity, core.event_subscriber, core.event_subscription,
                 core.job_queue, core.notification_category, core.notification_template_def,
-                core.export_table_registry, core.retention_class, core.print_model, core.print_template_def
+                core.export_table_registry, core.retention_class, core.print_model, core.print_template_def,
+                core.tenant_write_allowlist
   TO hk_app, hk_readonly, hk_dispatcher;
+GRANT SELECT ON core.tenant_write_allowlist TO hk_core_definer;
 
 -- فقط‌افزودنی: SELECT, INSERT
 GRANT SELECT, INSERT ON core.audit_log, core.audit_anchor,
@@ -5054,7 +5328,7 @@ GRANT SELECT (tenant_id, id, expires_at), DELETE ON core.idempotency_key TO hk_d
 GRANT DELETE ON core.outbox_delivery TO hk_dispatcher;
 GRANT SELECT, INSERT, UPDATE, DELETE ON core.rate_limit_counter TO hk_dispatcher;
 GRANT SELECT (id, slug, status) ON core.tenant TO hk_dispatcher;
-GRANT SELECT, INSERT, UPDATE ON core.system_task_run TO hk_dispatcher;
+GRANT SELECT, INSERT, UPDATE, DELETE ON core.system_task_run TO hk_dispatcher;     -- DELETE: purge_ephemeral (RV-ARCH-24)
 GRANT SELECT, INSERT, UPDATE ON core.outbox_claim_cursor TO hk_dispatcher;
 GRANT SELECT (tenant_id, scope, released_at) ON core.legal_hold TO hk_dispatcher;
 GRANT SELECT (tenant_id, class_code, period) ON core.retention_override TO hk_dispatcher;
@@ -5133,4 +5407,5 @@ BEGIN
   END LOOP;
 END $$;
 GRANT EXECUTE ON FUNCTION core.raise_hk(text, text), core.job_backoff_seconds(integer, integer, integer),
-                          core.current_tenant_id(), core.current_user_id() TO hk_dispatcher;
+                          core.current_tenant_id(), core.current_user_id(),
+                          core.tenant_executor_allowed(text, text, text, boolean) TO hk_dispatcher;

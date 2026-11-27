@@ -481,19 +481,9 @@ BEGIN
   END IF;
 END $$;
 
--- محافظ عمومی: ستون‌های فهرست‌شده پس از درج تغییرناپذیرند (نام ستون‌ها در TG_ARGV).
--- نکته: ستون‌های GENERATED در NEW تریگر BEFORE هنوز محاسبه نشده‌اند؛ مقایسهٔ to_jsonb باید آن‌ها را کنار بگذارد.
-CREATE OR REPLACE FUNCTION treasury.freeze_columns() RETURNS trigger
-LANGUAGE plpgsql AS $$
-DECLARE c text; o jsonb := to_jsonb(OLD); n jsonb := to_jsonb(NEW);
-BEGIN
-  FOREACH c IN ARRAY TG_ARGV LOOP
-    IF (o -> c) IS DISTINCT FROM (n -> c) THEN
-      PERFORM core.raise_hk('HK_TRS_IMMUTABLE_FIELD', format('%s.%s.%s cannot change after creation', TG_TABLE_SCHEMA, TG_TABLE_NAME, c));
-    END IF;
-  END LOOP;
-  RETURN NEW;
-END $$;
+-- محافظ عمومی «ستون‌های فهرست‌شده پس از درج تغییرناپذیرند» به core منتقل شد (core.freeze_columns، 06:CR-T12 انجام‌شده در ۰۲).
+-- نسخهٔ قدیمی treasury هیچ تریگری نداشت (کد مرده؛ محل جهش‌ناپذیر گام mutation:treasury_pos) و برداشته می‌شود.
+DROP FUNCTION IF EXISTS treasury.freeze_columns();
 
 -- =====================================================================
 -- ۴. منابع وجه: حساب بانکی، صندوق، تنخواه، پایانهٔ کارتخوان، حساب درگاه
@@ -606,7 +596,8 @@ CREATE TABLE IF NOT EXISTS treasury.petty_cash_fund (
 );
 SELECT core.enable_tenant_rls('treasury.petty_cash_fund');
 
--- پایانهٔ کارتخوان (دستگاه PSP؛ نوع بُعد «pos_terminal» در دفتر کل). با pos.terminal (ایستگاه صندوق) فرق دارد.
+-- پایانهٔ کارتخوان (دستگاه PSP؛ نوع بُعد «card_terminal» در دفتر کل، تا تغییر نام ledger «pos_terminal»؛ CR-T10).
+-- با pos.terminal (ایستگاه صندوق) فرق دارد.
 CREATE TABLE IF NOT EXISTS treasury.card_terminal (
   tenant_id                   uuid NOT NULL REFERENCES core.tenant(id),
   id                          uuid NOT NULL DEFAULT uuidv7(),
@@ -699,6 +690,7 @@ CREATE TABLE IF NOT EXISTS treasury.money_document (
   input_amount_unit    core.amount_unit,
   description          text,
   approval_request_id  uuid,
+  approval_subject     text NOT NULL DEFAULT 'treasury.money_document' CHECK (approval_subject = 'treasury.money_document'),
   posted_by            uuid,
   posted_at            timestamptz,
   created_by           uuid,
@@ -714,7 +706,8 @@ CREATE TABLE IF NOT EXISTS treasury.money_document (
   FOREIGN KEY (tenant_id, number_issued_id) REFERENCES core.number_issued(tenant_id, id),
   FOREIGN KEY (tenant_id, company_id, journal_id) REFERENCES ledger.journal(tenant_id, company_id, id),
   FOREIGN KEY (tenant_id, company_id, cancel_journal_id) REFERENCES ledger.journal(tenant_id, company_id, id),
-  FOREIGN KEY (tenant_id, approval_request_id) REFERENCES core.approval_request(tenant_id, id),
+  -- قرارداد RV-CORE-26: تأیید «همین سند» (FK چهارستونی)؛ وضعیت approved در ثبت با core.approval_assert_approved (money_document_post_guard)
+  FOREIGN KEY (tenant_id, approval_request_id, approval_subject, id) REFERENCES core.approval_request(tenant_id, id, subject_type, subject_id),
   FOREIGN KEY (tenant_id, posted_by) REFERENCES core.tenant_membership(tenant_id, user_id),
   FOREIGN KEY (tenant_id, created_by) REFERENCES core.tenant_membership(tenant_id, user_id),
   CONSTRAINT money_doc_posted_cols CHECK ((status IN ('posted','cancelled'))
@@ -996,6 +989,7 @@ CREATE TABLE IF NOT EXISTS treasury.petty_cash_claim (
   approved_by                 uuid,
   approved_at                 timestamptz,
   approval_request_id         uuid,
+  approval_subject            text NOT NULL DEFAULT 'treasury.petty_cash_claim' CHECK (approval_subject = 'treasury.petty_cash_claim'),
   number_issued_id            uuid,
   doc_no                      text,
   journal_id                  uuid,
@@ -1012,7 +1006,8 @@ CREATE TABLE IF NOT EXISTS treasury.petty_cash_claim (
   FOREIGN KEY (tenant_id, company_id, fund_id) REFERENCES treasury.petty_cash_fund(tenant_id, company_id, id),
   FOREIGN KEY (tenant_id, submitted_by) REFERENCES core.tenant_membership(tenant_id, user_id),
   FOREIGN KEY (tenant_id, approved_by) REFERENCES core.tenant_membership(tenant_id, user_id),
-  FOREIGN KEY (tenant_id, approval_request_id) REFERENCES core.approval_request(tenant_id, id),
+  -- قرارداد RV-CORE-26: FK چهارستونی به تأیید همین صورت‌خرج؛ approved در تأیید و ثبت با core.approval_assert_approved
+  FOREIGN KEY (tenant_id, approval_request_id, approval_subject, id) REFERENCES core.approval_request(tenant_id, id, subject_type, subject_id),
   FOREIGN KEY (tenant_id, number_issued_id) REFERENCES core.number_issued(tenant_id, id),
   FOREIGN KEY (tenant_id, company_id, journal_id) REFERENCES ledger.journal(tenant_id, company_id, id),
   FOREIGN KEY (tenant_id, replenished_by_transfer_id) REFERENCES treasury.fund_transfer(tenant_id, id),
@@ -2055,10 +2050,20 @@ END $$;
 DROP TRIGGER IF EXISTS trg_guard ON treasury.bank_account;
 CREATE TRIGGER trg_guard BEFORE INSERT OR UPDATE ON treasury.bank_account FOR EACH ROW EXECUTE FUNCTION treasury.bank_account_guard();
 
+-- کد نوع بُعد «پایانهٔ کارتخوان» در ledger (CR-T10): پس از تغییر نام ledger «card_terminal» است و تا آن زمان کد قدیمی
+-- «pos_terminal» (که با بُعد دامنهٔ مجوز pos_terminal = ایستگاه صندوق اشتباه می‌شد). treasury نام را از کاتالوگ ledger می‌خواند، پس
+-- تغییر نام ledger در یک گام و بی‌تغییر این فایل اعمال می‌شود و پس از آن فقط card_terminal پذیرفته است.
+CREATE OR REPLACE FUNCTION treasury.card_terminal_dim_code() RETURNS text
+LANGUAGE sql STABLE AS $$
+  SELECT CASE WHEN EXISTS (SELECT 1 FROM ledger.dimension_type_catalog c WHERE c.code = 'card_terminal') THEN 'card_terminal'
+              ELSE 'pos_terminal' END
+$$;
+
 CREATE OR REPLACE FUNCTION treasury.fund_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
-  PERFORM treasury.assert_fund_dimension(NEW.tenant_id, NEW.dimension_value_id, TG_ARGV[0], NEW.id);
+  PERFORM treasury.assert_fund_dimension(NEW.tenant_id, NEW.dimension_value_id,
+                                         CASE TG_ARGV[0] WHEN 'card_terminal' THEN treasury.card_terminal_dim_code() ELSE TG_ARGV[0] END, NEW.id);
   IF TG_OP = 'UPDATE' AND NEW.company_id IS DISTINCT FROM OLD.company_id THEN
     PERFORM core.raise_hk('HK_TRS_IMMUTABLE_FIELD', format('%s company cannot change', TG_TABLE_NAME));
   END IF;
@@ -2069,7 +2074,7 @@ CREATE TRIGGER trg_guard BEFORE INSERT OR UPDATE ON treasury.cash_box FOR EACH R
 DROP TRIGGER IF EXISTS trg_guard ON treasury.petty_cash_fund;
 CREATE TRIGGER trg_guard BEFORE INSERT OR UPDATE ON treasury.petty_cash_fund FOR EACH ROW EXECUTE FUNCTION treasury.fund_guard('petty_cash');
 DROP TRIGGER IF EXISTS trg_guard ON treasury.card_terminal;
-CREATE TRIGGER trg_guard BEFORE INSERT OR UPDATE ON treasury.card_terminal FOR EACH ROW EXECUTE FUNCTION treasury.fund_guard('pos_terminal');
+CREATE TRIGGER trg_guard BEFORE INSERT OR UPDATE ON treasury.card_terminal FOR EACH ROW EXECUTE FUNCTION treasury.fund_guard('card_terminal');
 
 CREATE OR REPLACE FUNCTION treasury.gateway_account_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -2117,6 +2122,30 @@ BEGIN
 END $$;
 DROP TRIGGER IF EXISTS trg_guard ON treasury.money_document;
 CREATE TRIGGER trg_guard BEFORE UPDATE OR DELETE ON treasury.money_document FOR EACH ROW EXECUTE FUNCTION treasury.money_document_guard();
+
+-- تأیید «همین سند» در لحظهٔ قطعی شدن (قرارداد RV-CORE-26): اگر سند درخواست تأیید دارد، ورود به یکی از وضعیت‌های TG_ARGV[0]
+-- (فهرست با ویرگول) فقط وقتی مجاز است که آن درخواست approved و مال همین سند باشد (core.approval_assert_approved؛
+-- HK_APPROVAL_NOT_FOUND / HK_APPROVAL_REQUIRED). FK چهارستونی (approval_request_id, approval_subject, id) نوع و شناسهٔ موضوع را
+-- ساختاری می‌کند؛ این تریگر وضعیت را در همان تراکنش ثبت می‌سنجد (درخواستی که بعداً رد یا لغو شود سند ثبت‌شده را عوض نمی‌کند).
+CREATE OR REPLACE FUNCTION treasury.approval_post_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE j jsonb := to_jsonb(NEW); o jsonb;
+BEGIN
+  IF (j ->> 'approval_request_id') IS NULL OR NOT ((j ->> 'status') = ANY (string_to_array(TG_ARGV[0], ','))) THEN
+    RETURN NEW;
+  END IF;
+  IF TG_OP = 'UPDATE' THEN
+    o := to_jsonb(OLD);
+    IF (o ->> 'status') IS NOT DISTINCT FROM (j ->> 'status') AND (o ->> 'approval_request_id') IS NOT DISTINCT FROM (j ->> 'approval_request_id') THEN
+      RETURN NEW;
+    END IF;
+  END IF;
+  PERFORM core.approval_assert_approved((j ->> 'approval_request_id')::uuid, j ->> 'approval_subject', (j ->> 'id')::uuid);
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS trg_approval ON treasury.money_document;
+CREATE TRIGGER trg_approval BEFORE INSERT OR UPDATE OF status, approval_request_id ON treasury.money_document
+  FOR EACH ROW EXECUTE FUNCTION treasury.approval_post_guard('posted');
 
 -- در commit: سند ثبت‌شده دست‌کم یک ابزار و یک طرف دارد و جمع هر دو برابر مبلغ سند است
 CREATE OR REPLACE FUNCTION treasury.money_document_check() RETURNS trigger
@@ -2524,6 +2553,9 @@ BEGIN
 END $$;
 DROP TRIGGER IF EXISTS trg_guard ON treasury.petty_cash_claim;
 CREATE TRIGGER trg_guard BEFORE UPDATE OR DELETE ON treasury.petty_cash_claim FOR EACH ROW EXECUTE FUNCTION treasury.petty_claim_guard();
+DROP TRIGGER IF EXISTS trg_approval ON treasury.petty_cash_claim;
+CREATE TRIGGER trg_approval BEFORE INSERT OR UPDATE OF status, approval_request_id ON treasury.petty_cash_claim
+  FOR EACH ROW EXECUTE FUNCTION treasury.approval_post_guard('approved,posted');
 
 CREATE OR REPLACE FUNCTION treasury.petty_claim_check() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -2802,7 +2834,8 @@ BEGIN
       PERFORM core.raise_hk('HK_CHQ_HOLDING', 'holding account/amount must be set exactly for holding states and equal the outstanding amount');
     END IF;
     -- سند گذار از خود همین چک (یا سند دریافت/پرداخت یا واگذاری گروهی آن) است و اگر ارزش چک به حساب یا بُعد تازه‌ای
-    -- رفته باشد، سطر بدهکار همان حساب نگهداری با همان بُعد و همان مبلغ را دارد (RV-IT2-10، INV-CHQ-04)
+    -- رفته باشد، سطر همان حساب نگهداری با همان بُعد و همان مبلغ را در سمت ماهیت آن حساب دارد: بدهکار برای اسناد دریافتنی، در جریان
+    -- وصول، برگشتی و بلندمدت (ماهیت debit)، بستانکار برای اسناد پرداختنی جاری و بلندمدت (ماهیت credit؛ RV-TP-24) (RV-IT2-10، INV-CHQ-04)
     IF NEW.journal_id IS NOT NULL THEN
       SELECT * INTO j FROM ledger.journal WHERE tenant_id = NEW.tenant_id AND id = NEW.journal_id;
       SELECT * INTO prv FROM treasury.cheque_event WHERE tenant_id = NEW.tenant_id AND cheque_id = NEW.cheque_id AND seq = NEW.seq - 1;
@@ -2813,15 +2846,16 @@ BEGIN
          OR (NEW.holding_account_id IS NOT NULL
              AND (NEW.seq = 1 OR (NEW.holding_account_id, NEW.holding_dim_value_id) IS DISTINCT FROM (prv.holding_account_id, prv.holding_dim_value_id))
              AND NOT EXISTS (SELECT 1 FROM ledger.journal_line l
+                               JOIN ledger.account ha ON ha.tenant_id = l.tenant_id AND ha.id = l.account_id
                                LEFT JOIN ledger.dimension_value dv ON dv.tenant_id = l.tenant_id AND dv.id = l.dim1_id
                               WHERE l.tenant_id = NEW.tenant_id AND l.journal_id = j.id AND l.account_id = NEW.holding_account_id
-                                AND l.debit_base = NEW.holding_amount_base
+                                AND (CASE WHEN ha.nature = 'credit' THEN l.credit_base ELSE l.debit_base END) = NEW.holding_amount_base
                                 AND (NEW.holding_dim_value_id IS NULL
                                      OR coalesce(dv.merged_into_id, dv.id) = (SELECT coalesce(h.merged_into_id, h.id) FROM ledger.dimension_value h
                                                                               WHERE h.tenant_id = NEW.tenant_id AND h.id = NEW.holding_dim_value_id))
                                 AND (j.source_doc_id = c.id OR l.source_line_ref IS NULL OR l.source_line_ref = 'chq:' || c.id))) THEN
         PERFORM core.raise_hk('HK_CHQ_JOURNAL_SOURCE',
-          format('journal of transition %s must come from treasury for this cheque (or its document/batch) and debit the holding account %s', t.code, NEW.holding_account_id));
+          format('journal of transition %s must come from treasury for this cheque (or its document/batch) and post the holding account %s on its normal side', t.code, NEW.holding_account_id));
       END IF;
     END IF;
   ELSE
@@ -3411,7 +3445,8 @@ CREATE OR REPLACE VIEW treasury.v_card_clearing_aging WITH (security_invoker = t
    WHERE t.status = 'approved' AND t.settlement_id IS NULL
    GROUP BY 1, 2, 3, 4;
 
--- زیردفتر چک برای ledger.check_control_accounts: وضعیت هر چک در تاریخ = آخرین رویداد تا آن تاریخ (تاریخ رویدادها یکنواخت است)
+-- زیردفتر چک برای ledger.check_control_accounts: وضعیت هر چک در تاریخ = آخرین رویداد تا آن تاریخ (تاریخ رویدادها یکنواخت است).
+-- مانده با علامت GL (بدهکار − بستانکار): مبلغ نگهداری در حساب با ماهیت credit (اسناد پرداختنی ۳۱۰۲ و بلندمدت ۴۱۰۳) منفی است (RV-TP-24)
 CREATE OR REPLACE FUNCTION treasury.cheque_holdings(p_kind text, p_company_id uuid, p_as_of date)
 RETURNS TABLE (account_id uuid, dim_value_id uuid, currency char(3), balance_base numeric, balance_txn numeric)
 LANGUAGE sql STABLE AS $$
@@ -3427,7 +3462,8 @@ LANGUAGE sql STABLE AS $$
          OR (p_kind = 'guarantee_given'    AND c.direction = 'issued'   AND c.purpose = 'guarantee'))
      ORDER BY e.cheque_id, e.seq DESC)
   SELECT l.holding_account_id, coalesce(dv.merged_into_id, dv.id), l.currency,
-         sum(l.holding_amount_base), sum(l.holding_amount)
+         sum(CASE WHEN a.nature = 'credit' THEN -1 ELSE 1 END * l.holding_amount_base),
+         sum(CASE WHEN a.nature = 'credit' THEN -1 ELSE 1 END * l.holding_amount)
     FROM last_ev l
     JOIN ledger.account a ON a.id = l.holding_account_id AND a.subledger_kind = p_kind
     LEFT JOIN ledger.dimension_value dv ON dv.id = l.holding_dim_value_id
@@ -3472,6 +3508,53 @@ LANGUAGE sql STABLE AS $$
    GROUP BY 1, 2, 3
 $$;
 
+-- ---------- جریان‌های ثبت و آمادگی نگاشت (تصمیم مالک D3-7؛ ledger D-L30) ----------
+-- هر عملیات treasury و pos پیش از شروع (نه هنگام ثبت) کلیدهای ثبت خودش را با ledger.mapping_gaps می‌سنجد. با سرفصل پیش‌فرض
+-- ir.general همهٔ جریان‌ها بی‌تنظیم آماده‌اند (آزمون T39)؛ اگر حسابدار نگاشتی را برداشته یا ماژول را بی‌نگاشت فعال کرده باشد، عملیات
+-- با «کار راه‌اندازی» (problem و detail همان mapping_gaps) پیشاپیش متوقف می‌شود. فهرست کد است (R-REF، بی جدول)؛ کلید طرف شخص
+-- بر اساس نقش (customer/supplier/employee) و کلید هدف برگشت چک (bounce_target) همه در فهرست جریان آمده‌اند.
+CREATE OR REPLACE FUNCTION treasury.posting_flows() RETURNS TABLE (flow text, posting_keys text[])
+LANGUAGE sql IMMUTABLE AS $$
+  VALUES
+    ('treasury.receipt',         ARRAY['treasury.cash','treasury.bank','treasury.card_clearing','treasury.cheque_receivable',
+                                       'sales.receivable','purchase.payable','payroll.salary_payable','sales.customer_advance']),
+    ('treasury.payment',         ARRAY['treasury.cash','treasury.bank','treasury.cheque_payable','purchase.payable','sales.receivable',
+                                       'payroll.salary_payable','purchase.supplier_advance']),
+    ('treasury.transfer',        ARRAY['treasury.cash','treasury.bank','treasury.petty_cash','treasury.cash_in_transit']),
+    ('treasury.cash_count',      ARRAY['treasury.cash','treasury.cash_over_short']),
+    ('treasury.petty_cash',      ARRAY['treasury.petty_cash','tax.vat_receivable']),
+    ('treasury.cheque_received', ARRAY['treasury.cheque_receivable','treasury.cheque_receivable_lt','treasury.cheque_in_collection',
+                                       'treasury.cheque_bounced','treasury.cheque_protest_cost','treasury.bank','treasury.cash',
+                                       'sales.receivable']),
+    ('treasury.cheque_issued',   ARRAY['treasury.cheque_payable','treasury.cheque_payable_lt','treasury.bank','purchase.payable']),
+    ('treasury.guarantee',       ARRAY['treasury.guarantee_received','treasury.guarantee_received_contra','treasury.guarantee_given',
+                                       'treasury.guarantee_given_contra']),
+    ('treasury.card_settlement', ARRAY['treasury.card_clearing','treasury.bank','treasury.bank_fee']),
+    ('treasury.gateway',         ARRAY['treasury.gateway_clearing','treasury.bank','treasury.bank_fee','sales.receivable']),
+    ('treasury.bank_statement',  ARRAY['treasury.bank','treasury.bank_fee','treasury.bank_interest_income','treasury.unidentified_receipt']),
+    ('treasury.allocation',      ARRAY['ledger.fx.realized_gain','ledger.fx.realized_loss','sales.receivable','purchase.payable',
+                                       'sales.customer_advance','purchase.supplier_advance']),
+    ('treasury.write_off',       ARRAY['treasury.bad_debt_expense','sales.receivable']),
+    ('treasury.fx_revaluation',  ARRAY['ledger.fx.unrealized_gain','ledger.fx.unrealized_loss']),
+    ('pos.ticket',               ARRAY['treasury.cash','treasury.card_clearing','treasury.bank','sales.receivable','pos.tips_payable',
+                                       'treasury.cash_over_short']),
+    ('pos.shift_close',          ARRAY['treasury.cash','treasury.cash_over_short'])
+$$;
+
+-- کار راه‌اندازی جریان‌ها (p_flows = NULL: همه): هر کلیدی که شرکت از p_on به بعد نگاشت پیش‌فرض قابل‌ثبت ندارد، و جریان ناشناخته
+CREATE OR REPLACE FUNCTION treasury.flow_setup_tasks(p_company_id uuid, p_flows text[] DEFAULT NULL, p_on date DEFAULT current_date)
+RETURNS TABLE (flow text, posting_key text, problem text, detail text)
+LANGUAGE sql STABLE AS $$
+  SELECT f.flow, g.posting_key, g.problem, g.detail
+    FROM treasury.posting_flows() f
+    CROSS JOIN LATERAL ledger.mapping_gaps(p_company_id, p_on, f.posting_keys) g
+   WHERE p_flows IS NULL OR f.flow = ANY (p_flows)
+  UNION ALL
+  SELECT u.flow, NULL, 'unknown_flow', NULL FROM unnest(p_flows) AS u(flow)
+   WHERE NOT EXISTS (SELECT 1 FROM treasury.posting_flows() f WHERE f.flow = u.flow)
+  ORDER BY 1, 2, 3
+$$;
+
 -- =====================================================================
 -- ۱۳. صندوق فروشگاهی (pos) — کاتالوگ نوع فرمان
 -- =====================================================================
@@ -3495,7 +3578,6 @@ INSERT INTO pos.command_type (type, schema_version, money_moving, requires_shift
   ('cash.moved',              1, true,  true,  true,  false, 'pay-in, pay-out, drop or pickup of drawer cash', '1.0'),
   ('sale.completed',          1, true,  true,  true,  false, 'completed sale ticket with lines and payments', '1.0'),
   ('return.completed',        1, true,  true,  true,  false, 'return ticket referencing original lines', '1.0'),
-  ('exchange.completed',      1, true,  true,  true,  false, 'exchange ticket (return + sale lines, net payment)', '1.0'),
   ('order.upserted',          1, false, false, true,  false, 'open order (table/hold) full state with version', '1.0'),
   ('order.voided',            1, false, false, true,  false, 'void open order (reason; kitchen-sent lines become waste)', '1.0'),
   ('kitchen.sent',            1, false, false, true,  false, 'lines/course fired to preparation stations', '1.0'),
@@ -3690,7 +3772,9 @@ CREATE TABLE IF NOT EXISTS pos.cash_movement (
   amount             core.amount NOT NULL CHECK (amount > 0),
   reason             text NOT NULL CHECK (char_length(reason) BETWEEN 3 AND 300),
   occurred_at        timestamptz NOT NULL,
-  posting_key        text REFERENCES ledger.posting_key(key),
+  -- تنها یال پایگاه داده‌ای pos → ledger: کاتالوگ سراسری کد (استثنای برچسب‌دار DAG، R-XFK بند ۵؛ RV-ARCH-08). کد pos هرگز ledger را
+  -- import نمی‌کند (INV-POS-14)؛ treasury سند ورود/خروج نقد را ثبت می‌کند. نام R-XFK-3 همان نامی است که 99_cross_fk برچسب می‌زند.
+  posting_key        text CONSTRAINT fk_cash_movement__ledger_posting_key REFERENCES ledger.posting_key(key),
   target_cash_box_id uuid,
   money_document_id  uuid,
   fund_transfer_id   uuid,
@@ -4186,8 +4270,12 @@ CREATE TABLE IF NOT EXISTS pos.open_order_line (
 );
 SELECT core.enable_tenant_rls('pos.open_order_line');
 
--- رسید (فروش، مرجوعی، تعویض). فقط از روی فرمان امضاشدهٔ دستگاه ساخته می‌شود و تغییرناپذیر است؛
+-- رسید (فروش یا مرجوعی). فقط از روی فرمان امضاشدهٔ دستگاه ساخته می‌شود و تغییرناپذیر است؛
 -- فقط ستون‌های ثبت (سند فروش، سند دریافت، سند مالیاتی، وضعیت ثبت) یک‌بار پر می‌شوند.
+-- شمارهٔ رسید همان شمارهٔ قانونی فاکتور فروش در دفاتر و سامانهٔ مؤدیان است (تصمیم مالک D3-6): از سری بی‌فاصله و پیشونددار
+-- همان دستگاه (core.number_record_external) و فاکتور صندوق همان number_issued_id را دارد (ticket_guard؛ RV-IT2-06).
+-- تعویض = دو رسید پیوسته با exchange_ref مشترک: اول مرجوعی، سپس فروش؛ هر کدام شماره، فاکتور و سند مؤدیان خودش را دارد و
+-- اعتبار مرجوعی با پرداخت exchange_credit در فروش تسویهٔ خالص می‌شود (CR-C18، RV-X2-04؛ ticket_check).
 CREATE TABLE IF NOT EXISTS pos.ticket (
   tenant_id               uuid NOT NULL REFERENCES core.tenant(id),
   id                      uuid NOT NULL,                  -- UUIDv7 ساخت دستگاه
@@ -4199,13 +4287,14 @@ CREATE TABLE IF NOT EXISTS pos.ticket (
   device_id               uuid NOT NULL,
   cmd_id                  uuid NOT NULL,
   created_xact            xid8 NOT NULL DEFAULT pg_current_xact_id(),
-  kind                    text NOT NULL CHECK (kind IN ('sale','return','exchange')),
+  kind                    text NOT NULL CHECK (kind IN ('sale','return')),
   order_type              text NOT NULL CHECK (order_type IN ('retail','dine_in','takeaway','delivery')),
   open_order_id           uuid,
   table_id                uuid,
   ticket_no               text NOT NULL CHECK (char_length(ticket_no) BETWEEN 1 AND 100),
   number_issued_id        uuid NOT NULL,
   original_ticket_id      uuid,
+  exchange_ref            uuid,                           -- شناسهٔ مشترک دو رسید یک تعویض (مرجوعی + فروش؛ CR-C18)
   customer_party_id       uuid NOT NULL,
   price_list_id           uuid,
   prices_snapshot_version bigint,
@@ -4257,7 +4346,7 @@ CREATE TABLE IF NOT EXISTS pos.ticket (
   FOREIGN KEY (tenant_id, offline_session_id) REFERENCES pos.offline_session(tenant_id, id),
   FOREIGN KEY (tenant_id, cashier_user_id) REFERENCES core.tenant_membership(tenant_id, user_id),
   FOREIGN KEY (tenant_id, company_id, money_document_id) REFERENCES treasury.money_document(tenant_id, company_id, id),
-  CONSTRAINT ticket_original CHECK ((kind <> 'sale' OR original_ticket_id IS NULL) AND (kind <> 'exchange' OR original_ticket_id IS NOT NULL)),
+  CONSTRAINT ticket_original CHECK (kind <> 'sale' OR original_ticket_id IS NULL),
   CONSTRAINT ticket_sign CHECK ((kind <> 'sale' OR (total >= 0 AND subtotal >= 0 AND order_discount >= 0 AND service_charge >= 0))
                             AND (kind <> 'return' OR (total <= 0 AND subtotal <= 0 AND order_discount <= 0 AND service_charge <= 0))),
   CONSTRAINT ticket_posted CHECK ((posting_status = 'posted') = (posted_at IS NOT NULL)
@@ -4268,6 +4357,8 @@ CREATE TABLE IF NOT EXISTS pos.ticket (
 );
 SELECT core.enable_tenant_rls('pos.ticket');
 CREATE UNIQUE INDEX IF NOT EXISTS ticket_taxid_uq ON pos.ticket (tenant_id, taxid) WHERE taxid IS NOT NULL;
+-- هر تعویض حداکثر یک رسید مرجوعی و یک رسید فروش دارد (CR-C18)
+CREATE UNIQUE INDEX IF NOT EXISTS ticket_exchange_uq ON pos.ticket (tenant_id, exchange_ref, kind) WHERE exchange_ref IS NOT NULL;
 CREATE INDEX IF NOT EXISTS ticket_shift_idx ON pos.ticket (tenant_id, shift_id);
 CREATE INDEX IF NOT EXISTS ticket_posting_idx ON pos.ticket (tenant_id, posting_status) WHERE posting_status IN ('pending','review');
 
@@ -4327,7 +4418,9 @@ CREATE TABLE IF NOT EXISTS pos.ticket_payment (
   company_id         uuid NOT NULL,                    -- از رسید (تریگر)؛ کارتخوان و بانک «همان شرکت» (RV-TP-07)
   ticket_id          uuid NOT NULL,
   line_no            smallint NOT NULL CHECK (line_no BETWEEN 1 AND 50),
-  method             text NOT NULL CHECK (method IN ('cash','card_pos','card_to_card','bank_transfer','on_account')),
+  -- exchange_credit: اعتبار مرجوعیِ همان تعویض (منفی در رسید مرجوعی، مثبت در رسید فروش)؛ پول جابه‌جا نمی‌شود و treasury قلم
+  -- بستانکار فاکتور مرجوعی را به قلم بدهکار فاکتور فروش تخصیص می‌دهد (CR-C18)
+  method             text NOT NULL CHECK (method IN ('cash','card_pos','card_to_card','bank_transfer','on_account','exchange_credit')),
   amount             core.amount NOT NULL CHECK (amount <> 0),
   tendered           core.amount CHECK (tendered > 0),
   change_given       core.amount NOT NULL DEFAULT 0 CHECK (change_given >= 0),
@@ -4458,6 +4551,12 @@ BEGIN
     IF d.company_id <> NEW.company_id OR d.branch_id IS DISTINCT FROM NEW.branch_id OR d.kind NOT IN ('pos','windows','android','browser') THEN
       PERFORM core.raise_hk('HK_POS_TERMINAL_DEVICE', 'terminal device must be a POS-capable device of the same company and branch');
     END IF;
+  END IF;
+  -- شرکت آزمایشی تمرین انتقال داده (D3-3) هرگز به مؤدیان نمی‌فرستد، و شمارهٔ رسید صندوق شمارهٔ قانونی فاکتور است (D3-6)؛ پس
+  -- صندوق فعال در شرکت آزمایشی ممنوع است
+  IF NEW.status = 'active' AND EXISTS (SELECT 1 FROM core.company co WHERE co.tenant_id = NEW.tenant_id AND co.id = NEW.company_id
+                                                                    AND co.kind = 'rehearsal') THEN
+    PERFORM core.raise_hk('HK_POS_TERMINAL_REHEARSAL', 'a migration rehearsal company never runs an active POS terminal (D3-3, D3-6)');
   END IF;
   SELECT * INTO s FROM core.number_series WHERE tenant_id = NEW.tenant_id AND id = NEW.receipt_series_id;
   IF s.doc_type <> 'pos.ticket' OR s.allocation <> 'device' OR s.company_id <> NEW.company_id
@@ -4621,7 +4720,24 @@ END $$;
 DROP TRIGGER IF EXISTS trg_guard ON pos.open_order_line;
 CREATE TRIGGER trg_guard BEFORE INSERT OR UPDATE OR DELETE ON pos.open_order_line FOR EACH ROW EXECUTE FUNCTION pos.open_order_line_guard();
 
--- رسید: منشأ = فرمان امضاشدهٔ همان دستگاه؛ پس از درج فقط ستون‌های ثبت (یک‌بار) تغییر می‌کنند
+-- قاعدهٔ مستأجر فقط‌خواندنی (RV-X2-09؛ 01 §5-6): در read_only یا suspended، مسیر pos.sync.push و کار pos.command.process در
+-- فهرست مجاز حصار نوشتن‌اند، ولی فقط فرمانی پردازش و ثبت می‌شود که روی دستگاه پیش از خروج مستأجر از active رخ داده
+-- (occurred_at ≤ core.tenant.status_since): فاکتور فروش، سند مؤدیان و دریافت خزانه در یک UoW. فرمان دیرتر با کد
+-- pos.tenant_read_only به review می‌رود و پس از بازگشت به active دوباره pending می‌شود (command_outcome_guard). exporting و
+-- archived را خود حصار نوشتن core رد می‌کند (۴۲۳؛ دستگاه صفش را نگه می‌دارد).
+CREATE OR REPLACE FUNCTION pos.assert_tenant_accepts(p_tenant uuid, p_occurred_at timestamptz) RETURNS void
+LANGUAGE plpgsql STABLE AS $$
+DECLARE v_status text; v_since timestamptz;
+BEGIN
+  SELECT x.status, x.status_since INTO v_status, v_since FROM core.tenant x WHERE x.id = p_tenant;
+  IF v_status NOT IN ('active','provisioning') AND p_occurred_at > v_since THEN
+    PERFORM core.raise_hk('HK_POS_TENANT_READ_ONLY',
+      format('tenant is %s since %s; a command that occurred at %s is processed after the tenant is active again', v_status, v_since, p_occurred_at));
+  END IF;
+END $$;
+
+-- رسید: منشأ = فرمان امضاشدهٔ همان دستگاه؛ شماره از سری همان دستگاه (D3-6)؛ پس از درج فقط ستون‌های ثبت (یک‌بار) تغییر می‌کنند.
+-- درستی پیوندهای ثبت را قید deferred ticket_link_check می‌سنجد.
 CREATE OR REPLACE FUNCTION pos.ticket_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE c pos.device_command; t pos.terminal; s pos.shift;
@@ -4647,6 +4763,16 @@ BEGIN
     IF NEW.posting_status <> 'pending' OR num_nonnulls(NEW.sales_doc_id, NEW.money_document_id, NEW.tax_doc_id, NEW.posted_at) > 0 THEN
       PERFORM core.raise_hk('HK_POS_TICKET_POSTING', 'a ticket is stored first and posted afterwards');
     END IF;
+    -- شمارهٔ رسید = شمارهٔ قانونی فاکتور (D3-6): ثبت‌شده برای همین رسید روی سری pos.ticket «دستگاهی» همان دستگاه و شرکت، با همان متن
+    IF NOT EXISTS (SELECT 1 FROM core.number_issued n JOIN core.number_series ns ON ns.tenant_id = n.tenant_id AND ns.id = n.series_id
+                    WHERE n.tenant_id = NEW.tenant_id AND n.id = NEW.number_issued_id AND n.status = 'used'
+                      AND n.doc_type = 'pos.ticket' AND n.doc_id = NEW.id AND n.device_id = NEW.device_id AND n.formatted = NEW.ticket_no
+                      AND ns.doc_type = 'pos.ticket' AND ns.allocation = 'device' AND ns.device_id = NEW.device_id
+                      AND ns.company_id = NEW.company_id) THEN
+      PERFORM core.raise_hk('HK_POS_TICKET_NUMBER',
+        'ticket number must be issued to this ticket on the device-prefixed pos.ticket series of its own device (receipt number = legal invoice number, D3-6)');
+    END IF;
+    PERFORM pos.assert_tenant_accepts(NEW.tenant_id, NEW.occurred_at);
     RETURN NEW;
   END IF;
   IF (to_jsonb(NEW) - k_mut) IS DISTINCT FROM (to_jsonb(OLD) - k_mut) THEN
@@ -4663,10 +4789,52 @@ BEGIN
     OR (OLD.posting_status = 'review'  AND NEW.posting_status IN ('posted','not_applicable'))) THEN
     PERFORM core.raise_hk('HK_POS_TICKET_POSTING', format('ticket posting %s -> %s is not allowed', OLD.posting_status, NEW.posting_status));
   END IF;
+  IF NEW.posting_status = 'posted' AND OLD.posting_status <> 'posted' THEN
+    PERFORM pos.assert_tenant_accepts(NEW.tenant_id, NEW.occurred_at);
+  END IF;
   RETURN NEW;
 END $$;
 DROP TRIGGER IF EXISTS trg_guard ON pos.ticket;
 CREATE TRIGGER trg_guard BEFORE INSERT OR UPDATE ON pos.ticket FOR EACH ROW EXECUTE FUNCTION pos.ticket_guard();
+
+-- پیوندهای ثبت رسید (deferred؛ CR-C18، D3-6): در commit، روی ردیف جاری رسید. deferred است تا UoW ثبت (فاکتور، سند مؤدیان، رسید خزانه،
+-- سپس رسید) به هر ترتیبی نوشته شود، و FK سه‌ستونی 99 (فوری) و قید deferred فاکتور ۰۵ (HK_COMMERCE_NUMBER_LINK، زودتر در صف) پیش از
+-- این بسنجند. فاکتور: ثبت‌شدهٔ همین شرکت که pos_ticket_id آن همین رسید و number_issued_id آن همان شمارهٔ رسید است و سند مؤدیان رسید
+-- همان سند مؤدیان فاکتور. pos در L6 است و sales را می‌شناسد، ولی زنجیرهٔ مستقل 00→40 بی sales است، پس خواندن پویاست و بی جدول
+-- sales.invoice کنار می‌رود. رسید خزانه: سند ثبت‌شده با مبدأ pos برای همین رسید (per_ticket) یا شیفت آن (per_shift).
+CREATE OR REPLACE FUNCTION pos.ticket_link_check() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE t pos.ticket; md treasury.money_document; v_co uuid; v_st text; v_num uuid; v_pt uuid; v_tax uuid;
+BEGIN
+  SELECT * INTO t FROM pos.ticket WHERE tenant_id = NEW.tenant_id AND id = NEW.id;
+  -- فقط پیوندی که همین رویداد عوض کرده سنجیده می‌شود (مقدار جاری ردیف)
+  IF (NEW.sales_doc_id IS DISTINCT FROM OLD.sales_doc_id OR NEW.tax_doc_id IS DISTINCT FROM OLD.tax_doc_id)
+     AND t.sales_doc_id IS NOT NULL AND to_regclass('sales.invoice') IS NOT NULL THEN
+    EXECUTE 'SELECT company_id, status, number_issued_id, pos_ticket_id, tax_document_id FROM sales.invoice WHERE tenant_id = $1 AND id = $2'
+       INTO v_co, v_st, v_num, v_pt, v_tax USING t.tenant_id, t.sales_doc_id;
+    IF v_co IS DISTINCT FROM t.company_id OR v_st IS DISTINCT FROM 'posted' OR v_num IS DISTINCT FROM t.number_issued_id
+       OR v_pt IS DISTINCT FROM t.id OR (t.tax_doc_id IS NOT NULL AND v_tax IS DISTINCT FROM t.tax_doc_id) THEN
+      PERFORM core.raise_hk('HK_POS_TICKET_SALES_LINK',
+        format('ticket %s must link the posted POS invoice that carries its number and its Moadian document (invoice %s: status %s, number %s, ticket %s, tax %s)',
+               t.id, t.sales_doc_id, v_st, v_num, v_pt, v_tax));
+    END IF;
+  END IF;
+  IF NEW.money_document_id IS DISTINCT FROM OLD.money_document_id AND t.money_document_id IS NOT NULL THEN
+    SELECT * INTO md FROM treasury.money_document WHERE tenant_id = t.tenant_id AND id = t.money_document_id;
+    IF md.origin IS DISTINCT FROM 'pos' OR md.origin_ref IS NULL OR md.origin_ref NOT IN (t.id, t.shift_id) OR md.status <> 'posted' THEN
+      PERFORM core.raise_hk('HK_POS_TICKET_RECEIPT_LINK',
+        format('ticket %s must link a posted treasury document of origin pos for this ticket or its shift (got origin %s, ref %s, status %s)',
+               t.id, md.origin, md.origin_ref, md.status));
+    END IF;
+  END IF;
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS trg_link_check ON pos.ticket;
+CREATE CONSTRAINT TRIGGER trg_link_check AFTER UPDATE OF sales_doc_id, tax_doc_id, money_document_id ON pos.ticket
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+  WHEN (NEW.sales_doc_id IS DISTINCT FROM OLD.sales_doc_id OR NEW.tax_doc_id IS DISTINCT FROM OLD.tax_doc_id
+        OR NEW.money_document_id IS DISTINCT FROM OLD.money_document_id)
+  EXECUTE FUNCTION pos.ticket_link_check();
 
 -- سطر و پرداخت رسید فقط در همان تراکنشِ درج رسید نوشته می‌شوند؛ پس از آن فقط پیوند تراکنش کارت (یک‌بار)
 CREATE OR REPLACE FUNCTION pos.ticket_child_guard() RETURNS trigger
@@ -4748,6 +4916,7 @@ CREATE TRIGGER trg_apply AFTER INSERT ON pos.ticket_line FOR EACH ROW EXECUTE FU
 CREATE OR REPLACE FUNCTION pos.ticket_check() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE t pos.ticket; v_minor smallint; v_n int; v_bad int; v_sub numeric; v_tax numeric; v_pay numeric; v_npay int; v_pl jsonb; r record;
+        v_xn int; v_xamt numeric; v_xbad int; xr record;
 BEGIN
   SELECT * INTO t FROM pos.ticket WHERE tenant_id = NEW.tenant_id AND id = NEW.id;
   SELECT minor_unit INTO v_minor FROM ref.currency WHERE code = t.currency;
@@ -4824,6 +4993,28 @@ BEGIN
   END IF;
   IF t.tax_inty = 1 AND (SELECT is_anonymous FROM parties.party WHERE tenant_id = t.tenant_id AND id = t.customer_party_id) THEN
     PERFORM core.raise_hk('HK_POS_TYPE1_BUYER', format('ticket %s: a type-1 Moadian invoice needs an identified buyer', t.id));
+  END IF;
+  -- تعویض = دو رسید (CR-C18، RV-X2-04): exchange_ref ⇔ پرداخت exchange_credit؛ اعتبار در مرجوعی منفی و در فروش مثبت. رسید فروش
+  -- پس از رسید مرجوعیِ همان تعویض می‌آید (همان دستگاه، دنبالهٔ فرمان کوچک‌تر، همان مشتری مؤثر) و دقیقاً همان اعتبار را مصرف می‌کند.
+  SELECT count(*), coalesce(sum(amount), 0), count(*) FILTER (WHERE (t.kind = 'return' AND amount >= 0) OR (t.kind = 'sale' AND amount <= 0))
+    INTO v_xn, v_xamt, v_xbad FROM pos.ticket_payment WHERE tenant_id = t.tenant_id AND ticket_id = t.id AND method = 'exchange_credit';
+  IF (t.exchange_ref IS NULL) <> (v_xn = 0) OR v_xbad > 0 THEN
+    PERFORM core.raise_hk('HK_POS_EXCHANGE',
+      format('ticket %s: an exchange ticket carries exchange_ref and an exchange_credit payment (negative on the return, positive on the sale)', t.id));
+  END IF;
+  IF t.kind = 'sale' AND t.exchange_ref IS NOT NULL THEN
+    SELECT rt.id, rt.device_id, rt.customer_party_id, rc.device_seq,
+           (SELECT coalesce(sum(p.amount), 0) FROM pos.ticket_payment p WHERE p.tenant_id = rt.tenant_id AND p.ticket_id = rt.id AND p.method = 'exchange_credit') AS credit
+      INTO xr
+      FROM pos.ticket rt JOIN pos.device_command rc ON rc.tenant_id = rt.tenant_id AND rc.cmd_id = rt.cmd_id
+     WHERE rt.tenant_id = t.tenant_id AND rt.exchange_ref = t.exchange_ref AND rt.kind = 'return';
+    IF xr.id IS NULL OR xr.device_id <> t.device_id
+       OR xr.device_seq >= (SELECT dc.device_seq FROM pos.device_command dc WHERE dc.tenant_id = t.tenant_id AND dc.cmd_id = t.cmd_id)
+       OR treasury.canonical_party(t.tenant_id, xr.customer_party_id) IS DISTINCT FROM treasury.canonical_party(t.tenant_id, t.customer_party_id)
+       OR xr.credit <> -v_xamt THEN
+      PERFORM core.raise_hk('HK_POS_EXCHANGE',
+        format('ticket %s: the sale of an exchange follows its return ticket of the same device and customer and uses exactly its credit', t.id));
+    END IF;
   END IF;
   -- سریال و دسته: اگر سطری ردیابی دارد، جمع مقدار ردیابی = مقدار سطر
   IF EXISTS (SELECT 1 FROM pos.ticket_line l
@@ -4949,12 +5140,21 @@ BEGIN
     PERFORM core.raise_hk('HK_TRS_IMMUTABLE_FIELD', 'outcome identity cannot change');
   END IF;
   IF NEW.status IS DISTINCT FROM OLD.status THEN
+    -- review با کد pos.tenant_read_only (فرمان پس از خروج مستأجر از active؛ RV-X2-09) پس از بازگشت مستأجر به active بی‌داور دوباره
+    -- pending می‌شود تا به ترتیب دستگاه پردازش شود؛ هر review دیگر فقط با داوری انسان applied یا rejected می‌شود
     IF NOT ((OLD.status = 'pending'  AND NEW.status IN ('applied','review','rejected','deferred'))
          OR (OLD.status = 'deferred' AND NEW.status IN ('pending','applied','review','rejected','deferred'))
-         OR (OLD.status = 'review'   AND NEW.status IN ('applied','rejected'))) THEN
+         OR (OLD.status = 'review'   AND NEW.status IN ('applied','rejected'))
+         OR (OLD.status = 'review'   AND NEW.status = 'pending' AND OLD.error_code = 'pos.tenant_read_only'
+             AND EXISTS (SELECT 1 FROM core.tenant x WHERE x.id = NEW.tenant_id AND x.status IN ('active','provisioning')))) THEN
       PERFORM core.raise_hk('HK_SYNC_OUTCOME', format('outcome %s -> %s is not allowed', OLD.status, NEW.status));
     END IF;
-    IF OLD.status = 'review' AND (NEW.resolved_by IS NULL OR NEW.resolved_at IS NULL OR char_length(btrim(coalesce(NEW.resolution_note, ''))) < 5) THEN
+    IF NEW.status = 'applied' THEN
+      PERFORM pos.assert_tenant_accepts(NEW.tenant_id, (SELECT dc.occurred_at FROM pos.device_command dc
+                                                         WHERE dc.tenant_id = NEW.tenant_id AND dc.id = NEW.command_id));
+    END IF;
+    IF OLD.status = 'review' AND NEW.status <> 'pending'
+       AND (NEW.resolved_by IS NULL OR NEW.resolved_at IS NULL OR char_length(btrim(coalesce(NEW.resolution_note, ''))) < 5) THEN
       PERFORM core.raise_hk('HK_SYNC_REVIEW_RESOLUTION', 'resolving a review needs resolver, time and a note');
     END IF;
     IF NEW.status = 'applied' AND OLD.status <> 'review'
@@ -5075,6 +5275,12 @@ CREATE OR REPLACE VIEW pos.v_device_sync_health WITH (security_invoker = true) A
          (SELECT count(*) FROM pos.command_outcome o WHERE o.tenant_id = s.tenant_id AND o.device_id = s.device_id AND o.status = 'deferred') AS deferred
     FROM pos.device_sync_state s;
 
+-- تعویض دو رسید است (return.completed سپس sale.completed با exchange_ref مشترک؛ CR-C18، RV-X2-04): نوع فرمان یک‌رسیدی مختلط حذف
+-- می‌شود. فقط وقتی هیچ فرمانی به آن ارجاع ندارد (پیش از انتشار v1)؛ وگرنه منسوخ علامت می‌خورد و دیگر رسیدی از آن ساخته نمی‌شود.
+DELETE FROM pos.command_type t WHERE t.type = 'exchange.completed'
+   AND NOT EXISTS (SELECT 1 FROM pos.device_command c WHERE c.type = t.type);
+UPDATE pos.command_type SET deprecated_at = now() WHERE type = 'exchange.completed' AND deprecated_at IS NULL;
+
 -- =====================================================================
 -- ۱۹. ثبت در کاتالوگ‌های ماژول‌های دیگر (ledger و core) — idempotent
 -- =====================================================================
@@ -5157,6 +5363,115 @@ INSERT INTO core.permission (code, module, scope_dimensions, risk, allow_service
   ('pos.edge.manage',                 'pos',      '{company,branch}',          'critical',  false, false, 'perm.pos.edge.manage', '1.0'),
   ('pos.edge.read',                   'pos',      '{company,branch}',          'normal',    true,  false, 'perm.pos.edge.read', '1.0')
 ON CONFLICT (code) DO NOTHING;
+
+-- مدل چاپ نوع‌دار (RV-CORE-26، RV-X3-05؛ 02 §قالب چاپ): رسید صندوق (pos) و صورت‌حساب شخص (treasury). داده را سرویس ماژول
+-- می‌سازد؛ قالب html_v1 فقط متغیر ساده می‌خواند. شمارهٔ رسید همان شمارهٔ قانونی فاکتور فروش و سند مؤدیان است (D3-6): invoice_no.
+DO $$
+BEGIN
+  IF to_regclass('core.print_model') IS NOT NULL THEN
+    INSERT INTO core.print_model AS m (code, module, schema_version, json_schema, allowed_papers, read_permission, description_key) VALUES
+    ('pos.receipt', 'pos', 1, $js${
+      "type": "object", "additionalProperties": false,
+      "required": ["company_name", "branch_name", "terminal_code", "invoice_no", "issued_at", "kind", "lines", "total", "payments"],
+      "properties": {
+        "company_name": {"type": "string"}, "economic_code": {"type": ["string", "null"]}, "branch_name": {"type": "string"},
+        "terminal_code": {"type": "string"}, "cashier_name": {"type": ["string", "null"]},
+        "invoice_no": {"type": "string"}, "issued_at": {"type": "string"}, "kind": {"enum": ["sale", "return"]},
+        "original_invoice_no": {"type": ["string", "null"]}, "exchange_ref": {"type": ["string", "null"]},
+        "customer_name": {"type": ["string", "null"]}, "table_name": {"type": ["string", "null"]},
+        "lines": {"type": "array", "minItems": 1, "items": {"type": "object", "additionalProperties": false,
+          "required": ["name", "qty", "unit_price", "line_total"],
+          "properties": {"name": {"type": "string"}, "qty": {"type": "string"}, "unit_price": {"type": "string"},
+                         "discount": {"type": ["string", "null"]}, "tax": {"type": ["string", "null"]}, "line_total": {"type": "string"},
+                         "modifier_of": {"type": ["integer", "null"]}}}},
+        "subtotal": {"type": "string"}, "discount": {"type": ["string", "null"]}, "service_charge": {"type": ["string", "null"]},
+        "tax_total": {"type": ["string", "null"]}, "rounding": {"type": ["string", "null"]}, "total": {"type": "string"},
+        "tip": {"type": ["string", "null"]},
+        "payments": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["method", "amount"],
+          "properties": {"method": {"type": "string"}, "amount": {"type": "string"}, "masked_pan": {"type": ["string", "null"]},
+                         "rrn": {"type": ["string", "null"]}}}},
+        "change": {"type": ["string", "null"]},
+        "taxid": {"type": ["string", "null"]}, "tax_qr_image": {"type": ["string", "null"], "pattern": "^data:image/svg\\+xml;base64,"},
+        "copy_label": {"type": ["string", "null"]}, "footer": {"type": ["string", "null"]}}}$js$::jsonb,
+      '{receipt_80,receipt_58}', 'pos.report.read', 'print.pos.receipt'),
+    ('treasury.statement', 'treasury', 1, $js${
+      "type": "object", "additionalProperties": false,
+      "required": ["company_name", "party_name", "from_date", "to_date", "currency", "opening_balance", "rows", "closing_balance"],
+      "properties": {
+        "company_name": {"type": "string"}, "party_name": {"type": "string"}, "party_code": {"type": ["string", "null"]},
+        "from_date": {"type": "string"}, "to_date": {"type": "string"}, "currency": {"type": "string"},
+        "opening_balance": {"type": "string"},
+        "rows": {"type": "array", "items": {"type": "object", "additionalProperties": false,
+          "required": ["date", "doc_type", "doc_no", "debit", "credit", "balance"],
+          "properties": {"date": {"type": "string"}, "doc_type": {"type": "string"}, "doc_no": {"type": "string"},
+                         "description": {"type": ["string", "null"]}, "due_date": {"type": ["string", "null"]},
+                         "debit": {"type": "string"}, "credit": {"type": "string"}, "balance": {"type": "string"}}}},
+        "closing_balance": {"type": "string"},
+        "open_cheques": {"type": ["array", "null"], "items": {"type": "object"}},
+        "aging": {"type": ["object", "null"]}}}$js$::jsonb,
+      '{a4,a5}', 'treasury.document.read', 'print.treasury.statement')
+    ON CONFLICT (code) DO UPDATE
+      SET module = EXCLUDED.module, schema_version = EXCLUDED.schema_version, json_schema = EXCLUDED.json_schema,
+          allowed_papers = EXCLUDED.allowed_papers, read_permission = EXCLUDED.read_permission, description_key = EXCLUDED.description_key
+      WHERE (m.module, m.schema_version, m.json_schema, m.allowed_papers, m.read_permission, m.description_key)
+            IS DISTINCT FROM (EXCLUDED.module, EXCLUDED.schema_version, EXCLUDED.json_schema, EXCLUDED.allowed_papers,
+                              EXCLUDED.read_permission, EXCLUDED.description_key);
+    INSERT INTO core.print_template_def AS d (code, model_code, paper, body, is_official, rules_param_key, introduced_in) VALUES
+      ('pos.receipt.r80', 'pos.receipt', 'receipt_80', $b$<style>@page{size:80mm auto;margin:2mm}body{direction:rtl;font-size:9pt}.c{text-align:center}.b{font-weight:bold}table{width:100%;border-collapse:collapse}td{padding:1px 0}.n{text-align:left}</style>
+<div class="c b">{{ company_name }}</div><div class="c">{{ branch_name }} — {{ terminal_code }}</div>
+<div>شمارهٔ صورتحساب: <span class="b">{{ invoice_no }}</span></div><div>{{ issued_at }}</div>
+{% if kind == 'return' %}<div class="b">برگشت از فروش{% if original_invoice_no %} — اصل {{ original_invoice_no }}{% endif %}</div>{% endif %}
+<table>{% for l in lines %}<tr><td>{{ l.name }} × {{ l.qty }}</td><td class="n">{{ l.line_total }}</td></tr>{% endfor %}</table>
+<div>جمع: {{ subtotal }}</div>{% if discount %}<div>تخفیف: {{ discount }}</div>{% endif %}{% if service_charge %}<div>حق سرویس: {{ service_charge }}</div>{% endif %}
+{% if tax_total %}<div>مالیات و عوارض: {{ tax_total }}</div>{% endif %}<div class="b">مبلغ قابل پرداخت: {{ total }}</div>
+{% for p in payments %}<div>{{ p.method }}: {{ p.amount }}{% if p.masked_pan %} ({{ p.masked_pan }}){% endif %}</div>{% endfor %}
+{% if taxid %}<div class="c">شمارهٔ مالیاتی: {{ taxid }}</div>{% endif %}{% if tax_qr_image %}<div class="c"><img src="{{ tax_qr_image }}" alt="QR" style="width:30mm"></div>{% endif %}
+{% if copy_label %}<div class="c">{{ copy_label }}</div>{% endif %}{% if footer %}<div class="c">{{ footer }}</div>{% endif %}$b$,
+       false, NULL, '1.0'),
+      ('pos.receipt.r58', 'pos.receipt', 'receipt_58', $b$<style>@page{size:58mm auto;margin:1mm}body{direction:rtl;font-size:8pt}.c{text-align:center}.b{font-weight:bold}</style>
+<div class="c b">{{ company_name }}</div><div>شمارهٔ صورتحساب: <span class="b">{{ invoice_no }}</span></div><div>{{ issued_at }}</div>
+{% for l in lines %}<div>{{ l.name }} × {{ l.qty }} = {{ l.line_total }}</div>{% endfor %}
+<div class="b">مبلغ: {{ total }}</div>{% for p in payments %}<div>{{ p.method }}: {{ p.amount }}</div>{% endfor %}
+{% if taxid %}<div class="c">{{ taxid }}</div>{% endif %}{% if tax_qr_image %}<div class="c"><img src="{{ tax_qr_image }}" alt="QR" style="width:24mm"></div>{% endif %}$b$,
+       false, NULL, '1.0'),
+      ('treasury.statement.a4', 'treasury.statement', 'a4', $b$<style>@page{size:A4;margin:12mm}body{direction:rtl;font-size:10pt}table{width:100%;border-collapse:collapse}th,td{border:1px solid #999;padding:2px 4px}.b{font-weight:bold}</style>
+<h3>صورت‌حساب {{ party_name }}{% if party_code %} ({{ party_code }}){% endif %}</h3><div>{{ company_name }} — از {{ from_date }} تا {{ to_date }} — {{ currency }}</div>
+<table><tr><th>تاریخ</th><th>سند</th><th>شماره</th><th>شرح</th><th>سررسید</th><th>بدهکار</th><th>بستانکار</th><th>مانده</th></tr>
+<tr><td colspan="7">ماندهٔ ابتدای دوره</td><td>{{ opening_balance }}</td></tr>
+{% for r in rows %}<tr><td>{{ r.date }}</td><td>{{ r.doc_type }}</td><td>{{ r.doc_no }}</td><td>{{ r.description }}</td><td>{{ r.due_date }}</td><td>{{ r.debit }}</td><td>{{ r.credit }}</td><td>{{ r.balance }}</td></tr>{% endfor %}
+<tr class="b"><td colspan="7">ماندهٔ پایان دوره</td><td>{{ closing_balance }}</td></tr></table>$b$,
+       false, NULL, '1.0')
+    ON CONFLICT (code) DO UPDATE
+      SET model_code = EXCLUDED.model_code, paper = EXCLUDED.paper, body = EXCLUDED.body
+      WHERE (d.model_code, d.paper, d.body) IS DISTINCT FROM (EXCLUDED.model_code, EXCLUDED.paper, EXCLUDED.body);
+  END IF;
+END $$;
+
+-- نگهبان لایهٔ دوم دستیار روی جدول‌های ثبت قطعی (RV-CORE-26، 10:C-AS-02؛ INV-POSSEC-06): در تراکنشی که app.actor_via آن دستیار
+-- (assistant یا assistant_confirm) یا ناشناخته است، درج ردیف قطعی و گذار پیش‌نویس به وضعیت قطعی رد می‌شود (core.forbid_actor_via،
+-- HK_CORE_ACTOR_VIA). تنها نوع پیشنهاد v1 خزانه payment_reminder_sms (human_send) است و هیچ ردیفی در treasury یا pos نمی‌سازد
+-- (C-AS-22)، پس پیش‌نویس‌ها هم نیازی به گشایش ندارند؛ این نگهبان فقط ثبت قطعی را می‌بندد.
+DO $$
+DECLARE r record;
+BEGIN
+  FOR r IN SELECT unnest(ARRAY['treasury.open_item','treasury.allocation','treasury.receivable_write_off','treasury.cheque_event',
+                               'treasury.card_txn','treasury.card_day_close','treasury.gateway_event','treasury.recon_match',
+                               'pos.ticket','pos.cash_movement','pos.shift_count','pos.device_command']) AS tbl LOOP
+    PERFORM core.attach_actor_via_guard(r.tbl::regclass);
+  END LOOP;
+  FOR r IN SELECT * FROM (VALUES
+      ('treasury.money_document',      $w$NEW.status <> 'draft'$w$),
+      ('treasury.fund_transfer',       $w$NEW.status <> 'draft'$w$),
+      ('treasury.cash_count',          $w$NEW.status = 'posted'$w$),
+      ('treasury.petty_cash_claim',    $w$NEW.status IN ('approved','posted')$w$),
+      ('treasury.card_settlement',     $w$NEW.status <> 'draft'$w$),
+      ('treasury.statement_import',    $w$NEW.status = 'committed'$w$),
+      ('treasury.bank_reconciliation', $w$NEW.status = 'finalized'$w$)) AS v(tbl, cond) LOOP
+    EXECUTE format('DROP TRIGGER IF EXISTS "0_actor_via_guard" ON %s', r.tbl);
+    EXECUTE format('CREATE TRIGGER "0_actor_via_guard" BEFORE INSERT OR UPDATE OF status ON %s FOR EACH ROW WHEN (%s) '
+                   'EXECUTE FUNCTION core.forbid_actor_via()', r.tbl, r.cond);
+  END LOOP;
+END $$;
 
 INSERT INTO core.role_template_permission (template_code, permission_code)
 SELECT v.t, v.p FROM (VALUES

@@ -84,7 +84,8 @@ $$;
 -- رشتهٔ کنترل = (حرف حافظه ← کد ASCII، رقم بدون تغییر) + روز دهدهی zfill(6) + سریال دهدهی zfill(12).
 -- اعتبارسنج سخت‌گیر است (فقط شکل متعارف با حروف بزرگ؛ هم‌معنا با tax.taxid_valid بخش ۰۷). نرمال‌ساز مهاجرت
 -- پیش از اعتبارسنجی trim و upper می‌کند. zfill هرگز کوتاه نمی‌کند (سریال ≥ 10^12 و روز ≥ 10^6؛ سند §۱۳ CR-MG22).
--- همتای پایتون: kernel.validators.iran.valid_taxid؛ بردار مشترک: tests/mig_taxid_v1.json
+-- همتای پایتون: kernel.validators.iran.valid_taxid؛ بردار مشترک: tests/mig_taxid_v1.json و (هم‌رأیی با tax.taxid_valid
+-- بخش ۰۷؛ RV-IT-12) tests/moadian_taxid_vectors_v1.json
 CREATE OR REPLACE FUNCTION migration.taxid_is_valid(p text) RETURNS boolean
 LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $$
 DECLARE
@@ -171,6 +172,42 @@ BEGIN
     PERFORM migration.raise_error('HK_MIG_ACTOR', format('%s is never done through impersonation', p_what));
   END IF;
 END $$;
+
+-- تصمیم مالک D3-3: شرکت آزمایشی تمرین انتقال داده (core.company.kind = 'rehearsal') پس از «مدت نگهداری» خودکار پاک می‌شود.
+-- مدت تنظیم پلتفرم است و با سند حالت مطلوب hkstate/1 (۰۹، ۰۲ §۵.۲۱) در core.tenant_entitlement با کلید
+-- migration.rehearsal.retention_days (limit_value = روز) به سلول می‌رسد؛ مستأجر آن را تغییر نمی‌دهد. بی ردیف یا ردیف خاموش ← ۳۰ روز.
+-- بازهٔ مجاز ۱..۳۶۵ روز (مقدار بیرون از بازه به نزدیک‌ترین مرز بسته می‌شود). شمارش از ساخت شرکت آزمایشی است، نه از آخرین فعالیت،
+-- تا «مدت محدود» با اجرای دوبارهٔ تمرین بی‌پایان نشود (§۵-۲۱).
+CREATE OR REPLACE FUNCTION migration.rehearsal_retention(p_tenant uuid) RETURNS interval
+LANGUAGE sql STABLE AS $$
+SELECT make_interval(days => LEAST(GREATEST(coalesce(
+         (SELECT e.limit_value FROM core.tenant_entitlement e
+           WHERE e.tenant_id = p_tenant AND e.feature_key = 'migration.rehearsal.retention_days' AND e.enabled), 30), 1), 365)::integer)
+$$;
+
+-- RV-MG-10: نوع نگاشت ← نوع فرهنگ پلتفرم (قرارداد contracts/uplink؛ همتای platform.migration_dict_kind در 70_platform.sql).
+-- column ← header_synonym؛ value_* ← value_alias. فهرست value_* صریح است (نه الگو): نوع تازه‌ای که شاید دادهٔ شخصی داشته باشد
+-- فقط با بازبینی آگاهانه منتشر می‌شود. حساب، بانک، صندوق، انبار، شخص، کالا، بُعد و ارز NULL (هرگز منتشر نمی‌شوند).
+CREATE OR REPLACE FUNCTION migration.mapping_dict_kind(p_kind text) RETURNS text
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+SELECT CASE WHEN p_kind = 'column' THEN 'header_synonym'
+            WHEN p_kind IN ('value_unit','value_tax_rate','value_person_type','value_cheque_status','value_bool') THEN 'value_alias' END
+$$;
+
+-- تصمیم مالک D3-7: سرفصل پیش‌فرض کامل است، ولی اگر حسابدار نگاشتی را که ثبت این کار لازم دارد حذف یا تعریف نکرده باشد، کار
+-- پیش از اجرا با «کار راه‌اندازی» متوقف می‌شود (گیت validated و committing؛ مشکل MIG_SETUP_REQUIRED با params.setup_task).
+-- حالت opening و current_fy سند opening_import را در fy.start_date در برابر حساب تراز افتتاحیه می‌زنند (D-MG10)؛ پس کلید
+-- ledger.opening_balance_clearing از همان روز نگاشت پیش‌فرض قابل‌ثبت می‌خواهد. سنجش همان ledger.mapping_gaps بخش ۰۳ است.
+-- (اسناد تاریخی با حساب نگاشت‌شدهٔ کاربر ثبت می‌شوند و MIG_ACCOUNT_UNMAPPED آن‌ها را پیشاپیش می‌گیرد؛ سرویس‌های import
+-- ماژول‌های دیگر readiness خودشان را در ModuleSpec.readiness_checks دارند و ویزارد همه را پیش از dry-run نشان می‌دهد.)
+CREATE OR REPLACE FUNCTION migration.setup_gaps(p_company uuid, p_fiscal_year uuid, p_mode text)
+RETURNS TABLE (posting_key text, problem text, detail text)
+LANGUAGE sql STABLE AS $$
+SELECT g.posting_key, g.problem, g.detail
+  FROM ledger.fiscal_year f
+ CROSS JOIN LATERAL ledger.mapping_gaps(p_company, f.start_date, ARRAY['ledger.opening_balance_clearing']) g
+ WHERE f.id = p_fiscal_year AND f.company_id = p_company AND p_mode IN ('opening','current_fy')
+$$;
 
 -- =====================================================================
 -- ۲. کاتالوگ‌های سراسری (بدون tenant_id؛ hk_app فقط SELECT؛ پر شدن فقط با migration پایگاه داده
@@ -467,6 +504,7 @@ CREATE TABLE IF NOT EXISTS migration.agent_session (
   agent_version             text,
   agent_build_sha256        bytea CHECK (agent_build_sha256 IS NULL OR octet_length(agent_build_sha256) = 32),
   host_os                   text,
+  host_os_build             integer,                 -- شمارهٔ build ویندوز میزبان عامل (گزارش عامل هنگام جفت‌سازی)
   host_fingerprint_sha256   bytea CHECK (host_fingerprint_sha256 IS NULL OR octet_length(host_fingerprint_sha256) = 32),
   sql_server_version        text,
   sql_compat_level          smallint,
@@ -489,7 +527,11 @@ CREATE TABLE IF NOT EXISTS migration.agent_session (
   CHECK (expires_at <= created_at + interval '24 hours'),                          -- INV-MIG-32
   CHECK (status NOT IN ('paired','completed') OR (agent_public_key IS NOT NULL AND paired_at IS NOT NULL)),
   CHECK ((token_hash IS NULL) = (token_expires_at IS NULL)),
-  CHECK (token_hash IS NULL OR status = 'paired')
+  CHECK (token_hash IS NULL OR status = 'paired'),
+  -- تصمیم مالک D3-1 (INV-MIG-43): عامل فقط روی ویندوز ۱۰ یا Windows Server 2016 به بالا جفت می‌شود. هر دو build ≥ 10240 دارند
+  -- (ویندوز ۱۰ از 10240، Server 2016 = 14393)؛ ویندوز ۷/۸/۸٫۱ و Server 2008 R2/2012/2012 R2 کمتر از آن‌اند. build نامعلوم = رد.
+  -- ماشین قدیمی‌تر: بارگذاری دستی فایل پشتیبان در وب (کانال backup، §۵-۴) یا اجرای عامل از رایانهٔ دیگر همان شبکه.
+  CONSTRAINT agent_session_min_os CHECK (status NOT IN ('paired','completed') OR coalesce(host_os_build, 0) >= 10240)
 );
 SELECT core.enable_tenant_rls('migration.agent_session');
 
@@ -791,7 +833,12 @@ CREATE TABLE IF NOT EXISTS migration.issue (
   FOREIGN KEY (tenant_id, overridden_by) REFERENCES core.tenant_membership(tenant_id, user_id),
   CHECK ((status = 'overridden') = (overridden_by IS NOT NULL AND overridden_at IS NOT NULL AND override_reason IS NOT NULL)),
   CHECK (override_reason IS NULL OR char_length(btrim(override_reason)) >= 10),
-  CHECK ((status = 'resolved') = (resolved_at IS NOT NULL))
+  CHECK ((status = 'resolved') = (resolved_at IS NOT NULL)),
+  -- D3-7: مشکل «کار راه‌اندازی لازم است» کد همان کار را دارد تا ویزارد پیوند «راهنمای تنظیم» را نشان دهد (مثل کلید نگاشت ۰۳)
+  -- (params ? … یک false قطعی می‌دهد: بی آن، کلید غایب NULL می‌ساخت و CHECK بی‌صدا می‌گذشت)
+  CONSTRAINT issue_setup_task CHECK (code <> 'MIG_SETUP_REQUIRED'
+                                     OR (params ? 'setup_task' AND jsonb_typeof(params -> 'setup_task') = 'string'
+                                         AND params ->> 'setup_task' <> ''))
 );
 SELECT core.enable_tenant_rls('migration.issue');
 CREATE INDEX IF NOT EXISTS issue_job_open_idx ON migration.issue (tenant_id, job_id, severity) WHERE status = 'open';
@@ -1168,6 +1215,21 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM migration.source_system s WHERE s.code = NEW.source_system AND NEW.channel = ANY (s.channels)) THEN
       PERFORM migration.raise_error('HK_MIG_CHANNEL', format('source %s does not support channel %s', NEW.source_system, NEW.channel));
     END IF;
+    -- تصمیم مالک D3-3 (INV-MIG-42): کار تمرینی دقیقاً کار شرکت آزمایشی است. is_rehearsal از core.company.kind پیروی می‌کند
+    -- (نوع شرکت پس از ساخت ثابت است، trg_company_kind)؛ پس تمرین هرگز در دفاتر شرکت زنده نمی‌نشیند و کار شرکت آزمایشی هرگز
+    -- زنده نمی‌شود. شرکت آزمایشیِ گذشته از مدت نگهداری کار تازه نمی‌گیرد (در صف پاک‌سازی خودکار است؛ §۵-۲۱).
+    SELECT c.kind, c.created_at INTO v_rec FROM core.company c WHERE c.tenant_id = NEW.tenant_id AND c.id = NEW.company_id;
+    IF FOUND THEN
+      IF NEW.is_rehearsal IS DISTINCT FROM (v_rec.kind = 'rehearsal') THEN
+        PERFORM migration.raise_error('HK_MIG_REHEARSAL_SCOPE',
+          format('is_rehearsal follows the company kind: a %s company takes only %s jobs', v_rec.kind,
+                 CASE WHEN v_rec.kind = 'rehearsal' THEN 'rehearsal' ELSE 'real' END));
+      END IF;
+      IF v_rec.kind = 'rehearsal' AND now() >= v_rec.created_at + migration.rehearsal_retention(NEW.tenant_id) THEN
+        PERFORM migration.raise_error('HK_MIG_REHEARSAL_EXPIRED',
+          'the rehearsal company is past its retention period and awaits automatic purge; create a new rehearsal company');
+      END IF;
+    END IF;
     IF NEW.support_grant_id IS NOT NULL AND NOT migration.support_grant_ok(NEW.tenant_id, NEW.support_grant_id) THEN
       PERFORM migration.raise_error('HK_MIG_SUPPORT_GRANT', 'an assisted job needs a valid, unrevoked read_write support grant');
     END IF;
@@ -1309,6 +1371,13 @@ BEGIN
                      AND i.status = 'open' AND i.severity = 'error') THEN
           PERFORM migration.raise_error('HK_MIG_OPEN_ERRORS', 'open error issues block validation');
         END IF;
+        -- تصمیم مالک D3-7 (INV-MIG-44): نگاشت حساب لازمِ ثبت کار پیش از اجرا سنجیده می‌شود (کار راه‌اندازی MIG_SETUP_REQUIRED)،
+        -- نه شکست هنگام ثبت
+        SELECT string_agg(g.posting_key || ' (' || g.problem || ' ' || g.detail || ')', ', ' ORDER BY g.posting_key) INTO v_kind
+          FROM migration.setup_gaps(NEW.company_id, NEW.fiscal_year_id, NEW.mode) g;
+        IF v_kind IS NOT NULL THEN
+          PERFORM migration.raise_error('HK_MIG_SETUP_REQUIRED', 'complete the setup task first; missing default account mapping: ' || v_kind);
+        END IF;
         IF EXISTS (SELECT 1 FROM migration.staged_record s WHERE s.tenant_id = NEW.tenant_id AND s.job_id = NEW.id
                      AND s.status IN ('pending','blocked')) THEN
           PERFORM migration.raise_error('HK_MIG_UNRESOLVED_RECORDS', 'pending or blocked staged records remain');
@@ -1351,6 +1420,12 @@ BEGIN
         SELECT * INTO v_dr FROM migration.dry_run d WHERE d.tenant_id = NEW.tenant_id AND d.id = NEW.preview_dry_run_id;
         IF NOT FOUND OR v_dr.inputs_hash <> NEW.inputs_hash THEN
           PERFORM migration.raise_error('HK_MIG_DRY_RUN_REQUIRED', 'inputs changed since the accepted dry-run');
+        END IF;
+        -- D3-7: نگاشتی که پس از پیش‌نمایش حذف شده باشد commit را پیش از نخستین ثبت متوقف می‌کند (لایهٔ دوم نگهبان ۰۳)
+        SELECT string_agg(g.posting_key || ' (' || g.problem || ' ' || g.detail || ')', ', ' ORDER BY g.posting_key) INTO v_kind
+          FROM migration.setup_gaps(NEW.company_id, NEW.fiscal_year_id, NEW.mode) g;
+        IF v_kind IS NOT NULL THEN
+          PERFORM migration.raise_error('HK_MIG_SETUP_REQUIRED', 'a required default account mapping was removed after preview: ' || v_kind);
         END IF;
         -- RV-MG-15: برنامهٔ ثبت پیش از commit و هم‌زمان با آن ساخته می‌شود و پس از آن ثابت است
         IF NOT EXISTS (SELECT 1 FROM migration.commit_chunk c WHERE c.tenant_id = NEW.tenant_id AND c.job_id = NEW.id) THEN
@@ -1413,10 +1488,46 @@ DROP TRIGGER IF EXISTS trg_touch ON migration.job;
 CREATE TRIGGER trg_touch BEFORE UPDATE ON migration.job FOR EACH ROW EXECUTE FUNCTION core.touch_row();
 
 -- RV-MG-27: ساخت کار (— → draft)، هر گذار و هر تعویض رضایت (RV-MG-16) با کنشگر در job_event ثبت می‌شود
+-- RV-MG-10 (قرارداد contracts.events.migration v1 ← platform.migration_job_stat): payload رویداد migration.job.status_changed.
+-- تنها سازندهٔ payload همین تابع است و رویداد را تریگر job_log_event در همان تراکنش گذار در outbox می‌نویسد (هیچ گذاری
+-- بی رویداد نمی‌ماند). واژگان همان ستون‌های migration.job است: source_system = migration.source_system.code، channel ∈
+-- {api, agent, backup, file}، assisted بولی (کانال نیست)، profile_code با الگوی ^[a-z][a-z0-9_]{1,40}$ و profile_version صحیح
+-- (هر دو NULL تا پروفایل انتخاب شود)، rehearsal بولی (D3-3: پلتفرم آن را از صورتحساب و آمار پولی کنار می‌گذارد).
+-- بی نام یا شناسهٔ شخص: فقط شمارش‌ها، کد مشکل‌ها، اندازه و زمان‌ها. from برای ساخت کار NULL است.
+CREATE OR REPLACE FUNCTION migration.job_status_payload(p_tenant uuid, p_job uuid, p_from text) RETURNS jsonb
+LANGUAGE sql STABLE AS $$
+SELECT jsonb_build_object(
+         'job_id', j.id, 'company_id', j.company_id, 'source_system', j.source_system, 'channel', j.channel,
+         'assisted', j.assisted, 'rehearsal', j.is_rehearsal, 'mode', j.mode,
+         'profile_code', j.profile_code, 'profile_version', j.profile_version,
+         'from', p_from, 'to', j.status, 'failure_code', j.failure_code,
+         'counts', jsonb_build_object(
+           'raw',     (SELECT count(*) FROM migration.raw_record r WHERE r.tenant_id = j.tenant_id AND r.job_id = j.id),
+           'staged',  (SELECT count(*) FROM migration.staged_record s WHERE s.tenant_id = j.tenant_id AND s.job_id = j.id),
+           'blocked', (SELECT count(*) FROM migration.staged_record s WHERE s.tenant_id = j.tenant_id AND s.job_id = j.id
+                                                                         AND s.status = 'blocked'),
+           'issues_by_code', coalesce((SELECT jsonb_object_agg(q.code, q.n)
+                                         FROM (SELECT i.code, count(*) AS n FROM migration.issue i
+                                                WHERE i.tenant_id = j.tenant_id AND i.job_id = j.id AND i.status = 'open'
+                                                GROUP BY i.code) q), '{}'::jsonb)),
+         'size_bytes', (SELECT coalesce(sum(u.size_bytes), 0) FROM migration.upload u WHERE u.tenant_id = j.tenant_id AND u.job_id = j.id),
+         'started_at', j.created_at,
+         'status_changed_at', j.status_changed_at,
+         'finished_at', CASE WHEN j.status IN ('live','rolled_back','cancelled') THEN j.status_changed_at END)
+  FROM migration.job j WHERE j.tenant_id = p_tenant AND j.id = p_job
+$$;
+
 CREATE OR REPLACE FUNCTION migration.job_log_event() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE v_actor uuid := (SELECT m.user_id FROM core.tenant_membership m WHERE m.tenant_id = NEW.tenant_id AND m.user_id = core.current_user_id());
 BEGIN
+  -- RV-MG-10: هر ساخت و هر گذار کار یک رویداد migration.job.status_changed (مشترک uplink ← مرکز مهاجرت پنل مالک) در همان
+  -- تراکنش؛ envelope بی actor (payload و envelope رویداد uplink شناسهٔ شخص ندارند). در dry-run همراه ROLLBACK برمی‌گردد.
+  IF TG_OP = 'INSERT' OR NEW.status IS DISTINCT FROM OLD.status THEN
+    INSERT INTO core.outbox_event (tenant_id, event_type, aggregate_type, aggregate_id, company_id, payload)
+    VALUES (NEW.tenant_id, 'migration.job.status_changed', 'migration.job', NEW.id, NEW.company_id,
+            migration.job_status_payload(NEW.tenant_id, NEW.id, CASE WHEN TG_OP = 'UPDATE' THEN OLD.status END));
+  END IF;
   IF TG_OP = 'INSERT' THEN
     INSERT INTO migration.job_event (tenant_id, job_id, from_status, to_status, actor_id, note)
     VALUES (NEW.tenant_id, NEW.id, '—', NEW.status, v_actor, NULL);
@@ -1939,6 +2050,30 @@ CREATE TRIGGER trg_mapping_guard BEFORE INSERT OR UPDATE OR DELETE ON migration.
 DROP TRIGGER IF EXISTS trg_touch ON migration.mapping;
 CREATE TRIGGER trg_touch BEFORE UPDATE ON migration.mapping FOR EACH ROW EXECUTE FUNCTION core.touch_row();
 
+-- RV-MG-10: نگاشتی که انسان تأیید کرده و نوعش بی‌دادهٔ شخصی است (migration.mapping_dict_kind ≠ NULL) رأی صف نامزد فرهنگ پنل
+-- مالک است: رویداد migration.mapping.confirmed با dict_kind (column ← header_synonym، value_* ← value_alias و value_kind = پسوند)
+-- در همان تراکنش تأیید. نگاشت بی source_system یا بی target_value، و تأیید ماشینی (بی confirmed_by) منتشر نمی‌شود؛ envelope بی actor.
+CREATE OR REPLACE FUNCTION migration.mapping_confirmed_event() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE v_dict text := migration.mapping_dict_kind(NEW.kind); v_company uuid;
+BEGIN
+  IF TG_OP = 'UPDATE' AND OLD.status = 'confirmed' THEN RETURN NULL; END IF;
+  IF v_dict IS NOT NULL AND NEW.source_system IS NOT NULL AND NEW.target_value IS NOT NULL AND NEW.confirmed_by IS NOT NULL THEN
+    -- شرکت کار در envelope (پاک‌سازی شرکت آزمایشی، D3-3، رویدادهای همان شرکت را هم می‌برد)؛ حافظهٔ مستأجر بی شرکت
+    SELECT j.company_id INTO v_company FROM migration.job j WHERE j.tenant_id = NEW.tenant_id AND j.id = NEW.job_id;
+    INSERT INTO core.outbox_event (tenant_id, event_type, aggregate_type, aggregate_id, company_id, payload)
+    VALUES (NEW.tenant_id, 'migration.mapping.confirmed', 'migration.mapping', NEW.id, v_company,
+            jsonb_build_object('mapping_id', NEW.id, 'kind', NEW.kind, 'dict_kind', v_dict,
+                               'value_kind', CASE WHEN v_dict = 'value_alias' THEN substr(NEW.kind, 7) END,
+                               'scope', NEW.scope, 'source_system', NEW.source_system,
+                               'source_value_norm', NEW.source_value_norm, 'target_value', NEW.target_value));
+  END IF;
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS trg_mapping_confirmed_event ON migration.mapping;
+CREATE TRIGGER trg_mapping_confirmed_event AFTER INSERT OR UPDATE OF status ON migration.mapping
+  FOR EACH ROW WHEN (NEW.status = 'confirmed') EXECUTE FUNCTION migration.mapping_confirmed_event();
+
 -- ---------- مشکل اعتبارسنجی ----------
 CREATE OR REPLACE FUNCTION migration.issue_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -2429,6 +2564,195 @@ DROP TRIGGER IF EXISTS trg_profile_guard ON migration.profile;
 CREATE TRIGGER trg_profile_guard BEFORE UPDATE OR DELETE ON migration.profile FOR EACH ROW EXECUTE FUNCTION migration.profile_guard();
 
 -- =====================================================================
+-- ۴-ب. شرکت آزمایشی تمرین انتقال داده: پاک‌سازی خودکار (تصمیم مالک D3-3؛ INV-MIG-45؛ ۰۲ §۵.۲۱ این کار را به migration سپرده است)
+-- =====================================================================
+-- شرکت‌های آزمایشیِ گذشته از مدت نگهداری (فهرست کار نگهداری migration.rehearsal_purge؛ با نقش ممتاز همهٔ مستأجرها، با hk_app
+-- فقط مستأجر جاری). ویزارد و اعلان (۷ و ۱ روز پیش) همین purge_after را نشان می‌دهند.
+CREATE OR REPLACE FUNCTION migration.rehearsal_purge_due(p_limit integer DEFAULT 100)
+RETURNS TABLE (tenant_id uuid, company_id uuid, company_code text, purge_after timestamptz)
+LANGUAGE sql STABLE AS $$
+SELECT c.tenant_id, c.id, c.code, c.created_at + migration.rehearsal_retention(c.tenant_id)
+  FROM core.company c
+ WHERE c.kind = 'rehearsal' AND c.created_at + migration.rehearsal_retention(c.tenant_id) <= now()
+ ORDER BY 4, 1, 2
+ LIMIT p_limit
+$$;
+
+-- پاک‌سازی یک شرکت آزمایشی، همهٔ ماژول‌ها در یک تراکنش. مثل core.purge_tenant فقط ابزار نگهداری (hk_migrator، BYPASSRLS) با
+-- session_replication_role = replica اجرا می‌کند (تریگرهای تغییرناپذیری و FKها خاموش‌اند؛ پس درستی را خود تابع اثبات می‌کند):
+--   پیش‌شرط‌ها: شرکت با شناسه و کد تأییدی، نوع rehearsal (شرکت زنده هرگز)، مدت نگهداری گذشته، بی legal_hold فعال مستأجر یا شرکت،
+--     و بی کار در حال نوشتن (committing/rolling_back). ردیف شرکت FOR UPDATE قفل می‌شود، پس کار یا سند تازه هم‌زمان نمی‌آید.
+--   (۱) هر ردیف با company_id = شرکت در هر جدول مستأجری صفحهٔ داده (و خود core.company) حذف و در mig_purged ثبت می‌شود؛ جز
+--       core.audit_log که زنجیرهٔ hash سراسری مستأجر است و دست نمی‌خورد (کمینه‌سازی دادهٔ شخصی هنگام نوشتن، ۰۲).
+--   (۲) بستار FK، دور به دور فقط روی ردیف‌های تازه‌حذف‌شده. برای هر FK از جدول C به ردیف حذف‌شده:
+--       • C ستون company_id دارد: ردیف شرکت دیگر ← نشت؛ ردیف مشترک (company_id NULL) فقط اگر FK آبشاری (مالکیت) باشد حذف، وگرنه نشت؛
+--       • C ستون company_id ندارد: اگر ردیف از راه FK دیگری به ردیفِ باقیِ شرکت دیگری بند باشد ← نشت (سطر سند زنده)؛ وگرنه FK
+--         SET NULL، یا اشاره‌گر سطح مستأجر به خود core.company (tenant_membership.default_company_id) ← آن ستون‌ها NULL؛ وگرنه حذف
+--         (مالکیت؛ از جمله ستون nullable مثل mapping.job_id). فرزند زندهٔ ردیف حذف‌شده در دور بعد نشت است، پس دادهٔ زنده هرگز نمی‌رود.
+--       نشت = دادهٔ زنده یا مشترکی که به دادهٔ آزمایشی ارجاع دارد و نباید بی‌صدا برود: HK_MIG_REHEARSAL_PURGE_LEAK و برگشت کل
+--       پاک‌سازی. قلاب‌های ErasureHook ماژول‌ها (مثلاً پیوندهای دادهٔ پایهٔ ۰۴، D-M27) پیش از این تابع در همان تراکنش آن‌ها را برمی‌دارند.
+--   (۳) اثبات پایانی: هیچ ردیف هیچ جدولی (FK) به کلید حذف‌شده ارجاع ندارد (HK_MIG_REHEARSAL_PURGE_DANGLING ← برگشت).
+-- پاک‌کردن اشیای ذخیره‌ساز (پیوست و فایل مهاجرت شرکت) و ردیف ممیزی migration.rehearsal_company.purged را کار نگهداری پس از
+-- commit در UoW عادی انجام می‌دهد (در حالت replica مُهر زنجیرهٔ ممیزی خاموش است).
+CREATE OR REPLACE FUNCTION migration.purge_rehearsal_company(p_tenant uuid, p_company uuid, p_confirm_code text) RETURNS jsonb
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_co record; r record; f record; n bigint; v_round integer := 0; v_new bigint; v_total bigint := 0;
+  v_counts jsonb := '{}'::jsonb; v_nulled jsonb := '{}'::jsonb; v_leak text; v_bad text;
+  v_join text; v_null_cols text; v_other text; v_child_has_company boolean; v_nullable boolean;
+BEGIN
+  IF NOT core.privileged_context() OR current_user = 'hk_core_definer' THEN
+    PERFORM migration.raise_error('HK_MIG_REHEARSAL_PURGE', 'a rehearsal company is purged only by the maintenance tool (hk_migrator)');
+  END IF;
+  IF current_setting('session_replication_role') <> 'replica' THEN
+    PERFORM migration.raise_error('HK_MIG_REHEARSAL_PURGE', 'rehearsal purge needs session_replication_role = replica (as core.purge_tenant)');
+  END IF;
+  SELECT c.id, c.code, c.kind, c.created_at INTO v_co FROM core.company c WHERE c.tenant_id = p_tenant AND c.id = p_company FOR UPDATE;
+  IF NOT FOUND OR v_co.code IS DISTINCT FROM p_confirm_code THEN
+    PERFORM migration.raise_error('HK_MIG_REHEARSAL_PURGE', 'company id and confirmation code do not match');
+  END IF;
+  IF v_co.kind <> 'rehearsal' THEN
+    PERFORM migration.raise_error('HK_MIG_REHEARSAL_PURGE', 'only a rehearsal company is purged automatically; a live company never');
+  END IF;
+  IF now() < v_co.created_at + migration.rehearsal_retention(p_tenant) THEN
+    PERFORM migration.raise_error('HK_MIG_REHEARSAL_PURGE', 'the rehearsal retention period has not ended');
+  END IF;
+  IF EXISTS (SELECT 1 FROM core.legal_hold h WHERE h.tenant_id = p_tenant AND h.released_at IS NULL
+               AND (h.scope = 'tenant' OR h.company_id = p_company)) THEN
+    PERFORM migration.raise_error('HK_MIG_REHEARSAL_PURGE', 'an active legal hold blocks the purge');
+  END IF;
+  IF EXISTS (SELECT 1 FROM migration.job j WHERE j.tenant_id = p_tenant AND j.company_id = p_company
+               AND j.status IN ('committing','rolling_back')) THEN
+    PERFORM migration.raise_error('HK_MIG_REHEARSAL_PURGE', 'a job of the company is committing or rolling back; retry later');
+  END IF;
+
+  DROP TABLE IF EXISTS pg_temp.mig_purged;
+  CREATE TEMP TABLE mig_purged (rel regclass NOT NULL, round integer NOT NULL, row jsonb NOT NULL) ON COMMIT DROP;
+
+  -- (۱) ردیف‌های خود شرکت
+  FOR r IN SELECT c.oid::regclass AS rel
+             FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace ns ON ns.oid = c.relnamespace
+            WHERE c.relkind = 'r' AND ns.nspname IN (SELECT s.nspname FROM core.data_plane_schemas() s)
+              AND EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped)
+              AND EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'company_id' AND NOT a.attisdropped)
+              AND c.oid <> 'core.audit_log'::regclass
+            ORDER BY 1
+  LOOP
+    EXECUTE format('WITH d AS (DELETE FROM %s x WHERE x.tenant_id = $1 AND x.company_id = $2 RETURNING x.*) '
+                   'INSERT INTO pg_temp.mig_purged (rel, round, row) SELECT %L::regclass, 0, to_jsonb(d.*) FROM d', r.rel, r.rel)
+      USING p_tenant, p_company;
+    GET DIAGNOSTICS n = ROW_COUNT;
+    IF n > 0 THEN v_counts := v_counts || jsonb_build_object(r.rel::text, n); v_total := v_total + n; END IF;
+  END LOOP;
+  WITH d AS (DELETE FROM core.company x WHERE x.tenant_id = p_tenant AND x.id = p_company RETURNING x.*)
+  INSERT INTO pg_temp.mig_purged (rel, round, row) SELECT 'core.company'::regclass, 0, to_jsonb(d.*) FROM d;
+  v_counts := v_counts || jsonb_build_object('core.company', 1); v_total := v_total + 1;
+
+  -- (۲) بستار FK روی ردیف‌های تازه‌حذف‌شدهٔ هر دور
+  LOOP
+    v_round := v_round + 1;
+    v_new := 0;
+    FOR f IN SELECT con.oid, con.conname, con.conrelid::regclass AS child, con.confrelid::regclass AS parent, con.confdeltype,
+                    con.conkey, con.confkey, con.confdelsetcols
+               FROM pg_catalog.pg_constraint con
+              WHERE con.contype = 'f' AND con.conparentid = 0
+                AND con.confrelid IN (SELECT DISTINCT p.rel FROM pg_temp.mig_purged p WHERE p.round = v_round - 1)
+              ORDER BY 3, 2
+    LOOP
+      SELECT string_agg(format('x.%I = (p.row ->> %L)::%s', ca.attname, pa.attname, format_type(ca.atttypid, ca.atttypmod)), ' AND ' ORDER BY k.i),
+             bool_or(NOT ca.attnotnull AND ca.attname <> 'tenant_id')
+        INTO v_join, v_nullable
+        FROM unnest(f.conkey, f.confkey) WITH ORDINALITY k(ck, pk, i)
+        JOIN pg_catalog.pg_attribute ca ON ca.attrelid = f.child AND ca.attnum = k.ck
+        JOIN pg_catalog.pg_attribute pa ON pa.attrelid = f.parent AND pa.attnum = k.pk;
+      v_child_has_company := EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = f.child AND a.attname = 'company_id' AND NOT a.attisdropped);
+      IF v_child_has_company THEN
+        -- ردیف شرکت دیگر، یا ردیف مشترکی که با FK غیرآبشاری (ارجاع، نه مالکیت) به دادهٔ آزمایشی بند است
+        EXECUTE format('SELECT count(*) FROM %s x JOIN pg_temp.mig_purged p ON p.rel = %L::regclass AND p.round = $1 AND %s '
+                       'WHERE x.company_id IS NOT NULL OR $2 <> ''c''', f.child, f.parent, v_join)
+          INTO n USING v_round - 1, f.confdeltype::text;
+        IF n > 0 THEN v_leak := concat_ws(', ', v_leak, format('%s.%s=%s', f.child, f.conname, n)); CONTINUE; END IF;
+        EXECUTE format('WITH d AS (DELETE FROM %s x USING pg_temp.mig_purged p WHERE p.rel = %L::regclass AND p.round = $1 AND %s RETURNING x.*) '
+                       'INSERT INTO pg_temp.mig_purged (rel, round, row) SELECT %L::regclass, $1 + 1, to_jsonb(d.*) FROM d',
+                       f.child, f.parent, v_join, f.child)
+          USING v_round - 1;
+        GET DIAGNOSTICS n = ROW_COUNT;
+      ELSE
+        -- سطری که از راه FK دیگری به ردیفِ باقیِ دارای شرکت (سند زندهٔ شرکت دیگر) بند است نشت است
+        SELECT string_agg(format('EXISTS (SELECT 1 FROM %s o WHERE o.company_id IS NOT NULL AND %s)', c2.confrelid::regclass,
+                                 (SELECT string_agg(format('o.%I = x.%I', pa.attname, ca.attname), ' AND ' ORDER BY k.i)
+                                    FROM unnest(c2.conkey, c2.confkey) WITH ORDINALITY k(ck, pk, i)
+                                    JOIN pg_catalog.pg_attribute ca ON ca.attrelid = c2.conrelid AND ca.attnum = k.ck
+                                    JOIN pg_catalog.pg_attribute pa ON pa.attrelid = c2.confrelid AND pa.attnum = k.pk)), ' OR ')
+          INTO v_other
+          FROM pg_catalog.pg_constraint c2
+         WHERE c2.contype = 'f' AND c2.conparentid = 0 AND c2.conrelid = f.child AND c2.oid <> f.oid
+           AND EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = c2.confrelid AND a.attname = 'company_id' AND NOT a.attisdropped);
+        IF v_other IS NOT NULL THEN
+          EXECUTE format('SELECT count(*) FROM %s x JOIN pg_temp.mig_purged p ON p.rel = %L::regclass AND p.round = $1 AND %s WHERE %s',
+                         f.child, f.parent, v_join, v_other)
+            INTO n USING v_round - 1;
+          IF n > 0 THEN v_leak := concat_ws(', ', v_leak, format('%s.%s=%s', f.child, f.conname, n)); CONTINUE; END IF;
+        END IF;
+        IF f.confdeltype = 'n' OR (f.parent = 'core.company'::regclass AND v_nullable) THEN
+          -- اشاره‌گر، نه مالکیت: FK با SET NULL اعلام‌شده، یا جدول بی company_id که به خود core.company اشاره دارد (موجودیت سطح
+          -- مستأجر، مثل tenant_membership.default_company_id). فقط ستون‌های ارجاع NULL می‌شوند. هر ارجاع دیگری (حتی nullable، مثل
+          -- mapping.job_id = حافظهٔ کار) مالکیت است و ردیف حذف می‌شود؛ اگر آن ردیف خودش فرزندی در شرکت زنده داشته باشد، دور بعد نشت
+          -- می‌دهد و کل پاک‌سازی برمی‌گردد.
+          SELECT string_agg(format('%I = NULL', ca.attname), ', ')
+            INTO v_null_cols
+            FROM unnest(f.conkey) k(ck) JOIN pg_catalog.pg_attribute ca ON ca.attrelid = f.child AND ca.attnum = k.ck
+           WHERE ca.attname <> 'tenant_id' AND NOT ca.attnotnull
+             AND (f.confdelsetcols IS NULL OR cardinality(f.confdelsetcols) = 0 OR ca.attnum = ANY (f.confdelsetcols));
+          EXECUTE format('UPDATE %s x SET %s FROM pg_temp.mig_purged p WHERE p.rel = %L::regclass AND p.round = $1 AND %s',
+                         f.child, v_null_cols, f.parent, v_join)
+            USING v_round - 1;
+          GET DIAGNOSTICS n = ROW_COUNT;
+          IF n > 0 THEN v_nulled := v_nulled || jsonb_build_object(f.child::text || '.' || f.conname, n); END IF;
+          CONTINUE;
+        END IF;
+        EXECUTE format('WITH d AS (DELETE FROM %s x USING pg_temp.mig_purged p WHERE p.rel = %L::regclass AND p.round = $1 AND %s RETURNING x.*) '
+                       'INSERT INTO pg_temp.mig_purged (rel, round, row) SELECT %L::regclass, $1 + 1, to_jsonb(d.*) FROM d',
+                       f.child, f.parent, v_join, f.child)
+          USING v_round - 1;
+        GET DIAGNOSTICS n = ROW_COUNT;
+      END IF;
+      IF n > 0 THEN
+        v_counts := jsonb_set(v_counts, ARRAY[f.child::text], to_jsonb(coalesce((v_counts ->> f.child::text)::bigint, 0) + n));
+        v_total := v_total + n; v_new := v_new + n;
+      END IF;
+    END LOOP;
+    IF v_leak IS NOT NULL THEN
+      PERFORM migration.raise_error('HK_MIG_REHEARSAL_PURGE_LEAK',
+        'live or shared rows reference the rehearsal company data; clear them with the module erasure hooks first: ' || v_leak);
+    END IF;
+    EXIT WHEN v_new = 0;
+  END LOOP;
+
+  -- (۳) اثبات پایانی: هیچ ارجاع FK به کلید حذف‌شده نمانده است
+  FOR f IN SELECT con.conname, con.conrelid::regclass AS child, con.confrelid::regclass AS parent, con.conkey, con.confkey
+             FROM pg_catalog.pg_constraint con
+            WHERE con.contype = 'f' AND con.conparentid = 0
+              AND con.confrelid IN (SELECT DISTINCT p.rel FROM pg_temp.mig_purged p)
+  LOOP
+    SELECT string_agg(format('x.%I = (p.row ->> %L)::%s', ca.attname, pa.attname, format_type(ca.atttypid, ca.atttypmod)), ' AND ' ORDER BY k.i)
+      INTO v_join
+      FROM unnest(f.conkey, f.confkey) WITH ORDINALITY k(ck, pk, i)
+      JOIN pg_catalog.pg_attribute ca ON ca.attrelid = f.child AND ca.attnum = k.ck
+      JOIN pg_catalog.pg_attribute pa ON pa.attrelid = f.parent AND pa.attnum = k.pk;
+    EXECUTE format('SELECT count(*) FROM %s x JOIN pg_temp.mig_purged p ON p.rel = %L::regclass AND %s', f.child, f.parent, v_join) INTO n;
+    IF n > 0 THEN v_bad := concat_ws(', ', v_bad, format('%s.%s=%s', f.child, f.conname, n)); END IF;
+  END LOOP;
+  IF v_bad IS NOT NULL THEN
+    PERFORM migration.raise_error('HK_MIG_REHEARSAL_PURGE_DANGLING', 'references to purged rehearsal rows remain: ' || v_bad);
+  END IF;
+  DROP TABLE pg_temp.mig_purged;
+  RETURN jsonb_build_object('tenant_id', p_tenant, 'company_id', p_company, 'rows', v_total, 'rounds', v_round,
+                            'tables', v_counts, 'nulled', v_nulled, 'kept', jsonb_build_array('core.audit_log'));
+END $$;
+REVOKE EXECUTE ON FUNCTION migration.purge_rehearsal_company(uuid, uuid, text) FROM PUBLIC;
+
+-- =====================================================================
 -- ۵. ویوها (security_invoker)
 -- =====================================================================
 CREATE OR REPLACE VIEW migration.v_job_blockers WITH (security_invoker = true) AS
@@ -2576,6 +2900,7 @@ INSERT INTO migration.issue_code (code, category, default_severity, overridable,
   ('MIG_UNIT_MAGNITUDE_SUSPECT',   'unit',           'warning', false, NULL, 'mig.issue.unit_magnitude_suspect', '1.0'),
   ('MIG_ACCOUNT_UNMAPPED',         'referential',    'error',   false, NULL, 'mig.issue.account_unmapped', '1.0'),
   ('MIG_ACCOUNT_NOT_POSTING',      'referential',    'error',   false, NULL, 'mig.issue.account_not_posting', '1.0'),
+  ('MIG_SETUP_REQUIRED',           'referential',    'error',   false, NULL, 'mig.issue.setup_required', '1.0'),   -- D3-7
   ('MIG_DIMENSION_REQUIRED',       'referential',    'error',   false, NULL, 'mig.issue.dimension_required', '1.0'),
   ('MIG_PARTY_UNRESOLVED',         'referential',    'error',   false, NULL, 'mig.issue.party_unresolved', '1.0'),
   ('MIG_BANK_UNRESOLVED',          'referential',    'error',   false, NULL, 'mig.issue.bank_unresolved', '1.0'),

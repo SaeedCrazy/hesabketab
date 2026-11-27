@@ -29,6 +29,12 @@
 \pset tuples_only on
 \pset format unaligned
 SET client_min_messages = warning;
+-- بردار مشترک اثرانگشت دستیار hkllm2 (RV-AST-16؛ همان فایل 80_assistant_test و پایتون). مسیر نسبت به ریشهٔ مخزن است.
+\if :{?fp_vectors_file}
+\else
+  \set fp_vectors_file docs/design/sql/tests/assistant_fingerprint_v2.json
+\endif
+\set fp_vectors `cat :fp_vectors_file`
 
 -- =====================================================================
 -- بخش ۱: fixture (postgres)
@@ -41,6 +47,9 @@ GRANT USAGE ON SCHEMA plt_t TO hk_platform_app, hk_platform_ingest, hk_partner_a
 -- dblink فقط برای آزمون‌های هم‌روندی با دو نشست واقعی (در اسکیمای آزمون؛ با DROP SCHEMA حذف می‌شود)
 CREATE EXTENSION IF NOT EXISTS dblink SCHEMA plt_t;
 CREATE TABLE plt_t.ids (name text PRIMARY KEY, id uuid NOT NULL UNIQUE);
+CREATE TABLE plt_t.fp_vec (doc jsonb NOT NULL);
+INSERT INTO plt_t.fp_vec (doc) VALUES ((:'fp_vectors')::jsonb);
+GRANT SELECT ON plt_t.fp_vec TO hk_platform_app;
 CREATE TABLE plt_t.sess (staff_id uuid PRIMARY KEY, session_id uuid NOT NULL);
 GRANT SELECT ON plt_t.ids, plt_t.sess TO hk_platform_app, hk_platform_ingest, hk_partner_app, hk_platform_readonly;
 
@@ -66,7 +75,8 @@ SELECT n, ('70000000-0000-7000-8000-' || lpad(h, 12, '0'))::uuid FROM (VALUES
   ('TK1','7201'),('TK2','7202'),('AN1','7301'),('AN2','7302'),
   ('SO1','7401'),('C1','7501'),('DR1','7601'),('DR2','7602'),
   ('UB1','8001'),('UB2','8002'),('UB3','8003'),('UB4','8004'),('UB5','8005'),('PO1','8101'),('PO2','8102'),('RF1','8201'),('RF2','8202'),
-  ('U1','9001'),('ACT1','9101'),('ACT2','9102')
+  ('U1','9001'),('ACT1','9101'),('ACT2','9102'),
+  ('TG','0008'),('CMD1','8301'),('UB6','8006'),('UB7','8007'),('UB8','8008'),('G9','7009'),('G10','7010'),('G11','7011')
 ) v(n, h);
 
 CREATE FUNCTION plt_t.u(p text) RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT id FROM plt_t.ids WHERE name = p $$;
@@ -559,8 +569,9 @@ BEGIN
   PERFORM plt_t.ok('T06 creation event + runtime', (SELECT count(*) = 6 FROM platform.tenant_lifecycle_event e JOIN platform.tenant_runtime r USING (tenant_id)
                                                      WHERE e.seq = 1 AND e.to_status = 'provisioning' AND e.from_status IS NULL
                                                        AND tenant_id IN (SELECT id FROM plt_t.ids WHERE name IN ('TA','TB','TC','TD','TE','TF'))));
-  PERFORM plt_t.ok('T06 creation enqueues desired-state build', (SELECT count(*) = 6 FROM platform.job WHERE kind = 'control.desired_state.build'
-                                                                  AND dedupe_key LIKE 'lifecycle:%:1' AND (payload->>'tenant_id')::uuid <> plt_t.u('TH')));
+  -- RV-X2-11: سند hkstate/1 هرگز provisioning ندارد؛ رویداد ساخت بازسازی حالت مطلوب صف نمی‌کند (نخستین سند پس از ack فرمان)
+  PERFORM plt_t.ok('T06 creation enqueues no desired-state build (hkstate never carries provisioning)',
+    NOT EXISTS (SELECT 1 FROM platform.job WHERE kind = 'control.desired_state.build' AND dedupe_key LIKE 'lifecycle:%:1'));
   -- RV-ARCH-21: برچسب‌های میزبان پلتفرم و پیشوندهای رزرو slug مستأجر نمی‌شوند
   PERFORM plt_t.fails('T06 reserved slug billing', $q$INSERT INTO platform.tenant (slug, display_name, deployment) VALUES ('billing', 'x', 'saas_shared')$q$,
     '%tenant_slug_not_reserved%');
@@ -719,28 +730,28 @@ DECLARE
 BEGIN
   PERFORM plt_t.as_staff(plt_t.u('A'));
   v_doc := jsonb_build_object('format', 'hkstate/1', 'version', 1, 'tenant_id', plt_t.u('TA'), 'status', 'active',
-                              'entitlements', '{}'::jsonb);
+                              'entitlements', '[]'::jsonb);
   INSERT INTO platform.desired_state (tenant_id, version, document, document_sha256, signature, kid, cause)
   VALUES (plt_t.u('TA'), 1, v_doc, plt_t.h(v_doc::text), plt_t.sig(), 'control-2026a', 'lifecycle');
   PERFORM plt_t.ok('T07 runtime follows desired state', (SELECT desired_version = 1 FROM platform.tenant_runtime WHERE tenant_id = plt_t.u('TA')));
   PERFORM plt_t.fails('T07 version gap',
     format($q$INSERT INTO platform.desired_state (tenant_id, version, document, document_sha256, signature, kid, cause)
-              VALUES (%L, 3, jsonb_build_object('format','hkstate/1','version',3,'tenant_id',%L,'status','active','entitlements','{}'::jsonb), plt_t.h('x'), plt_t.sig(), 'k', 'manual')$q$,
+              VALUES (%L, 3, jsonb_build_object('format','hkstate/1','version',3,'tenant_id',%L,'status','active','entitlements','[]'::jsonb), plt_t.h('x'), plt_t.sig(), 'k', 'manual')$q$,
            plt_t.u('TA'), plt_t.u('TA')),
     'HK_PLT_VERSION_SEQUENCE%');
   PERFORM plt_t.fails('T07 document must name the tenant',
     format($q$INSERT INTO platform.desired_state (tenant_id, version, document, document_sha256, signature, kid, cause)
-              VALUES (%L, 2, jsonb_build_object('format','hkstate/1','version',2,'tenant_id',%L,'status','active','entitlements','{}'::jsonb), plt_t.h('x'), plt_t.sig(), 'k', 'manual')$q$,
+              VALUES (%L, 2, jsonb_build_object('format','hkstate/1','version',2,'tenant_id',%L,'status','active','entitlements','[]'::jsonb), plt_t.h('x'), plt_t.sig(), 'k', 'manual')$q$,
            plt_t.u('TA'), plt_t.u('TB')),
     '%desired_state_document_shape%');
   PERFORM plt_t.fails('T07 desired status must be a data-plane status',
     format($q$INSERT INTO platform.desired_state (tenant_id, version, document, document_sha256, signature, kid, cause)
-              VALUES (%L, 2, jsonb_build_object('format','hkstate/1','version',2,'tenant_id',%L,'status','trial','entitlements','{}'::jsonb), plt_t.h('x'), plt_t.sig(), 'k', 'manual')$q$,
+              VALUES (%L, 2, jsonb_build_object('format','hkstate/1','version',2,'tenant_id',%L,'status','trial','entitlements','[]'::jsonb), plt_t.h('x'), plt_t.sig(), 'k', 'manual')$q$,
            plt_t.u('TA'), plt_t.u('TA')),
     'HK_PLT_DOCUMENT_MISMATCH%');
   PERFORM plt_t.fails('T07 signature length',
     format($q$INSERT INTO platform.desired_state (tenant_id, version, document, document_sha256, signature, kid, cause)
-              VALUES (%L, 2, jsonb_build_object('format','hkstate/1','version',2,'tenant_id',%L,'status','active','entitlements','{}'::jsonb), plt_t.h('x'), '\x00', 'k', 'manual')$q$,
+              VALUES (%L, 2, jsonb_build_object('format','hkstate/1','version',2,'tenant_id',%L,'status','active','entitlements','[]'::jsonb), plt_t.h('x'), '\x00', 'k', 'manual')$q$,
            plt_t.u('TA'), plt_t.u('TA')),
     '%desired_state_signature_check%');
   PERFORM plt_t.fails('T07 desired state append-only', $q$UPDATE platform.desired_state SET kid = 'x'$q$, '%permission denied%');
@@ -766,7 +777,7 @@ BEGIN
                    OR platform.data_plane_status(st, ps) NOT IN ('provisioning','active','read_only','suspended','exporting','archived')));
   PERFORM plt_t.fails('T07 purge is not a desired data-plane status (RV-PLT-17)',
     format($q$INSERT INTO platform.desired_state (tenant_id, version, document, document_sha256, signature, kid, cause)
-              VALUES (%L, 2, jsonb_build_object('format','hkstate/1','version',2,'tenant_id',%L,'status','purge','entitlements','{}'::jsonb), plt_t.h('x'), plt_t.sig(), 'k', 'manual')$q$,
+              VALUES (%L, 2, jsonb_build_object('format','hkstate/1','version',2,'tenant_id',%L,'status','purge','entitlements','[]'::jsonb), plt_t.h('x'), plt_t.sig(), 'k', 'manual')$q$,
            plt_t.u('TA'), plt_t.u('TA')),
     'HK_PLT_DOCUMENT_MISMATCH%');
   -- نمای مسیریابی
@@ -842,7 +853,7 @@ BEGIN
     format($q$INSERT INTO platform.desired_state (tenant_id, version, document, document_sha256, signature, kid, cause)
               VALUES (%L, (SELECT desired_version + 1 FROM platform.tenant_runtime WHERE tenant_id = %L),
                       jsonb_build_object('format','hkstate/1','version',(SELECT desired_version + 1 FROM platform.tenant_runtime WHERE tenant_id = %L),
-                                         'tenant_id',%L,'status','archived','entitlements','{}'::jsonb), plt_t.h('x'), plt_t.sig(), 'k', 'lifecycle')$q$,
+                                         'tenant_id',%L,'status','archived','entitlements','[]'::jsonb), plt_t.h('x'), plt_t.sig(), 'k', 'lifecycle')$q$,
            plt_t.u('TD'), plt_t.u('TD'), plt_t.u('TD'), plt_t.u('TD')),
     'HK_PLT_TENANT_PURGED%');
 END $$;
@@ -2863,16 +2874,38 @@ END $$;
 -- T29 دستیار (C-AS-07 بخش ۱۰): ارائه‌دهنده، ارزیابی، قیمت، سیاست پلن، استثنای مستأجر، پرچم قطع
 DO $$
 DECLARE
-  v_p uuid; v_p2 uuid; v_eval uuid; v_eval_bad uuid; v_ap uuid; v_pvs uuid;
+  v_p uuid; v_p2 uuid; v_eval uuid; v_eval_bad uuid; v_ap uuid; v_pvs uuid; v_vec jsonb; v_fp text;
 BEGIN
   PERFORM plt_t.as_staff(plt_t.u('A'));
-  -- اثرانگشت مقصد: بردار مشترک با assistant.provider_fingerprint (tests/assistant_fingerprint_v1.json)
-  PERFORM plt_t.ok('T29 fingerprint vector 1', platform.ai_provider_fingerprint('Iranian AI Co', 'https://API.Example.ir/v1', 'iran')
-                                                = '4a43acd40cff6f3730caef30f6d857ecf139d4ed89d983b1c2e435f9ebb2f8f2');
-  PERFORM plt_t.ok('T29 fingerprint vector 2', platform.ai_provider_fingerprint('  Our LAN vLLM ', 'http://10.0.0.5:8000/v1', 'lan')
-                                                = '78d64de18c546ad3ac0e81d061d818428e6861248a39ebb766c73ccf8c1b2e8e');
-  PERFORM plt_t.ok('T29 fingerprint vector 3', platform.ai_provider_fingerprint('شرکت هوش ایران', 'https://llm.hooshiran.ir:8443/openai/v1', 'iran')
-                                                = 'da5ba91c78fbaf85dc3aad3834ae740cb300f798034ed343b00cd8a200eb868a');
+  -- اثرانگشت مقصد hkllm2 (RV-AST-16، C-AS-21): بردار مشترک با assistant.provider_fingerprint و پایتون
+  -- (tests/assistant_fingerprint_v2.json؛ ۷ بردار و ۳ نام اپراتور ردشدنی)
+  PERFORM plt_t.ok('T29 shared vectors are hkllm2 (7 vectors, 3 rejected operators)',
+    (SELECT doc->>'version' = 'hkllm2' AND jsonb_array_length(doc->'vectors') = 7 AND jsonb_array_length(doc->'rejected_operators') = 3
+       FROM plt_t.fp_vec));
+  FOR v_vec IN SELECT x FROM plt_t.fp_vec, jsonb_array_elements(doc->'vectors') x LOOP
+    PERFORM plt_t.ok('T29 fingerprint vector ' || (v_vec->>'operator') || ' / ' || (v_vec->>'model'),
+      platform.ai_provider_fingerprint(v_vec->>'operator', v_vec->>'base_url', v_vec->>'data_location', v_vec->>'model') = v_vec->>'expected'
+      AND platform.ai_is_clean_operator(v_vec->>'operator'));
+  END LOOP;
+  FOR v_vec IN SELECT x FROM plt_t.fp_vec, jsonb_array_elements(doc->'rejected_operators') x LOOP
+    PERFORM plt_t.ok('T29 operator rejected before hashing: ' || (v_vec->>'reason'), NOT platform.ai_is_clean_operator(v_vec->>'operator'));
+    PERFORM plt_t.fails('T29 CHECK rejects operator with ' || (v_vec->>'reason'),
+      format($q$INSERT INTO platform.ai_provider (code, name, operator, data_location, network, base_url, model, secret_ref, created_by)
+                VALUES ('bad-op', 'bad provider', %L, 'iran', 'public', 'https://api.example.ir/v1', 'm1', 'openbao://kv/ai/x', %L)$q$,
+             v_vec->>'operator', plt_t.u('A')),
+      '%ai_provider_operator_clean%');
+  END LOOP;
+  PERFORM plt_t.ok('T29 ZWNJ is allowed in an operator name', platform.ai_is_clean_operator('شرکت هوش' || chr(8204) || 'ایران'));
+  PERFORM plt_t.ok('T29 only ASCII spaces are stripped and only A-Z lowered',
+    platform.ai_canon_operator('  İSTANBUL AI ') = 'İstanbul ai');
+  PERFORM plt_t.ok('T29 model is part of the destination except cell_private',
+    platform.ai_provider_fingerprint('Op', 'https://h.ir/v1', 'iran', 'm1') <> platform.ai_provider_fingerprint('Op', 'https://h.ir/v1', 'iran', 'm2')
+    AND platform.ai_provider_fingerprint('Op', 'https://h.ir/v1', 'other', 'm1') <> platform.ai_provider_fingerprint('Op', 'https://h.ir/v1', 'other', 'm2')
+    AND platform.ai_provider_fingerprint('Op', 'http://10.0.0.5:8000/v1', 'cell_private', 'm1')
+        = platform.ai_provider_fingerprint('Op', 'http://10.0.0.5:9000/v2', 'cell_private', 'm2'));
+  PERFORM plt_t.ok('T29 the hkllm1 three-argument formula is gone',
+    NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+                 WHERE n.nspname = 'platform' AND p.proname = 'ai_provider_fingerprint' AND p.pronargs = 3));
   PERFORM plt_t.fails('T29 http only inside the cell network',
     format($q$INSERT INTO platform.ai_provider (code, name, operator, data_location, network, base_url, model, secret_ref, created_by)
               VALUES ('bad-http', 'bad provider', 'Op Co', 'iran', 'public', 'http://api.example.ir/v1', 'm1', 'openbao://kv/ai/x', %L)$q$, plt_t.u('A')),
@@ -2898,7 +2931,7 @@ BEGIN
               VALUES ('bad-status', 'bad provider', 'Op Co', 'iran', 'public', 'https://api.example.ir/v1', 'm1', 'openbao://kv/ai/x', %L, 'active')$q$, plt_t.u('A')),
     'HK_PLT_INVALID_TRANSITION%');
   INSERT INTO platform.ai_provider (code, name, operator, data_location, network, base_url, model, secret_ref, created_by)
-  VALUES ('ir-llm', 'سرویس مدل ایرانی', 'Iranian AI Co', 'iran', 'public', 'https://API.Example.ir/v1', 'qwen-72b',
+  VALUES ('ir-llm', 'سرویس مدل ایرانی', 'Iranian AI Co', 'iran', 'public', 'https://API.Example.ir/v1', 'hoosh-7b-instruct',
           'openbao://kv/ai/ir-llm', plt_t.u('A'))
   RETURNING id INTO v_p;
   INSERT INTO platform.ai_provider (code, name, operator, data_location, network, base_url, model, auth_header, created_by)
@@ -2906,7 +2939,7 @@ BEGIN
           'none', plt_t.u('A'))
   RETURNING id INTO v_p2;
   PERFORM plt_t.ok('T29 generated fingerprint = shared formula',
-    (SELECT fingerprint = '4a43acd40cff6f3730caef30f6d857ecf139d4ed89d983b1c2e435f9ebb2f8f2' FROM platform.ai_provider WHERE id = v_p));
+    (SELECT fingerprint = 'f5b6e6f06e2c7d0dddfa64b83db5f78f01da920132494f4a37e830806829a34a' FROM platform.ai_provider WHERE id = v_p));
   PERFORM plt_t.fails('T29 validation needs probe and eval',
     format($q$UPDATE platform.ai_provider SET status = 'validated' WHERE id = %L$q$, v_p), 'HK_PLT_AI_EVAL_REQUIRED%');
   UPDATE platform.ai_provider SET last_probe_at = now(), last_probe_ok = true, capabilities = '{"tools": true, "json_mode": true}' WHERE id = v_p;
@@ -2952,7 +2985,7 @@ BEGIN
   UPDATE platform.ai_provider SET base_url = 'https://llm2.example.ir/v1' WHERE id = v_p;
   PERFORM plt_t.ok('T29 destination change resets validation',
     (SELECT status = 'draft' AND version = 3 AND last_eval_run_id IS NULL AND last_probe_ok IS NULL AND disabled_reason IS NULL
-            AND fingerprint = platform.ai_provider_fingerprint(operator, base_url, data_location)
+            AND fingerprint = platform.ai_provider_fingerprint(operator, base_url, data_location, model)
        FROM platform.ai_provider WHERE id = v_p));
   PERFORM plt_t.fails('T29 draft cannot jump to active',
     format($q$UPDATE platform.ai_provider SET status = 'active' WHERE id = %L$q$, v_p), 'HK_PLT_INVALID_TRANSITION%');
@@ -3098,6 +3131,314 @@ BEGIN
   PERFORM plt_t.fails('T31 next billing period from the catalog',
     format($q$UPDATE platform.subscription SET next_billing_period = 'P5Y' WHERE tenant_id = %L AND status <> 'cancelled'$q$, plt_t.u('TA')),
     '%subscription_next_billing_period_check%');
+END $$;
+
+-- =====================================================================
+-- T34 دور آشتی بخش‌ها و تصمیم‌های دور سوم مالک (RV-X2-11، RV-ARCH-07، RV-CORE-21، RV-X1-12، RV-X1-06، D3-1، D3-2، D3-3، D3-5)
+-- =====================================================================
+-- T34a (hk_platform_app) قرارداد provisioning و hkstate/1، تنظیم پلتفرم، جابه‌جایی با حصار و نسخهٔ بازنشسته، کمینهٔ سیستم‌عامل
+DO $$
+DECLARE
+  v_doc jsonb; v_ents jsonb; v_exp uuid; v_rc platform.tenant_retired_copy%ROWTYPE; v_cmd uuid := plt_t.u('CMD1');
+BEGIN
+  PERFORM plt_t.as_staff(plt_t.u('A'));
+  -- RV-X2-11: کلیدهای شمارشی صفحهٔ داده همان کلیدهای سقف سخت هسته‌اند و هر کلید صفحهٔ داده نقطه‌دار است
+  PERFORM plt_t.ok('T34 data-plane keys of the counted limits are the core hard-cap keys',
+    (SELECT array_agg(data_plane_key ORDER BY key) FROM platform.feature
+      WHERE key IN ('limit.branches','limit.companies','limit.pos_devices','limit.users'))
+    = ARRAY['core.branches','core.companies','core.devices.active','core.members.active']
+    AND NOT EXISTS (SELECT 1 FROM platform.feature WHERE data_plane_key !~ '^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$'));
+  -- مستأجر تازه: هیچ سند حالت مطلوبی پیش از ack فرمان tenant.provision
+  INSERT INTO platform.tenant (id, slug, display_name, deployment) VALUES (plt_t.u('TG'), 'new-g', 'فروشگاه تازه', 'saas_shared');
+  INSERT INTO platform.tenant_placement (tenant_id, slug, cell_id, mode) VALUES (plt_t.u('TG'), 'new-g', 'cell-01', 'pooled');
+  PERFORM plt_t.ok('T34 creation of a provisioning tenant queues no desired-state build',
+    NOT EXISTS (SELECT 1 FROM platform.job WHERE kind = 'control.desired_state.build' AND payload->>'tenant_id' = plt_t.u('TG')::text));
+  v_doc := jsonb_build_object('format','hkstate/1','version',1,'tenant_id',plt_t.u('TG'),'status','active','entitlements','[]'::jsonb);
+  PERFORM plt_t.fails('T34 no desired state before the provision ack',
+    format($q$INSERT INTO platform.desired_state (tenant_id, version, document, document_sha256, signature, kid, cause) VALUES (%L, 1, %L, plt_t.h('g1'), plt_t.sig(), 'k', 'lifecycle')$q$,
+           plt_t.u('TG'), v_doc),
+    'HK_PLT_DOCUMENT_MISMATCH: no desired state before the provisioning command is acknowledged%');
+  -- فرمان tenant.provision: payload همان آرگومان‌های core.provision_tenant و command_id = شناسهٔ فرمان (02 §۵.۲۱)
+  PERFORM plt_t.fails('T34 provision payload carries every core.provision_tenant argument',
+    format($q$INSERT INTO platform.cell_command (id, cell_id, tenant_id, kind, payload, signature, kid, expires_at)
+              VALUES (%L, 'cell-01', %L, 'tenant.provision', jsonb_build_object('command_id', %L, 'slug', 'new-g'), plt_t.sig(), 'k', now() + interval '1 hour')$q$,
+           v_cmd, plt_t.u('TG'), v_cmd),
+    'HK_PLT_DOCUMENT_MISMATCH: tenant.provision payload%');
+  PERFORM plt_t.fails('T34 provision command_id is the command id (idempotency key)',
+    format($q$INSERT INTO platform.cell_command (id, cell_id, tenant_id, kind, payload, signature, kid, expires_at)
+              VALUES (%L, 'cell-01', %L, 'tenant.provision', jsonb_build_object('command_id', gen_random_uuid(), 'slug', 'new-g', 'display_name', 'فروشگاه تازه',
+                      'owner_mobile', '09120000009', 'owner_name', 'مالک', 'company_code', 'main', 'company_name', 'فروشگاه تازه', 'locale', 'fa-IR',
+                      'timezone', 'Asia/Tehran', 'deployment', 'saas_shared'), plt_t.sig(), 'k', now() + interval '1 hour')$q$,
+           v_cmd, plt_t.u('TG')),
+    'HK_PLT_DOCUMENT_MISMATCH: tenant.provision payload%');
+  PERFORM plt_t.fails('T34 provision slug and deployment are the registry''s',
+    format($q$INSERT INTO platform.cell_command (id, cell_id, tenant_id, kind, payload, signature, kid, expires_at)
+              VALUES (%L, 'cell-01', %L, 'tenant.provision', jsonb_build_object('command_id', %L, 'slug', 'new-g', 'display_name', 'فروشگاه تازه',
+                      'owner_mobile', '09120000009', 'owner_name', 'مالک', 'company_code', 'main', 'company_name', 'فروشگاه تازه', 'locale', 'fa-IR',
+                      'timezone', 'Asia/Tehran', 'deployment', 'onprem'), plt_t.sig(), 'k', now() + interval '1 hour')$q$,
+           v_cmd, plt_t.u('TG'), v_cmd),
+    'HK_PLT_DOCUMENT_MISMATCH: tenant.provision payload%');
+  INSERT INTO platform.cell_command (id, cell_id, tenant_id, kind, payload, signature, kid, expires_at, created_by)
+  VALUES (v_cmd, 'cell-01', plt_t.u('TG'), 'tenant.provision',
+          jsonb_build_object('command_id', v_cmd, 'slug', 'new-g', 'display_name', 'فروشگاه تازه', 'owner_mobile', '09120000009',
+                             'owner_name', 'مالک', 'company_code', 'main', 'company_name', 'فروشگاه تازه', 'locale', 'fa-IR',
+                             'timezone', 'Asia/Tehran', 'deployment', 'saas_shared', 'industry_packs', jsonb_build_array('general')),
+          plt_t.sig(), 'control-2026a', now() + interval '1 hour', plt_t.u('A'));
+  UPDATE platform.cell_command SET status = 'delivered' WHERE id = v_cmd;
+  UPDATE platform.cell_command SET status = 'succeeded', result = jsonb_build_object('core_tenant_id', plt_t.u('TG')) WHERE id = v_cmd;
+  UPDATE platform.tenant_placement SET state = 'active' WHERE tenant_id = plt_t.u('TG');
+  INSERT INTO platform.tenant_lifecycle_event (tenant_id, seq, to_status, actor_kind, reason_code) VALUES (plt_t.u('TG'), 0, 'trial', 'system', 'provisioned');
+  PERFORM plt_t.ok('T34 the provision ack transition queues the first desired-state build',
+    EXISTS (SELECT 1 FROM platform.job WHERE kind = 'control.desired_state.build' AND dedupe_key = 'lifecycle:' || plt_t.u('TG') || ':2'));
+  PERFORM plt_t.ok('T34 core.tenant.provisioned is the provision ack on the uplink catalog',
+    EXISTS (SELECT 1 FROM platform.uplink_event_type WHERE event_type = 'core.tenant.provisioned' AND producer = 'core' AND scope = 'tenant'));
+  -- hkstate/1: entitlements آرایهٔ {key, enabled, limit, enforcement} و هرگز provisioning
+  v_ents := platform.hkstate_entitlements(plt_t.u('TG'));
+  PERFORM plt_t.ok('T34 entitlements of a tenant without a plan carry the platform setting only',
+    v_ents = '[{"key": "migration.rehearsal.retention_days", "limit": 30, "enabled": true, "enforcement": "hard"}]'::jsonb);
+  v_doc := jsonb_build_object('format','hkstate/1','version',1,'tenant_id',plt_t.u('TG'),'status','provisioning','entitlements',v_ents);
+  PERFORM plt_t.fails('T34 hkstate never carries provisioning',
+    format($q$INSERT INTO platform.desired_state (tenant_id, version, document, document_sha256, signature, kid, cause) VALUES (%L, 1, %L, plt_t.h('g1'), plt_t.sig(), 'k', 'lifecycle')$q$,
+           plt_t.u('TG'), v_doc),
+    'HK_PLT_DOCUMENT_MISMATCH: desired status must be a data-plane status other than provisioning%');
+  PERFORM plt_t.fails('T34 entitlements is an array, not an object',
+    format($q$INSERT INTO platform.desired_state (tenant_id, version, document, document_sha256, signature, kid, cause) VALUES (%L, 1, %L, plt_t.h('g1'), plt_t.sig(), 'k', 'lifecycle')$q$,
+           plt_t.u('TG'), v_doc || jsonb_build_object('status','active','entitlements','{"core.companies": {"limit": 1}}'::jsonb)),
+    '%desired_state_document_shape%');
+  PERFORM plt_t.fails('T34 entitlement keys are core feature keys (dotted)',
+    format($q$INSERT INTO platform.desired_state (tenant_id, version, document, document_sha256, signature, kid, cause) VALUES (%L, 1, %L, plt_t.h('g1'), plt_t.sig(), 'k', 'lifecycle')$q$,
+           plt_t.u('TG'), v_doc || jsonb_build_object('status','active','entitlements','[{"key": "users", "enabled": true, "limit": 5, "enforcement": "hard"}]'::jsonb)),
+    '%desired_state_document_shape%');
+  PERFORM plt_t.fails('T34 entitlement element has exactly key, enabled, limit, enforcement',
+    format($q$INSERT INTO platform.desired_state (tenant_id, version, document, document_sha256, signature, kid, cause) VALUES (%L, 1, %L, plt_t.h('g1'), plt_t.sig(), 'k', 'lifecycle')$q$,
+           plt_t.u('TG'), v_doc || jsonb_build_object('status','active','entitlements','[{"key": "core.companies", "enabled": true, "limit": 1, "enforcement": "hard", "overage_pct": 10}]'::jsonb)),
+    '%desired_state_document_shape%');
+  PERFORM plt_t.fails('T34 entitlement enforcement is hard or soft',
+    format($q$INSERT INTO platform.desired_state (tenant_id, version, document, document_sha256, signature, kid, cause) VALUES (%L, 1, %L, plt_t.h('g1'), plt_t.sig(), 'k', 'lifecycle')$q$,
+           plt_t.u('TG'), v_doc || jsonb_build_object('status','active','entitlements','[{"key": "core.companies", "enabled": true, "limit": 1, "enforcement": "strict"}]'::jsonb)),
+    '%desired_state_document_shape%');
+  PERFORM plt_t.fails('T34 entitlement limit is a non-negative integer or null',
+    format($q$INSERT INTO platform.desired_state (tenant_id, version, document, document_sha256, signature, kid, cause) VALUES (%L, 1, %L, plt_t.h('g1'), plt_t.sig(), 'k', 'lifecycle')$q$,
+           plt_t.u('TG'), v_doc || jsonb_build_object('status','active','entitlements','[{"key": "core.companies", "enabled": true, "limit": -1, "enforcement": "hard"}]'::jsonb)),
+    '%desired_state_document_shape%');
+  PERFORM plt_t.fails('T34 entitlement keys are unique',
+    format($q$INSERT INTO platform.desired_state (tenant_id, version, document, document_sha256, signature, kid, cause) VALUES (%L, 1, %L, plt_t.h('g1'), plt_t.sig(), 'k', 'lifecycle')$q$,
+           plt_t.u('TG'), v_doc || jsonb_build_object('status','active','entitlements','[{"key": "core.companies", "enabled": true, "limit": 1, "enforcement": "hard"}, {"key": "core.companies", "enabled": true, "limit": 2, "enforcement": "soft"}]'::jsonb)),
+    '%desired_state_document_shape%');
+  v_doc := v_doc || jsonb_build_object('status','active');
+  INSERT INTO platform.desired_state (tenant_id, version, document, document_sha256, signature, kid, cause)
+  VALUES (plt_t.u('TG'), 1, v_doc, plt_t.h(v_doc::text), plt_t.sig(), 'control-2026a', 'lifecycle');
+  v_ents := platform.hkstate_entitlements(plt_t.u('TA'));
+  PERFORM plt_t.ok('T34 plan entitlements map to core keys and pass the hkstate shape',
+    platform.hkstate_entitlements_valid(v_ents)
+    AND EXISTS (SELECT 1 FROM jsonb_array_elements(v_ents) e WHERE e->>'key' = 'core.members.active' AND jsonb_typeof(e->'limit') = 'number')
+    AND EXISTS (SELECT 1 FROM jsonb_array_elements(v_ents) e WHERE e->>'key' = 'modules.pos')
+    AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(v_ents) e WHERE e->>'key' IN ('users','companies','credit.sms_parts')));
+  -- D3-3: مدت نگهداری شرکت آزمایشی تنظیم پلتفرم است (بازهٔ ۱..۳۶۵، مجوز جدا)، قابل‌فروش نیست و به همهٔ مستأجرها می‌رسد
+  PERFORM plt_t.as_staff(plt_t.u('S'));
+  PERFORM plt_t.fails('T34 changing a platform setting needs platform.settings.manage',
+    format($q$UPDATE platform.platform_setting SET limit_value = 45, updated_by = %L WHERE feature_key = 'migration.rehearsal.retention_days'$q$, plt_t.u('S')),
+    'HK_PLT_PERMISSION: changing a platform setting needs platform.settings.manage%');
+  PERFORM plt_t.as_staff(plt_t.u('A'));
+  PERFORM plt_t.fails('T34 rehearsal retention stays within 1..365 days',
+    format($q$UPDATE platform.platform_setting SET limit_value = 400, updated_by = %L WHERE feature_key = 'migration.rehearsal.retention_days'$q$, plt_t.u('A')),
+    '%platform_setting_bounds%');
+  PERFORM plt_t.fails('T34 setting bounds change only by migration',
+    format($q$UPDATE platform.platform_setting SET limit_value = 45, updated_by = %L, max_value = 9999 WHERE feature_key = 'migration.rehearsal.retention_days'$q$, plt_t.u('A')),
+    '%permission denied%');
+  UPDATE platform.platform_setting SET limit_value = 45, updated_by = plt_t.u('A') WHERE feature_key = 'migration.rehearsal.retention_days';
+  PERFORM plt_t.ok('T34 the setting reaches every tenant entitlement and queues their desired-state builds',
+    (SELECT limit_value = 45 AND enforcement = 'hard' FROM platform.effective_entitlements(plt_t.u('TA')) WHERE feature_key = 'migration.rehearsal.retention_days')
+    AND EXISTS (SELECT 1 FROM platform.job WHERE kind = 'control.desired_state.build' AND dedupe_key = 'setting:migration.rehearsal.retention_days:2:' || plt_t.u('TB')));
+  PERFORM plt_t.fails('T34 platform settings are never deleted', $q$DELETE FROM platform.platform_setting$q$, '%permission denied%');
+  PERFORM plt_t.fails('T34 a platform setting is never a pricing basis',
+    format($q$WITH p AS (INSERT INTO platform.price (product_version_id, billing_period) VALUES (%L, 'P2Y') RETURNING id)
+              INSERT INTO platform.price_component (price_id, line_no, kind, metric_key, unit_amount) SELECT id, 1, 'per_unit', 'migration.rehearsal.retention_days', 1 FROM p$q$,
+           plt_t.u('PV5')),
+    'HK_PLT_PRICE_SHAPE: migration.rehearsal.retention_days is a platform setting or platform cost%');
+  -- D3-5: پیامک امنیتی هزینهٔ پلتفرم است و هرگز رزرو اعتبار مستأجر نیست؛ سنجهٔ صفحهٔ کنترل هم رزرو نمی‌شود
+  PERFORM plt_t.fails('T34 security SMS is never a tenant credit reservation',
+    format($q$INSERT INTO platform.credit_reservation (tenant_id, service_key, seq, kind, units, unit_amount, cumulative_units) VALUES (%L, 'meter.sms_security_parts', 0, 'reserve', 10, 0, 0)$q$, plt_t.u('TA')),
+    'HK_PLT_RESERVATION_SHAPE: meter.sms_security_parts is not a prepaid credit distributed to the cell%');
+  PERFORM plt_t.fails('T34 a control-plane meter is never reserved',
+    format($q$INSERT INTO platform.credit_reservation (tenant_id, service_key, seq, kind, units, unit_amount, cumulative_units) VALUES (%L, 'meter.invoices_issued', 0, 'reserve', 10, 0, 0)$q$, plt_t.u('TA')),
+    'HK_PLT_RESERVATION_SHAPE: meter.invoices_issued is not a prepaid credit%');
+  PERFORM plt_t.ok('T34 security SMS meter is platform cost, not billable, never on the cell cap',
+    (SELECT kind = 'meter' AND NOT billable AND data_plane_key IS NULL AND enforcement = 'control_plane' FROM platform.feature WHERE key = 'meter.sms_security_parts'));
+  INSERT INTO platform.reminder (subject_type, subject_id, tenant_id, kind, anchor_date, channel, scheduled_for)
+  VALUES ('wallet', platform.wallet_for('tenant', plt_t.u('TA')), plt_t.u('TA'), 'sms_credit_low', current_date, 'email', now());
+  -- D3-1: ابزار انتقال دادهٔ ویندوز هرگز کمینه‌ای بالاتر از Windows 10 / Server 2016 (NT 10.0، ساخت ۱۰۲۴۰) نمی‌خواهد
+  PERFORM plt_t.fails('T34 migration agent declares its minimum Windows build',
+    $q$INSERT INTO platform.client_release (app, platform, channel, version, min_supported_version, artifact_ref, sha256, size_bytes, signature, kid)
+       VALUES ('migration_agent', 'windows', 'stable', '2026.12.0', '2026.12.0', 'files/agent.msi', plt_t.h('ma'), 100, plt_t.sig(), 'release-2026a')$q$,
+    '%client_release_migration_agent_min_os%');
+  PERFORM plt_t.fails('T34 migration agent never drops early Windows 10 builds',
+    $q$INSERT INTO platform.client_release (app, platform, channel, version, min_supported_version, artifact_ref, sha256, size_bytes, signature, kid, min_os_build)
+       VALUES ('migration_agent', 'windows', 'stable', '2026.12.0', '2026.12.0', 'files/agent.msi', plt_t.h('ma'), 100, plt_t.sig(), 'release-2026a', 14393)$q$,
+    '%client_release_migration_agent_min_os%');
+  INSERT INTO platform.client_release (app, platform, channel, version, min_supported_version, artifact_ref, sha256, size_bytes, signature, kid, min_os_build)
+  VALUES ('migration_agent', 'windows', 'stable', '2026.12.0', '2026.12.0', 'files/agent.msi', plt_t.h('ma'), 100, plt_t.sig(), 'release-2026a', 10240);
+  -- D3-2: بستهٔ قواعد قانونی به هر نصب زنده، بی هیچ شرط پشتیبانی یا لایسنس
+  PERFORM plt_t.ok('T34 no support-gated rules distribution remains',
+    NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'platform' AND table_name = 'rules_package' AND column_name = 'distribution'));
+  PERFORM plt_t.ok('T34 every live installation is eligible for every published rules package',
+    (SELECT count(*) FROM platform.v_installation_rules_eligibility)
+    = (SELECT count(*) FROM platform.installation WHERE status IN ('pending_activation','active'))
+      * (SELECT count(*) FROM platform.rules_package WHERE status = 'published')
+    AND (SELECT count(*) FROM platform.v_installation_rules_eligibility) > 0
+    AND pg_get_viewdef('platform.v_installation_rules_eligibility'::regclass) NOT LIKE '%license%');
+  -- RV-X1-06: نگاشت نوع نگاشت سلول به نوع فرهنگ همان جدول 60 است
+  PERFORM plt_t.ok('T34 migration mapping kinds map like migration.mapping_dict_kind',
+    (SELECT bool_and(platform.migration_dict_kind(k) IS NOT DISTINCT FROM e)
+       FROM (VALUES ('column','header_synonym'), ('value_unit','value_alias'), ('value_tax_rate','value_alias'),
+                    ('value_person_type','value_alias'), ('value_cheque_status','value_alias'), ('value_bool','value_alias'),
+                    ('account',NULL), ('dimension',NULL), ('party_link',NULL), ('item_link',NULL), ('bank_account',NULL),
+                    ('cash_box',NULL), ('warehouse',NULL), ('currency',NULL)) v(k, e)));
+  -- RV-ARCH-07: صدور جابه‌جایی فقط پس از اعمال exporting در سلول و با تخلیه؛ نسخهٔ مبدأ بازنشسته در exporting می‌ماند
+  UPDATE platform.tenant_placement SET state = 'moving', move_target_mode = 'pooled', move_target_cell_id = 'cell-02', move_keep_source_days = 30
+   WHERE tenant_id = plt_t.u('TB');
+  PERFORM plt_t.fails('T34 export purpose from the core vocabulary',
+    format($q$INSERT INTO platform.cell_command (cell_id, tenant_id, kind, payload, signature, kid, expires_at) VALUES ('cell-01', %L, 'tenant.export', '{"purpose": "data_request"}', plt_t.sig(), 'k', now() + interval '1 day')$q$, plt_t.u('TB')),
+    'HK_PLT_DOCUMENT_MISMATCH: tenant.export purpose%');
+  PERFORM plt_t.fails('T34 move export waits until the cell applied exporting',
+    format($q$INSERT INTO platform.cell_command (cell_id, tenant_id, kind, payload, signature, kid, expires_at) VALUES ('cell-01', %L, 'tenant.export', '{"purpose": "move_placement", "drain": true}', plt_t.sig(), 'k', now() + interval '1 day')$q$, plt_t.u('TB')),
+    'HK_PLT_EXPORT_NOT_FENCED: the cell has not applied the exporting desired state yet%');
+  v_doc := jsonb_build_object('format','hkstate/1','version',1,'tenant_id',plt_t.u('TB'),'status','exporting','entitlements',platform.hkstate_entitlements(plt_t.u('TB')));
+  INSERT INTO platform.desired_state (tenant_id, version, document, document_sha256, signature, kid, cause)
+  VALUES (plt_t.u('TB'), 1, v_doc, plt_t.h(v_doc::text), plt_t.sig(), 'control-2026a', 'placement');
+  PERFORM plt_t.fails('T34 a published but unapplied exporting document is not enough',
+    format($q$INSERT INTO platform.cell_command (cell_id, tenant_id, kind, payload, signature, kid, expires_at) VALUES ('cell-01', %L, 'tenant.export', '{"purpose": "move_placement", "drain": true}', plt_t.sig(), 'k', now() + interval '1 day')$q$, plt_t.u('TB')),
+    'HK_PLT_EXPORT_NOT_FENCED: the cell has not applied the exporting desired state yet%');
+  UPDATE platform.tenant_runtime SET applied_version = 1, applied_at = now() WHERE tenant_id = plt_t.u('TB');
+  PERFORM plt_t.fails('T34 move export drains older writers before the snapshot',
+    format($q$INSERT INTO platform.cell_command (cell_id, tenant_id, kind, payload, signature, kid, expires_at) VALUES ('cell-01', %L, 'tenant.export', '{"purpose": "move_placement"}', plt_t.sig(), 'k', now() + interval '1 day')$q$, plt_t.u('TB')),
+    'HK_PLT_EXPORT_NOT_FENCED: a move export drains older writers%');
+  PERFORM plt_t.fails('T34 move export purpose matches the declared move',
+    format($q$INSERT INTO platform.cell_command (cell_id, tenant_id, kind, payload, signature, kid, expires_at) VALUES ('cell-01', %L, 'tenant.export', '{"purpose": "move_to_onprem", "drain": true}', plt_t.sig(), 'k', now() + interval '1 day')$q$, plt_t.u('TB')),
+    'HK_PLT_EXPORT_NOT_FENCED: a move export needs a declared move%');
+  INSERT INTO platform.cell_command (cell_id, tenant_id, kind, payload, signature, kid, expires_at, created_by)
+  VALUES ('cell-01', plt_t.u('TB'), 'tenant.export', '{"purpose": "move_placement", "drain": true}', plt_t.sig(), 'control-2026a', now() + interval '1 day', plt_t.u('A'))
+  RETURNING id INTO v_exp;
+  UPDATE platform.cell_command SET status = 'delivered' WHERE id = v_exp;
+  UPDATE platform.cell_command SET status = 'succeeded', result = '{"export_id": "x", "control_totals": {}}' WHERE id = v_exp;
+  PERFORM plt_t.ok('T34 an offboarding export needs no move',
+    platform.data_plane_status('cancelled', 'active') = 'read_only');
+  UPDATE platform.tenant_placement SET state = 'active', cell_id = 'cell-02' WHERE tenant_id = plt_t.u('TB');
+  SELECT * INTO v_rc FROM platform.tenant_retired_copy WHERE tenant_id = plt_t.u('TB') AND cell_id = 'cell-01';
+  PERFORM plt_t.ok('T34 completing the move retires the source copy for the keep-source period',
+    v_rc.id IS NOT NULL AND v_rc.purged_at IS NULL AND v_rc.purge_after BETWEEN now() + interval '29 days' AND now() + interval '31 days');
+  PERFORM plt_t.ok('T34 the retired source copy is a cell tombstone kept in exporting',
+    EXISTS (SELECT 1 FROM platform.v_tenant_tombstone WHERE tenant_id = plt_t.u('TB') AND scope = 'cell_copy' AND cell_id = 'cell-01'
+                                                         AND action = 'keep_exporting'));
+  PERFORM plt_t.ok('T34 a purged tenant is a tenant-wide tombstone',
+    EXISTS (SELECT 1 FROM platform.v_tenant_tombstone WHERE tenant_id = plt_t.u('TD') AND scope = 'tenant' AND action = 'purge' AND since IS NOT NULL));
+  PERFORM plt_t.fails('T34 the retired copy is kept until purge_after',
+    format($q$INSERT INTO platform.cell_command (cell_id, tenant_id, kind, signature, kid, expires_at) VALUES ('cell-01', %L, 'tenant.purge', plt_t.sig(), 'k', now() + interval '1 day')$q$, plt_t.u('TB')),
+    'HK_PLT_PURGE_PRECONDITION: the retired copy is kept until%');
+  PERFORM plt_t.fails('T34 purge targets the live cell or a retired copy only',
+    format($q$INSERT INTO platform.cell_command (cell_id, tenant_id, kind, signature, kid, expires_at) VALUES ('cell-ded', %L, 'tenant.purge', plt_t.sig(), 'k', now() + interval '1 day')$q$, plt_t.u('TB')),
+    'HK_PLT_COMMAND_WRONG_CELL: purge targets%');
+  PERFORM plt_t.fails('T34 a cell holding an unpurged copy is no move target',
+    format($q$UPDATE platform.tenant_placement SET state = 'moving', move_target_mode = 'pooled', move_target_cell_id = 'cell-01' WHERE tenant_id = %L$q$, plt_t.u('TB')),
+    'HK_PLT_PLACEMENT_MOVE: the move target still holds an unpurged retired copy%');
+  PERFORM plt_t.fails('T34 retired copies follow the placement only',
+    format($q$INSERT INTO platform.tenant_retired_copy (tenant_id, cell_id, purge_after) VALUES (%L, 'cell-01', now() + interval '1 day')$q$, plt_t.u('TA')),
+    'HK_PLT_DERIVED_COLUMN: retired copies follow the placement and the purge command%');
+  PERFORM plt_t.fails('T34 a retired copy is not marked purged by hand',
+    format($q$UPDATE platform.tenant_retired_copy SET purged_at = now(), purge_command_id = %L WHERE id = %L$q$, v_exp, v_rc.id),
+    'HK_PLT_DERIVED_COLUMN%');
+  PERFORM plt_t.fails('T34 retired copies are never deleted', $q$DELETE FROM platform.tenant_retired_copy$q$, '%permission denied%');
+END $$;
+
+-- T34b (hk_platform_ingest) آینهٔ رضایت از payload سه‌بخشی core.support_access.*، وضعیت توزیع قواعد فقط از دستهٔ سلولی،
+-- کار تمرینی و شمار شرکت آزمایشی، پیامک امنیتی
+RESET ROLE;
+SET ROLE hk_platform_ingest;
+DO $$
+DECLARE
+  v_g uuid := plt_t.u('G9'); v_r uuid := plt_t.u('G10'); v_t0 timestamptz := date_trunc('second', now());
+BEGIN
+  INSERT INTO platform.uplink_batch (batch_id, source_kind, source_id, tenant_id, kind, item_count, payload_sha256)
+  VALUES (plt_t.u('UB6'), 'cell', 'cell-02', plt_t.u('TA'), 'events', 8, plt_t.h('ub6')),
+         (plt_t.u('UB7'), 'cell', 'cell-ded', plt_t.u('TE'), 'events', 1, plt_t.h('ub7')),
+         (plt_t.u('UB8'), 'cell', 'cell-02', NULL, 'events', 2, plt_t.h('ub8'));
+  PERFORM set_config('app.uplink_batch_id', plt_t.u('UB6')::text, true);
+  PERFORM plt_t.fails('T34 consent payload carries all seven grant fields',
+    format($q$SELECT platform.support_consent_mirror(%L, jsonb_build_object('grant_id', %L, 'grantee_kind', 'platform_support', 'access_mode', 'read_only'))$q$,
+           plt_t.u('TA'), v_g),
+    'HK_PLT_DOCUMENT_MISMATCH: core.support_access payload%');
+  -- uplink نامرتب: «کوتاه شد» پیش از «داده شد» می‌رسد
+  PERFORM platform.support_consent_mirror(plt_t.u('TA'), jsonb_build_object('grant_id', v_g, 'grantee_kind', 'platform_support',
+            'access_mode', 'read_only', 'starts_at', v_t0, 'expires_at', v_t0 + interval '1 day', 'max_session_minutes', 60, 'revoked_at', NULL));
+  PERFORM platform.support_consent_mirror(plt_t.u('TA'), jsonb_build_object('grant_id', v_g, 'grantee_kind', 'platform_support',
+            'access_mode', 'read_only', 'starts_at', v_t0, 'expires_at', v_t0 + interval '2 days', 'max_session_minutes', 60, 'revoked_at', NULL));
+  PERFORM plt_t.ok('T34 a late granted event never extends the mirrored consent',
+    (SELECT expires_at = v_t0 + interval '1 day' AND revoked_at IS NULL AND reseller_id IS NULL AND batch_id = plt_t.u('UB6')
+       FROM platform.support_consent WHERE tenant_id = plt_t.u('TA') AND grant_id = v_g));
+  PERFORM platform.support_consent_mirror(plt_t.u('TA'), jsonb_build_object('grant_id', v_g, 'grantee_kind', 'platform_support',
+            'access_mode', 'read_only', 'starts_at', v_t0, 'expires_at', v_t0 + interval '1 day', 'max_session_minutes', 60, 'revoked_at', v_t0 + interval '1 hour'));
+  PERFORM platform.support_consent_mirror(plt_t.u('TA'), jsonb_build_object('grant_id', v_g, 'grantee_kind', 'platform_support',
+            'access_mode', 'read_only', 'starts_at', v_t0, 'expires_at', v_t0 + interval '1 day', 'max_session_minutes', 60, 'revoked_at', v_t0 + interval '2 hours'));
+  PERFORM plt_t.ok('T34 the first revocation sticks (replay is idempotent)',
+    (SELECT revoked_at = v_t0 + interval '1 hour' FROM platform.support_consent WHERE tenant_id = plt_t.u('TA') AND grant_id = v_g));
+  PERFORM plt_t.fails('T34 consent content must match the mirrored grant',
+    format($q$SELECT platform.support_consent_mirror(%L, jsonb_build_object('grant_id', %L, 'grantee_kind', 'platform_support',
+              'access_mode', 'read_write', 'starts_at', %L::timestamptz, 'expires_at', %L::timestamptz, 'max_session_minutes', 60, 'revoked_at', NULL))$q$,
+           plt_t.u('TA'), v_g, v_t0, v_t0 + interval '1 day'),
+    'HK_PLT_IMMUTABLE_FIELD: consent event content differs from the mirrored grant%');
+  PERFORM platform.support_consent_mirror(plt_t.u('TA'), jsonb_build_object('grant_id', v_r, 'grantee_kind', 'reseller',
+            'access_mode', 'read_only', 'starts_at', v_t0, 'expires_at', v_t0 + interval '3 days', 'max_session_minutes', 120, 'revoked_at', NULL));
+  PERFORM plt_t.ok('T34 a reseller consent is for the tenant''s reseller of record',
+    (SELECT reseller_id = plt_t.u('R1') FROM platform.support_consent WHERE tenant_id = plt_t.u('TA') AND grant_id = v_r));
+  PERFORM set_config('app.uplink_batch_id', plt_t.u('UB7')::text, true);
+  PERFORM plt_t.fails('T34 no reseller consent without a reseller of record',
+    format($q$SELECT platform.support_consent_mirror(%L, jsonb_build_object('grant_id', %L, 'grantee_kind', 'reseller',
+              'access_mode', 'read_only', 'starts_at', now(), 'expires_at', now() + interval '1 day', 'max_session_minutes', 60, 'revoked_at', NULL))$q$,
+           plt_t.u('TE'), plt_t.u('G11')),
+    'HK_PLT_CONSENT_GRANTEE: a reseller consent needs a reseller of record%');
+  -- RV-X1-12: وضعیت توزیع قواعد فقط از دستهٔ سطح سلول (tenant_id NULL)
+  PERFORM set_config('app.uplink_batch_id', plt_t.u('UB6')::text, true);
+  PERFORM plt_t.fails('T34 a tenant batch never writes rules distribution status',
+    $q$INSERT INTO platform.rules_distribution (package_id, target_kind, target_id, status) VALUES ('70000000-0000-7000-8000-000000006000', 'cell', 'cell-02', 'active')$q$,
+    'HK_PLT_UPLINK_FOREIGN_TENANT: rules distribution status comes only from cell-level batches%');
+  PERFORM set_config('app.uplink_batch_id', plt_t.u('UB8')::text, true);
+  INSERT INTO platform.rules_distribution (package_id, target_kind, target_id, status, golden_ok)
+  VALUES ('70000000-0000-7000-8000-000000006000', 'cell', 'cell-02', 'active', true)
+  ON CONFLICT (package_id, target_kind, target_id) DO UPDATE SET status = EXCLUDED.status, golden_ok = EXCLUDED.golden_ok, reported_at = now();
+  UPDATE platform.rules_distribution SET status = 'superseded', reported_at = now()
+   WHERE package_id = '70000000-0000-7000-8000-000000006000' AND target_kind = 'cell' AND target_id = 'cell-02';
+  PERFORM plt_t.ok('T34 cell-level rules.package events set distribution status (superseded included)',
+    (SELECT status = 'superseded' AND golden_ok FROM platform.rules_distribution
+      WHERE package_id = '70000000-0000-7000-8000-000000006000' AND target_kind = 'cell' AND target_id = 'cell-02'));
+  PERFORM plt_t.ok('T34 rules.package.* are cell-scoped catalog events; tenant events are tenant-scoped',
+    NOT EXISTS (SELECT 1 FROM platform.uplink_event_type WHERE (event_type LIKE 'rules.package.%') <> (scope = 'cell')));
+  -- D3-3: کار تمرینی رایگان و پرچمش ثابت؛ شمار شرکت آزمایشی فقط برای نمایش
+  PERFORM set_config('app.uplink_batch_id', plt_t.u('UB6')::text, true);
+  INSERT INTO platform.migration_job_stat (tenant_id, job_id, source_system, channel, rehearsal, batch_id, status, source_event_at)
+  VALUES (plt_t.u('TA'), plt_t.u('G11'), 'sepidar', 'backup', true, plt_t.u('UB6'), 'running', now());
+  PERFORM plt_t.fails('T34 a rehearsal job stays a rehearsal job',
+    format($q$UPDATE platform.migration_job_stat SET rehearsal = false WHERE job_id = %L$q$, plt_t.u('G11')),
+    'HK_PLT_IMMUTABLE_FIELD: a rehearsal job stays a rehearsal job%');
+  UPDATE platform.tenant_runtime SET rehearsal_companies = 1 WHERE tenant_id = plt_t.u('TA');
+  -- D3-5: پیامک امنیتی پس از تمام شدن اعتبار هم می‌رود و جدا سنجیده می‌شود
+  INSERT INTO platform.usage_event (tenant_id, event_id, metric, quantity, occurred_at, day, batch_id)
+  VALUES (plt_t.u('TA'), plt_t.u('G10'), 'meter.sms_security_parts', 3, now(), current_date, plt_t.u('UB6'));
+END $$;
+RESET ROLE;
+SET ROLE hk_platform_app;
+
+-- T34d (hk_platform_app) نمای اعتبار پیامک: پیامک امنیتی هزینهٔ پلتفرم است و از اعتبار مستأجر کم نمی‌کند (D3-5)
+DO $$
+BEGIN
+  PERFORM plt_t.as_staff(plt_t.u('F'));
+  PERFORM plt_t.ok('T34 security SMS is counted apart from the tenant credit',
+    (SELECT security_parts_platform_cost = 3 AND remaining_parts = reserved_parts - used_parts AND reserved_parts = 65
+       FROM platform.v_sms_credit_status WHERE tenant_id = plt_t.u('TA'))
+    AND (SELECT used_parts FROM platform.v_sms_credit_status WHERE tenant_id = plt_t.u('TA'))
+        = (SELECT coalesce(sum(quantity), 0) FROM platform.usage_daily WHERE tenant_id = plt_t.u('TA') AND metric = 'meter.sms_parts'));
+  PERFORM plt_t.ok('T34 the rehearsal company count is shown but never billed',
+    (SELECT rehearsal_companies = 1 FROM platform.tenant_runtime WHERE tenant_id = plt_t.u('TA'))
+    AND NOT EXISTS (SELECT 1 FROM platform.feature WHERE key LIKE '%rehearsal%' AND billable));
 END $$;
 
 -- =====================================================================
@@ -3501,7 +3842,9 @@ BEGIN
   PERFORM plt_t.ok('T26 partner sees own wallet only', (SELECT count(*) = 1 FROM platform.wallet) AND (SELECT bool_and(reseller_id = plt_t.u('R1')) FROM platform.wallet));
   PERFORM plt_t.ok('T26 reseller row', (SELECT count(*) = 1 FROM platform.reseller));
   PERFORM plt_t.ok('T26 tier commission rules visible', (SELECT count(*) = 4 FROM platform.commission_rule));
-  PERFORM plt_t.ok('T26 consent visible only for own grants', (SELECT count(*) = 1 FROM platform.support_consent));
+  -- دو رضایت نمایندهٔ R1: T19 و آینهٔ RV-CORE-21 در T34 (هر دو برای مستأجرهای R1)
+  PERFORM plt_t.ok('T26 consent visible only for own grants',
+    (SELECT count(*) = 2 AND bool_and(reseller_id = plt_t.u('R1')) FROM platform.support_consent));
   PERFORM plt_t.ok('T26 installations and licenses own', (SELECT count(*) = 1 FROM platform.installation) AND (SELECT bool_and(reseller_id = plt_t.u('R1')) FROM platform.license));
   PERFORM plt_t.ok('T26 tickets assigned to reseller', (SELECT array_agg(number) = ARRAY['T-000002'] FROM platform.ticket));
   PERFORM plt_t.fails('T26 partner cannot read staff', $q$SELECT count(*) FROM platform.staff$q$, '%permission denied%');
@@ -3665,7 +4008,9 @@ BEGIN
     ('approval_request',        'DELETE on platform.approval_request is not allowed'),
     ('staff_role_assignment',   'DELETE on platform.staff_role_assignment is not allowed'),
     ('service_order',           'DELETE on platform.service_order is not allowed'),
-    ('ticket',                  'DELETE on platform.ticket is not allowed')
+    ('ticket',                  'DELETE on platform.ticket is not allowed'),
+    ('tenant_retired_copy',     'retired copies are tombstones and are kept'),
+    ('platform_setting',        'platform settings are changed, never deleted')
   ) v(tbl, msg) LOOP
     PERFORM plt_t.fails('T32 owner cannot delete ' || r.tbl, format('DELETE FROM platform.%I', r.tbl), 'HK_PLT_IMMUTABLE: ' || r.msg || '%');
   END LOOP;
@@ -3767,5 +4112,226 @@ BEGIN
     'HK_PLT_CONSENT_INACTIVE: tenant consent ended before the assertion was issued%');
 END $$;
 ROLLBACK;
+
+-- T34e شاخه‌های دفاع در عمق دور آشتی (فقط با دور زدن آگاهانه با نقش مالک دسترس‌پذیرند؛ همه rollback)
+BEGIN;
+CREATE TABLE plt_t.nest (tenant_id uuid NOT NULL, mode text NOT NULL);
+CREATE FUNCTION plt_t.nest_apply() RETURNS trigger LANGUAGE plpgsql AS $n$
+BEGIN
+  IF NEW.mode = 'move_copy' THEN
+    UPDATE platform.tenant_retired_copy SET cell_id = 'cell-ded' WHERE tenant_id = NEW.tenant_id;
+  END IF;
+  RETURN NULL;
+END $n$;
+CREATE TRIGGER trg_nest AFTER INSERT ON plt_t.nest FOR EACH ROW EXECUTE FUNCTION plt_t.nest_apply();
+DO $$
+BEGIN
+  PERFORM plt_t.fails('T34 even a nested writer cannot rewrite a retired copy',
+    format($q$INSERT INTO plt_t.nest VALUES (%L, 'move_copy')$q$, plt_t.u('TB')),
+    'HK_PLT_IMMUTABLE_FIELD: a retired copy is marked purged once%');
+  PERFORM plt_t.fails('T34 a platform setting is a non-billable data-plane limit',
+    $q$INSERT INTO platform.platform_setting (feature_key, limit_value, min_value, max_value, description) VALUES ('limit.users', 1, 0, 10, 'not a setting')$q$,
+    'HK_PLT_ENTITLEMENT_SHAPE: a platform setting is a non-billable data-plane limit feature%');
+  PERFORM plt_t.fails('T34 setting bounds are fixed outside migrations',
+    $q$UPDATE platform.platform_setting SET max_value = 999 WHERE feature_key = 'migration.rehearsal.retention_days'$q$,
+    'HK_PLT_IMMUTABLE_FIELD: setting identity and bounds change only by migration%');
+END $$;
+ROLLBACK;
+
+-- T34f پاک‌سازی نسخهٔ بازنشسته زیر توقیف قانونی ممنوع است (rollback)
+BEGIN;
+SET LOCAL session_replication_role = replica;
+UPDATE platform.tenant_retired_copy SET retired_at = now() - interval '31 days', purge_after = now() - interval '1 day'
+ WHERE tenant_id = (SELECT plt_t.u('TB'));
+SET LOCAL session_replication_role = origin;
+SET LOCAL ROLE hk_platform_app;
+DO $$
+BEGIN
+  PERFORM plt_t.as_staff(plt_t.u('A'));
+  INSERT INTO platform.tenant_legal_hold (tenant_id, case_ref, reason, placed_by)
+  VALUES (plt_t.u('TB'), 'CASE-91', 'court order covers every copy of the books', plt_t.u('A'));
+  PERFORM plt_t.fails('T34 a retired copy under legal hold is not purged',
+    format($q$INSERT INTO platform.cell_command (cell_id, tenant_id, kind, signature, kid, expires_at) VALUES ('cell-01', %L, 'tenant.purge', plt_t.sig(), 'k', now() + interval '1 day')$q$, plt_t.u('TB')),
+    'HK_PLT_LEGAL_HOLD: tenant is under legal hold%');
+END $$;
+ROLLBACK;
+
+-- T34c (RV-ARCH-07، RV-X4-10، D3-2) نسخهٔ بازنشسته پس از purge_after پاک و سنگ قبر «purge» می‌شود؛ «پاک‌شده» یعنی همه‌جا؛
+-- بستهٔ قواعد بی پشتیبانی فعال هم می‌رسد. برای رسیدن به زمان‌های آینده، تاریخ‌ها با دور زدن آگاهانه (replica) جابه‌جا می‌شوند؛ همه rollback.
+BEGIN;
+SET LOCAL session_replication_role = replica;
+UPDATE platform.tenant_retired_copy SET retired_at = now() - interval '31 days', purge_after = now() - interval '1 day'
+ WHERE tenant_id = (SELECT plt_t.u('TB'));
+UPDATE platform.tenant SET status = 'purging' WHERE id = (SELECT plt_t.u('TB'));
+UPDATE platform.license SET not_before = current_date - 30, support_until = current_date - 1 WHERE status = 'issued';
+SET LOCAL session_replication_role = origin;
+DO $$
+BEGIN
+  PERFORM plt_t.fails('T34 purged means purged everywhere: an unpurged retired copy blocks it',
+    format($q$INSERT INTO platform.tenant_lifecycle_event (tenant_id, seq, to_status, actor_kind, reason_code) VALUES (%L, 0, 'purged', 'system', 'purge_confirmed')$q$, plt_t.u('TB')),
+    'HK_PLT_PURGE_PRECONDITION: a retired copy of this tenant on another cell is not purged yet%');
+  PERFORM plt_t.ok('T34 D3-2: an installation whose support ended still gets every published rules package',
+    NOT EXISTS (SELECT 1 FROM platform.license WHERE status = 'issued' AND support_until >= current_date)
+    AND (SELECT count(*) FROM platform.v_installation_rules_eligibility)
+        = (SELECT count(*) FROM platform.installation WHERE status IN ('pending_activation','active'))
+          * (SELECT count(*) FROM platform.rules_package WHERE status = 'published'));
+END $$;
+SET LOCAL ROLE hk_platform_app;
+DO $$
+DECLARE v_cmd uuid;
+BEGIN
+  PERFORM plt_t.as_staff(plt_t.u('A'));
+  INSERT INTO platform.cell_command (cell_id, tenant_id, kind, payload, signature, kid, expires_at, created_by)
+  VALUES ('cell-01', plt_t.u('TB'), 'tenant.purge', '{"retired_copy": true}', plt_t.sig(), 'control-2026a', now() + interval '1 day', plt_t.u('A'))
+  RETURNING id INTO v_cmd;
+  UPDATE platform.cell_command SET status = 'delivered' WHERE id = v_cmd;
+  UPDATE platform.cell_command SET status = 'succeeded', result = '{"deleted_rows": 42}' WHERE id = v_cmd;
+  PERFORM plt_t.ok('T34 the purge ack marks the retired copy purged',
+    (SELECT purged_at IS NOT NULL AND purge_command_id = v_cmd FROM platform.tenant_retired_copy WHERE tenant_id = plt_t.u('TB') AND cell_id = 'cell-01'));
+  PERFORM plt_t.ok('T34 a purged retired copy is a purge tombstone of its cell only',
+    EXISTS (SELECT 1 FROM platform.v_tenant_tombstone WHERE tenant_id = plt_t.u('TB') AND scope = 'cell_copy' AND cell_id = 'cell-01' AND action = 'purge')
+    AND NOT EXISTS (SELECT 1 FROM platform.v_tenant_tombstone WHERE tenant_id = plt_t.u('TB') AND scope = 'tenant'));
+  PERFORM plt_t.fails('T34 a retired copy is purged once',
+    format($q$INSERT INTO platform.cell_command (cell_id, tenant_id, kind, signature, kid, expires_at) VALUES ('cell-01', %L, 'tenant.purge', plt_t.sig(), 'k', now() + interval '1 day')$q$, plt_t.u('TB')),
+    'HK_PLT_COMMAND_WRONG_CELL: purge targets%');
+END $$;
+ROLLBACK;
+
+-- T35 (RV-ARCH-06؛ ۰۱ §۵-۷، INV-OPS-14) دو پایگاه داده: سلول (پایگاه موقت) و صفحهٔ کنترل (همین پایگاه). batch_id = UUIDv5 روی
+-- (مستأجر، نوع، مجموعهٔ مرتب شناسهٔ رویدادها) و هر تحویل پیش از POST claim می‌شود. «POST موفق، commit سلول ناموفق»: claim دوباره
+-- مجموعهٔ تازه‌ای می‌سازد که شناسهٔ دیگری دارد، پس HK_PLT_UPLINK_BATCH_CONFLICT رخ نمی‌دهد و اقلام تکراری با کلید هر قلم
+-- (tenant_id, event_id, metric) بی‌اثرند؛ همان مجموعه همان شناسه و hash را دارد و بی‌اثر پذیرفته می‌شود. فرمول پیشین
+-- (UUIDv5 نخستین رویداد) برای دو مجموعهٔ متفاوت یک شناسه می‌داد و همین سناریو را با conflict می‌شکست.
+CREATE TABLE plt_t.t35 (k text PRIMARY KEY, batch_id uuid, payload_sha256 bytea, items jsonb, n integer);
+GRANT SELECT ON plt_t.t35 TO hk_platform_ingest;
+SELECT current_database() || '_cell' AS t35_celldb \gset
+SELECT format('dbname=postgres port=%s user=postgres', current_setting('port')) AS t35_admin \gset
+SELECT plt_t.dblink_exec(:'t35_admin', format('DROP DATABASE IF EXISTS %I WITH (FORCE)', :'t35_celldb')) \gset
+SELECT plt_t.dblink_exec(:'t35_admin', format('CREATE DATABASE %I ENCODING ''UTF8'' TEMPLATE template0 LC_COLLATE ''C'' LC_CTYPE ''C.UTF-8''', :'t35_celldb')) \gset
+SELECT plt_t.dblink_connect('cell', format('dbname=%s port=%s user=postgres', :'t35_celldb', current_setting('port'))) \gset
+SELECT plt_t.dblink_exec('cell', $cell$
+  SET client_min_messages = warning;
+  CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+  -- مدل کمینهٔ تحویل‌های مشترک uplink در سلول (همان ستون‌های لازم core.outbox_delivery)
+  CREATE TABLE delivery (event_id uuid PRIMARY KEY, event_seq bigint NOT NULL UNIQUE, metric text NOT NULL, qty integer NOT NULL,
+                         status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','running','done')), lease_owner text,
+                         CHECK ((status = 'running') = (lease_owner IS NOT NULL)));
+  -- قرارداد ۰۱ §۵-۷ و ۰۹ §۵-۶-۳: name = tenant_id|kind|شناسه‌های مرتب با «,»؛ فضای نام NS_HK_UPLINK (ثابت contracts)
+  CREATE FUNCTION uplink_batch_id(p_tenant uuid, p_kind text, p_ids uuid[]) RETURNS uuid LANGUAGE sql IMMUTABLE AS $f$
+    SELECT uuid_generate_v5(uuid_generate_v5(uuid_ns_url(), 'urn:hesabketab:uplink'),
+                            p_tenant::text || '|' || p_kind || '|' || (SELECT string_agg(x::text, ',' ORDER BY x) FROM unnest(p_ids) x)) $f$;
+  -- فرمول کنارگذاشته (فقط برای نمایش شکست پیشین)
+  CREATE FUNCTION uplink_batch_id_first_event(p_ids uuid[]) RETURNS uuid LANGUAGE sql IMMUTABLE AS $f$
+    SELECT uuid_generate_v5(uuid_generate_v5(uuid_ns_url(), 'urn:hesabketab:uplink'), p_ids[1]::text) $f$;
+  -- دسته دقیقاً از مجموعهٔ claim‌شده، به ترتیب event_seq، بی زمان ارسال
+  CREATE FUNCTION batch_of(p_tenant uuid, p_worker text) RETURNS TABLE (batch_id uuid, first_event_batch_id uuid, payload_sha256 bytea, items jsonb, n integer)
+  LANGUAGE sql STABLE AS $f$
+    SELECT uplink_batch_id(p_tenant, 'usage', array_agg(event_id)), uplink_batch_id_first_event(array_agg(event_id ORDER BY event_seq)),
+           sha256(convert_to(jsonb_agg(jsonb_build_object('event_id', event_id, 'metric', metric, 'qty', qty) ORDER BY event_seq)::text, 'UTF8')),
+           jsonb_agg(jsonb_build_object('event_id', event_id, 'metric', metric, 'qty', qty) ORDER BY event_seq), count(*)::integer
+      FROM delivery WHERE status = 'running' AND lease_owner = p_worker $f$;
+  INSERT INTO delivery (event_id, event_seq, metric, qty) VALUES
+    ('70000000-0000-7000-8000-00000000f351', 1, 'meter.moadian_sent', 1),
+    ('70000000-0000-7000-8000-00000000f352', 2, 'meter.moadian_sent', 1),
+    ('70000000-0000-7000-8000-00000000f353', 3, 'meter.moadian_sent', 1);
+$cell$) \gset
+-- ۱) سلول: claim هر سه تحویل پیش از POST (تراکنش باز)
+SELECT plt_t.dblink_exec('cell', 'BEGIN') \gset
+SELECT plt_t.dblink_exec('cell', $c$UPDATE delivery SET status = 'running', lease_owner = 'w1' WHERE status = 'pending'$c$) \gset
+INSERT INTO plt_t.t35 (k, batch_id, payload_sha256, items, n)
+SELECT 'set1', b.batch_id, b.payload_sha256, b.items, b.n
+  FROM plt_t.dblink('cell', format($c$SELECT * FROM batch_of(%L, 'w1')$c$, plt_t.u('TA'))) AS b(batch_id uuid, first_event_batch_id uuid, payload_sha256 bytea, items jsonb, n integer);
+INSERT INTO plt_t.t35 (k, batch_id, payload_sha256)
+SELECT 'set1_first', b.first_event_batch_id, b.payload_sha256
+  FROM plt_t.dblink('cell', format($c$SELECT * FROM batch_of(%L, 'w1')$c$, plt_t.u('TA'))) AS b(batch_id uuid, first_event_batch_id uuid, payload_sha256 bytea, items jsonb, n integer);
+-- ۲) صفحهٔ کنترل: POST پذیرفته و commit می‌شود (نقش ingest)
+SET ROLE hk_platform_ingest;
+DO $$
+DECLARE b plt_t.t35%ROWTYPE;
+BEGIN
+  SELECT * INTO b FROM plt_t.t35 WHERE k = 'set1';
+  INSERT INTO platform.uplink_batch (batch_id, source_kind, source_id, tenant_id, kind, item_count, payload_sha256)
+  VALUES (b.batch_id, 'cell', 'cell-02', plt_t.u('TA'), 'usage', b.n, b.payload_sha256) ON CONFLICT (batch_id) DO NOTHING;
+  PERFORM set_config('app.uplink_batch_id', b.batch_id::text, true);
+  INSERT INTO platform.usage_event (tenant_id, event_id, metric, quantity, occurred_at, day, batch_id)
+  SELECT plt_t.u('TA'), (i->>'event_id')::uuid, i->>'metric', (i->>'qty')::numeric, now(), current_date, b.batch_id
+    FROM jsonb_array_elements(b.items) i
+  ON CONFLICT (tenant_id, event_id, metric) DO NOTHING;
+END $$;
+RESET ROLE;
+-- ۳) سلول: commit ناموفق (lease منقضی؛ تحویل‌ها pending می‌مانند) و رویداد تازه‌ای commit می‌شود
+SELECT plt_t.dblink_exec('cell', 'ROLLBACK') \gset
+SELECT plt_t.dblink_exec('cell', $c$INSERT INTO delivery (event_id, event_seq, metric, qty) VALUES ('70000000-0000-7000-8000-00000000f354', 4, 'meter.moadian_sent', 1)$c$) \gset
+-- ۴) claim دوباره: مجموعهٔ تازه {۱..۴}
+SELECT plt_t.dblink_exec('cell', 'BEGIN') \gset
+SELECT plt_t.dblink_exec('cell', $c$UPDATE delivery SET status = 'running', lease_owner = 'w2' WHERE status = 'pending'$c$) \gset
+INSERT INTO plt_t.t35 (k, batch_id, payload_sha256, items, n)
+SELECT 'set2', b.batch_id, b.payload_sha256, b.items, b.n
+  FROM plt_t.dblink('cell', format($c$SELECT * FROM batch_of(%L, 'w2')$c$, plt_t.u('TA'))) AS b(batch_id uuid, first_event_batch_id uuid, payload_sha256 bytea, items jsonb, n integer);
+INSERT INTO plt_t.t35 (k, batch_id, payload_sha256)
+SELECT 'set2_first', b.first_event_batch_id, b.payload_sha256
+  FROM plt_t.dblink('cell', format($c$SELECT * FROM batch_of(%L, 'w2')$c$, plt_t.u('TA'))) AS b(batch_id uuid, first_event_batch_id uuid, payload_sha256 bytea, items jsonb, n integer);
+SET ROLE hk_platform_ingest;
+DO $$
+DECLARE b1 plt_t.t35%ROWTYPE; b2 plt_t.t35%ROWTYPE;
+BEGIN
+  SELECT * INTO b1 FROM plt_t.t35 WHERE k = 'set1';
+  SELECT * INTO b2 FROM plt_t.t35 WHERE k = 'set2';
+  PERFORM plt_t.ok('T35 a different claimed set has a different batch id and hash', b2.n = 4 AND b2.batch_id <> b1.batch_id AND b2.payload_sha256 <> b1.payload_sha256);
+  -- POST دستهٔ تازه: هیچ conflict؛ سه قلم تکراری بی‌اثر، قلم چهارم تازه
+  INSERT INTO platform.uplink_batch (batch_id, source_kind, source_id, tenant_id, kind, item_count, payload_sha256)
+  VALUES (b2.batch_id, 'cell', 'cell-02', plt_t.u('TA'), 'usage', b2.n, b2.payload_sha256) ON CONFLICT (batch_id) DO NOTHING;
+  PERFORM set_config('app.uplink_batch_id', b2.batch_id::text, true);
+  INSERT INTO platform.usage_event (tenant_id, event_id, metric, quantity, occurred_at, day, batch_id)
+  SELECT plt_t.u('TA'), (i->>'event_id')::uuid, i->>'metric', (i->>'qty')::numeric, now(), current_date, b2.batch_id
+    FROM jsonb_array_elements(b2.items) i
+  ON CONFLICT (tenant_id, event_id, metric) DO NOTHING;
+END $$;
+RESET ROLE;
+-- ۵) سلول: این بار commit موفق
+SELECT plt_t.dblink_exec('cell', $c$UPDATE delivery SET status = 'done', lease_owner = NULL WHERE status = 'running' AND lease_owner = 'w2'$c$) \gset
+SELECT plt_t.dblink_exec('cell', 'COMMIT') \gset
+-- ۶) تکرار همان مجموعه (مثلاً پاسخ ۲xx گم شده): همان شناسه و hash ← بی‌اثر
+SET ROLE hk_platform_ingest;
+DO $$
+DECLARE b2 plt_t.t35%ROWTYPE;
+BEGIN
+  SELECT * INTO b2 FROM plt_t.t35 WHERE k = 'set2';
+  INSERT INTO platform.uplink_batch (batch_id, source_kind, source_id, tenant_id, kind, item_count, payload_sha256)
+  VALUES (b2.batch_id, 'cell', 'cell-02', plt_t.u('TA'), 'usage', b2.n, b2.payload_sha256) ON CONFLICT (batch_id) DO NOTHING;
+  PERFORM set_config('app.uplink_batch_id', b2.batch_id::text, true);
+  INSERT INTO platform.usage_event (tenant_id, event_id, metric, quantity, occurred_at, day, batch_id)
+  SELECT plt_t.u('TA'), (i->>'event_id')::uuid, i->>'metric', (i->>'qty')::numeric, now(), current_date, b2.batch_id
+    FROM jsonb_array_elements(b2.items) i
+  ON CONFLICT (tenant_id, event_id, metric) DO NOTHING;
+END $$;
+RESET ROLE;
+DO $$
+DECLARE b1 plt_t.t35%ROWTYPE; b2 plt_t.t35%ROWTYPE; f1 plt_t.t35%ROWTYPE; f2 plt_t.t35%ROWTYPE;
+BEGIN
+  SELECT * INTO b1 FROM plt_t.t35 WHERE k = 'set1';  SELECT * INTO b2 FROM plt_t.t35 WHERE k = 'set2';
+  SELECT * INTO f1 FROM plt_t.t35 WHERE k = 'set1_first';  SELECT * INTO f2 FROM plt_t.t35 WHERE k = 'set2_first';
+  PERFORM plt_t.ok('T35 retry after a failed cell commit: both batches accepted, each item counted once',
+    (SELECT count(*) = 2 FROM platform.uplink_batch WHERE batch_id IN (b1.batch_id, b2.batch_id))
+    AND (SELECT count(*) = 4 FROM platform.usage_event WHERE tenant_id = plt_t.u('TA') AND metric = 'meter.moadian_sent'
+                                                         AND event_id::text LIKE '70000000-0000-7000-8000-00000000f35_')
+    AND (SELECT quantity = 4 FROM platform.usage_daily WHERE tenant_id = plt_t.u('TA') AND metric = 'meter.moadian_sent' AND day = current_date));
+  PERFORM plt_t.ok('T35 the same set again is a no-op', (SELECT count(*) = 1 FROM platform.uplink_batch WHERE batch_id = b2.batch_id));
+  PERFORM plt_t.ok('T35 the cell marked done only its own claimed deliveries',
+    (SELECT n = 4 FROM plt_t.dblink('cell', $c$SELECT count(*)::integer FROM delivery WHERE status = 'done'$c$) AS d(n integer)));
+  -- چرا فرمول پیشین شکست می‌خورد: هر دو مجموعه یک شناسه می‌گرفتند و hash متفاوت ← conflict
+  PERFORM plt_t.ok('T35 the retired first-event formula gives two different sets one id', f1.batch_id = f2.batch_id);
+  SET LOCAL ROLE hk_platform_ingest;
+  INSERT INTO platform.uplink_batch (batch_id, source_kind, source_id, tenant_id, kind, item_count, payload_sha256)
+  VALUES (f1.batch_id, 'cell', 'cell-02', plt_t.u('TA'), 'usage', 3, f1.payload_sha256);
+  PERFORM plt_t.fails('T35 the first-event formula would turn the retry into HK_PLT_UPLINK_BATCH_CONFLICT',
+    format($q$INSERT INTO platform.uplink_batch (batch_id, source_kind, source_id, tenant_id, kind, item_count, payload_sha256)
+              VALUES (%L, 'cell', 'cell-02', %L, 'usage', 4, %L) ON CONFLICT (batch_id) DO NOTHING$q$, f2.batch_id, plt_t.u('TA'), f2.payload_sha256),
+    'HK_PLT_UPLINK_BATCH_CONFLICT%');
+  RESET ROLE;
+END $$;
+SELECT plt_t.dblink_disconnect('cell') \gset
+SELECT plt_t.dblink_exec(:'t35_admin', format('DROP DATABASE IF EXISTS %I WITH (FORCE)', :'t35_celldb')) \gset
+DROP TABLE plt_t.t35;
 
 SELECT 'ALL 70_platform TESTS PASSED';

@@ -234,7 +234,8 @@ INSERT INTO public.c_key VALUES
   ('I.LK','30a00000-0000-7000-8000-00000000c1a3'), ('V.LK','30a00000-0000-7000-8000-00000000c1b3'),
   ('W9','30a00000-0000-7000-8000-00000000d009'),
   ('M1','30a00000-0000-7000-8000-00000000a401'), ('M2','30a00000-0000-7000-8000-00000000a402'),
-  ('NS.TICKET','30a00000-0000-7000-8000-0000000de101')
+  ('NS.TICKET','30a00000-0000-7000-8000-0000000de101'),
+  ('I.AC','30a00000-0000-7000-8000-00000000c1a4'), ('V.AC','30a00000-0000-7000-8000-00000000c1b4')
 ON CONFLICT DO NOTHING;
 CREATE OR REPLACE FUNCTION public.k(p_name text) RETURNS uuid
 LANGUAGE sql STABLE AS $$ SELECT id FROM public.c_key WHERE name = p_name $$;
@@ -404,6 +405,15 @@ BEGIN
     (t, '30a00000-0000-7000-8000-00000000c1b1', '30a00000-0000-7000-8000-00000000c1a1', 'DA', true),
     (t, '30a00000-0000-7000-8000-00000000c1b2', '30a00000-0000-7000-8000-00000000c1a2', 'DB', true),
     (t, '30a00000-0000-7000-8000-00000000c1b3', '30a00000-0000-7000-8000-00000000c1a3', 'LK', true);
+  -- AC: کولر سریالی با گارانتی ۵۴۰ روزه «از فعال‌سازی» و ضامن S1 (05:CR-C08؛ catalog.v_sku)
+  INSERT INTO catalog.item (tenant_id, id, code, name, item_type, base_uom_id, track_serial, warranty_days, warranty_basis,
+                            warranty_provider_party_id, sstid, sstid_kind) VALUES
+    (t, '30a00000-0000-7000-8000-00000000c1a4', 'AC', 'کولر گازی', 'stock', '30a00000-0000-7000-8000-00000000c001', true, 540, 'activation',
+     '30a00000-0000-7000-8000-00000000a201', '2710000138624', 'general');
+  INSERT INTO catalog.item_uom (tenant_id, item_id, uom_id, factor, is_base) VALUES
+    (t, '30a00000-0000-7000-8000-00000000c1a4', '30a00000-0000-7000-8000-00000000c001', 1, true);
+  INSERT INTO catalog.item_variant (tenant_id, id, item_id, code, is_default) VALUES
+    (t, '30a00000-0000-7000-8000-00000000c1b4', '30a00000-0000-7000-8000-00000000c1a4', 'AC', true);
   -- دستگاه صندوق فعال (DEV1) و دستگاه در انتظار ثبت (DEV2)
   INSERT INTO core.device (tenant_id, id, company_id, branch_id, kind, name, public_key, status, activated_at, registered_by) VALUES
     (t, '30a00000-0000-7000-8000-0000000de001', '30a00000-0000-7000-8000-0000000000c1', '30a00000-0000-7000-8000-0000000000b1', 'pos',
@@ -454,7 +464,11 @@ BEGIN
   IF p ? 'device' THEN r.number_source := 'device'; r.device_id := (p->>'device')::uuid; r.pos_ticket_id := (p->>'ticket')::uuid; END IF;
   IF p ? 'currency' THEN r.currency := p->>'currency'; r.currency_minor := coalesce((p->>'minor')::smallint, 2); END IF;
   r.custom := '{}'; r.created_at := now(); r.updated_at := now(); r.row_version := 1;
-  INSERT INTO sales.invoice SELECT r.*;
+  -- ستون تولیدی approval_subject_type (RV-CORE-26) مقدار نمی‌پذیرد؛ درج با فهرست ستون‌های غیرتولیدی
+  EXECUTE (SELECT format('INSERT INTO sales.invoice (%1$s) SELECT %1$s FROM jsonb_populate_record(NULL::sales.invoice, $1)',
+                         string_agg(quote_ident(a.attname), ', ' ORDER BY a.attnum))
+             FROM pg_attribute a WHERE a.attrelid = 'sales.invoice'::regclass AND a.attnum > 0 AND NOT a.attisdropped AND a.attgenerated = '')
+    USING to_jsonb(r);
   RETURN r.id;
 END $$;
 
@@ -669,6 +683,31 @@ BEGIN
   RETURN v_id;
 END $$;
 GRANT EXECUTE ON FUNCTION public.c_pinv(jsonb) TO hk_app;
+
+-- درخواست تأیید core برای یک موضوع (RV-CORE-26): سیاست یک‌گامی «کاربر U2»، درخواست‌دهنده U1؛ p_approve ← تصمیم U2 و approved
+CREATE OR REPLACE FUNCTION public.c_approval(p_company uuid, p_subject_type text, p_subject_id uuid, p_approve boolean) RETURNS uuid
+LANGUAGE plpgsql AS $$
+DECLARE v_pol uuid; v_req uuid;
+BEGIN
+  SELECT p.id INTO v_pol FROM core.approval_policy p WHERE p.company_id = p_company AND p.subject_type = p_subject_type AND p.is_active;
+  IF v_pol IS NULL THEN
+    INSERT INTO core.approval_policy (tenant_id, subject_type, company_id, name)
+    VALUES (core.current_tenant_id(), p_subject_type, p_company, 'آزمون ' || p_subject_type) RETURNING id INTO v_pol;
+    INSERT INTO core.approval_policy_step (tenant_id, policy_id, step_no, approver_kind, user_id, min_approvals)
+    VALUES (core.current_tenant_id(), v_pol, 1, 'user', public.k('U2'), 1);
+  END IF;
+  INSERT INTO core.approval_request (tenant_id, company_id, subject_type, subject_id, requested_by, policy_id, policy_version,
+                                     steps_snapshot, enforce_sod, distinct_approvers)
+  VALUES (core.current_tenant_id(), p_company, p_subject_type, p_subject_id, public.k('U1'), v_pol, 1, '[]', true, true)
+  RETURNING id INTO v_req;
+  IF p_approve THEN
+    INSERT INTO core.approval_decision (tenant_id, request_id, step_no, decided_by, decision)
+    VALUES (core.current_tenant_id(), v_req, 1, public.k('U2'), 'approve');
+    UPDATE core.approval_request SET status = 'approved' WHERE id = v_req;
+  END IF;
+  RETURN v_req;
+END $$;
+GRANT EXECUTE ON FUNCTION public.c_approval(uuid, text, uuid, boolean) TO hk_app;
 
 -- =====================================================================
 -- بخش ۲: ادعاها با نقش برنامه
@@ -1895,26 +1934,71 @@ BEGIN
   PERFORM c_err(format($q$UPDATE sales.invoice SET cancel_reason = 'دیگر' WHERE id = %L$q$, j), 'HK_COMMERCE_DOC_TRANSITION', 'T38 cancelled is final');
 END $$;
 
--- ---------- T39 (INV-SAL-29): ثبت کنترل اعتبار ----------
+-- ---------- T39 (INV-SAL-29): ثبت کنترل اعتبار؛ مواجهه از ChequeExposure (RV-TP-22)؛ override با درخواست تأیید همین سند (RV-CORE-26) ----------
 DO $$
+DECLARE d uuid := uuidv7(); d2 uuid := uuidv7(); v_req uuid;
 BEGIN
   PERFORM c_ctx('A');
   INSERT INTO sales.credit_check (tenant_id, company_id, party_id, doc_type, doc_id, policy, credit_limit, currency, exposure_receivable,
-                                  exposure_open_orders, exposure_uncleared_cheques, doc_amount, total_exposure, result)
-  VALUES (k('A'), k('CA'), k('C2'), 'sales.invoice', uuidv7(), 'block', 1000000, 'IRR', 900000, 0, 50000, 100000, 1050000, 'blocked');
+                                  exposure_open_orders, exposure_uncleared_cheques, includes_uncleared_cheques, doc_amount, total_exposure, result)
+  VALUES (k('A'), k('CA'), k('C2'), 'sales.invoice', d, 'block', 1000000, 'IRR', 900000, 0, 50000, true, 100000, 1050000, 'blocked');
   PERFORM c_err($q$INSERT INTO sales.credit_check (tenant_id, company_id, party_id, doc_type, doc_id, policy, credit_limit, currency, exposure_receivable,
-                     exposure_open_orders, exposure_uncleared_cheques, doc_amount, total_exposure, result)
-                  VALUES (k('A'), k('CA'), k('C2'), 'sales.invoice', uuidv7(), 'block', 1000000, 'IRR', 900000, 0, 50000, 100000, 1050000, 'ok')$q$,
+                     exposure_open_orders, exposure_uncleared_cheques, includes_uncleared_cheques, doc_amount, total_exposure, result)
+                  VALUES (k('A'), k('CA'), k('C2'), 'sales.invoice', uuidv7(), 'block', 1000000, 'IRR', 900000, 0, 50000, true, 100000, 1050000, 'ok')$q$,
                 'credit_check_result', 'T39 over-limit block cannot be ok');
   PERFORM c_err($q$INSERT INTO sales.credit_check (tenant_id, company_id, party_id, doc_type, doc_id, policy, credit_limit, currency, exposure_receivable,
-                     exposure_open_orders, exposure_uncleared_cheques, doc_amount, total_exposure, result)
-                  VALUES (k('A'), k('CA'), k('C2'), 'sales.invoice', uuidv7(), 'block', 1000000, 'IRR', 900000, 0, 50000, 100000, 999, 'ok')$q$,
+                     exposure_open_orders, exposure_uncleared_cheques, includes_uncleared_cheques, doc_amount, total_exposure, result)
+                  VALUES (k('A'), k('CA'), k('C2'), 'sales.invoice', uuidv7(), 'block', 1000000, 'IRR', 900000, 0, 50000, true, 100000, 999, 'ok')$q$,
                 'credit_check_total', 'T39 exposure is the sum of its parts');
+  -- RV-TP-22: چک برگشتیِ بیرون از AR همیشه در جمع؛ وصول‌نشده فقط با تنظیم شخص؛ خرج‌شدهٔ احتمالی فقط هشدار
   PERFORM c_err($q$INSERT INTO sales.credit_check (tenant_id, company_id, party_id, doc_type, doc_id, policy, credit_limit, currency, exposure_receivable,
-                     exposure_open_orders, exposure_uncleared_cheques, doc_amount, total_exposure, result)
-                  VALUES (k('A'), k('CA'), k('C2'), 'sales.invoice', uuidv7(), 'block', 1000000, 'IRR', 900000, 0, 50000, 100000, 1050000, 'overridden')$q$,
+                     exposure_open_orders, exposure_uncleared_cheques, includes_uncleared_cheques, exposure_bounced_cheques, doc_amount, total_exposure, result)
+                  VALUES (k('A'), k('CA'), k('C2'), 'sales.invoice', uuidv7(), 'block', 1000000, 'IRR', 600000, 0, 0, false, 300000, 100000, 700000, 'ok')$q$,
+                'credit_check_total', 'T39 RV-TP-22 bounced cheques outside AR always count in the exposure');
+  PERFORM c_err($q$INSERT INTO sales.credit_check (tenant_id, company_id, party_id, doc_type, doc_id, policy, credit_limit, currency, exposure_receivable,
+                     exposure_open_orders, exposure_uncleared_cheques, includes_uncleared_cheques, doc_amount, total_exposure, result)
+                  VALUES (k('A'), k('CA'), k('C2'), 'sales.invoice', uuidv7(), 'block', 1000000, 'IRR', 600000, 0, 50000, false, 100000, 750000, 'ok')$q$,
+                'credit_check_uncleared_policy', 'T39 RV-TP-22 uncleared cheques count only when the party setting includes them');
+  INSERT INTO sales.credit_check (tenant_id, company_id, party_id, doc_type, doc_id, policy, credit_limit, currency, exposure_receivable,
+                                  exposure_open_orders, exposure_uncleared_cheques, includes_uncleared_cheques, exposure_bounced_cheques,
+                                  endorsed_contingent, doc_amount, total_exposure, result)
+  VALUES (k('A'), k('CA'), k('C2'), 'sales.invoice', uuidv7(), 'block', 1000000, 'IRR', 600000, 0, 0, false, 300000, 900000, 100000, 1000000, 'ok');
+  PERFORM c_ok((SELECT total_exposure FROM sales.credit_check WHERE endorsed_contingent = 900000) = 1000000,
+               'T39 RV-TP-22 an endorsed (contingent) cheque is a warning only, not part of the exposure');
+  -- override: نام تأییدکننده و درخواست تأیید approved همین سند (sales.credit_override، doc_id)
+  PERFORM c_err($q$INSERT INTO sales.credit_check (tenant_id, company_id, party_id, doc_type, doc_id, policy, credit_limit, currency, exposure_receivable,
+                     exposure_open_orders, exposure_uncleared_cheques, includes_uncleared_cheques, doc_amount, total_exposure, result)
+                  VALUES (k('A'), k('CA'), k('C2'), 'sales.invoice', uuidv7(), 'block', 1000000, 'IRR', 900000, 0, 50000, true, 100000, 1050000, 'overridden')$q$,
                 'credit_check_result', 'T39 override names the approver');
+  PERFORM c_err(format($q$INSERT INTO sales.credit_check (tenant_id, company_id, party_id, doc_type, doc_id, policy, credit_limit, currency, exposure_receivable,
+                     exposure_open_orders, exposure_uncleared_cheques, includes_uncleared_cheques, doc_amount, total_exposure, result, override_by)
+                  VALUES (k('A'), k('CA'), k('C2'), 'sales.invoice', %L, 'block', 1000000, 'IRR', 900000, 0, 50000, true, 100000, 1050000, 'overridden', k('U2'))$q$, d),
+                'credit_check_result', 'T39 RV-CORE-26 an override without an approval request is rejected');
+  v_req := c_approval(k('CA'), 'sales.credit_override', d, false);
+  PERFORM c_err(format($q$INSERT INTO sales.credit_check (tenant_id, company_id, party_id, doc_type, doc_id, policy, credit_limit, currency, exposure_receivable,
+                     exposure_open_orders, exposure_uncleared_cheques, includes_uncleared_cheques, doc_amount, total_exposure, result, override_by, approval_request_id)
+                  VALUES (k('A'), k('CA'), k('C2'), 'sales.invoice', %L, 'block', 1000000, 'IRR', 900000, 0, 50000, true, 100000, 1050000, 'overridden', k('U2'), %L)$q$, d, v_req),
+                'HK_APPROVAL_REQUIRED', 'T39 RV-CORE-26 an override waits for its approval request to be approved');
+  PERFORM c_err(format($q$INSERT INTO sales.credit_check (tenant_id, company_id, party_id, doc_type, doc_id, policy, credit_limit, currency, exposure_receivable,
+                     exposure_open_orders, exposure_uncleared_cheques, includes_uncleared_cheques, doc_amount, total_exposure, result, override_by, approval_request_id)
+                  VALUES (k('A'), k('CA'), k('C2'), 'sales.invoice', %L, 'block', 1000000, 'IRR', 900000, 0, 50000, true, 100000, 1050000, 'overridden', k('U2'), %L)$q$, d2, v_req),
+                'HK_APPROVAL_NOT_FOUND|credit_check_approval_subject_fk', 'T39 RV-CORE-26 the approval request of another document cannot authorise this override');
+  INSERT INTO core.approval_decision (tenant_id, request_id, step_no, decided_by, decision) VALUES (k('A'), v_req, 1, k('U2'), 'approve');
+  UPDATE core.approval_request SET status = 'approved' WHERE id = v_req;
+  INSERT INTO sales.credit_check (tenant_id, company_id, party_id, doc_type, doc_id, policy, credit_limit, currency, exposure_receivable,
+                                  exposure_open_orders, exposure_uncleared_cheques, includes_uncleared_cheques, doc_amount, total_exposure, result,
+                                  override_by, approval_request_id)
+  VALUES (k('A'), k('CA'), k('C2'), 'sales.invoice', d, 'block', 1000000, 'IRR', 900000, 0, 50000, true, 100000, 1050000, 'overridden', k('U2'), v_req);
+  PERFORM c_ok((SELECT approval_subject_type FROM sales.credit_check WHERE approval_request_id = v_req) = 'sales.credit_override',
+               'T39 RV-CORE-26 an approved override of the same document is recorded');
   PERFORM c_err($q$UPDATE sales.credit_check SET result = 'ok'$q$, '42501', 'T39 credit checks are append-only');
+  -- C-AS-02: override در تراکنش دستیار ثبت نمی‌شود
+  PERFORM set_config('app.actor_via', 'assistant_confirm', true);
+  PERFORM c_err($q$INSERT INTO sales.credit_check (tenant_id, company_id, party_id, doc_type, doc_id, policy, credit_limit, currency, exposure_receivable,
+                     exposure_open_orders, exposure_uncleared_cheques, includes_uncleared_cheques, doc_amount, total_exposure, result)
+                  VALUES (k('A'), k('CA'), k('C2'), 'sales.invoice', uuidv7(), 'none', NULL, 'IRR', 0, 0, 0, true, 100, 100, 'ok')$q$,
+                'HK_CORE_ACTOR_VIA', 'T39 C-AS-02 the assistant cannot record a credit check');
+  PERFORM set_config('app.actor_via', 'direct', true);
 END $$;
 
 -- ---------- T40 (INV-SAL-30): دستهٔ GL صندوق؛ مبالغ دسته و ابطال پس از ثبت دسته (RV-COM-02، RV-COM-15) ----------
@@ -2198,7 +2282,9 @@ BEGIN
   PERFORM c_err(format($q$UPDATE sales.invoice SET settlement_method = 'cash' WHERE id = %L; SELECT c_post(%L)$q$, h, h),
                 'HK_SALES_INSTALLMENTS', 'T47 an installment sale is not a cash sale');
   PERFORM c_err(format($q$SELECT c_totals(%L);
-                         UPDATE sales.invoice SET status = 'posted', number_issued_id = c_num(k('CA'), 'sales.invoice', %L), doc_no = 'I', issued_at = now(), posted_at = now(),
+                         SELECT set_config('c.t47_num', c_num(k('CA'), 'sales.invoice', %L)::text, true);
+                         UPDATE sales.invoice SET status = 'posted', number_issued_id = current_setting('c.t47_num')::uuid,
+                                doc_no = c_no(current_setting('c.t47_num')::uuid), issued_at = now(), posted_at = now(),
                                 gl_journal_id = c_jr(k('CA'), '2026-06-15', 'sales', 'sales.invoice', %L, 'post', jsonb_build_array(
                                   jsonb_build_object('key','sales.receivable','dr',10890000,'party',k('C2')), jsonb_build_object('key','sales.revenue','cr',9900000),
                                   jsonb_build_object('key','tax.vat_payable','cr',990000))) WHERE id = %L$q$, h, h, h, h),
@@ -2613,6 +2699,223 @@ BEGIN
   END;
 END $$;
 SET ROLE hk_app;
+
+-- ---------- T62 (RV-CORE-26): درخواست تأیید فقط مال همین سند و approved در لحظهٔ قطعی‌شدن ----------
+DO $$
+DECLARE h uuid; h2 uuid; rq uuid := uuidv7(); n uuid; v_req uuid; v_other uuid;
+BEGIN
+  PERFORM c_ctx('A');
+  h := c_inv(jsonb_build_object('moadian', false, 'date', '2026-07-05'));
+  PERFORM c_line(h, 1, 'SRV', 1, 400000);
+  h2 := c_inv(jsonb_build_object('moadian', false, 'date', '2026-07-05'));
+  v_other := c_approval(k('CA'), 'sales.invoice', h2, true);
+  PERFORM c_err(format($q$UPDATE sales.invoice SET approval_request_id = %L WHERE id = %L$q$, v_other, h),
+                'invoice_approval_subject_fk', 'T62 RV-CORE-26 a document cannot borrow the approval request of another document');
+  PERFORM c_err(format($q$UPDATE sales.invoice SET approval_request_id = %L WHERE id = %L$q$,
+                       c_approval(k('CA'), 'sales.order', h, true), h),
+                'invoice_approval_subject_fk', 'T62 RV-CORE-26 nor an approval of another subject type for the same id');
+  PERFORM c_err(format($q$UPDATE sales.invoice SET approval_subject_type = 'sales.order' WHERE id = %L$q$, h),
+                '428C9', 'T62 RV-CORE-26 the subject type is a generated constant');
+  v_req := c_approval(k('CA'), 'sales.invoice', h, false);
+  UPDATE sales.invoice SET approval_request_id = v_req WHERE id = h;          -- پیش‌نویس می‌تواند درخواست باز داشته باشد
+  PERFORM c_err(format($q$SELECT c_post(%L)$q$, h), 'HK_APPROVAL_REQUIRED', 'T62 RV-CORE-26 an invoice with a pending approval request is not posted');
+  INSERT INTO core.approval_decision (tenant_id, request_id, step_no, decided_by, decision) VALUES (k('A'), v_req, 1, k('U2'), 'approve');
+  UPDATE core.approval_request SET status = 'approved' WHERE id = v_req;
+  PERFORM c_post(h);
+  SET CONSTRAINTS ALL IMMEDIATE;
+  SET CONSTRAINTS ALL DEFERRED;
+  PERFORM c_ok((SELECT status FROM sales.invoice WHERE id = h) = 'posted', 'T62 RV-CORE-26 posted once its own request is approved');
+  -- درخواست خرید: submitted ← approved فقط با درخواست approved (اگر درخواستی دارد)
+  INSERT INTO purchase."order" (tenant_id, id, company_id, branch_id, kind, doc_date, currency) VALUES (k('A'), rq, k('CA'), k('BA'), 'requisition', '2026-07-05', 'IRR');
+  n := c_num(k('CA'), 'purchase.requisition', rq);
+  v_req := c_approval(k('CA'), 'purchase.order', rq, false);
+  UPDATE purchase."order" SET status = 'submitted', number_issued_id = n, doc_no = c_no(n), approval_request_id = v_req WHERE id = rq;
+  PERFORM c_err(format($q$UPDATE purchase."order" SET status = 'approved' WHERE id = %L$q$, rq), 'HK_APPROVAL_REQUIRED',
+                'T62 RV-CORE-26 a requisition is approved only after its approval request');
+  INSERT INTO core.approval_decision (tenant_id, request_id, step_no, decided_by, decision) VALUES (k('A'), v_req, 1, k('U2'), 'approve');
+  UPDATE core.approval_request SET status = 'approved' WHERE id = v_req;
+  UPDATE purchase."order" SET status = 'approved' WHERE id = rq;
+  PERFORM c_err(format($q$UPDATE purchase."order" SET approval_request_id = %L WHERE id = %L$q$, c_approval(k('CA'), 'purchase.order', rq, false), rq),
+                'HK_APPROVAL_REQUIRED', 'T62 RV-CORE-26 an approved document cannot swap in a pending request');
+END $$;
+
+-- ---------- T63 (RV-X3-09، 07:CR-CMP-25): اشارهٔ فاکتور ثبت‌شده به سند مؤدیان فقط از سند withdrawn به سند تازه جابه‌جا می‌شود ----------
+DO $$
+DECLARE h uuid; d1 uuid := uuidv7();
+BEGIN
+  IF to_regclass('tax.invoice') IS NOT NULL THEN
+    RAISE NOTICE 'SKIP T63: tax.invoice is installed (the integrated database checks it with fk_invoice__tax_invoice; 99 C7)';
+    RETURN;
+  END IF;
+  PERFORM c_ctx('A');
+  h := c_inv(jsonb_build_object('moadian', false, 'date', '2026-07-06'));
+  PERFORM c_line(h, 1, 'SRV', 1, 500000);
+  PERFORM c_post(h);
+  UPDATE sales.invoice SET tax_document_id = d1 WHERE id = h;                -- سند مؤدیانی که دیرتر ساخته شد
+  PERFORM c_err(format($q$UPDATE sales.invoice SET tax_document_id = uuidv7() WHERE id = %L$q$, h), 'HK_SALES_TAX_DOC_RELINK',
+                'T63 RV-X3-09 a live tax document is not replaced');
+  PERFORM c_err(format($q$UPDATE sales.invoice SET tax_document_id = NULL WHERE id = %L$q$, h), 'HK_SALES_TAX_DOC_RELINK',
+                'T63 RV-X3-09 the tax document link is never cleared');
+  PERFORM c_err(format($q$UPDATE sales.invoice SET notes = 'x' WHERE id = %L$q$, h), 'HK_COMMERCE_DOC_IMMUTABLE',
+                'T63 only the tax document link may move on a posted invoice');
+END $$;
+
+-- ---------- T64 (D3-6): فاکتور صندوق شمارهٔ دستگاه را دارد؛ شمارهٔ چاپی = شمارهٔ صادرشده ----------
+DO $$
+DECLARE h uuid;
+BEGIN
+  PERFORM c_ctx('A');
+  PERFORM c_err($q$SELECT c_inv(jsonb_build_object('channel', 'pos', 'setm', 'cash', 'inty', 2, 'date', '2026-07-07'))$q$,
+                'invoice_device_number', 'T64 D3-6 a POS invoice never takes a server number');
+  h := c_inv(jsonb_build_object('moadian', false, 'date', '2026-07-07'));
+  PERFORM c_line(h, 1, 'SRV', 1, 600000);
+  PERFORM c_err(format($q$SELECT c_totals(%L);
+                         SELECT set_config('c.t64_num', c_num(k('CA'), 'sales.invoice', %L)::text, true);
+                         UPDATE sales.invoice SET status = 'posted', number_issued_id = current_setting('c.t64_num')::uuid, doc_no = 'SI-9999',
+                                issued_at = now(), posted_at = now(), gl_journal_id = c_sales_jr(%L) WHERE id = %L$q$, h, h, h, h),
+                'HK_COMMERCE_NUMBER_LINK', 'T64 D3-6 the printed invoice number is the issued number');
+END $$;
+
+-- ---------- T65 (05:CR-C08، RV-MG-26/CR-MG26): گارانتی از v_sku (مبنا و ضامن)، فعال‌سازی، تاریخچهٔ سریال مهاجرت ----------
+DO $$
+DECLARE r uuid; i uuid; r2 uuid; v_hist uuid := '30a00000-0000-7000-8000-0000000e0a09'; v_hist2 uuid := '30a00000-0000-7000-8000-0000000e0a10';
+        v_qty numeric;
+BEGIN
+  PERFORM c_ctx('A');
+  INSERT INTO inventory.serial (tenant_id, id, item_id, variant_id, serial_no) VALUES
+    (k('A'), '30a00000-0000-7000-8000-0000000e0a01', k('I.AC'), k('V.AC'), 'AC001'),
+    (k('A'), '30a00000-0000-7000-8000-0000000e0a02', k('I.AC'), k('V.AC'), 'AC002');
+  r := c_mv('CA','W1','AC','receipt',2,'2026-05-18','{"value":60000000}');
+  INSERT INTO inventory.serial_move (tenant_id, move_id, serial_id) VALUES
+    (k('A'), r, '30a00000-0000-7000-8000-0000000e0a01'), (k('A'), r, '30a00000-0000-7000-8000-0000000e0a02');
+  i := c_mv('CA','W1','AC','sale_issue',-1,'2026-05-20', jsonb_build_object('party', k('C1')));
+  INSERT INTO inventory.serial_move (tenant_id, move_id, serial_id) VALUES (k('A'), i, '30a00000-0000-7000-8000-0000000e0a01');
+  SET CONSTRAINTS ALL IMMEDIATE;
+  SET CONSTRAINTS ALL DEFERRED;
+  PERFORM c_ok((SELECT status = 'out' AND sold_to_party_id = k('C1') AND warranty_start IS NULL AND warranty_end IS NULL
+                       AND warranty_provider_party_id = k('S1')
+                  FROM inventory.serial WHERE id = '30a00000-0000-7000-8000-0000000e0a01'),
+               'T65 CR-C08 an activation-based warranty waits for activation; the provider comes from catalog.v_sku');
+  PERFORM c_ok((SELECT warranty_provider_party_id IS NULL AND warranty_start IS NOT NULL FROM inventory.serial WHERE serial_no = 'SN001'),
+               'T65 CR-C08 a sale-date warranty starts at the sale and has no provider when the item names none');
+  PERFORM c_err($q$UPDATE inventory.serial SET warranty_start = DATE '2026-05-19', warranty_end = DATE '2026-05-19' + 540
+                   WHERE id = '30a00000-0000-7000-8000-0000000e0a01'$q$, 'HK_INV_SERIAL_WARRANTY', 'T65 CR-C08 activation is never before the sale');
+  PERFORM c_err($q$UPDATE inventory.serial SET warranty_start = DATE '2026-05-25', warranty_end = DATE '2026-05-25' + 365
+                   WHERE id = '30a00000-0000-7000-8000-0000000e0a01'$q$, 'HK_INV_SERIAL_WARRANTY', 'T65 CR-C08 activation keeps the item warranty length');
+  PERFORM c_err($q$UPDATE inventory.serial SET warranty_start = DATE '2026-05-25', warranty_end = DATE '2026-05-25' + 540
+                   WHERE id = '30a00000-0000-7000-8000-0000000e0a02'$q$, 'HK_INV_SERIAL_WARRANTY', 'T65 CR-C08 only a sold serial is activated');
+  UPDATE inventory.serial SET warranty_start = DATE '2026-05-25', warranty_end = DATE '2026-05-25' + 540 WHERE id = '30a00000-0000-7000-8000-0000000e0a01';
+  PERFORM c_ok((SELECT warranty_end FROM inventory.serial WHERE id = '30a00000-0000-7000-8000-0000000e0a01') = DATE '2026-05-25' + 540,
+               'T65 CR-C08 activation is recorded on the sold serial');
+  PERFORM c_err($q$UPDATE inventory.serial SET warranty_start = DATE '2026-05-26', warranty_end = DATE '2026-05-26' + 540
+                   WHERE id = '30a00000-0000-7000-8000-0000000e0a01'$q$, 'HK_INV_SERIAL_WARRANTY', 'T65 CR-C08 a warranty is activated once');
+  PERFORM c_err($q$UPDATE inventory.serial SET warranty_end = warranty_end + 10 WHERE serial_no = 'SN001'$q$, 'HK_INV_SERIAL_WARRANTY',
+                'T65 CR-C08 a sale-date warranty is fixed by the sale');
+  -- تاریخچهٔ مهاجرت (CR-MG26): سریال فروخته‌شده در نرم‌افزار قبلی، بی‌حرکت و بی‌GL
+  SELECT coalesce(sum(qty_base), 0) INTO v_qty FROM inventory.stock_move WHERE variant_id = k('V.AC');
+  INSERT INTO inventory.serial (tenant_id, id, item_id, variant_id, serial_no, status, company_id, sold_to_party_id, warranty_start, warranty_end,
+                                warranty_provider_party_id, origin, history_sale_date, history_ref)
+  VALUES (k('A'), v_hist, k('I.AC'), k('V.AC'), 'AC-OLD-9', 'out', k('CA'), k('C1'), DATE '2025-02-01', DATE '2025-02-01' + 540, k('S1'),
+          'migration', DATE '2025-01-28', 'HOLOO-F-1203'),
+         (k('A'), v_hist2, k('I.AC'), k('V.AC'), 'AC-OLD-10', 'out', k('CA'), k('C1'), NULL, NULL, k('S1'), 'migration', DATE '2025-03-01', 'HOLOO-F-1301');
+  PERFORM c_ok((SELECT coalesce(sum(qty_base), 0) FROM inventory.stock_move WHERE variant_id = k('V.AC')) = v_qty
+               AND NOT EXISTS (SELECT 1 FROM inventory.serial_move WHERE serial_id IN (v_hist, v_hist2)),
+               'T65 CR-MG26 serial history adds no stock move and no GL');
+  PERFORM c_err($q$INSERT INTO inventory.serial (tenant_id, item_id, variant_id, serial_no, status, company_id, warehouse_id, origin, history_sale_date)
+                   VALUES (k('A'), k('I.AC'), k('V.AC'), 'AC-OLD-11', 'in_stock', k('CA'), k('W1'), 'migration', DATE '2025-01-01')$q$,
+                'HK_INV_SERIAL_STATE', 'T65 CR-MG26 migrated history is a sold serial, never stock (stock comes from the opening)');
+  PERFORM c_err($q$INSERT INTO inventory.serial (tenant_id, item_id, variant_id, serial_no, status, company_id, origin)
+                   VALUES (k('A'), k('I.AC'), k('V.AC'), 'AC-OLD-12', 'out', k('CA'), 'migration')$q$,
+                'serial_history_shape', 'T65 CR-MG26 migrated history keeps its sale date');
+  PERFORM c_err($q$INSERT INTO inventory.serial (tenant_id, item_id, variant_id, serial_no, status, company_id, sold_to_party_id)
+                   VALUES (k('A'), k('I.AC'), k('V.AC'), 'AC-NEW-1', 'out', k('CA'), k('C1'))$q$,
+                'HK_INV_SERIAL_STATE', 'T65 CR-MG26 a native serial is sold only through a sale move');
+  PERFORM c_err($q$INSERT INTO inventory.serial (tenant_id, item_id, variant_id, serial_no, status, company_id, sold_to_party_id, origin, history_sale_date)
+                   VALUES (k('A'), k('I.AC'), k('V.AC'), 'AC-OLD-13', 'out', k('CA'), k('M2'), 'migration', DATE '2025-01-01')$q$,
+                'HK_PARTY_MERGED', 'T65 CR-MG26 the history buyer is never a merged party');
+  -- فعال‌سازی گارانتی سریال تاریخچه که مبدأ تاریخ آغاز نداشت
+  UPDATE inventory.serial SET warranty_start = DATE '2025-03-05', warranty_end = DATE '2025-03-05' + 540 WHERE id = v_hist2;
+  -- برگشت کالا (ورود سریال فروخته‌شده) ← دیگر قابل حذف نیست؛ ردیف بی‌حرکت با cancel_serial_history حذف می‌شود
+  r2 := c_mv('CA','W1','AC','receipt',1,'2026-05-22','{"value":100}');
+  INSERT INTO inventory.serial_move (tenant_id, move_id, serial_id) VALUES (k('A'), r2, v_hist2);
+  SET CONSTRAINTS ALL IMMEDIATE;
+  SET CONSTRAINTS ALL DEFERRED;
+  PERFORM c_err(format($q$DELETE FROM inventory.serial WHERE id = %L$q$, v_hist2), 'HK_INV_SERIAL_IMMUTABLE|23503',
+                'T65 CR-MG26 a migrated serial that has moved since is not removed');
+  PERFORM c_err($q$DELETE FROM inventory.serial WHERE id = '30a00000-0000-7000-8000-0000000e0a02'$q$, 'HK_INV_SERIAL_IMMUTABLE',
+                'T65 CR-MG26 native serials are never deleted');
+  DELETE FROM inventory.serial WHERE id = v_hist;
+  PERFORM c_ok(NOT EXISTS (SELECT 1 FROM inventory.serial WHERE id = v_hist), 'T65 CR-MG26 cancel_serial_history removes an unmoved history row');
+END $$;
+
+-- ---------- T66 (RV-X3-05، RV-ARCH-11، RV-IT2-03، 05:CR-C17): مدل‌های چاپ، مجوزهای بسته، کلید حق سرویس ----------
+DO $$
+DECLARE t uuid := uuidv7(); t2 uuid := uuidv7();
+BEGIN
+  PERFORM c_ctx('A');
+  PERFORM c_ok((SELECT module = 'sales' AND allowed_papers = '{a4,a5}' AND read_permission = 'sales.invoice.read'
+                  FROM core.print_model WHERE code = 'sales.invoice'), 'T66 RV-X3-05 sales publishes the A4/A5 invoice print model');
+  PERFORM c_ok((SELECT module = 'inventory' AND 'card' = ANY (allowed_papers) FROM core.print_model WHERE code = 'inventory.warranty_card'),
+               'T66 RV-X3-05 inventory publishes the warranty card print model');
+  PERFORM c_ok(EXISTS (SELECT 1 FROM core.print_template_def WHERE code = 'sales.invoice.official_a4' AND model_code = 'sales.invoice'
+                         AND is_official AND rules_param_key = 'tax.moadian.instruction_version'),
+               'T66 RV-X3-05 the official e-invoice layout is keyed by a rules parameter');
+  -- قالب بستهٔ صنفی (reports.print_templates ← core.print_template با source='pack')
+  INSERT INTO core.print_template (tenant_id, id, company_id, model_code, code, name, paper, source, base_def_code, status)
+  VALUES (k('A'), t, k('CA'), 'sales.invoice', 'cafe.invoice_a5', 'فاکتور کافه', 'a5', 'pack', 'sales.invoice.store_a5', 'active');
+  PERFORM c_err($q$INSERT INTO core.print_template (tenant_id, company_id, model_code, code, name, paper, source, base_def_code)
+                   VALUES (k('A'), k('CA'), 'sales.invoice', 'cafe.invoice_80', 'رسید', 'receipt_80', 'pack', 'sales.invoice.store_a5')$q$,
+                'HK_PRINT_PAPER', 'T66 RV-X3-05 a sales invoice is not printed on a receipt roll');
+  PERFORM c_err($q$INSERT INTO core.print_template (tenant_id, company_id, model_code, code, name, paper, source, base_def_code)
+                   VALUES (k('A'), k('CA'), 'inventory.warranty_card', 'el.card', 'کارت', 'card', 'pack', 'sales.invoice.store_a5')$q$,
+                'HK_PRINT_MODEL', 'T66 RV-X3-05 a pack template keeps its base layout''s model');
+  INSERT INTO core.print_template (tenant_id, id, company_id, model_code, code, name, paper, source, base_def_code, status)
+  VALUES (k('A'), t2, k('CA'), 'sales.invoice', 'official.a4', 'صورتحساب رسمی', 'a4', 'system', 'sales.invoice.official_a4', 'active');
+  PERFORM c_err(format($q$INSERT INTO core.print_template_version (tenant_id, template_id, version_no, body, body_sha256)
+                          VALUES (k('A'), %L, 1, '<p>x</p>', sha256('x'::bytea))$q$, t2),
+                'HK_PRINT_OFFICIAL', 'T66 RV-X3-05 tenants do not version the official layout');
+  PERFORM c_ok((SELECT count(*) FROM core.permission WHERE code IN ('packs.pack.read','packs.pack.manage') AND module = 'packs') = 2,
+               'T66 RV-ARCH-11 pack permissions are registered');
+  PERFORM c_ok((SELECT (owner_module, expected_account_types, is_required, name_fa, introduced_in)
+                       = ('sales'::text, '{income}'::text[], false, 'حق سرویس (رستوران)'::text, '1.0'::text)
+                  FROM ledger.posting_key WHERE key = 'sales.service_charge'), 'T66 RV-IT2-03 sales.service_charge has the agreed definition');
+  PERFORM c_ok((SELECT string_agg(posting_key || '=' || account_code, ',' ORDER BY posting_key) FROM ledger.coa_template_posting_rule
+                 WHERE template_code = 'ir.general' AND template_version = 1
+                   AND posting_key IN ('sales.service_charge','sales.installment_unearned','sales.installment_income'))
+               = 'sales.installment_income=6106,sales.installment_unearned=3302,sales.service_charge=6105',
+               'T66 CR-C17 ir.general maps the service charge and installment keys (ledger-owned, D3-7)');
+  -- D3-7: شرکت تازه با سرفصل پیش‌فرض برای هیچ کلید جریان‌های این بخش «کار راه‌اندازی» ندارد (SalesInvoiceService و دیگران پیش از
+  -- شروع عملیات همین ledger.mapping_gaps را از راه MappingService.readiness می‌پرسند؛ ثبت هرگز با نبود نگاشت شکست نمی‌خورد)
+  PERFORM c_ok(NOT EXISTS (SELECT 1 FROM ledger.mapping_gaps(k('CA'), DATE '2026-05-01',
+                             (SELECT array_agg(key) FROM ledger.posting_key WHERE owner_module IN ('inventory','sales','purchase'))
+                             || ARRAY['tax.vat_payable','tax.vat_receivable','tax.other_tax_payable','tax.levy_payable','sales.receivable',
+                                      'purchase.payable','inventory.asset','inventory.cogs','inventory.adjustment','inventory.goods_in_transit',
+                                      'sales.revenue','sales.returns','sales.discount'], NULL)),
+               'T66 D3-7 the default chart maps every posting key of the commerce flows (no setup task on a fresh company)');
+END $$;
+
+-- ---------- T67 (RV-MD-10): سطرهای درآمد به تفکیک ویژگی کالا؛ راستی‌آزمایی مبالغ به تفکیک کلید ----------
+DO $$
+DECLARE h uuid; n uuid; j uuid;
+BEGIN
+  PERFORM c_ctx('A');
+  h := c_inv(jsonb_build_object('moadian', false, 'date', '2026-07-08'));
+  PERFORM c_line(h, 1, 'SRV', 1, 1000000);
+  PERFORM c_line(h, 2, 'SRV', 2, 1000000);
+  PERFORM c_totals(h);
+  n := c_num(k('CA'), 'sales.invoice', h);
+  -- دو سطر sales.revenue (در تولید با attributes سطر و حساب جدا) + دریافتنی و مالیات؛ Σ هر کلید = مبلغ فاکتور
+  j := c_jr(k('CA'), '2026-07-08', 'sales', 'sales.invoice', h, 'post', jsonb_build_array(
+         jsonb_build_object('key','sales.receivable','dr',3300000,'party',k('C2')),
+         jsonb_build_object('key','sales.revenue','cr',1000000), jsonb_build_object('key','sales.revenue','cr',2000000),
+         jsonb_build_object('key','tax.vat_payable','cr',300000)));
+  UPDATE sales.invoice SET status = 'posted', number_issued_id = n, doc_no = c_no(n), issued_at = now(), posted_at = now(), gl_journal_id = j
+   WHERE id = h;
+  SET CONSTRAINTS ALL IMMEDIATE;
+  SET CONSTRAINTS ALL DEFERRED;
+  PERFORM c_ok((SELECT count(*) FROM ledger.journal_line WHERE journal_id = j AND posting_key = 'sales.revenue') = 2,
+               'T67 RV-MD-10 revenue split per item attributes passes the per-key amount check');
+END $$;
 
 -- =====================================================================
 -- بخش ۳: جداسازی مستأجر و نقش فقط‌خواندنی

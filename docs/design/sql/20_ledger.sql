@@ -16,13 +16,8 @@
 -- EXCLUDE روی بازهٔ تاریخ سال/دوره و قاعدهٔ نگاشت
 CREATE EXTENSION IF NOT EXISTS btree_gist;
 
--- نقش مالک توابع SECURITY DEFINER این ماژول (D-32): NOLOGIN, NOBYPASSRLS
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'hk_ledger_definer') THEN
-    CREATE ROLE hk_ledger_definer NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
-  END IF;
-END $$;
+-- نقش مالک توابع SECURITY DEFINER این ماژول (D-32؛ NOLOGIN, NOBYPASSRLS) را فقط 00_foundation.sql می‌سازد (R-ROLE؛ RV-IT-15).
+-- این فایل هیچ نقشی نمی‌سازد؛ فقط دسترسی اسکیما را می‌دهد.
 GRANT USAGE ON SCHEMA ledger, core TO hk_ledger_definer;
 
 -- قید کمکی روی core.branch (هم‌نام و هم‌تعریف با 10_core.sql تا هر دو ترتیب اجرا سازگار باشد)
@@ -254,6 +249,11 @@ CREATE TABLE IF NOT EXISTS ledger.company_config (
   require_review_before_finalize  boolean NOT NULL DEFAULT false,
   coa_template_code               text,
   coa_template_version            integer,
+  -- D3-7: ماژول‌هایی که کلیدهای نگاشتشان برای این شرکت باید همیشه نگاشت پیش‌فرض داشته باشند (NULL = همهٔ ماژول‌های نسخه؛
+  -- کلیدهای is_required همیشه). apply_coa_template آن را از p_modules می‌گذارد؛ فعال‌سازی ماژول تازه آن را گسترش می‌دهد و
+  -- نگهبان mapping_required_verify گسترش یا حذف نگاشتی را که شکاف بسازد رد می‌کند (HK_LEDGER_MAPPING_REQUIRED).
+  mapped_modules                  text[] CHECK (mapped_modules IS NULL OR cardinality(mapped_modules) = 0
+                                                OR array_to_string(mapped_modules, ',') ~ '^[a-z][a-z0-9_]{1,30}(,[a-z][a-z0-9_]{1,30})*$'),
   created_at                      timestamptz NOT NULL DEFAULT now(),
   updated_at                      timestamptz NOT NULL DEFAULT now(),
   row_version                     integer NOT NULL DEFAULT 1,
@@ -828,6 +828,9 @@ CREATE INDEX IF NOT EXISTS journal_line_dim3_idx ON ledger.journal_line (tenant_
 CREATE INDEX IF NOT EXISTS journal_line_dim4_idx ON ledger.journal_line (tenant_id, dim4_id, journal_date) WHERE dim4_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS journal_line_dim5_idx ON ledger.journal_line (tenant_id, dim5_id, journal_date) WHERE dim5_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS journal_line_dim6_idx ON ledger.journal_line (tenant_id, dim6_id, journal_date) WHERE dim6_id IS NOT NULL;
+-- شاخهٔ انتظامی check_trial_balance (RV-X4-07): سطرهای انتظامی یک (شرکت، سال) بی‌پیمایش کل journal_line مشترک (index-only)
+CREATE INDEX IF NOT EXISTS journal_line_memo_idx ON ledger.journal_line (tenant_id, company_id, fiscal_year_id)
+  INCLUDE (debit_base, credit_base) WHERE is_memo;
 
 -- =====================================================================
 -- ۱۰. سطل‌های مانده (دادهٔ مشتق؛ درج در همان تراکنش + فشرده‌سازی + راستی‌آزمایی)
@@ -2065,6 +2068,11 @@ BEGIN
     IF NEW.status <> 'generated' THEN
       PERFORM ledger.raise_error('HK_LEDGER_EXPORT_TRANSITION', 'an e-ledger export is inserted as generated');
     END IF;
+    -- تصمیم مالک D3-3: شرکت آزمایشی تمرین انتقال داده (core.company.kind = 'rehearsal') هرگز دفاتر الکترونیکی قانونی تولید یا
+    -- ارسال نمی‌کند (رسید ارسال فقط روی همین ردیف ثبت می‌شود، پس رد درج هر دو را می‌بندد)
+    IF EXISTS (SELECT 1 FROM core.company c WHERE c.tenant_id = NEW.tenant_id AND c.id = NEW.company_id AND c.kind = 'rehearsal') THEN
+      PERFORM ledger.raise_error('HK_LEDGER_EXPORT_REHEARSAL', 'a migration rehearsal company never produces or submits commercial e-ledger books');
+    END IF;
     RETURN NEW;
   END IF;
   IF (to_jsonb(NEW) - v_mutable) IS DISTINCT FROM (to_jsonb(OLD) - v_mutable) THEN
@@ -2181,6 +2189,16 @@ BEGIN
     EXECUTE format('DROP TRIGGER IF EXISTS "0_actor_via_guard" ON %s', r.tbl);
     EXECUTE format('CREATE TRIGGER "0_actor_via_guard" BEFORE %s ON %s FOR EACH ROW EXECUTE FUNCTION %s()', r.ev, r.tbl, v_fn);
   END LOOP;
+  -- جدول ثبت قطعی journal_line هم (RV-AST-19، 10:C-AS-02): با کمک‌تابع مشترک core وقتی 10_core اعمال شده (BEFORE INSERT؛ سطر
+  -- دفتر به‌روزرسانی یا حذف نمی‌پذیرد)، وگرنه همان تریگر با تابع محلی. journal بالا رویدادهای گسترده‌تر (INSERT OR UPDATE) را
+  -- نگه می‌دارد چون گذار وضعیت سند (بررسی، دائم، ابطال) هم نوشتن است؛ attach_actor_via_guard فقط INSERT می‌گذارد و آن را تنگ نمی‌کند.
+  -- پیش‌نویس‌ها (journal_draft، journal_draft_line) عمداً نگهبان ندارند (تحقق پیشنهاد دستیار = ساخت پیش‌نویس).
+  IF to_regprocedure('core.attach_actor_via_guard(regclass)') IS NOT NULL THEN
+    PERFORM core.attach_actor_via_guard('ledger.journal_line'::regclass);
+  ELSE
+    DROP TRIGGER IF EXISTS "0_actor_via_guard" ON ledger.journal_line;
+    CREATE TRIGGER "0_actor_via_guard" BEFORE INSERT ON ledger.journal_line FOR EACH ROW EXECUTE FUNCTION ledger.forbid_actor_via();
+  END IF;
 END $$;
 
 -- =====================================================================
@@ -2427,10 +2445,11 @@ BEGIN
     INSERT INTO ledger.coa_level (tenant_id, company_id, level_no, name_fa, segment_length)
     VALUES (v_tenant, p_company_id, (lvl->>'level')::smallint, lvl->>'name_fa', (lvl->>'segment_length')::smallint);
   END LOOP;
-  INSERT INTO ledger.company_config (tenant_id, company_id, code_mode, coa_template_code, coa_template_version)
-  VALUES (v_tenant, p_company_id, tpl.code_mode, tpl.code, tpl.version)
+  INSERT INTO ledger.company_config (tenant_id, company_id, code_mode, coa_template_code, coa_template_version, mapped_modules)
+  VALUES (v_tenant, p_company_id, tpl.code_mode, tpl.code, tpl.version, p_modules)
   ON CONFLICT (tenant_id, company_id) DO UPDATE SET code_mode = EXCLUDED.code_mode,
-     coa_template_code = EXCLUDED.coa_template_code, coa_template_version = EXCLUDED.coa_template_version;
+     coa_template_code = EXCLUDED.coa_template_code, coa_template_version = EXCLUDED.coa_template_version,
+     mapped_modules = EXCLUDED.mapped_modules;
   FOR ta IN SELECT * FROM ledger.coa_template_account
              WHERE template_code = p_code AND template_version = p_version ORDER BY level, code LOOP
     v_parent := NULL;
@@ -2542,6 +2561,229 @@ BEGIN
   VALUES (v_tenant, p_company_id, p_code, p_version, v_acc, v_rules);
   RETURN v_acc + v_rules;
 END $$;
+
+-- ---------- D3-7: سرفصل کامل و توقف پیشاپیش (نه شکست هنگام ثبت) ----------
+-- کلیدهایی که شرکت از p_on به بعد برایشان «نگاشت پیش‌فرض قابل‌ثبت» ندارد = کار راه‌اندازی (MappingService.readiness، چک‌لیست
+-- راه‌اندازی، پیش‌شرط شروع هر عملیات ماژول). نگاشت پیش‌فرض = قاعدهٔ فعال بی‌شرط (conditions = '{}')؛ قاعدهٔ شرط‌دار جای آن را نمی‌گیرد.
+-- دامنه: p_keys اگر داده شود (کلیدهای یک عملیات)؛ وگرنه is_required ∪ کلیدهای ماژول‌های p_modules، یا اگر p_modules تهی است
+-- company_config.mapped_modules (هر دو NULL = همهٔ کاتالوگ). problem:
+--   unmapped              : هیچ قاعدهٔ بی‌شرطی خود p_on را نمی‌پوشاند (detail = p_on)
+--   mapping_gap           : پوشش پس از پایان اعتبار قاعده‌ای قطع می‌شود (detail = نخستین روز بی‌نگاشت)
+--   account_inactive / account_not_postable / account_type_mismatch : حساب مقصدِ قاعدهٔ بی‌شرطِ معتبر از p_on به بعد غیرفعال است،
+--                           برگ نیست یا نوعش با کلید نمی‌خواند (detail = کد حساب)
+CREATE OR REPLACE FUNCTION ledger.mapping_gaps(p_company_id uuid, p_on date DEFAULT current_date,
+                                               p_keys text[] DEFAULT NULL, p_modules text[] DEFAULT NULL)
+RETURNS TABLE (posting_key text, owner_module text, problem text, detail text)
+LANGUAGE sql STABLE AS $$
+  WITH cfg AS (
+    SELECT COALESCE(p_modules, (SELECT c.mapped_modules FROM ledger.company_config c WHERE c.company_id = p_company_id)) AS mods
+  ),
+  k AS (
+    SELECT pk.key, pk.owner_module, pk.expected_account_types FROM ledger.posting_key pk CROSS JOIN cfg
+     WHERE CASE WHEN p_keys IS NOT NULL THEN pk.key = ANY (p_keys)
+                ELSE pk.is_required OR cfg.mods IS NULL OR pk.owner_module = ANY (cfg.mods) END
+  ),
+  u AS (
+    SELECT r.posting_key, r.valid_from, r.valid_to, a.code, a.is_active, a.kind, a.account_type
+      FROM ledger.posting_rule r JOIN ledger.account a ON a.tenant_id = r.tenant_id AND a.id = r.account_id
+     WHERE r.company_id = p_company_id AND r.is_active AND r.conditions = '{}'::jsonb AND r.valid_to >= p_on
+       AND r.posting_key IN (SELECT k.key FROM k)
+  )
+  SELECT k.key, k.owner_module, 'unmapped'::text, p_on::text FROM k
+   WHERE NOT EXISTS (SELECT 1 FROM u WHERE u.posting_key = k.key AND p_on BETWEEN u.valid_from AND u.valid_to)
+  UNION ALL
+  SELECT k.key, k.owner_module, 'mapping_gap', min(u.valid_to + 1)::text FROM k JOIN u ON u.posting_key = k.key
+   WHERE u.valid_to < DATE '9999-12-31'
+     AND NOT EXISTS (SELECT 1 FROM u u2 WHERE u2.posting_key = k.key AND u.valid_to + 1 BETWEEN u2.valid_from AND u2.valid_to)
+   GROUP BY k.key, k.owner_module
+  UNION ALL
+  SELECT k.key, k.owner_module,
+         CASE WHEN NOT u.is_active THEN 'account_inactive' WHEN u.kind <> 'posting' THEN 'account_not_postable'
+              ELSE 'account_type_mismatch' END, u.code
+    FROM k JOIN u ON u.posting_key = k.key
+   WHERE NOT u.is_active OR u.kind <> 'posting'
+      OR (cardinality(k.expected_account_types) > 0 AND NOT (u.account_type = ANY (k.expected_account_types)))
+   ORDER BY 1, 3, 4
+$$;
+
+-- نگهبان D3-7 (deferred): هیچ تغییری کلیدی از دامنهٔ شرکت (is_required ∪ mapped_modules) را بی‌نگاشت پیش‌فرض نمی‌گذارد —
+-- حذف، غیرفعال کردن یا پایان اعتبار قاعدهٔ بی‌شرط؛ غیرفعال، گروه یا هم‌نوع‌نبودن حساب مقصد؛ گسترش mapped_modules به ماژولی
+-- که کلیدش نگاشت ندارد. جایگزینی در همان تراکنش (پایان قاعدهٔ قدیم + قاعدهٔ تازه) مجاز است. تاریخ سنجش: آغاز قدیمی‌ترین سال
+-- open/closing شرکت (ثبت گذشته‌تاریخ در سال باز هم نباید هنگام ثبت بشکند)، یا امروز. شرکت بی‌پیکربندی (کدینگ راه‌نیفتاده) آزاد است.
+CREATE OR REPLACE FUNCTION ledger.mapping_required_verify() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE v_tenant uuid; v_company uuid; v_keys text[]; v_from date; v_gaps text; cfg ledger.company_config;
+BEGIN
+  IF TG_TABLE_NAME = 'posting_rule' THEN
+    v_tenant := OLD.tenant_id; v_company := OLD.company_id; v_keys := ARRAY[OLD.posting_key];
+  ELSIF TG_TABLE_NAME = 'account' THEN
+    v_tenant := NEW.tenant_id; v_company := NEW.company_id;
+    SELECT array_agg(DISTINCT r.posting_key) INTO v_keys FROM ledger.posting_rule r
+     WHERE r.tenant_id = NEW.tenant_id AND r.account_id = NEW.id AND r.is_active AND r.conditions = '{}'::jsonb;
+    IF v_keys IS NULL THEN RETURN NULL; END IF;
+  ELSE
+    v_tenant := NEW.tenant_id; v_company := NEW.company_id; v_keys := NULL;
+  END IF;
+  PERFORM ledger.assert_tenant_context(v_tenant);
+  SELECT * INTO cfg FROM ledger.company_config c WHERE c.tenant_id = v_tenant AND c.company_id = v_company;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  IF v_keys IS NOT NULL THEN
+    SELECT array_agg(pk.key) INTO v_keys FROM ledger.posting_key pk
+     WHERE pk.key = ANY (v_keys) AND (pk.is_required OR cfg.mapped_modules IS NULL OR pk.owner_module = ANY (cfg.mapped_modules));
+    IF v_keys IS NULL THEN RETURN NULL; END IF;     -- کلید بیرون از دامنهٔ شرکت (ماژول فعال‌نشده)
+  END IF;
+  SELECT LEAST(current_date, min(f.start_date)) INTO v_from FROM ledger.fiscal_year f
+   WHERE f.tenant_id = v_tenant AND f.company_id = v_company AND f.status IN ('open','closing');
+  SELECT string_agg(g.posting_key || ' (' || g.problem || ' ' || g.detail || ')', ', ' ORDER BY g.posting_key, g.problem) INTO v_gaps
+    FROM ledger.mapping_gaps(v_company, v_from, v_keys, cfg.mapped_modules) g;
+  IF v_gaps IS NOT NULL THEN
+    PERFORM ledger.raise_error('HK_LEDGER_MAPPING_REQUIRED',
+      format('the change leaves company %s without a default account mapping (setup task) for: %s', v_company, v_gaps));
+  END IF;
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS trg_mapping_required ON ledger.posting_rule;
+CREATE CONSTRAINT TRIGGER trg_mapping_required AFTER UPDATE OR DELETE ON ledger.posting_rule
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (OLD.is_active AND OLD.conditions = '{}'::jsonb)
+  EXECUTE FUNCTION ledger.mapping_required_verify();
+DROP TRIGGER IF EXISTS trg_mapping_required ON ledger.account;
+CREATE CONSTRAINT TRIGGER trg_mapping_required AFTER UPDATE OF is_active, kind, account_type ON ledger.account
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+  WHEN ((OLD.is_active AND NOT NEW.is_active) OR OLD.kind IS DISTINCT FROM NEW.kind OR OLD.account_type IS DISTINCT FROM NEW.account_type)
+  EXECUTE FUNCTION ledger.mapping_required_verify();
+DROP TRIGGER IF EXISTS trg_mapping_required ON ledger.company_config;
+CREATE CONSTRAINT TRIGGER trg_mapping_required AFTER UPDATE OF mapped_modules ON ledger.company_config
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (OLD.mapped_modules IS DISTINCT FROM NEW.mapped_modules)
+  EXECUTE FUNCTION ledger.mapping_required_verify();
+
+-- ---------- D3-4: تسعیر ارز پایان دوره در v1 (D-L17، §۵-۸) ----------
+-- پیش‌نمایش قطعی FxService.revalue و همان محاسبه برای سنجش سند: برای هر کلید (حساب revalue_fx، شعبه، شش بُعد، ارز ≠ ارز پایهٔ
+-- سال) در سالِ شامل p_as_of، ماندهٔ ارزی T و پایه B تا p_as_of (افتتاحیهٔ همان سال + همهٔ اسناد عادی؛ کلاس closing کنار؛
+-- p_exclude_journal_id = سندِ خودِ تسعیر هنگام سنجش)، نرخ = rate_on(p_rate_type_id، ارز، پایه، p_as_of) با کهنگی ≤ max_staleness_days،
+-- target = round_amount(T × نرخ، minor ارز پایه، fx_rounding_mode شرکت) و delta = target − B (مثبت = بدهکار = سود). فقط delta ≠ 0.
+CREATE OR REPLACE FUNCTION ledger.fx_revaluation_preview(p_company_id uuid, p_as_of date, p_rate_type_id uuid,
+                                                         p_exclude_journal_id uuid DEFAULT NULL)
+RETURNS TABLE (account_id uuid, branch_id uuid, dim1_id uuid, dim2_id uuid, dim3_id uuid, dim4_id uuid, dim5_id uuid, dim6_id uuid,
+               currency char(3), balance_txn numeric, balance_base numeric, rate numeric, target_base numeric, delta_base numeric)
+LANGUAGE plpgsql STABLE AS $$
+#variable_conflict use_column
+DECLARE fy ledger.fiscal_year; v_minor smallint; v_mode text; v_stale smallint; r record; x record;
+BEGIN
+  SELECT * INTO fy FROM ledger.fiscal_year f WHERE f.company_id = p_company_id AND p_as_of BETWEEN f.start_date AND f.end_date;
+  IF NOT FOUND THEN PERFORM ledger.raise_error('HK_LEDGER_NO_FISCAL_YEAR', 'no fiscal year contains the date'); END IF;
+  SELECT c.minor_unit INTO v_minor FROM ref.currency c WHERE c.code = fy.base_currency;
+  v_mode := COALESCE((SELECT cc.fx_rounding_mode FROM ledger.company_config cc WHERE cc.company_id = p_company_id), 'half_up');
+  SELECT t.max_staleness_days INTO v_stale FROM ledger.rate_type t WHERE t.id = p_rate_type_id;
+  IF NOT FOUND THEN PERFORM ledger.raise_error('HK_LEDGER_FX_RATE_MISSING', 'unknown rate type'); END IF;
+  FOR r IN
+    SELECT l.account_id AS acc, l.branch_id AS br, l.dim1_id AS d1, l.dim2_id AS d2, l.dim3_id AS d3, l.dim4_id AS d4,
+           l.dim5_id AS d5, l.dim6_id AS d6, l.currency AS cur,
+           sum(l.debit_txn - l.credit_txn) AS t, sum(l.debit_base - l.credit_base) AS b
+      FROM ledger.journal_line l JOIN ledger.account a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
+     WHERE l.company_id = p_company_id AND l.fiscal_year_id = fy.id AND l.journal_date <= p_as_of
+       AND l.entry_class <> 'closing' AND a.revalue_fx AND l.currency <> fy.base_currency
+       AND (p_exclude_journal_id IS NULL OR l.journal_id <> p_exclude_journal_id)
+     GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9
+     ORDER BY 9, 1, 2, 3, 4, 5, 6, 7, 8
+  LOOP
+    SELECT o.rate, o.rate_date INTO x FROM ledger.rate_on(p_rate_type_id, r.cur, fy.base_currency, p_as_of) o;
+    IF x.rate IS NULL OR p_as_of - x.rate_date > v_stale THEN
+      PERFORM ledger.raise_error('HK_LEDGER_FX_RATE_MISSING',
+        format('no %s rate within %s days before %s (last: %s)', r.cur, v_stale, p_as_of, COALESCE(x.rate_date::text, 'none')));
+    END IF;
+    account_id := r.acc; branch_id := r.br; dim1_id := r.d1; dim2_id := r.d2; dim3_id := r.d3; dim4_id := r.d4; dim5_id := r.d5;
+    dim6_id := r.d6; currency := r.cur; balance_txn := r.t; balance_base := r.b; rate := x.rate;
+    target_base := ledger.round_amount(r.t * x.rate, v_minor, v_mode);
+    delta_base := target_base - r.b;
+    IF delta_base <> 0 THEN RETURN NEXT; END IF;
+  END LOOP;
+END $$;
+
+-- سنجش اجرای تسعیر (deferred، در commit): سند fx_revaluation همان اجرا (تاریخ = as_of = پایان دورهٔ اجرا؛ برگشت روز بعد) هر کلید
+-- را دقیقاً به target می‌رساند: سطرهای base_adjustment روی کلیدهای revalue_fx = delta پیش‌نمایش (بی خود سند)؛ هر سطر دیگر فقط کلید
+-- ledger.fx.unrealized_gain (بستانکار) یا unrealized_loss (بدهکار) به ارز پایه، با Σ سود = Σ delta مثبت و Σ زیان = Σ |delta منفی|؛
+-- snapshot نرخ = rate_on هر ارز. سند برگشت (یک بار) آینهٔ همان سند در reversal_date است؛ ابطال اجرا = سند ابطال‌شده.
+CREATE OR REPLACE FUNCTION ledger.fx_revaluation_verify() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE j ledger.journal; rv ledger.journal; v_end date; v_bad text; v_gain numeric; v_loss numeric; v_pos numeric; v_neg numeric;
+BEGIN
+  PERFORM ledger.assert_tenant_context(NEW.tenant_id);
+  SELECT * INTO j FROM ledger.journal WHERE tenant_id = NEW.tenant_id AND id = NEW.journal_id;
+  IF NEW.status = 'voided' THEN
+    IF j.status IS DISTINCT FROM 'voided' THEN
+      PERFORM ledger.raise_error('HK_LEDGER_FX_REVALUATION', 'a revaluation run is voided only together with its journal');
+    END IF;
+    RETURN NULL;
+  END IF;
+  SELECT p.end_date INTO v_end FROM ledger.fiscal_period p WHERE p.tenant_id = NEW.tenant_id AND p.id = NEW.period_id;
+  IF j.id IS NULL OR j.journal_type <> 'fx_revaluation' OR j.status = 'voided' OR j.journal_date <> NEW.as_of_date
+     OR NEW.as_of_date <> v_end OR NEW.reversal_date IS DISTINCT FROM NEW.as_of_date + 1 THEN
+    PERFORM ledger.raise_error('HK_LEDGER_FX_REVALUATION',
+      'a revaluation run points at its own fx_revaluation journal dated at the end of its period, reversed the next day');
+  END IF;
+  IF NEW.reversal_journal_id IS NOT NULL THEN
+    SELECT * INTO rv FROM ledger.journal WHERE tenant_id = NEW.tenant_id AND id = NEW.reversal_journal_id;
+    IF rv.journal_type IS DISTINCT FROM 'fx_revaluation_reversal' OR rv.reversal_of_journal_id IS DISTINCT FROM NEW.journal_id
+       OR rv.journal_date IS DISTINCT FROM NEW.reversal_date THEN
+      PERFORM ledger.raise_error('HK_LEDGER_FX_REVALUATION', 'the reversal must be the fx_revaluation_reversal of the run journal on reversal_date');
+    END IF;
+  END IF;
+  IF TG_OP = 'UPDATE' THEN RETURN NULL; END IF;   -- محتوای اجرا و سند ثابت است (fx_revaluation_run_guard، تغییرناپذیری سند)
+  SELECT string_agg(DISTINCT l.currency, ',') INTO v_bad
+    FROM ledger.journal_line l
+   WHERE l.tenant_id = NEW.tenant_id AND l.journal_id = j.id AND l.currency <> j.base_currency
+     AND (NEW.rates_snapshot -> l.currency) IS DISTINCT FROM          -- مقایسهٔ عددی jsonb (600000 = 600000.000000000000)
+         to_jsonb((SELECT o.rate FROM ledger.rate_on(NEW.rate_type_id, l.currency, j.base_currency, NEW.as_of_date) o));
+  IF v_bad IS NOT NULL THEN
+    PERFORM ledger.raise_error('HK_LEDGER_FX_REVALUATION', format('rates_snapshot differs from the %s rate on %s for: %s',
+      'run rate type', NEW.as_of_date, v_bad));
+  END IF;
+  WITH p AS (
+    SELECT * FROM ledger.fx_revaluation_preview(NEW.company_id, NEW.as_of_date, NEW.rate_type_id, j.id)
+  ), jl AS (
+    SELECT l.account_id, l.branch_id, l.dim1_id, l.dim2_id, l.dim3_id, l.dim4_id, l.dim5_id, l.dim6_id, l.currency,
+           sum(l.debit_base - l.credit_base) AS d
+      FROM ledger.journal_line l JOIN ledger.account a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
+     WHERE l.tenant_id = NEW.tenant_id AND l.journal_id = j.id AND a.revalue_fx AND l.currency <> j.base_currency
+       AND l.line_kind = 'base_adjustment'
+     GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9
+  )
+  SELECT string_agg(format('%s/%s: expected %s, journal %s', COALESCE(p.account_id, jl.account_id), COALESCE(p.currency, jl.currency),
+                           COALESCE(p.delta_base, 0), COALESCE(jl.d, 0)), '; ')
+    INTO v_bad
+    FROM p FULL JOIN jl ON p.account_id = jl.account_id AND p.currency = jl.currency
+                       AND p.branch_id IS NOT DISTINCT FROM jl.branch_id
+                       AND p.dim1_id IS NOT DISTINCT FROM jl.dim1_id AND p.dim2_id IS NOT DISTINCT FROM jl.dim2_id
+                       AND p.dim3_id IS NOT DISTINCT FROM jl.dim3_id AND p.dim4_id IS NOT DISTINCT FROM jl.dim4_id
+                       AND p.dim5_id IS NOT DISTINCT FROM jl.dim5_id AND p.dim6_id IS NOT DISTINCT FROM jl.dim6_id
+   WHERE COALESCE(p.delta_base, 0) <> COALESCE(jl.d, 0);
+  IF v_bad IS NOT NULL THEN
+    PERFORM ledger.raise_error('HK_LEDGER_FX_REVALUATION', 'revaluation lines do not bring the balances to the closing rate: ' || v_bad);
+  END IF;
+  IF EXISTS (SELECT 1 FROM ledger.journal_line l JOIN ledger.account a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
+              WHERE l.tenant_id = NEW.tenant_id AND l.journal_id = j.id
+                AND NOT (a.revalue_fx AND l.currency <> j.base_currency AND l.line_kind = 'base_adjustment')
+                AND NOT (l.currency = j.base_currency AND l.line_kind = 'normal'
+                         AND ((l.posting_key IS NOT DISTINCT FROM 'ledger.fx.unrealized_gain' AND l.debit_base = 0)
+                              OR (l.posting_key IS NOT DISTINCT FROM 'ledger.fx.unrealized_loss' AND l.credit_base = 0)))) THEN
+    PERFORM ledger.raise_error('HK_LEDGER_FX_REVALUATION',
+      'other revaluation lines must be base-currency credits on ledger.fx.unrealized_gain or debits on ledger.fx.unrealized_loss');
+  END IF;
+  SELECT COALESCE(sum(l.credit_base) FILTER (WHERE l.posting_key = 'ledger.fx.unrealized_gain'), 0),
+         COALESCE(sum(l.debit_base) FILTER (WHERE l.posting_key = 'ledger.fx.unrealized_loss'), 0)
+    INTO v_gain, v_loss
+    FROM ledger.journal_line l WHERE l.tenant_id = NEW.tenant_id AND l.journal_id = j.id AND l.currency = j.base_currency;
+  SELECT COALESCE(sum(l.debit_base), 0), COALESCE(sum(l.credit_base), 0) INTO v_pos, v_neg
+    FROM ledger.journal_line l WHERE l.tenant_id = NEW.tenant_id AND l.journal_id = j.id AND l.line_kind = 'base_adjustment';
+  IF v_gain <> v_pos OR v_loss <> v_neg THEN
+    PERFORM ledger.raise_error('HK_LEDGER_FX_REVALUATION',
+      format('unrealized gain %s / loss %s must equal the upward %s / downward %s adjustments', v_gain, v_loss, v_pos, v_neg));
+  END IF;
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS trg_verify ON ledger.fx_revaluation_run;
+CREATE CONSTRAINT TRIGGER trg_verify AFTER INSERT OR UPDATE ON ledger.fx_revaluation_run
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION ledger.fx_revaluation_verify();
 
 -- =====================================================================
 -- ۱۶. سطل‌های مانده: فشرده‌سازی، بازسازی، راستی‌آزمایی
@@ -3001,7 +3243,9 @@ SELECT l.tenant_id, l.id AS line_id, l.journal_id, l.line_no, l.company_id, l.fi
        l.account_id, a.code AS account_code, a.name AS account_name, a.account_type, l.is_memo,
        l.branch_id, l.dim1_id, l.dim2_id, l.dim3_id, l.dim4_id, l.dim5_id, l.dim6_id,
        l.currency, l.exchange_rate, l.debit_txn, l.credit_txn, l.debit_base, l.credit_base, l.line_kind,
-       l.quantity, l.description, l.source_line_ref
+       l.quantity, l.description, l.source_line_ref,
+       -- کلید نگاشتی که حساب سطر از آن حل شد (05:CR-C16، RV-IT2-09)؛ ستون تازه همیشه در انتها (CREATE OR REPLACE VIEW)
+       l.posting_key
   FROM ledger.journal_line l
   JOIN ledger.journal j ON j.tenant_id = l.tenant_id AND j.id = l.journal_id
   JOIN ledger.account a ON a.tenant_id = l.tenant_id AND a.id = l.account_id;
@@ -3149,10 +3393,12 @@ INSERT INTO ledger.posting_key (key, owner_module, expected_account_types, is_re
   ('purchase.landed_cost_clearing',  'purchase',  '{liability,asset}',  false, 'واسط هزینه‌های جانبی خرید', '1.0'),
   ('inventory.waste',                'inventory', '{expense}',          false, 'ضایعات کالا', '1.0'),
   ('inventory.internal_consumption', 'inventory', '{expense}',          false, 'مصرف داخلی کالا', '1.0'),
-  ('inventory.opening_stock',        'inventory', '{expense}',          false, 'موجودی ابتدای دوره (بستن ادواری)', '1.0'),
   ('sales.commission_expense',       'sales',     '{expense}',          false, 'هزینهٔ پورسانت فروش', '1.0'),
   ('sales.commission_payable',       'sales',     '{liability}',        false, 'پورسانت پرداختنی', '1.0'),
   ('sales.service_charge',           'sales',     '{income}',           false, 'حق سرویس (رستوران)', '1.0'),
+  -- فروش اقساطی (05:CR-C17(1)، RV-X3-04): تعریف مال sales (30_commerce با همین تعریف)؛ حساب‌های اختصاصی و نگاشت مال ledger
+  ('sales.installment_unearned',     'sales',     '{liability}',        false, 'درآمد اقساطی تحقق‌نیافته', '1.0'),
+  ('sales.installment_income',       'sales',     '{income}',           false, 'درآمد فروش اقساطی', '1.0'),
   ('treasury.cheque_bounced',        'treasury',  '{asset}',            false, 'چک‌های برگشتی', '1.0'),
   ('treasury.cheque_receivable_lt',  'treasury',  '{asset}',            false, 'اسناد دریافتنی بلندمدت', '1.0'),
   ('treasury.cheque_payable_lt',     'treasury',  '{liability}',        false, 'اسناد پرداختنی بلندمدت', '1.0'),
@@ -3162,6 +3408,9 @@ INSERT INTO ledger.posting_key (key, owner_module, expected_account_types, is_re
   ('treasury.cash_over_short',       'treasury',  '{expense,income}',   false, 'کسری و اضافهٔ صندوق', '1.0'),
   ('treasury.bank_interest_income',  'treasury',  '{income}',           false, 'سود سپردهٔ بانکی', '1.0'),
   ('treasury.unidentified_receipt',  'treasury',  '{liability}',        false, 'واریزهای نامشخص', '1.0'),
+  -- سوخت مطالبات (06:CR-T17، RV-X2-06): کلید مال treasury، ولی فقط 20_ledger نگاشت قالب دارد پس این‌جا ثبت می‌شود.
+  -- v2: treasury.doubtful_debt_allowance (ذخیرهٔ مطالبات مشکوک‌الوصول، کاهندهٔ دریافتنی).
+  ('treasury.bad_debt_expense',      'treasury',  '{expense}',          false, 'هزینهٔ مطالبات سوخت‌شده', '1.0'),
   ('pos.tips_payable',               'pos',       '{liability}',        false, 'انعام پرداختنی به کارکنان', '1.0'),
   ('tax.vat_settlement',             'tax',       '{liability,asset}',  false, 'تسویهٔ مالیات بر ارزش افزوده', '1.0'),
   ('tax.other_tax_payable',          'tax',       '{liability}',        false, 'سایر مالیات‌ها و عوارض پرداختنی', '1.0'),
@@ -3202,7 +3451,8 @@ FROM (VALUES
   ('1104', '11', 3, 'وجوه در راه',                    'posting', 'asset', 'debit', 'CASH_IN_TRANSIT', '{bs.ca.cash}', 'open', '{}', NULL, 'base_only', false, '{"cash_box":"optional","bank_account":"optional"}'),
   ('1103', '11', 3, 'تنخواه‌گردان',                    'posting', 'asset', 'debit', 'PETTY_CASH', '{bs.ca.cash}', 'open', '{}', NULL, 'base_only', false, '{"petty_cash":"required"}'),
   ('12',   '1',  2, 'دریافتنی‌های تجاری',              'group',   'asset', 'debit', NULL, '{}', 'open', '{}', NULL, 'base_only', false, '{}'),
-  ('1201', '12', 3, 'حساب‌های دریافتنی تجاری',         'posting', 'asset', 'debit', 'AR_TRADE', '{bs.ca.trade_receivables}', 'open', '{}', 'party', 'any', true, '{"party":"required","project":"optional"}'),
+  -- 06:CR-T18 (RV-IT2-04): حساب‌های زیردفتر party فقط از ماژول‌هایی که قلم باز ثبت می‌کنند (سند دستی شکاف زیردفتر/GL نمی‌سازد)
+  ('1201', '12', 3, 'حساب‌های دریافتنی تجاری',         'posting', 'asset', 'debit', 'AR_TRADE', '{bs.ca.trade_receivables}', 'subledger_only', '{sales,purchase,treasury,payroll,migration}', 'party', 'any', true, '{"party":"required","project":"optional"}'),
   ('1202', '12', 3, 'اسناد دریافتنی',                  'posting', 'asset', 'debit', 'NOTES_RECEIVABLE', '{bs.ca.trade_receivables}', 'subledger_only', '{treasury,migration}', 'cheque_receivable', 'base_only', false, '{"party":"required"}'),
   ('1203', '12', 3, 'چک‌های در جریان وصول',            'posting', 'asset', 'debit', 'CHEQUES_IN_COLLECTION', '{bs.ca.trade_receivables}', 'subledger_only', '{treasury,migration}', 'cheque_receivable', 'base_only', false, '{"bank_account":"required"}'),
   ('1204', '12', 3, 'چک‌های برگشتی',                   'posting', 'asset', 'debit', 'CHEQUES_BOUNCED', '{bs.ca.trade_receivables}', 'subledger_only', '{treasury,migration}', 'cheque_receivable', 'base_only', false, '{"party":"required"}'),
@@ -3220,7 +3470,8 @@ FROM (VALUES
   ('1401', '14', 3, 'موجودی کالا',                    'posting', 'asset', 'debit', 'INVENTORY', '{bs.ca.inventory}', 'subledger_only', '{inventory,migration}', 'inventory', 'base_only', false, '{}'),
   ('1402', '14', 3, 'کالای در راه',                   'posting', 'asset', 'debit', 'GOODS_IN_TRANSIT', '{bs.ca.inventory}', 'open', '{}', NULL, 'base_only', false, '{"party":"optional"}'),
   ('15',   '1',  2, 'پیش‌پرداخت‌ها',                    'group',   'asset', 'debit', NULL, '{}', 'open', '{}', NULL, 'base_only', false, '{}'),
-  ('1501', '15', 3, 'پیش‌پرداخت خرید',                 'posting', 'asset', 'debit', 'PREPAYMENTS', '{bs.ca.prepayments}', 'open', '{}', NULL, 'any', true, '{"party":"required"}'),
+  -- پیش‌پرداخت و پیش‌دریافت قلم غیرپولی‌اند و تسعیر نمی‌شوند (اصل IAS 21؛ ⚠ ارجاع استاندارد ایران تأییدنشده؛ D3-4)
+  ('1501', '15', 3, 'پیش‌پرداخت خرید',                 'posting', 'asset', 'debit', 'PREPAYMENTS', '{bs.ca.prepayments}', 'open', '{}', NULL, 'any', false, '{"party":"required"}'),
   ('2',    NULL, 1, 'دارایی‌های غیرجاری',              'group',   'asset', 'debit', NULL, '{}', 'open', '{}', NULL, 'base_only', false, '{}'),
   ('21',   '2',  2, 'دارایی‌های ثابت مشهود',           'group',   'asset', 'debit', NULL, '{}', 'open', '{}', NULL, 'base_only', false, '{}'),
   ('2101', '21', 3, 'ساختمان',                        'posting', 'asset', 'debit', 'FIXED_ASSET_COST', '{bs.nca.ppe_cost}', 'subledger_only', '{assets,migration}', 'fixed_asset', 'base_only', false, '{"fixed_asset":"required"}'),
@@ -3235,7 +3486,7 @@ FROM (VALUES
   ('2501', '25', 3, 'اسناد دریافتنی بلندمدت',          'posting', 'asset', 'debit', 'NOTES_RECEIVABLE_LT', '{bs.nca.other}', 'subledger_only', '{treasury,migration}', 'cheque_receivable', 'base_only', false, '{"party":"required"}'),
   ('3',    NULL, 1, 'بدهی‌های جاری',                   'group',   'liability', 'credit', NULL, '{}', 'open', '{}', NULL, 'base_only', false, '{}'),
   ('31',   '3',  2, 'پرداختنی‌های تجاری',              'group',   'liability', 'credit', NULL, '{}', 'open', '{}', NULL, 'base_only', false, '{}'),
-  ('3101', '31', 3, 'حساب‌های پرداختنی تجاری',         'posting', 'liability', 'credit', 'AP_TRADE', '{bs.cl.trade_payables}', 'open', '{}', 'party', 'any', true, '{"party":"required","project":"optional"}'),
+  ('3101', '31', 3, 'حساب‌های پرداختنی تجاری',         'posting', 'liability', 'credit', 'AP_TRADE', '{bs.cl.trade_payables}', 'subledger_only', '{sales,purchase,treasury,payroll,migration}', 'party', 'any', true, '{"party":"required","project":"optional"}'),
   ('3102', '31', 3, 'اسناد پرداختنی',                  'posting', 'liability', 'credit', 'NOTES_PAYABLE', '{bs.cl.trade_payables}', 'subledger_only', '{treasury,migration}', 'cheque_payable', 'base_only', false, '{"party":"required"}'),
   ('3103', '31', 3, 'کالای دریافتی صورتحساب‌نشده',      'posting', 'liability', 'credit', 'GRNI', '{bs.cl.trade_payables}', 'open', '{}', NULL, 'base_only', false, '{"party":"optional"}'),
   ('3104', '31', 3, 'واسط هزینه‌های جانبی خرید',        'posting', 'liability', 'none',   'LANDED_COST_CLEARING', '{bs.cl.trade_payables}', 'open', '{}', NULL, 'base_only', false, '{"party":"optional"}'),
@@ -3256,7 +3507,8 @@ FROM (VALUES
   ('3214', '32', 3, 'تسویهٔ مالیات بر ارزش افزوده',      'posting', 'liability', 'none',   'VAT_SETTLEMENT', '{bs.cl.tax}', 'open', '{}', NULL, 'base_only', false, '{}'),
   ('3215', '32', 3, 'واریزهای نامشخص',                 'posting', 'liability', 'credit', 'UNIDENTIFIED_RECEIPTS', '{bs.cl.other_payables}', 'open', '{}', NULL, 'base_only', false, '{"bank_account":"optional"}'),
   ('33',   '3',  2, 'پیش‌دریافت‌ها',                    'group',   'liability', 'credit', NULL, '{}', 'open', '{}', NULL, 'base_only', false, '{}'),
-  ('3301', '33', 3, 'پیش‌دریافت فروش',                 'posting', 'liability', 'credit', 'CUSTOMER_ADVANCES', '{bs.cl.advances}', 'open', '{}', NULL, 'any', true, '{"party":"required"}'),
+  ('3301', '33', 3, 'پیش‌دریافت فروش',                 'posting', 'liability', 'credit', 'CUSTOMER_ADVANCES', '{bs.cl.advances}', 'open', '{}', NULL, 'any', false, '{"party":"required"}'),
+  ('3302', '33', 3, 'درآمد تحقق‌نیافتهٔ فروش اقساطی',     'posting', 'liability', 'credit', 'INSTALLMENT_UNEARNED', '{bs.cl.advances}', 'open', '{}', NULL, 'base_only', false, '{"party":"optional"}'),
   ('34',   '3',  2, 'ذخایر و تسهیلات جاری',            'group',   'liability', 'credit', NULL, '{}', 'open', '{}', NULL, 'base_only', false, '{}'),
   ('3401', '34', 3, 'ذخیرهٔ مالیات بر درآمد',          'posting', 'liability', 'credit', NULL, '{bs.cl.tax}', 'open', '{}', NULL, 'base_only', false, '{}'),
   ('3402', '34', 3, 'تسهیلات مالی کوتاه‌مدت',          'posting', 'liability', 'credit', 'LOANS', '{bs.cl.loans}', 'open', '{}', NULL, 'base_only', false, '{"bank_account":"optional"}'),
@@ -3282,6 +3534,7 @@ FROM (VALUES
   ('6103', '61', 3, 'برگشت از فروش',                   'posting', 'income', 'debit',  'SALES_RETURNS', '{pl.revenue_deductions}', 'open', '{}', NULL, 'base_only', false, '{"cost_center":"optional"}'),
   ('6104', '61', 3, 'تخفیفات فروش',                    'posting', 'income', 'debit',  'SALES_DISCOUNTS', '{pl.revenue_deductions}', 'open', '{}', NULL, 'base_only', false, '{"cost_center":"optional"}'),
   ('6105', '61', 3, 'درآمد حق سرویس',                  'posting', 'income', 'credit', 'SALES', '{pl.revenue}', 'open', '{}', NULL, 'base_only', false, '{"cost_center":"optional"}'),
+  ('6106', '61', 3, 'درآمد فروش اقساطی',               'posting', 'income', 'credit', 'INSTALLMENT_INCOME', '{pl.revenue}', 'open', '{}', NULL, 'base_only', false, '{"cost_center":"optional"}'),
   ('62',   '6',  2, 'سایر درآمدها',                     'group',   'income', 'credit', NULL, '{}', 'open', '{}', NULL, 'base_only', false, '{}'),
   ('6201', '62', 3, 'سود تسعیر ارز',                   'posting', 'income', 'credit', 'FX_GAIN', '{pl.other_nonop}', 'open', '{}', NULL, 'base_only', false, '{}'),
   ('6202', '62', 3, 'سایر درآمدهای غیرعملیاتی',        'posting', 'income', 'credit', 'OTHER_INCOME', '{pl.other_nonop}', 'open', '{}', NULL, 'base_only', false, '{}'),
@@ -3291,8 +3544,9 @@ FROM (VALUES
   ('71',   '7',  2, 'بهای تمام‌شدهٔ کالای فروش‌رفته',    'group',   'expense', 'debit', NULL, '{}', 'open', '{}', NULL, 'base_only', false, '{}'),
   ('7101', '71', 3, 'بهای تمام‌شدهٔ کالای فروش‌رفته',    'posting', 'expense', 'debit', 'COGS', '{pl.cogs}', 'open', '{}', NULL, 'base_only', false, '{"cost_center":"optional"}'),
   ('7102', '71', 3, 'کسری و اضافی انبار',              'posting', 'expense', 'none',  NULL, '{pl.cogs}', 'open', '{}', NULL, 'base_only', false, '{"cost_center":"optional"}'),
-  ('7103', '71', 3, 'موجودی ابتدای دوره',              'posting', 'expense', 'debit', NULL, '{pl.cogs}', 'open', '{}', NULL, 'base_only', false, '{}'),
-  ('7104', '71', 3, 'ضایعات کالا',                     'posting', 'expense', 'debit', NULL, '{pl.cogs}', 'open', '{}', NULL, 'base_only', false, '{"cost_center":"optional"}'),
+  -- 7103 «موجودی ابتدای دوره» حذف شد (05:CR-C17(2)، RV-COM-09: بستن ادواری از حساب موجودی هر سطر)؛ ضایعات 7103 شد تا 7104
+  -- برای «بهای تمام‌شدهٔ منو»ی افزونهٔ ir.cafe آزاد بماند (RV-LEDGER-28)
+  ('7103', '71', 3, 'ضایعات کالا',                     'posting', 'expense', 'debit', NULL, '{pl.cogs}', 'open', '{}', NULL, 'base_only', false, '{"cost_center":"optional"}'),
   ('7105', '71', 3, 'خرید کالا',                       'posting', 'expense', 'debit', 'PURCHASES', '{pl.cogs}', 'open', '{}', NULL, 'base_only', false, '{"cost_center":"optional"}'),
   ('7106', '71', 3, 'برگشت از خرید',                   'posting', 'expense', 'credit', 'PURCHASE_RETURNS', '{pl.cogs}', 'open', '{}', NULL, 'base_only', false, '{}'),
   ('7107', '71', 3, 'تخفیفات خرید',                    'posting', 'expense', 'credit', 'PURCHASE_DISCOUNTS', '{pl.cogs}', 'open', '{}', NULL, 'base_only', false, '{}'),
@@ -3308,6 +3562,7 @@ FROM (VALUES
   ('7208', '72', 3, 'هزینهٔ پورسانت فروش',              'posting', 'expense', 'debit', NULL, '{pl.opex}', 'open', '{}', NULL, 'base_only', false, '{"cost_center":"optional"}'),
   ('7209', '72', 3, 'ارزش افزودهٔ خرید غیرقابل‌کسر',     'posting', 'expense', 'debit', NULL, '{pl.opex}', 'open', '{}', NULL, 'base_only', false, '{}'),
   ('7210', '72', 3, 'کسری و اضافهٔ صندوق',              'posting', 'expense', 'none',  'CASH_OVER_SHORT', '{pl.opex}', 'open', '{}', NULL, 'base_only', false, '{"cash_box":"optional"}'),
+  ('7211', '72', 3, 'هزینهٔ مطالبات سوخت‌شده',            'posting', 'expense', 'debit', 'BAD_DEBT_EXPENSE', '{pl.opex}', 'open', '{}', NULL, 'base_only', false, '{"cost_center":"optional"}'),
   ('73',   '7',  2, 'هزینه‌های مالی و غیرعملیاتی',       'group',   'expense', 'debit', NULL, '{}', 'open', '{}', NULL, 'base_only', false, '{}'),
   ('7301', '73', 3, 'هزینه‌های مالی',                   'posting', 'expense', 'debit', 'EXPENSE_FINANCE', '{pl.finance_costs}', 'open', '{}', NULL, 'base_only', false, '{}'),
   ('7302', '73', 3, 'زیان تسعیر ارز',                  'posting', 'expense', 'debit', 'FX_LOSS', '{pl.other_nonop}', 'open', '{}', NULL, 'base_only', false, '{}'),
@@ -3353,15 +3608,16 @@ INSERT INTO ledger.coa_template_posting_rule (template_code, template_version, p
   ('ir.general', 1, 'purchase.grni', '3103'), ('ir.general', 1, 'purchase.price_difference', '7108'),
   ('ir.general', 1, 'purchase.purchases', '7105'), ('ir.general', 1, 'purchase.returns', '7106'),
   ('ir.general', 1, 'purchase.discount', '7107'), ('ir.general', 1, 'purchase.landed_cost_clearing', '3104'),
-  ('ir.general', 1, 'inventory.waste', '7104'), ('ir.general', 1, 'inventory.internal_consumption', '7207'),
-  ('ir.general', 1, 'inventory.opening_stock', '7103'),
+  ('ir.general', 1, 'inventory.waste', '7103'), ('ir.general', 1, 'inventory.internal_consumption', '7207'),
   ('ir.general', 1, 'sales.commission_expense', '7208'), ('ir.general', 1, 'sales.commission_payable', '3211'),
   ('ir.general', 1, 'sales.service_charge', '6105'),
+  ('ir.general', 1, 'sales.installment_unearned', '3302'), ('ir.general', 1, 'sales.installment_income', '6106'),   -- 05:CR-C17(1)
   ('ir.general', 1, 'treasury.cheque_bounced', '1204'), ('ir.general', 1, 'treasury.cheque_receivable_lt', '2501'),
   ('ir.general', 1, 'treasury.cheque_payable_lt', '4103'), ('ir.general', 1, 'treasury.cheque_protest_cost', '7205'),
   ('ir.general', 1, 'treasury.gateway_clearing', '1309'), ('ir.general', 1, 'treasury.cash_in_transit', '1104'),
   ('ir.general', 1, 'treasury.cash_over_short', '7210'), ('ir.general', 1, 'treasury.bank_interest_income', '6204'),
   ('ir.general', 1, 'treasury.unidentified_receipt', '3215'), ('ir.general', 1, 'pos.tips_payable', '3210'),
+  ('ir.general', 1, 'treasury.bad_debt_expense', '7211'),                                                            -- 06:CR-T17
   ('ir.general', 1, 'tax.vat_settlement', '3214'), ('ir.general', 1, 'tax.other_tax_payable', '3213'),
   ('ir.general', 1, 'tax.levy_payable', '3212'), ('ir.general', 1, 'tax.vat_input_nondeductible', '7209'),
   ('ir.general', 1, 'payroll.unemployment_insurance_expense', '7201'), ('ir.general', 1, 'payroll.eidi_expense', '7201'),
@@ -3377,6 +3633,48 @@ ON CONFLICT DO NOTHING;
 INSERT INTO ledger.coa_template_posting_rule (template_code, template_version, posting_key, priority, conditions, account_code) VALUES
   ('ir.general', 1, 'sales.receivable', 50, '{"attr:party_role":"other"}', '1301'),
   ('ir.general', 1, 'purchase.payable', 50, '{"attr:party_role":"other"}', '3201')
+ON CONFLICT DO NOTHING;
+
+-- ---------- افزونه‌های کدینگ چهار بستهٔ صنفی v1 (Q-A، D-L28، D3-7؛ apply_coa_extension روی ir.general) ----------
+-- کد حساب‌ها در افزونه‌ها از هم جداست (چند بسته روی یک شرکت هم‌زمان فعال‌اند و حساب هم‌کد «همان حساب» شمرده می‌شود). قاعدهٔ
+-- ویژگی کالا اولویت ۵۰ و قاعدهٔ ویژگی شخص (برق) اولویت ۶۰ دارد، پس دو بستهٔ هم‌زمان هرگز گره هم‌اولویت نمی‌سازند. همهٔ
+-- کلیدها در ir.general قاعدهٔ بی‌شرط دارند؛ افزونه فقط تفکیک می‌افزاید. نمونهٔ v1 با confidence=low (بازبینی حسابدار پیش از انتشار).
+INSERT INTO ledger.coa_template (code, version, industry_pack, extends_code, extends_version, name_fa, code_mode, levels, source, confidence) VALUES
+  ('ir.cafe',       1, 'cafe',              'ir.general', 1, 'افزونهٔ کدینگ کافه و رستوران', 'hierarchical',
+   '[{"level":1,"name_fa":"گروه","segment_length":1},{"level":2,"name_fa":"کل","segment_length":1},{"level":3,"name_fa":"معین","segment_length":2}]',
+   'design sample (docs/design/03-ledger.md D-L28; 05 §5-11 pack cafe); requires accountant review', 'low'),
+  ('ir.apparel',    1, 'retail_apparel',    'ir.general', 1, 'افزونهٔ کدینگ کفش و پوشاک', 'hierarchical',
+   '[{"level":1,"name_fa":"گروه","segment_length":1},{"level":2,"name_fa":"کل","segment_length":1},{"level":3,"name_fa":"معین","segment_length":2}]',
+   'design sample (docs/design/03-ledger.md D-L28; 05 §5-11 pack retail_apparel); requires accountant review', 'low'),
+  ('ir.electrical', 1, 'retail_electrical', 'ir.general', 1, 'افزونهٔ کدینگ کالای برق', 'hierarchical',
+   '[{"level":1,"name_fa":"گروه","segment_length":1},{"level":2,"name_fa":"کل","segment_length":1},{"level":3,"name_fa":"معین","segment_length":2}]',
+   'design sample (docs/design/03-ledger.md D-L28; 05 §5-11 pack retail_electrical); requires accountant review', 'low')
+ON CONFLICT DO NOTHING;
+
+INSERT INTO ledger.coa_template_account (template_code, template_version, code, parent_code, level, name_fa, kind, account_type, nature,
+       role, tags, posting_policy, allowed_source_modules, subledger_kind, currency_policy, revalue_fx, dimension_rules)
+SELECT v.t, 1, v.code, v.parent, 3, v.name, 'posting', v.atype, v.nature, NULL, v.tags::text[], 'open', '{}', NULL, 'base_only', false,
+       '{"cost_center":"optional"}'::jsonb
+FROM (VALUES
+  -- کافه (RV-LEDGER-28): بهای تمام‌شدهٔ منو جدا از بهای تمام‌شدهٔ کالا؛ ضایعات آشپزخانه و مصرف کارکنان همان حساب‌های پایه‌اند
+  ('ir.cafe',       '7104', '71', 'بهای تمام‌شدهٔ منو',              'expense', 'debit',  '{pl.cogs}'),
+  -- کفش و پوشاک: درآمد و بهای تمام‌شده به تفکیک گروه ثبت کالا (SHOES، APPAREL)
+  ('ir.apparel',    '6111', '61', 'فروش کفش',                       'income',  'credit', '{pl.revenue}'),
+  ('ir.apparel',    '6112', '61', 'فروش پوشاک',                     'income',  'credit', '{pl.revenue}'),
+  ('ir.apparel',    '7111', '71', 'بهای تمام‌شدهٔ کفش فروش‌رفته',      'expense', 'debit',  '{pl.cogs}'),
+  ('ir.apparel',    '7112', '71', 'بهای تمام‌شدهٔ پوشاک فروش‌رفته',    'expense', 'debit',  '{pl.cogs}'),
+  -- کالای برق: فروش عمده به همکاران (گروه شخص CONTRACTOR) جدا از خرده‌فروشی؛ ذخیرهٔ گارانتی later
+  ('ir.electrical', '6121', '61', 'فروش عمده به همکاران',            'income',  'credit', '{pl.revenue}')
+) AS v(t, code, parent, name, atype, nature, tags)
+ON CONFLICT DO NOTHING;
+
+INSERT INTO ledger.coa_template_posting_rule (template_code, template_version, posting_key, priority, conditions, account_code) VALUES
+  ('ir.cafe',       1, 'inventory.cogs', 50, '{"attr:item_posting_group":"MENU"}',    '7104'),
+  ('ir.apparel',    1, 'sales.revenue',  50, '{"attr:item_posting_group":"SHOES"}',   '6111'),
+  ('ir.apparel',    1, 'sales.revenue',  50, '{"attr:item_posting_group":"APPAREL"}', '6112'),
+  ('ir.apparel',    1, 'inventory.cogs', 50, '{"attr:item_posting_group":"SHOES"}',   '7111'),
+  ('ir.apparel',    1, 'inventory.cogs', 50, '{"attr:item_posting_group":"APPAREL"}', '7112'),
+  ('ir.electrical', 1, 'sales.revenue',  60, '{"attr:customer_group":"CONTRACTOR"}',  '6121')
 ON CONFLICT DO NOTHING;
 
 -- ---------- قالب‌های صورت مالی (استانداردهای حسابداری ایران؛ اسکلت نسخه‌دار، نیازمند بازبینی) ----------

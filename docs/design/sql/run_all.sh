@@ -12,12 +12,21 @@
 #   (c) همان زنجیره با ترتیب دوم (00,10,25,20,30,40,50,60,80,99) روی <PREFIX>_all2.
 #   (d) اعمال دوبارهٔ همهٔ فایل‌ها روی <PREFIX>_all (اثبات idempotency) و lint دوباره.
 #   (e) جدول نهایی PASS/FAIL با مسیر لاگ‌ها؛ کد خروج ≠ ۰ اگر چیزی شکست؛ حذف پایگاه‌ها مگر KEEP_DBS=1.
+#   (f) فقط با درخواست صریح (گام mutation یا mutation:<بخش>؛ کار جدای CI طبق R-QUALITY، RV-CORE-10، RV-TP-12):
+#       «جهش نگهبان». هر محل «PERFORM core.raise_hk(» فایل بخش یکی‌یکی با تابع بی‌اثر core.raise_hk_noop جایگزین می‌شود؛
+#       فایل جهش‌یافته روی پایگاه تازه (کپی پایگاه قالبِ زنجیرهٔ پیش‌نیاز همان بخش) اعمال و آزمون همان بخش اجرا می‌شود و باید
+#       شکست بخورد. هر جهش کلید پایدار <کد خطا>#<شمارهٔ رخداد همان کد در فایل> دارد (مستقل از شمارهٔ سطر). بازماندهٔ مجاز فقط
+#       با دلیل مستند (MUT_ALLOW)؛ هر بازماندهٔ دیگر یا جهشی که اعمال نمی‌شود (BROKEN) گام را قرمز می‌کند. اجرای موازی:
+#       MUTATION_JOBS (پیش‌فرض ۴). هیچ فایل بخشی نقش نمی‌سازد، پس اجرای موازی با ALTER ROLE برخورد ندارد (R-QUALITY).
 #
 # ترتیب‌های الزامی (مستند؛ HK_PREREQ در خود فایل‌ها):
 #   - 00_foundation همیشه اول (پایگاه UTF8؛ HK_ENCODING).
 #   - 30_commerce، 40_treasury_pos، 50_compliance پیش‌نیاز 10، 20 و 25 را دارند.
 #   - 60_migration و 80_assistant به 10 (و 60 به 20 و 25) نیاز دارند.
-#   - 20_ledger و 25_masterdata نسبت به هم مستقل‌اند (ترتیب دوم همین را می‌سنجد).
+#   - 20_ledger و 25_masterdata نسبت به هم مستقل‌اند (ترتیب دوم همین را می‌سنجد). 25 پیش‌نیاز 10 را دارد
+#     (R-ORDER، 04:CR-03: ثبت در کاتالوگ‌های core و FKهای کنشگر در خود 25).
+#   - (بخش ۱۱ گزارش و داشبورد: 55_reports.sql پس از 50 و پیش از 60، با زنجیرهٔ 00 → 10 → 20 → 25 → 30 → 40 → 50 → 55؛ هنوز
+#     فایلی نیست — RV-X3-06، 01 §5-26/D-35. با آمدن فایل، CHAIN[reports] و DATA_PLANE_ORDER* این‌جا افزوده می‌شوند.)
 #   - 30 پیش از 40 و 50 در زنجیرهٔ یکپارچه می‌آید چون 40/50 در غیاب 30 هم اعمال می‌شوند ولی
 #     FKهای مشترک فقط در 99 ساخته می‌شوند؛ ترتیب 30/40/50/60/80 بین خودشان آزموده نمی‌شود.
 #   - 99_cross_fk.sql همیشه آخر و پیش از هر دادهٔ آزمون (FKهای کنشگر به عضویت؛ C-L18).
@@ -26,11 +35,13 @@
 # استفاده:
 #   PREFIX=hk_it docs/design/sql/run_all.sh                 # همه
 #   PREFIX=hk_it docs/design/sql/run_all.sh core ledger     # فقط این بخش‌ها
+#   PREFIX=hk_it docs/design/sql/run_all.sh mutation         # جهش نگهبان MUT_SECTIONS (core و treasury_pos)
 #   گام‌های قابل انتخاب: core ledger masterdata commerce treasury_pos compliance migration
-#                        platform assistant integrated order2 idempotency
-#   (idempotency به integrated نیاز دارد و با آن اجرا می‌شود.)
+#                        platform assistant integrated order2 idempotency mutation mutation:<بخش>
+#   (idempotency به integrated نیاز دارد و با آن اجرا می‌شود. mutation هرگز جزء اجرای بی‌آرگومان نیست.)
 # متغیرها: PGHOST PGPORT PGUSER PGPASSWORD PREFIX KEEP_DBS=1 LOG_ROOT
 #          INTEGRATED_TESTS=1 (اختیاری: آزمون هر بخش روی کپی پایگاه یکپارچه پس از 99)
+#          MUTATION_JOBS (موازی‌سازی جهش؛ پیش‌فرض ۴)
 # =====================================================================
 set -euo pipefail
 
@@ -61,7 +72,7 @@ PSQL=(psql -X -q -v ON_ERROR_STOP=1)
 declare -A CHAIN TEST
 CHAIN[core]="00_foundation 10_core";                                   TEST[core]=10_core_test
 CHAIN[ledger]="00_foundation 20_ledger";                               TEST[ledger]=20_ledger_test
-CHAIN[masterdata]="00_foundation 25_masterdata";                       TEST[masterdata]=25_masterdata_test
+CHAIN[masterdata]="00_foundation 10_core 25_masterdata";               TEST[masterdata]=25_masterdata_test
 CHAIN[commerce]="00_foundation 10_core 20_ledger 25_masterdata 30_commerce";         TEST[commerce]=30_commerce_test
 CHAIN[treasury_pos]="00_foundation 10_core 20_ledger 25_masterdata 40_treasury_pos"; TEST[treasury_pos]=40_treasury_pos_test
 CHAIN[compliance]="00_foundation 10_core 20_ledger 25_masterdata 50_compliance";     TEST[compliance]=50_compliance_test
@@ -72,6 +83,31 @@ SECTIONS=(core ledger masterdata commerce treasury_pos compliance migration plat
 
 DATA_PLANE_ORDER1="00_foundation 10_core 20_ledger 25_masterdata 30_commerce 40_treasury_pos 50_compliance 60_migration 80_assistant 99_cross_fk"
 DATA_PLANE_ORDER2="00_foundation 10_core 25_masterdata 20_ledger 30_commerce 40_treasury_pos 50_compliance 60_migration 80_assistant 99_cross_fk"
+# بخش ۱۱ گزارش و داشبورد (RV-X3-06؛ R-ORDER: پس از 50): با آمدن فایل خودکار به زنجیره‌ها افزوده می‌شود
+if [[ -f "$SQL_DIR/55_reports.sql" ]]; then
+  CHAIN[reports]="00_foundation 10_core 20_ledger 25_masterdata 30_commerce 40_treasury_pos 50_compliance 55_reports"
+  TEST[reports]=55_reports_test
+  SECTIONS+=(reports)
+  DATA_PLANE_ORDER1="${DATA_PLANE_ORDER1/50_compliance /50_compliance 55_reports }"
+  DATA_PLANE_ORDER2="${DATA_PLANE_ORDER2/50_compliance /50_compliance 55_reports }"
+fi
+
+# ---------- جهش نگهبان (گام f) ----------
+MUT_SECTIONS=(core treasury_pos)
+MUTATION_JOBS="${MUTATION_JOBS:-4}"
+# بازماندهٔ مجاز: "بخش|کلید جهش|دلیل" — فقط با اثبات دسترس‌ناپذیری یا لایهٔ دوم همان کد (R-QUALITY؛ ۰۲ §۹.۱).
+# کلید = <کد خطا>#<شمارهٔ رخداد آن کد در فایل>؛ با جابه‌جایی سطرها ثابت می‌ماند، با افزودن رخداد تازهٔ همان کد پیش از آن نه.
+MUT_ALLOW=(
+  # ۰۲ §۹.۱ (RV-CORE-10): ۱۷۹ از ۱۸۷ کشته؛ این ۸ بازمانده یا دسترس‌ناپذیرند یا لایهٔ دوم همان کد را می‌دهد
+  "core|HK_APPROVAL_INVALID#7|snapshot را خود پایگاه داده از گام‌های دارای CHECK نوع تأییدکننده می‌سازد"
+  "core|HK_NUM_RESERVATION#1|number_close_reservation: تریگر number_reservation_guard همان کد را می‌دهد"
+  "core|HK_SCHEDULE_NEXT#1|schedule_fire: تریگر job_schedule_guard همان کد را می‌دهد"
+  "core|HK_TENANT_CONTEXT_MISSING#5|import_verify: audit_verify درونی همان کد را می‌دهد"
+  "core|HK_CORE_IMMUTABLE_FIELD#25|deployment_info جز max_seen_at: هیچ نقش زمان اجرا GRANT آن ستون‌ها را ندارد"
+  "core|HK_CORE_PRIVILEGED_ONLY#1|import_verify: EXECUTE فقط برای نقش ممتاز است"
+  "core|HK_CORE_PRIVILEGED_ONLY#2|purge_tenant: EXECUTE فقط برای نقش ممتاز است"
+  "core|HK_CORE_PURGE_DANGLING#1|پشتیبان نهایی پس از حذف همهٔ ارجاع‌های شناخته‌شده"
+)
 
 # ---------- allowlist یافته‌های core.security_lint() ----------
 # قالب: "object|problem|دلیل". فقط با دلیل صریح و شناسهٔ یافته/تصمیم.
@@ -171,7 +207,7 @@ SELECT c.oid::regclass::text || '|harness:view_without_security_invoker'
 UNION ALL
 SELECT r.rolname || '|harness:runtime_role_privileged' FROM pg_roles r
  WHERE r.rolname IN ('hk_app','hk_readonly','hk_dispatcher','hk_reports','hk_audit_writer','hk_core_definer',
-                     'hk_ledger_definer','hk_inventory_definer')
+                     'hk_ledger_definer','hk_inventory_definer','hk_stats_reader')
    AND (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb)
 UNION ALL
 SELECT c.oid::regclass::text || '|harness:runtime_role_owns_relation'
@@ -207,15 +243,86 @@ apply_chain() {  # db "files" label  → returns 1 at first failure (rest SKIP)
   return $failed
 }
 
+# جهش نگهبان یک بخش (گام f). نتیجه: یک ردیف PASS/FAIL «mutation:<بخش>» با شمارش و فهرست بازمانده‌ها در لاگ.
+mutation_section() {  # section
+  local s="$1" files target pre tpl wdir log f rc=0 n_all n_k n_s n_b bad=0 line key res a allowed
+  files="${CHAIN[$s]}"; target="${files##* }"; pre="${files% *}"
+  [[ "$pre" == "$files" ]] && pre=""
+  tpl="${DBP}_mt_${s}"
+  wdir="$LOG_DIR/mut_$s"; mkdir -p "$wdir"; rm -f "$wdir"/*
+  log="$(log_for "mutation:$s")"
+  if ! create_db "$tpl" "$log"; then record "mutation:$s" FAIL "$log"; ANY_FAIL=1; return 1; fi
+  for f in $pre; do
+    if ! "${PSQL[@]}" -d "$tpl" -f "$REL_SQL/$f.sql" >>"$log" 2>&1; then
+      echo "[harness] template $f failed" >>"$log"; record "mutation:$s" FAIL "$log"; ANY_FAIL=1; return 1
+    fi
+  done
+  # محل‌ها: «شمارهٔ سطر<TAB>کلید»
+  awk '/PERFORM core\.raise_hk\(/ {
+         code = "dyn"; if (match($0, /raise_hk\(\047[A-Z0-9_]+\047/)) code = substr($0, RSTART + 10, RLENGTH - 11);
+         n[code]++; print NR "\t" code "#" n[code] }' "$SQL_DIR/$target.sql" > "$wdir/sites.tsv"
+  cat > "$wdir/worker.sh" <<'WORKER'
+#!/usr/bin/env bash
+# worker.sh <rel_sql_dir> <target> <test> <template_db> <workdir> <line> <key>
+set -u
+SQL="$1"; TGT="$2"; TST="$3"; TPL="$4"; W="$5"; L="$6"; K="$7"; D="${TPL}_${L}"
+{ echo 'CREATE OR REPLACE FUNCTION core.raise_hk_noop(p_code text, p_message text) RETURNS void LANGUAGE plpgsql AS $n$ BEGIN RETURN; END $n$;'
+  awk -v L="$L" 'NR == L { sub(/PERFORM core\.raise_hk\(/, "PERFORM core.raise_hk_noop(") } { print }' "$SQL/$TGT.sql"; } > "$W/m$L.sql"
+psql -X -q -d postgres -c "DROP DATABASE IF EXISTS \"$D\" WITH (FORCE)" >/dev/null 2>&1
+if ! psql -X -q -d postgres -c "CREATE DATABASE \"$D\" TEMPLATE \"$TPL\"" >"$W/create_$L.err" 2>&1; then echo "$K $L ERROR"; exit 0; fi
+if ! psql -X -q -v ON_ERROR_STOP=1 -d "$D" -f "$W/m$L.sql" >/dev/null 2>"$W/apply_$L.err"; then RES=BROKEN
+elif psql -X -q -v ON_ERROR_STOP=1 -d "$D" -f "$SQL/tests/$TST.sql" >"$W/test_$L.log" 2>&1 \
+     && grep -q "TESTS PASSED" "$W/test_$L.log" && ! grep -q "TEST FAILED" "$W/test_$L.log"; then RES=SURVIVED
+else RES=KILLED; fi
+psql -X -q -d postgres -c "DROP DATABASE IF EXISTS \"$D\" WITH (FORCE)" >/dev/null 2>&1
+if [[ "$RES" == KILLED ]]; then rm -f "$W/m$L.sql" "$W/test_$L.log" "$W/apply_$L.err" "$W/create_$L.err"; fi
+echo "$K $L $RES"
+WORKER
+  chmod +x "$wdir/worker.sh"
+  : > "$wdir/results.txt"
+  tr '\t' ' ' < "$wdir/sites.tsv" \
+    | xargs -P "$MUTATION_JOBS" -L 1 "$wdir/worker.sh" "$REL_SQL" "$target" "${TEST[$s]}" "$tpl" "$wdir" \
+    >> "$wdir/results.txt" 2>>"$log" || rc=$?
+  psql -X -q -d postgres -c "DROP DATABASE IF EXISTS \"$tpl\" WITH (FORCE)" >/dev/null 2>&1 || true
+  n_all=$(wc -l < "$wdir/sites.tsv"); n_k=$(grep -c ' KILLED$' "$wdir/results.txt" || true)
+  n_s=$(grep -c ' SURVIVED$' "$wdir/results.txt" || true); n_b=$(grep -Ec ' (BROKEN|ERROR)$' "$wdir/results.txt" || true)
+  {
+    echo "== mutation:$s target=$target.sql sites=$n_all killed=$n_k survived=$n_s broken/error=$n_b results=$(wc -l < "$wdir/results.txt")"
+    sort "$wdir/results.txt" | grep -v ' KILLED$' || true
+  } >>"$log"
+  [[ "$(wc -l < "$wdir/results.txt")" -ne "$n_all" ]] && { echo "[harness] missing mutant results" >>"$log"; bad=$((bad+1)); }
+  while read -r key line res; do
+    [[ "$res" == KILLED ]] && continue
+    allowed=0
+    if [[ "$res" == SURVIVED ]]; then
+      for a in "${MUT_ALLOW[@]+"${MUT_ALLOW[@]}"}"; do
+        [[ "$a" == "$s|$key|"* ]] && allowed=1 && break
+      done
+    fi
+    if [[ $allowed -eq 1 ]]; then echo "ALLOWED SURVIVOR: $key (line $line)" >>"$log"
+    else echo "NOT ALLOWED: $key (line $line) $res" >>"$log"; bad=$((bad+1)); fi
+  done < "$wdir/results.txt"
+  echo "[harness] mutation findings not on allowlist: $bad" >>"$log"
+  if [[ $bad -eq 0 && $rc -eq 0 ]]; then record "mutation:$s" PASS "$log"; return 0; fi
+  record "mutation:$s" FAIL "$log"; ANY_FAIL=1; return 1
+}
+
 # ---------- انتخاب گام‌ها ----------
 declare -A WANT
+declare -a WANT_MUT=()
 if [[ $# -eq 0 ]]; then
   for s in "${SECTIONS[@]}" integrated order2 idempotency; do WANT[$s]=1; done
 else
   for a in "$@"; do
     case "$a" in
       core|ledger|masterdata|commerce|treasury_pos|compliance|migration|platform|assistant|integrated|order2) WANT[$a]=1 ;;
+      reports) [[ -n "${CHAIN[reports]:-}" ]] || { echo "no 55_reports.sql yet (RV-X3-06)" >&2; exit 2; }; WANT[$a]=1 ;;
       idempotency) WANT[integrated]=1; WANT[idempotency]=1 ;;
+      mutation) WANT_MUT+=("${MUT_SECTIONS[@]}") ;;
+      mutation:*)
+        m="${a#mutation:}"
+        if [[ -z "${TEST[$m]:-}" || "$m" == platform ]]; then echo "unknown mutation section: $m" >&2; exit 2; fi
+        WANT_MUT+=("$m") ;;
       *) echo "unknown step: $a" >&2; exit 2 ;;
     esac
   done
@@ -247,7 +354,8 @@ if [[ -n "${WANT[integrated]:-}" ]]; then
     if apply_chain "$db" "$DATA_PLANE_ORDER1" "all"; then
       lint_db "$db" "all:security_lint" || true
       if [[ "$INTEGRATED_TESTS" == "1" ]]; then
-        for s in core ledger masterdata commerce treasury_pos compliance migration assistant; do
+        for s in "${SECTIONS[@]}"; do
+          [[ "$s" == platform ]] && continue
           c="${DBP}_all_t_${s}"
           if clone_db "$db" "$c" "$(log_for "all+test:$s:clone")"; then
             run_test "$c" "${TEST[$s]}" "all+test:$s" || true
@@ -280,6 +388,12 @@ if [[ -n "${WANT[order2]:-}" ]]; then
     record "order2:createdb" FAIL "$(log_for "order2:createdb")"; ANY_FAIL=1
   fi
 fi
+
+# ---------- (f) جهش نگهبان (فقط با درخواست صریح) ----------
+for s in "${WANT_MUT[@]+"${WANT_MUT[@]}"}"; do
+  echo ">> mutation $s (jobs=$MUTATION_JOBS)"
+  mutation_section "$s" || true
+done
 
 # ---------- (e) گزارش ----------
 echo

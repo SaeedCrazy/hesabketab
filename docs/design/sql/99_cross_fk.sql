@@ -20,8 +20,8 @@
 --            lint آزمون test_cross_schema_fks_follow_dag). مقایسهٔ شمارهٔ لایه کافی نیست (RV-ARCH-08). کد ماژول
 --            پایین‌دست هرگز ماژول بالادست را import نمی‌کند؛ شناسه را از payload فرمان/رویداد می‌گیرد.
 --   R-XFK-6  FKهایی که مقصدشان در فایل‌های پیش‌نیاز همان ماژول است جایشان در فایل خود ماژول است (R-ORDER).
---            FKهای بخش ۰۳ و ۰۴ به core فعلاً این‌جا هستند تا آن دو بخش 10_core را پیش‌نیاز کنند و آن‌ها را
---            به فایل خود ببرند؛ پس از انتقال، بند R-XFK-4 آن‌ها را بی‌اثر می‌کند.
+--            FKهای بخش ۰۴ به core اکنون در 25_masterdata.sql ساخته می‌شوند (زنجیرهٔ 00 → 10 → 25) و بند ۳ این فایل آن‌ها را
+--            «هم‌ارز» می‌شناسد (R-XFK-4)؛ FKهای بخش ۰۳ به core تا وقتی 10_core پیش‌نیاز 20_ledger شود این‌جا ساخته می‌شوند.
 -- =====================================================================
 \set ON_ERROR_STOP 1
 SET client_min_messages = warning;
@@ -183,15 +183,24 @@ SELECT fk, pg_temp.hk_add_fk(fk, src::regclass, cols, dst::regclass, refcols) AS
 
 -- =====================================================================
 -- ۴. sales ↔ tax ، pos → inventory/sales/tax (R-XFK-1: سه‌ستونی هم‌شرکت)
---    05-commerce.md:1375-1376 و 07-compliance.md:1413-1414 هر دو FK دوستونی sales.invoice → tax.invoice نوشته‌اند؛
---    این فایل نسخهٔ سه‌ستونی را می‌گذارد (tax.invoice UNIQUE (tenant_id, company_id, id) دارد).
 --    06-treasury-pos.md:2216-2222 دوستونی و 07-compliance.md:1415-1421 سه‌ستونی ⇒ سه‌ستونی (CR-T16 / CR-CMP-05).
---    TODO(RV-IT-SALESTAX): هم‌خوانی دوطرفهٔ sales.invoice.tax_document_id و tax.invoice.sales_invoice_id با FK
---    تضمین نمی‌شود (UNIQUE (tenant_id, company_id, id, sales_invoice_id) روی tax.invoice نیست).
+--    sales.invoice → tax.invoice چهارستونی است (RV-IT-SALESTAX، 07:CR-CMP-22): (tenant_id, company_id, tax_document_id, id) →
+--    (tenant_id, company_id, id, sales_invoice_id) روی کلید invoice_sales_link_key در 50_compliance. پس فاکتور فروش فقط به سند
+--    مؤدیانی اشاره می‌کند که sales_invoice_id آن خود همین فاکتور است (هم‌خوانی دوطرفه با FK، نه با سرویس). آزمون: C7 در
+--    99_integration_test و G11 در 50_compliance_test.
 -- =====================================================================
+-- ارتقای پایگاهی که نسخهٔ سه‌ستونی پیشین این قید را دارد (R-XFK-4 قید هم‌نامِ ناهم‌تعریف را HK_XFK_NAME_CLASH می‌کند)
+DO $$
+BEGIN
+  IF EXISTS (SELECT FROM pg_constraint WHERE conrelid = 'sales.invoice'::regclass AND conname = 'fk_invoice__tax_invoice'
+                AND cardinality(conkey) = 3) THEN
+    ALTER TABLE sales.invoice DROP CONSTRAINT fk_invoice__tax_invoice;
+  END IF;
+END $$;
 SELECT fk, pg_temp.hk_add_fk(fk, src::regclass, cols, dst::regclass, refcols, dag) AS status FROM (VALUES
-  -- sales (L5) → tax (L4)، هم‌جهت DAG؛ 05-commerce.md:1376 (fk_invoice__tax_invoice)
-  ('fk_invoice__tax_invoice',      'sales.invoice', '{tenant_id,company_id,tax_document_id}'::text[], 'tax.invoice', '{tenant_id,company_id,id}'::text[], NULL::text),
+  -- sales (L5) → tax (L4)، هم‌جهت DAG؛ 05-commerce.md (fk_invoice__tax_invoice)؛ چهارستونی (RV-IT-SALESTAX)
+  ('fk_invoice__tax_invoice',      'sales.invoice', '{tenant_id,company_id,tax_document_id,id}'::text[], 'tax.invoice',
+   '{tenant_id,company_id,id,sales_invoice_id}'::text[], NULL::text),
   -- pos (L6) → inventory (L4)؛ 06-treasury-pos.md:2211-2212 (terminal_warehouse_fk) ؛ 05-commerce.md:1384-1385 (دوستونی، کنار گذاشته شد)
   ('fk_terminal__inventory_warehouse', 'pos.terminal', '{tenant_id,company_id,warehouse_id}', 'inventory.warehouse', '{tenant_id,company_id,id}', NULL),
   -- pos (L6) → sales (L5)؛ 06-treasury-pos.md:2213-2214 (ticket_sales_doc_fk) ؛ 05-commerce.md:1386-1387
@@ -233,25 +242,31 @@ SELECT fk, pg_temp.hk_add_fk(fk, src::regclass, cols, dst::regclass, refcols, da
    'L6 pos -> L3 ledger, not in pos.depends_on; FK to the global code catalog ledger.posting_key only; pos never imports ledger (06 INV-POS-14); treasury posts the pay-in/out (RV-ARCH-08)')
 ) AS v(fk, src, cols, dst, refcols, dag);
 
+-- =====================================================================
+-- ۵-ج. treasury → tax (هم‌لایهٔ L4؛ در depends_on پس از تصمیم یکپارچه‌سازی CR-T21 / RV-TP-10 در core.module_registry())
+--    سطر صورت‌خرج تنخواه با ارزش افزودهٔ قابل‌کسر (vat_treatment='input_credit') پیش از ثبت در دفتر خرید مالیاتی ثبت می‌شود
+--    (TaxRegisterService.record_purchase؛ 06:925 و HK_TRS_PETTY_VAT_REGISTER). کد treasury همان سرویس tax را صدا می‌زند، پس یال
+--    treasury → tax یک وابستگی واقعی کد است، نه فقط یکپارچگی رکورد؛ برای همین برچسب HK_DAG_EXCEPTION نمی‌گیرد و در depends_on
+--    اعلام شده است (چرخه ندارد: tax به treasury وابسته نیست). دوستونی: tax.purchase_entry فقط UNIQUE (tenant_id, id) دارد و سطر
+--    صورت‌خرج company_id ندارد؛ هم‌شرکتی را TaxRegisterService با منبع treasury.petty_cash_claim می‌سنجد (06 §۱۲).
+-- =====================================================================
+SELECT fk, pg_temp.hk_add_fk(fk, src::regclass, cols, dst::regclass, refcols) AS status FROM (VALUES
+  ('fk_petty_cash_claim_line__tax_purchase_entry', 'treasury.petty_cash_claim_line', '{tenant_id,tax_purchase_entry_id}'::text[],
+   'tax.purchase_entry', '{tenant_id,id}'::text[])                                                  -- 06-treasury-pos.md §۱۲ (CR-T21)
+) AS v(fk, src, cols, dst, refcols);
+
 -- ---------- عمداً بیرون از این فایل ----------
 -- * migration.posting.{stock_doc_id, cheque_id, open_item_id} (08-migration.md:1940-1952): پیشنهادی و
 --   «فقط اگر ستون‌ها افزوده شوند». این فایل ستون نمی‌سازد؛ تصمیم CR-MG-OPT در change-requests.md (رد).
 -- * ارجاع‌های نرم مستند (چندریختی یا خلاف DAG بدون نیاز به یکپارچگی): ledger.journal.source_doc_id،
---   treasury.open_item.source_*، inventory.stock_move.source_*، sales.gl_batch.source_ref، *_legacy_code.migration_run_id،
+--   treasury.open_item.source_*، inventory.stock_move.source_*، sales.gl_batch.source_ref، *_legacy_code.migration_job_id،
 --   assistant.proposal.target_*، tax.purchase_entry.source_*، rules.recalc_proposal.target_id (§۱۲ هر بخش).
 -- * هیچ FK به پایگاه کنترل (platform.*) — 09-owner-platform.md:2581.
 
 -- =====================================================================
--- ۶. ثبت موجودیت‌های دارای فیلد سفارشی (داده، نه FK) — 04-masterdata.md:1791-1795
---    و اتصال اعتبارسنجی و نمایه (02-core-platform.md:1544 «custom jsonb + core.attach_custom_fields»).
---    TODO(RV-IT-CUSTOM): پس از R-ORDER جای این دو در 25_masterdata.sql است.
+-- ۶. (حذف شد) ثبت custom_field_entity و core.attach_custom_fields برای parties.party و catalog.item اکنون در خود
+--    25_masterdata.sql است (RV-IT-CUSTOM؛ R-ORDER: 00 → 10 → 25). آزمون یکپارچه A6/A7 و 25_masterdata_test آن را می‌سنجند.
 -- =====================================================================
-INSERT INTO core.custom_field_entity (entity_type, module, table_name, json_column, max_fields, description_key) VALUES
-  ('parties.party', 'parties', 'parties.party', 'custom', 50, 'custom_field.entity.parties.party'),
-  ('catalog.item',  'catalog', 'catalog.item',  'custom', 50, 'custom_field.entity.catalog.item')
-ON CONFLICT (entity_type) DO NOTHING;
-SELECT core.attach_custom_fields('parties.party', 'parties.party');
-SELECT core.attach_custom_fields('catalog.item',  'catalog.item');
 
 -- =====================================================================
 -- ۷. نگهبان TRUNCATE روی هر جدول فقط‌افزودنی (۰۲ §۱۳ بند ۸؛ R-APPEND)

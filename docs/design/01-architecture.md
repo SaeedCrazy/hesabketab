@@ -1,6 +1,7 @@
 # 01 — معماری کلان، پشتهٔ فنی، ساختار مخزن، استقرار، API و کلاینت‌ها
 
-> **وضعیت:** طراحی مرحلهٔ ۱ (پایه‌ها) · **تاریخ:** ۲۶ آبان ۱۴۰۵ (2026-11-17)
+> **وضعیت:** طراحی مرحلهٔ ۱ (پایه‌ها)، با اصلاحات دور بازبینی یکپارچه‌سازی · **تاریخ:** ۲۶ آبان ۱۴۰۵ (2026-11-17)؛ بازبینی ۳۰ آبان ۱۴۰۵
+> **تصمیم‌های صاحب محصول:** هر سه دور [`docs/00-decisions.md`](../00-decisions.md) و قاعده‌های یکپارچه‌سازی [`change-requests.md`](change-requests.md) در این نسخه اعمال شده‌اند (§۱۱ و §۱۳).
 > **ورودی‌ها:** [`docs/00-decisions.md`](../00-decisions.md)، [`docs/research/README.md`](../research/README.md)، [`docs/design/sql/00_foundation.sql`](sql/00_foundation.sql)، کد بازسازی‌شدهٔ ONE CAFE در `/home/user/one-cafe/app/src`.
 > **فایل SQL:** این بخش فایل SQL ندارد. جدول‌های زیرساختی که این‌جا فقط «قرارداد»شان تعریف شده (بخش ۴) در فایل SQL بخش هسته (`core`) ساخته می‌شوند. متن DDL قراردادها روی PostgreSQL 18 و پس از `00_foundation.sql` در یک پایگاه دادهٔ موقت اجرا و رفتارشان با ۲۱ آزمون بررسی شد (بخش ۴-۷).
 > **قرارداد نام‌ها:** «صفحهٔ کنترل» = پایگاه داده و سرویس‌های پنل مالک (`platform`). «صفحهٔ داده» = پایگاه داده‌هایی که دادهٔ مستأجر دارند. «سلول» (cell) = یک خوشهٔ PostgreSQL صفحهٔ داده با همهٔ مستأجرانی که روی آن جای گرفته‌اند. `{APP_DOMAIN}` و `{OPS_DOMAIN}` جای دامنه‌های واقعی‌اند که هنوز انتخاب نشده‌اند.
@@ -11,12 +12,12 @@
 
 1. **مونولیت ماژولار** با Python 3.13 و FastAPI. یک ایمیج OCI برای backend است و «نقش» فرایند با `HK_ROLE` تعیین می‌شود: `api`، `worker`، `scheduler`، `edge`، `migrate`، `platform-api` و `platform-worker`. ماژول‌ها یک DAG لایه‌ای دارند (بخش ۵-۲). این DAG با `import-linter` در CI و با ردیابی نوشتن SQL در آزمون‌ها اجرا می‌شود.
 2. **دو صفحه:** صفحهٔ کنترل (پایگاه دادهٔ جدای `platform`، پنل مالک، هرگز On-prem نیست) و صفحهٔ داده. صفحهٔ داده چهار شکل دارد که اسکیمایشان یکی است: سلول مشترک، سلول اختصاصی یک مستأجر، پایگاه دادهٔ تک‌مستأجری On-prem، و پایگاه دادهٔ جزئی سرور لبه. صفحهٔ کنترل **هرگز** مستقیم به پایگاه دادهٔ صفحهٔ داده وصل نمی‌شود. ارتباط فقط از دو راه است: «کانال کنترل» (حالت مطلوب امضاشده، کشیدنی) و «کانال گزارش» (uplink از راه outbox).
-3. **هر درخواست یک تراکنش است.** شناسهٔ مستأجر و کاربر با `set_config(…, true)` در همان تراکنش تنظیم می‌شوند. RLS لایهٔ دوم دفاع است و نبودِ context به «صفر ردیف» و «رد درج» می‌انجامد. مستأجرِ فقط‌خواندنی با `SET TRANSACTION READ ONLY` در خود پایگاه داده مهار می‌شود، نه فقط در کد. کلید idempotency، رویدادهای outbox و ممیزی در **همان تراکنش** کار تجاری نوشته می‌شوند.
-4. **کار پس‌زمینه، زمان‌بندی و outbox** روی PostgreSQL و با `FOR UPDATE SKIP LOCKED` ساخته می‌شوند. نقش جدای `hk_dispatcher` صف همهٔ مستأجران را می‌بیند ولی هیچ جدول تجاری را نمی‌بیند. اجرای هر کار با `hk_app` و در context مستأجر انجام می‌شود. تکمیل کار در همان تراکنشِ اثرهایش commit می‌شود.
+3. **هر درخواست یک تراکنش است.** شناسهٔ مستأجر و کاربر با `set_config(…, true)` در همان تراکنش تنظیم می‌شوند. RLS لایهٔ دوم دفاع است و نبودِ context به «صفر ردیف» و «رد درج» می‌انجامد. مستأجرِ غیرفعال (فقط‌خواندنی، معلق، در حال صدور یا بایگانی) در دو لایه مهار می‌شود: `SET TRANSACTION READ ONLY` در UoW، و حصار نوشتن پایگاه داده که وضعیت را از خود `core.tenant` می‌خواند، پس podی با نمای مسیریابی کهنه هم نمی‌تواند بنویسد. کلید idempotency، رویدادهای outbox و ممیزی در **همان تراکنش** کار تجاری نوشته می‌شوند.
+4. **کار پس‌زمینه، زمان‌بندی و outbox** روی PostgreSQL و با `FOR UPDATE SKIP LOCKED` ساخته می‌شوند. نقش جدای `hk_dispatcher` صف همهٔ مستأجران را می‌بیند ولی هیچ جدول تجاری را نمی‌بیند. اجرای هر کار با `hk_app` و در context مستأجر انجام می‌شود. تکمیل کار در همان تراکنشِ اثرهایش commit می‌شود. ردیف‌های تحویل outbox را تریگر پایگاه داده می‌سازد و ترتیب هر aggregate با ترتیب commit یکی است.
 5. **استقرار:**
    - SaaS روی IaaS دو ارائه‌دهندهٔ ایرانی اجرا می‌شود. لایه‌های بی‌حالت روی RKE2 (Kubernetes) هستند و PostgreSQL روی VM با Patroni.
    - On-prem لینوکس یک بستهٔ آفلاین Docker Compose است با ابزار نصب `hkctl` که به Rust نوشته شده.
-   - On-prem ویندوز، اگر پرسش Q-B «بله» شود، نصب بومی است و Docker ندارد.
+   - سرور On-prem در v1 **فقط لینوکس** است (تصمیم صاحب محصول، دور دوم). Windows Server «در صورت نیاز بعداً» می‌آید؛ کد از روز اول بدون Valkey و PgBouncer کار می‌کند تا آن پروفایل بازطراحی لازم نداشته باشد (۵-۱۲-۳).
    - سرور لبهٔ فروشگاه (v2) همان کد با نقش `edge` است.
 6. **زنجیرهٔ تأمین کاملاً آفلاین است:**
    - یک «ایستگاه واردات» بسته‌ها را دریافت و راستی‌آزمایی می‌کند و در میرورهای داخلی می‌گذارد: Harbor، devpi، Verdaccio، panamax، Reposilite، aptly و یک «خزانهٔ ابزار».
@@ -28,7 +29,7 @@
    - نسخه‌گذاری CalVer است و یک زنجیرهٔ خطی Alembic داریم.
    - الگوی expand/contract و یک چارچوب backfill دسته‌ای به کار می‌رود.
    - بسته‌های به‌روزرسانی امضاشده‌اند و زنجیرهٔ کلید با ریشهٔ آفلاین دارند.
-   - در On-prem پیش از migration پشتیبان خودکار گرفته می‌شود. «مقادیر کنترلی» (تراز آزمایشی، ارزش موجودی، سر زنجیرهٔ ممیزی) پیش و پس از ارتقا مقایسه می‌شوند و در صورت اختلاف ارتقا خودکار برمی‌گردد.
+   - در On-prem ابتدا api، worker و scheduler متوقف و همهٔ نویسنده‌ها تخلیه می‌شوند. سپس نقطهٔ بازیابی نام‌دار و snapshot «مقادیر کنترلی» (تراز آزمایشی، ارزش موجودی، سر زنجیرهٔ ممیزی) گرفته می‌شود. مقادیر پیش و پس از ارتقا مقایسه می‌شوند و در صورت اختلاف، ارتقا خودکار و دقیقاً به همان نقطه برمی‌گردد.
 8. **API:**
    - REST زیر `/api/v1`، با خطاهای RFC 9457 و کاتالوگ کد پایدار.
    - کلید idempotency در همان تراکنش ثبت می‌شود و در آزمون، اجرای «دقیقاً یک بار» زیر هم‌روندی اثبات شد.
@@ -37,18 +38,18 @@
    - محدودیت نرخ GCRA روی Valkey، با fallback وقتی Valkey در دسترس نیست.
    - OpenAPI 3.1 به کلاینت TypeScript تبدیل می‌شود (`openapi-typescript` و `openapi-fetch`).
 9. **فرانت‌اند:**
-   - pnpm monorepo با برنامه‌های `web` (مستأجر)، `pos` (صندوق آفلاین)، `admin` (پنل مالک روی دامنهٔ جدا) و `partner` (پرتال نماینده، بسته به Q-E).
+   - pnpm monorepo با برنامه‌های `web` (مستأجر)، `pos` (صندوق آفلاین)، `admin` (پنل مالک روی دامنهٔ جدا) و `partner` (پرتال نماینده؛ مدل داده در v1 و پرتال کامل در v1.1، اولین به‌روزرسانی پس از عرضه).
    - بستهٔ UI از زبان طراحی ONE CAFE گرفته شده، با اصلاح‌هایی که لازم بود: کنتراست زیر حد WCAG، تم روشن، مبلغ دهدهی به‌جای float، i18n.
    - لایهٔ ذخیره‌سازی آفلاین انتزاعی است: IndexedDB در مرورگر و SQLite در پوسته‌ها.
-10. **پوسته‌های بومی:**
+10. **پوسته‌های بومی** («اپ ویندوز» و «اپ اندروید» در تصمیم‌های صاحب محصول؛ D-34): هر پوسته دو حالت دارد، «صندوق» (آفلاین، بستهٔ `apps/pos`) و «حسابداری» (`apps/web` از مبدأ مستأجر، برخط).
     - ویندوز: Tauri 2 با پل سخت‌افزار Rust (ESC/POS رستری، کشو، سریال، ترازو، PC-POS) و sidecar برای SDKهای DLL.
     - اندروید: Capacitor 8 با پلاگین‌های Kotlin برای SDK کارتخوان PSP و چاپگر داخلی. flavorها: `direct` با به‌روزرسانی امضاشده، `bazaar`، `myket` و `psp-<vendor>`.
 11. **ریسک‌های فنی اصلی:**
-    - WebView قدیمی کارتخوان‌های اندرویدی در برابر کمینهٔ مرورگر Tailwind 4 (Chrome 111+). پاسخ: یک build سازگار و کمینهٔ Chromium 88، که با بررسی دستگاه‌ها (Q-G) نهایی می‌شود.
+    - WebView قدیمی کارتخوان‌های اندرویدی در برابر کمینهٔ مرورگر Tailwind 4 (Chrome 111+). پاسخ: یک build سازگار و کمینهٔ Chromium 88، که با بررسی دستگاه‌های پایلوت نهایی می‌شود (پرسش باز OQ-ARCH-01؛ §۱۱).
     - احتمالاً نتوان گواهی امضای کد Authenticode را با تحریم‌ها تهیه کرد.
     - تمدید گواهی TLS در قطعی اینترنت بین‌الملل.
-    - نسخه‌های پین‌شدهٔ پیش از ۲۰۲۶-۰۶-۰۱ (۱۱ خرداد ۱۴۰۵) که بعداً CVE گرفته‌اند (PgBouncer 1.25.2). سیاست وصلهٔ امنیتی اجباری در بخش ۱۳ آمده است.
-12. این سند **۳۳ تصمیم** (D-01 تا D-33) و **۵۶ ناوردا** (INV-ARCH، INV-API، INV-OPS، INV-SEC، INV-FE، INV-DEV، INV-EDGE) دارد. هر ناوردا محل اجرا و آزمون نام‌دار دارد.
+    - نسخه‌های پین‌شدهٔ پیش از ۲۰۲۶-۰۶-۰۱ (۱۱ خرداد ۱۴۰۵) که بعداً CVE گرفته‌اند. طبق C-06 (پذیرفته) کف‌ها اکنون PostgreSQL 18.7 و PgBouncer 1.26.1 است و وصلهٔ امنیتی بعدی همیشه اجباری است. منبع اجرایی همهٔ پین‌ها `deploy/versions.lock.toml` است.
+12. این سند **۳۵ تصمیم** (D-01 تا D-35) و **۶۶ ناوردا** (INV-ARCH، INV-API، INV-OPS، INV-SEC، INV-FE، INV-DEV، INV-EDGE) دارد. هر ناوردا محل اجرا و آزمون نام‌دار دارد. بخش ۹-۹ نگاشت OWASP ASVS 5.0.0 را دروازهٔ انتشار می‌کند.
 
 ---
 
@@ -62,7 +63,10 @@
 | چرخهٔ عمر درخواست (احراز هویت ← مستأجر ← تراکنش ← outbox)، UnitOfWork، نگاشت خطای پایگاه داده | ۵-۵ |
 | نوع فرایندها، صف کار، زمان‌بند، رله‌گر outbox، Webhook | ۵-۵-ب تا ۵-۱۰ |
 | صفحهٔ کنترل و صفحهٔ داده، کانال کنترل و uplink، مسیریابی مستأجر | ۵-۱۱ |
-| پروفایل‌های استقرار (SaaS مشترک و اختصاصی، On-prem لینوکس، On-prem ویندوز در صورت Q-B، سرور لبه) | ۵-۱۲ و ۵-۱۳ |
+| پروفایل‌های استقرار (SaaS مشترک و اختصاصی، On-prem لینوکس، سرور لبه؛ Windows Server فقط «بعداً») | ۵-۱۲ و ۵-۱۳ |
+| قرارداد حداقلی ماژول گزارش و داشبورد v1 و واگذاری مالکیت آن | ۵-۲۶ |
+| حصار نوشتن مستأجر غیرفعال، حالت مطلوب پایدار و حق استفاده (قرارداد؛ ساخت در بخش هسته) | ۴-۵-ب و ۴-۵-ج |
+| نگاشت OWASP ASVS 5.0.0 به کنترل و آزمون | ۹-۹ |
 | ارتقا و migration اسکیما برای هزاران مستأجر و نصب On-prem | ۵-۱۴ |
 | بیلد آفلاین، زنجیرهٔ تأمین، SBOM، اسکن مجوز، امضا و خط لولهٔ CI | ۵-۱۵ و ۵-۱۶ |
 | مشاهده‌پذیری، پشتیبان و بازیابی، TLS بدون Let's Encrypt، پیکربندی، رازها و کلیدها | ۵-۱۷ تا ۵-۲۱ |
@@ -110,7 +114,9 @@
   - برنامهٔ مستأجر روی `https://{slug}.{APP_DOMAIN}/` است و API آن روی `/api/v1` از همان origin، پس CORS لازم نیست.
   - صندوق PWA روی `/pos/` از همان origin است.
   - پنل مالک روی `https://admin.{OPS_DOMAIN}` است. `{OPS_DOMAIN}` یک دامنهٔ ثبت‌شدهٔ **جدا** است و فقط با VPN یا فهرست مجاز IP باز می‌شود.
-  - پرتال نماینده روی `https://partner.{APP_DOMAIN}` است.
+  - پرتال نماینده روی `https://partner.{APP_DOMAIN}` است (v1.1).
+  - دو مبدأ عمومی صفحهٔ کنترل (09:CR-PLT-12): `https://billing.{APP_DOMAIN}` (پرتال پرداخت اشتراک و callback درگاه) و `https://activate.{APP_DOMAIN}` (فعال‌سازی و check-in نصب‌های On-prem با امضای کلید نصب). هیچ‌کدام کوکی پنل مالک یا مستأجر را نمی‌پذیرد.
+  - **برچسب‌های رزرو (09:CR-PLT-18، RV-ARCH-21):** هیچ slug مستأجری نمی‌تواند یکی از این‌ها باشد: `activate`، `admin`، `api`، `app`، `assets`، `auth`، `billing`، `cdn`، `docs`، `help`، `internal`، `login`، `mail`، `ops`، `partner`، `smtp`، `sso`، `static`، `status`، `support`، `www`، یا با `hk-` یا `xn--` شروع شود. CHECK `tenant_slug_not_reserved` روی `platform.tenant` و آینه‌اش روی `core.tenant.slug` اجرایش می‌کنند. در Caddy مسیرهای میزبان پلتفرم پیش از wildcard مستأجر match می‌شوند.
   - کوکی‌ها `__Host-` هستند و به میزبان محدودند، پس هر مستأجر کوکی جدا دارد.
 - **دلیل:** کوکی‌ها بین مستأجرها جدا می‌مانند و مسیریابی با سرآیند Host ساده است. دامنهٔ جدا برای پنل مالک خطر CSRF و فیشینگ را کم می‌کند و جدایی کامل احراز هویت را ممکن می‌کند.
 - **ردشده:** یک دامنه با مستأجر در مسیر URL (جدایی کوکی از بین می‌رود)؛ پنل مالک زیر همان دامنهٔ اپ.
@@ -131,8 +137,10 @@
   - سپس `set_config` را برای `app.tenant_id`، `app.user_id`، `app.request_id`، `statement_timeout` و `lock_timeout` با `is_local=true` اجرا می‌کند.
   - شنوندهٔ `after_begin` در SQLAlchemy هر تراکنشی را که بدون context شروع شود رد می‌کند (fail-closed).
   - هرگز `SET` سطح نشست به کار نمی‌رود.
+  - **لایهٔ دوم در خود پایگاه داده (RV-ARCH-07):** وضعیت مستأجر در UoW از نمای مسیریابی می‌آید که تا ۳۰ ثانیه کهنه است. پس تریگر سطح دستور `core.tenant_write_fence` روی هر جدول مستأجری وضعیت را از خود `core.tenant` می‌خواند و نوشتن مستأجر غیر `active` را با `25006` رد می‌کند، جز برای مجری‌های فهرست مجاز که پایگاه داده آن‌ها را با `lock_token` یا lease می‌سنجد (۴-۵-ج).
+  - **یک تراکنش، یک مستأجر (R-TX):** تنظیم دوبارهٔ `app.tenant_id` با مقدار دیگر در یک تراکنش رد می‌شود. تنها استثنا مسیر stream دستیار است که چند UoW کوتاه پشت سر هم، هر کدام با یک مستأجر، باز می‌کند (10:C-AS-15).
 - **دلیل:** این روش با PgBouncer در حالت transaction سازگار است. در آزمون این بخش، درج بدون context با خطای RLS رد شد و نوشتن در تراکنش READ ONLY با `25006` شکست خورد.
-- **ردشده:** `SET` سطح نشست؛ thread-local (نشت درخواست به درخواست مثل Nile)؛ بررسی فقط‌خواندنی فقط در کد.
+- **ردشده:** `SET` سطح نشست؛ thread-local (نشت درخواست به درخواست مثل Nile)؛ بررسی فقط‌خواندنی فقط در کد یا فقط از روی کش مسیریابی؛ policy محدودکنندهٔ RLS برای حصار نوشتن (روی `UPDATE` و `DELETE` بی‌صدا «۰ ردیف» برمی‌گرداند).
 - **مرجع:** [۰۷ §۲-۱-۳](../research/07-saas-onprem-platform.md#۲-۱-۳-قواعد-دقیق-rls-که-روی-طراحی-اثر-دارند)، [۰۷ §۲-۵-۳](../research/07-saas-onprem-platform.md#۲-۵-۳-طرح-پیشنهادی-لایسنس-حسابکتاب)
 
 ### D-06 — نقش‌های پایگاه داده؛ نبودِ BYPASSRLS در زمان اجرا
@@ -158,6 +166,8 @@
 - **تصمیم:**
   - جدول‌های `core.job`، `core.job_schedule`، `core.outbox_event` و `core.outbox_delivery` (قرارداد در بخش ۴).
   - برداشتن کار با `FOR UPDATE SKIP LOCKED` توسط `hk_dispatcher` انجام می‌شود. اجرا با `hk_app` و در context مستأجر است. **وضعیت «انجام‌شده» در همان تراکنشِ اثرهای handler commit می‌شود.**
+  - هر نوع کار و هر مشترک ردهٔ مستأجر غیرفعال را اعلام می‌کند: `pause` (پیش‌فرض؛ تا بازگشت مستأجر برداشته نمی‌شود)، `read` (فقط خواندن؛ تکمیل جدا) یا `write` (فهرست مجاز بازبینی‌شده). پس هیچ کاری به‌خاطر فقط‌خواندنی بودن مستأجر به `dead` نمی‌رسد (۵-۶).
+  - fan-out تحویل‌های outbox در پایگاه داده با تریگر انجام می‌شود و تولیدکننده هر aggregate را سریالی می‌کند (۴-۲).
   - `concurrency_key` با ایندکس یکتای جزئی اجرای هم‌زمان را سخت مهار می‌کند (مثلاً ارسال مؤدیان برای یک شناسهٔ حافظه).
   - زمان‌بند نیازی به رهبر ندارد: جلوی اجرای دوباره را `SKIP LOCKED` و پیش‌بردن `next_fire_at` در همان تراکنش می‌گیرند.
   - Valkey هرگز صف یا منبع حقیقت نیست.
@@ -173,7 +183,7 @@
 ### D-09 — کانال کنترل «حالت مطلوب» و کانال گزارش (uplink)
 - **تصمیم:**
   - صفحهٔ کنترل برای هر مستأجر یک `TenantDesiredState` امضاشده (Ed25519) منتشر می‌کند. این سند شامل وضعیت، حق‌ها و سقف‌ها، ماژول‌ها، feature flagها، بسته‌های قواعد و مجوزهای دسترسی پشتیبانی است.
-  - کار `platform-sync` هر سلول این حالت را **می‌کشد** (pull با cursor، هر ۳۰ ثانیه، همراه با «تلنگر» push) و از راه سرویس کاربردی `core` اعمال می‌کند.
+  - کار `platform-sync` هر سلول (ماژول بی‌حالت `platform_link`) این حالت را **می‌کشد** (pull با cursor، هر ۳۰ ثانیه، همراه با «تلنگر» push) و با `core.apply_desired_state` اعمال می‌کند. نسخهٔ اعمال‌شده و حق‌ها در `core.tenant_desired_state` و `core.tenant_entitlement` پایدارند (۴-۵-ب).
   - در On-prem همین سند داخل فایل لایسنس یا فایل امضاشدهٔ به‌روزرسانی حالت می‌آید.
   - uplink مسیر برعکس است: مشترک `uplink` در outbox، رویدادهای مصرف (برای قیمت‌گذاری Q-H)، سلامت، آمار مؤدیان و فهرست ورود را دسته‌ای و idempotent به صفحهٔ کنترل می‌فرستد.
 - **دلیل:** SaaS و On-prem یک سازوکار دارند. قطع صفحهٔ کنترل کار مستأجر را نمی‌خواباند. صفحهٔ کنترل هم دسترسی پایگاه داده‌ای به دادهٔ مالی ندارد.
@@ -181,13 +191,13 @@
 - **مرجع:** [۰۷ §۲-۷-۲](../research/07-saas-onprem-platform.md#۲-۷-۲-فهرست-کامل-ماژولهای-پنل-مالک-پیشنهادی-با-اولویت)، [۰۷ §۲-۵-۳](../research/07-saas-onprem-platform.md#۲-۵-۳-طرح-پیشنهادی-لایسنس-حسابکتاب)
 
 ### D-10 — چهار پروفایل استقرار با یک کد
-- **تصمیم:** `HK_DEPLOYMENT ∈ {saas, onprem, edge, dev, test}`. جزئیات در ۵-۱۲ و ۵-۱۳ آمده است.
+- **تصمیم:** `HK_DEPLOYMENT ∈ {saas, onprem, edge, dev, test}`. جزئیات در ۵-۱۲ و ۵-۱۳ آمده است. طبق تصمیم صاحب محصول (دور دوم) سرور On-prem در v1 فقط لینوکس (بستهٔ Docker) است و ردیف ویندوز فقط طرح آینده است.
 
   | پروفایل | زیرساخت |
   |---|---|
   | SaaS | RKE2 برای لایه‌های بی‌حالت؛ PostgreSQL با Patroni روی VM؛ دو ارائه‌دهنده و دو شهر |
   | On-prem لینوکس | بستهٔ `.hkpkg` با Docker Compose و `hkctl`؛ بدون PgBouncer؛ Valkey اختیاری؛ ذخیره‌ساز فایل محلی؛ کلید محلی |
-  | On-prem ویندوز (فقط اگر Q-B «بله») | نصب بومی با PostgreSQL ویندوزی، Python جاسازی‌شده، سرویس ویندوز، بدون Docker و بدون Valkey |
+  | On-prem ویندوز (بعداً، در صورت نیاز؛ در v1 نیست) | نصب بومی با PostgreSQL ویندوزی، Python جاسازی‌شده، سرویس ویندوز، بدون Docker و بدون Valkey |
   | Edge | Compose روی مینی‌PC |
 
 - **دلیل:** RKE2 نصب air-gap رسمی و rolling update دارد. پایگاه داده روی VM کنترل کامل pgBackRest و نقش‌ها را می‌دهد. On-prem باید ساده و تک‌سروری باشد.
@@ -201,7 +211,7 @@
 
 ### D-11 — سرور لبهٔ فروشگاه = همان کد با نقش `edge` و پایگاه دادهٔ جزئی
 - **تصمیم:**
-  - سرور لبه در شبکهٔ محلی فروشگاه قرار می‌گیرد: یک مینی‌PC، یا سرور ویندوزی اگر Q-B «بله» شود.
+  - سرور لبه در شبکهٔ محلی فروشگاه قرار می‌گیرد: یک مینی‌PC لینوکسی (سرور ویندوزی فقط اگر پروفایل Windows Server بعداً اضافه شود).
   - همان اسکیما را دارد، ولی فقط این داده‌ها را نگه می‌دارد: کاتالوگ و قیمت (کپی خواندنی)، اشخاص لازم، میز و سفارش باز، شیفت، دستگاه‌ها و صف فرمان‌ها.
   - برای پایانه‌های فروشگاه مرجع عملیاتی است: میزهای مشترک، چاپ ایستگاه و KDS.
   - فرمان‌های پایانه‌ها را **با امضا و `device_seq` اصلی خودشان** به ابر رله می‌کند. پس دریافت در ابر برای «پایانهٔ مستقیم» و «پایانه از راه لبه» یکسان است.
@@ -226,6 +236,8 @@
   - همهٔ فایل‌های قابل‌نصب یک «بستهٔ امضاشدهٔ HK» (HKSB v1) هستند: zip با `manifest.json`، `manifest.sig`، `keyring.json` و `payload/…`. انواع: `install` (`.hkpkg`)، `update` (`.hku`)، `rules` (`.hkrules`)، `export` (`.hkx`)، `license` (`.lic`) و `state`.
   - امضای `manifest.sig` با کلید برخط هدف است. کلید برخط در `keyring.json` آمده و آن فایل را دست‌کم ۲ از ۳ کلید ریشهٔ Ed25519 امضا کرده‌اند. کلیدهای ریشه آفلاین‌اند و با Shamir ۳ از ۵ نگه داشته می‌شوند. فقط کلیدهای عمومی ریشه در کد ثابت‌اند.
   - نسخهٔ keyring یکنواخت بالا می‌رود (حفاظت از برگشت).
+  - **امضاکنندهٔ نصب (09:CR-PLT-03):** فایل‌هایی که خود نصب On-prem می‌سازد (`.hkreq`، `.hkusage`، `.hkx` صادرشده از On-prem) HKSB نوع `state` یا `export` با `signer.kind = installation` هستند. زنجیرهٔ اعتماد: ریشه ← کلید `license` ← `.lic` که `binding.install_pubkey` را دارد ← فایل نصب. این فایل‌ها «نامعتمد»ند و فقط هویت فرستنده را ثابت می‌کنند (۵-۱۸-۴).
+  - **نوع `hif` با لنگر کلید نشست (08:CR-MG06):** فایل میانی مهاجرت را عامل روی ماشین مشتری می‌سازد، پس نمی‌تواند با keyring ریشه امضا شود. راستی‌آزمای HKSB برای نوع `hif` لنگر اعتماد را «کلید عمومی نشست عامل» می‌گیرد که سرور هنگام آغاز نشست مهاجرت ثبت کرده است. نشست منقضی یا کلید دیگر یعنی رد.
 - **دلیل:** تاریخ انتشار در خود نسخه است، پس با `updates_until` لایسنس مقایسه‌پذیر است. یک قالب و یک کد راستی‌آزمایی برای پنج نوع فایل داریم. چرخش کلید بدون انتشار نسخهٔ جدید ممکن است.
 - **ردشده:** SemVer (تاریخ انتشار را نمی‌گوید)؛ قالب جدا برای هر نوع فایل؛ کلید امضای یگانه در کد.
 - **مرجع:** [۰۷ §۲-۵-۳](../research/07-saas-onprem-platform.md#۲-۵-۳-طرح-پیشنهادی-لایسنس-حسابکتاب)، [۰۷ §۲-۳](../research/07-saas-onprem-platform.md#۲-۳-پشتیبانگیری-بازیابی-هر-مستأجر-و-جابهجایی-saas-و-on-prem)
@@ -237,7 +249,7 @@
   - هر انتشار فقط expand و data دارد. contract دست‌کم دو انتشار بعد و پس از برقراری پیش‌شرط‌ها اجرا می‌شود: backfill کامل در همهٔ سلول‌ها، و پایین‌ترین نسخهٔ On-prem پشتیبانی‌شده دیگر به ستون قدیم نیاز نداشته باشد.
   - downgrade وجود ندارد. راه برگشت، بازیابی پشتیبانی است که درست پیش از ارتقا گرفته شده.
   - در SaaS، «هماهنگ‌کنندهٔ انتشار» در صفحهٔ کنترل سلول‌ها را حلقه‌به‌حلقه جلو می‌برد.
-  - در On-prem، `hkctl` پشتیبان می‌گیرد، migration را اجرا و مقادیر کنترلی را مقایسه می‌کند. هر خطا یعنی برگشت خودکار.
+  - در On-prem، `hkctl` سرویس‌ها را متوقف و تخلیه می‌کند، نقطهٔ بازیابی نام‌دار و snapshot مقادیر کنترلی می‌گیرد، migration را اجرا و مقادیر کنترلی را مقایسه می‌کند. هر خطا یعنی برگشت خودکار به همان نقطهٔ نام‌دار (۵-۱۴-۳).
 - **دلیل:** مدل Pool یک migration برای همهٔ مستأجرها دارد. مشتری On-prem ممکن است چند نسخه عقب باشد. migration پایگاه داده همیشه برگشت‌پذیر نیست.
 - **ردشده:** downgrade Alembic (برای دادهٔ حسابداری خطرناک است)؛ migration جدا برای هر مستأجر.
 - **مرجع:** [۰۷ §۲-۲](../research/07-saas-onprem-platform.md#۲-۲-migration-و-نسخهها)
@@ -268,7 +280,7 @@
 - **تصمیم:**
   - **دامنهٔ عمومی SaaS:** گواهی wildcard از دست‌کم دو CA تجاری که از ایران قابل‌خرید باشند. هرجا CA از ACME (با EAB و DNS-01 از راه API DNS ایرانی) پشتیبانی کند، صدور خودکار است. Caddy چند صادرکننده را به‌ترتیب fallback امتحان می‌کند. تمدید از ۵۰٪ عمر گواهی شروع می‌شود و ورود دستی هم ممکن است.
   - **داخلی:** PKI در OpenBao با cert-manager، گواهی ۳۰ روزه و mTLS تا PostgreSQL با `sslmode=verify-full`.
-  - **On-prem در LAN:** CA داخلی Caddy با ریشهٔ ده‌ساله و برگ کوتاه‌عمر خودکار. ریشه هنگام جفت‌شدن به کلاینت‌ها داده می‌شود.
+  - **On-prem در LAN:** CA داخلی Caddy با ریشهٔ ده‌ساله‌ای که `nameConstraints` بحرانی دارد و فقط برای نام‌ها و بازهٔ IP همین نصب معتبر است، با EKU فقط `serverAuth` و برگ کوتاه‌عمر خودکار. ریشه فقط درون پاسخ امضاشدهٔ جفت‌شدن به کلاینت‌ها داده می‌شود و اثر انگشتش از کانالی جدا از شبکهٔ محلی می‌آید (۵-۱۹).
   - **اختیاری:** «حالت نام عمومی LAN» (`*.{install_id}.lan.{APP_DOMAIN}`) برای نصب‌هایی که گاه به اینترنت دسترسی دارند.
 - **دلیل:**
   - Let's Encrypt از فهرست سفید حذف شد.
@@ -316,7 +328,7 @@
   - **مرورگر:** کوکی نشست `__Host-hk_session` (opaque، ۲۵۶ بیت، hash آن در پایگاه داده و کش در Valkey) و CSRF با double-submit (`__Host-hk_csrf` همراه سرآیند `X-HK-CSRF`).
   - **API شخص ثالث:** کلید `hk_<env>_<base32>` که hash می‌شود، با scope از رشته‌های مجوز.
   - **دستگاه صندوق:** جفت‌شدن با کد ۶ رقمی یا QR. جفت‌کلید روی دستگاه ساخته می‌شود و امضا `ecdsa-p256` (WebCrypto non-extractable یا Android Keystore) یا `ed25519` (Rust و keyring سیستم‌عامل) است. توکن یک‌ساعته با امضای challenge گرفته می‌شود.
-  - **کاربر روی صندوق:** PIN برای همان دستگاه. در حالت آفلاین با hash نوع argon2id از کش رمزشده بررسی می‌شود.
+  - **کاربر روی صندوق:** PIN برای هر **عضویت** (`core.member_pin`)، که فقط روی دستگاه فعال همان مستأجر و فقط برای عضوی که روی آن پایانه مجوز `pos.session.open` دارد پذیرفته می‌شود (02:۱۳.۱۶، پذیرفته). امنیت با «PIN برای هر دستگاه» برابر است و مدیریت PIN کارمندِ چند صندوق ساده‌تر است. در حالت آفلاین هر دستگاه تأییدکنندهٔ جدای خود را دارد: hash نوع argon2id در کش رمزشده.
   - **کارکنان پلتفرم:** OIDC با Keycloak و WebAuthn اجباری.
   - جدول‌ها و endpointهای کاربر و نشست مال بخش هسته‌اند.
 - **دلیل:** Ed25519 در Android Keystore فقط در نسخه‌های جدید اندروید (KeyMint، حدود API 33) هست و در WebCrypto WebViewهای قدیمی هم نیست. ECDSA P-256 هم در Keystore از API 23 و هم در WebCrypto همه‌جا وجود دارد. سرور هر دو را می‌پذیرد.
@@ -381,7 +393,7 @@
 - **دلیل:**
   - SDK کارتخوان‌ها Java یا Kotlin است و پلاگین Capacitor مستقیم‌ترین مسیر است.
   - Google Play در دسترس نیست.
-  - کارتخوان‌های PSP معمولاً برنامه را فقط با امضا یا فروشگاه خود PSP نصب می‌کنند. این باید با Q-G تأیید شود.
+  - کارتخوان‌های PSP معمولاً برنامه را فقط با امضا یا فروشگاه خود PSP نصب می‌کنند. این با بررسی دستگاه‌های پایلوت تأیید می‌شود (پرسش باز OQ-ARCH-01؛ §۱۱). پاسخ Q-G صاحب محصول دربارهٔ دادهٔ نمونهٔ مهاجرت است و این پرسش سخت‌افزاری را پوشش نمی‌دهد.
 - **ردشده:** Tauri mobile (اکوسیستم پلاگین کم‌عمق‌تر و toolchain NDK)؛ برنامهٔ بومی Kotlin (کد UI دوم)؛ TWA (به Chrome نیاز دارد و SDK بومی ندارد)؛ Flutter و React Native (Vue نیستند).
 - **مرجع:** [۰۵ §۲-۵-۱](../research/05-iran-banking-cheques-payments.md#۲-۵-۱-واقعیتها)، [۰۶ §۷-۱۱](../research/06-feature-benchmark.md#۷-۱۱-موبایل)
 
@@ -390,7 +402,7 @@
   - **ردهٔ A** (وب و پنل): Chrome و Edge ≥ ۱۱۱، Firefox ≥ ۱۲۸، Safari ≥ ۱۶٫۴. این کمینهٔ Tailwind 4 است.
   - **ردهٔ B** (فقط `apps/pos`): Chromium یا WebView ≥ ۸۸. این build هدف `chrome88` دارد و از `@vitejs/plugin-legacy` استفاده می‌کند. CSS آن یک گام پس‌پردازش دارد: صاف کردن `@layer` با `@csstools/postcss-cascade-layers`، و تبدیل `color-mix` و `oklch` به رنگ ثابت با Lightning CSS.
   - دستگاه زیر کمینه پشتیبانی نمی‌شود و «حالت همراه» دارد: برنامهٔ صندوق روی دستگاه دیگر اجرا می‌شود و کارتخوان مستقل است.
-  - کمینهٔ نهایی پس از بررسی دستگاه‌های پایلوت (Q-G) ثبت می‌شود.
+  - کمینهٔ نهایی پس از بررسی دستگاه‌های پایلوت ثبت می‌شود (OQ-ARCH-01). تا آن زمان ۸۸ کمینهٔ موقت است.
 - **دلیل:** کارتخوان‌های اندرویدی بدون Google Play معمولاً WebView قدیمی دارند. Capacitor خودش کمینهٔ ۶۰ دارد، ولی خروجی Tailwind 4 در WebView قدیمی خراب می‌شود.
 - **ردشده:** پایین آوردن کمینهٔ کل محصول (طراحی را فدا می‌کند)؛ GeckoView در اپ (حجم و پیچیدگی؛ برای «بعداً» ثبت شد).
 
@@ -436,7 +448,14 @@
   4. `tenant_id` را خودش با `core.current_tenant_id()` مقایسه کند.
   5. آزمون منفی بین‌مستأجری داشته باشد.
 
-  نمونهٔ مجاز احتمالی: نوشتن زنجیرهٔ ممیزی در بخش هسته. گزارش سنگین روی replica اجرا می‌شود یا در جدول تجمیعی RLS‌دار که ماژول گزارش با job پر می‌کند.
+  گزارش سنگین روی replica اجرا می‌شود یا در جدول تجمیعی RLS‌دار که ماژول گزارش با job پر می‌کند.
+
+  **فهرست مجاز v1** (`deploy/ci/secdef-allowlist.toml`؛ هر تابع برچسب `HK_DEFINER_REVIEWED:` دارد و `core.security_lint()` پنج شرط را می‌سنجد؛ پذیرفته در 03:C-L06 و 05:CR-C04):
+  - **core** (مالک `hk_core_definer`): `auth_resolve_login`، `auth_resolve_api_key`، `auth_resolve_token`، `member_invite`، `device_revoke_sessions`، `number_next`، `number_reserve_range`، `number_record_external`، `number_void`، `number_void_range`، `number_close_reservation`، `apply_desired_state`، `provision_tenant`، و حصار و تخلیهٔ ۴-۵-ج (`tenant_write_fence`؛ `tenant_write_drain` با مالک جدای عضو `pg_read_all_stats`).
+  - **core** (مالک `hk_audit_writer`): `audit_seal`، `audit_checkpoint_create`.
+  - **ledger** (مالک `hk_ledger_definer`): `bucket_from_lines`، `rebuild_balance_buckets`، `compact_balance_buckets`، `fiscal_period_history`.
+  - **inventory** (مالک `hk_inventory_definer`): `stock_move_after`، `serial_move_after`، `fifo_take`، `pool_acquire`، `repost_pool`، `valuate`، `add_cost_adjustment`، `create_checkpoint`، `rebuild_derived`، `verify_pool_replay`.
+  - هر تابع تازه یا هر تغییر امضا بازبینی دونفرهٔ امنیتی و آزمون منفی بین‌مستأجری لازم دارد.
 - **مرجع:** [۰۷ §۲-۱-۳](../research/07-saas-onprem-platform.md#۲-۱-۳-قواعد-دقیق-rls-که-روی-طراحی-اثر-دارند)
 
 ### D-33 — رویداد بی‌درنگ با SSE
@@ -445,7 +464,25 @@
   - fan-out در SaaS با Valkey pub/sub و در On-prem درون‌فرایندی است.
   - `Last-Event-ID` تا ۵ دقیقه پشتیبانی می‌شود.
   - تحویل پایدار همیشه از راه outbox است.
+  - **پاسخ جریانی دستیار (10:C-AS-05):** `POST /api/v1/assistant/threads/{id}/messages` پاسخ `text/event-stream` می‌دهد (SSE روی POST، جدا از کانال اعلان). Caddy برای همین مسیر `flush_interval -1` دارد. هماهنگ‌کننده چند UoW کوتاه پشت سر هم باز می‌کند (R-TX).
 - **ردشده:** WebSocket (پیچیدگی پروکسی و CSRF؛ مسیر نوشتن REST است)؛ push موبایل با FCM (در ایران قابل‌اتکا نیست).
+
+### D-34 — «اپ ویندوز» و «اپ اندروید» = یک پوسته با دو حالت (صندوق و حسابداری)
+- **زمینه (RV-X3-14):** تصمیم دستگاه‌های صاحب محصول چهار هدف دارد: «وب و موبایل (PWA)، صندوق آفلاین، اپ ویندوز، اپ اندروید». اپ‌های ویندوز و اندروید جدا از صندوق آمده‌اند. کاربری که از هلو یا سپیدار دسکتاپی می‌آید یک برنامهٔ نصب‌شدنی حسابداری روی ویندوز انتظار دارد. نسخهٔ پیشین این سند پوسته‌های Tauri و Capacitor را فقط برای صندوق تعریف کرده بود و این برداشت را جایی ثبت نکرده بود.
+- **تصمیم (برداشت این بخش؛ تأیید با صاحب محصول در OQ-ARCH-02):**
+  - همان پوستهٔ Tauri (ویندوز) و Capacitor (اندروید) **دو حالت** دارد که هنگام جفت‌شدن یا ورود انتخاب می‌شود:
+    - **صندوق:** `apps/pos` بسته‌بندی‌شده در خود اپ، کاملاً آفلاین، با پل سخت‌افزار (۵-۲۴).
+    - **حسابداری:** `apps/web` که از مبدأ مستأجر (`https://{slug}.{APP_DOMAIN}` یا میزبان On-prem) بار می‌شود. پوسته فقط همان مبدأ و مبدأهای عمومی پلتفرم را در allowlist ناوبری دارد. برخط است (ثبت سند برخط است؛ ۵-۲۳-۱)، با کش خواندنی PWA. پوسته چاپ مستقیم A4 و حرارتی، ذخیرهٔ فایل خروجی Excel و PDF، auto-start و به‌روزرسانی امضاشده را اضافه می‌کند.
+  - هر دو حالت یک نصب‌کننده، یک کانال به‌روزرسانی (۵-۲۴-۴) و یک خط CI دارند. حالت حسابداری کد UI دوم ندارد.
+  - PWA قابل‌نصب برای حسابداری روی همهٔ سکوها باقی می‌ماند. اپ‌ها جایگزینش نیستند، مکملش هستند.
+  - **فاز:** حالت صندوق v1. حالت حسابداری در پوستهٔ ویندوز v1، چون فقط یک پنجرهٔ دوم با allowlist مبدأ است، و در پوستهٔ اندروید v1 (flavorهای `direct`، `bazaar` و `myket`؛ نه `psp-*`).
+- **دلیل:** هزینه کم است (همان پوسته و همان کد UI)، انتظار مشتری مهاجر را برمی‌آورد، و اپ دو هدف تصمیم صاحب محصول را بدون برنامهٔ سوم پوشش می‌دهد.
+- **ردشده:** برنامهٔ دسکتاپ بومی جدا برای حسابداری (کد UI دوم)؛ اپ فقط-صندوق بدون ثبت این برداشت.
+
+### D-35 — مالکیت ماژول `reports`
+- **زمینه (RV-X3-06):** ماژول `reports` در لایهٔ L7 و اسکیمای `reports` در DAG هست و چهار بخش تحویل‌های v1 را به آن سپرده‌اند: داشبورد، Pivot و فیلتر ذخیره‌شده، خروجی Excel و PDF گزارش‌های غیردفتری، و بخش `reports` مانیفست بستهٔ صنفی. ولی هیچ بخشی مالک آن نبود و اسکیمایش خالی است.
+- **تصمیم:** این بخش قرارداد حداقلی v1 را در ۵-۲۶ تعریف می‌کند. ساخت جدول‌ها، SQL و آزمون به **بخش طراحی تازهٔ ۱۱ (گزارش و داشبورد؛ `docs/design/11-reports.md` و `sql/55_reports.sql`)** واگذار می‌شود که پیش از انجماد v1 نوشته می‌شود (درخواست به یکپارچه‌ساز در §۱۳). تا آن زمان ۵-۲۶ قرارداد الزام‌آور است.
+- **ردشده:** پخش کردن داشبورد و گزارش‌ساز بین بخش‌های تجاری (هر کدام موتور جدا می‌ساخت)؛ گذاشتن آن در `core` (core در L0 است و نمی‌تواند ویوهای L3 تا L6 را بخواند).
 
 ---
 
@@ -539,8 +576,8 @@
 
 | جزء | نسخه | انتشار | مجوز | محل |
 |---|---|---|---|---|
-| PostgreSQL | 18.4 | 2026-05-14 | PostgreSQL | همه |
-| PgBouncer | 1.25.2 | 2026-05-08 | ISC | SaaS (هشدار CVE در بخش ۱۳، بند C-06) |
+| PostgreSQL | 18.7 (کف؛ وصلهٔ امنیتی C-06) | پس از 2026-06 | PostgreSQL | همه |
+| PgBouncer | 1.26.1 (کف؛ 1.25.2 به‌خاطر CVE کنار گذاشته شد، C-06) | 2026-10 | ISC | SaaS |
 | pgBackRest | 2.58.0 | 2026-01-19 | MIT | SaaS و On-prem لینوکس |
 | Patroni / etcd | 4.1.3 / 3.6.11 | 2026-05 | MIT / Apache-2.0 | SaaS |
 | Valkey | 8.1.7 | 2026-05-06 | BSD-3 | SaaS (On-prem اختیاری) |
@@ -558,7 +595,7 @@
 | Forgejo (LTS) | 15.0.2 | 2026-05-12 | GPL-3.0+ | فقط داخلی؛ ابزار، نه محصول |
 | Harbor / Verdaccio / devpi-server | 2.15.1 / 6.7.2 / 6.20.1 | 2026-05 | Apache-2.0 / MIT / MIT | |
 | Trivy / Syft / cosign / osv-scanner / oasdiff / gitleaks / squawk-cli | 0.70.0 / 1.44.0 / 2.6.3 / 2.3.8 / 1.18.1 / 8.30.1 / 2.55.0 | 2026 | Apache-2.0 / Apache-2.0 / Apache-2.0 / Apache-2.0 / Apache-2.0 / MIT / Apache-2.0-or-MIT | |
-| Inno Setup (فقط اگر Q-B «بله») | 6.x | — | مجوز Inno (آزاد برای تجاری) | WiX v6 به‌خاطر «Open Source Maintenance Fee» رد شد |
+| Inno Setup (فقط اگر پروفایل Windows Server بعداً اضافه شود) | 6.x | — | مجوز Inno (آزاد برای تجاری) | WiX v6 به‌خاطر «Open Source Maintenance Fee» رد شد |
 
 ---
 
@@ -596,7 +633,11 @@ CREATE TRIGGER trg_idem_guard_update BEFORE UPDATE ON core.idempotency_key
 -- هنگام COMMIT: کلیدی که پاسخ ذخیره‌شده ندارد commit نمی‌شود (HK_IDEMPOTENCY_INCOMPLETE)
 CREATE CONSTRAINT TRIGGER trg_idem_completed AFTER INSERT ON core.idempotency_key
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION core.idem_assert_completed();
--- hk_app: SELECT, INSERT, UPDATE.  hk_dispatcher: SELECT و DELETE (پاک‌سازی ردیف‌های منقضی) با policy مختص خودش.
+-- بدنهٔ بازپخش هرگز راز یک‌بارنمایش ندارد (RV-ARCH-04، INV-SEC-07)
+CREATE TRIGGER trg_no_secret BEFORE INSERT OR UPDATE OF response_body ON core.idempotency_key
+  FOR EACH ROW EXECUTE FUNCTION core.idem_no_secret();
+-- hk_app: SELECT, INSERT, UPDATE.  hk_dispatcher: فقط SELECT (tenant_id, id, expires_at) و DELETE (پاک‌سازی ردیف‌های منقضی)
+-- با policy مختص خودش.  hk_readonly: همهٔ ستون‌ها جز response_body و response_headers (R-GRANT).
 ```
 
 - `core.idem_guard_update()` دو حالت را با `HK_IMMUTABLE` رد می‌کند: `UPDATE` پس از پر شدن `response_status`، و تغییر `tenant_id`، `principal_id`، `idem_key` یا `request_hash`.
@@ -606,6 +647,11 @@ CREATE CONSTRAINT TRIGGER trg_idem_completed AFTER INSERT ON core.idempotency_ke
   - اگر اولی rollback شود، دومی از نو اجرا می‌شود.
   - هیچ حالت «در حال اجرا»ی ماندگاری لازم نیست و crash هرگز کلید نیمه‌کاره باقی نمی‌گذارد.
 - **نگهداری:** `expires_at` برای کلاینت وب ۲۴ ساعت و برای کلید API، دستگاه و bulk ۷ روز است (پیکربندی). کار سیستمی `maintenance.purge_idempotency` هر ساعت ردیف‌های منقضی را پاک می‌کند.
+- **پاسخ دارای راز هرگز ذخیره نمی‌شود (RV-ARCH-04، INV-SEC-07):**
+  - مسیری که رازی را فقط یک بار نشان می‌دهد `hk_route(returns_secret=True)` دارد: ساخت webhook، چرخش راز، ساخت کلید API و حساب سرویس، و صدور کد ثبت دستگاه.
+  - چنین مسیری بدنهٔ **بی‌راز** را ذخیره می‌کند: همان منبع بدون فیلد راز، به‌اضافهٔ `"secret_shown_once": true` و `resource_type`/`resource_id`. بازپخش همین بدنه را با `Idempotent-Replayed: true` برمی‌گرداند. کلاینتی که پاسخ اول را گم کرده راز را می‌چرخاند؛ راز هرگز دوباره نمایش داده نمی‌شود.
+  - تریگر `core.idem_no_secret` هر `response_body` را که مسیری رازگونه دارد (`secret`، `token`، `password`، `pin`، `otp`، `api_key`، `private_key`، `enrollment_code` و `*_secret`/`*_token`) با `HK_IDEMPOTENCY_SECRET` رد می‌کند. این خطا یعنی باگ برنامه و به `500 core.internal.invariant` نگاشت می‌شود.
+  - دسترسی: `hk_dispatcher` فقط `(tenant_id, id, expires_at)` را برای پاک‌سازی می‌خواند و `hk_readonly` همهٔ ستون‌ها جز `response_body` و `response_headers` را (`export_table_registry.secret_columns`). پس راز نه در پاسخ ذخیره‌شده است، نه در پشتیبان، و نه از راه نقش‌های پشتیبانی دیده می‌شود.
 
 ### ۴-۲. `core.outbox_event` و `core.outbox_delivery` — رویداد دامنه با تحویل جدا برای هر مشترک
 
@@ -629,6 +675,9 @@ CREATE TABLE core.outbox_event (
 SELECT core.enable_tenant_rls('core.outbox_event');
 CREATE TRIGGER trg_outbox_event_no_update   BEFORE UPDATE ON core.outbox_event FOR EACH ROW EXECUTE FUNCTION core.forbid_mutation();
 CREATE TRIGGER trg_outbox_event_guard_delete BEFORE DELETE ON core.outbox_event FOR EACH ROW EXECUTE FUNCTION core.outbox_event_guard_delete();
+-- قفل aggregate و سپس تخصیص seq (ترتیب commit-safe؛ RV-ARCH-02)، و ساخت ردیف‌های تحویل در پایگاه داده (R-OUTBOX)
+CREATE TRIGGER trg_order  BEFORE INSERT ON core.outbox_event FOR EACH ROW EXECUTE FUNCTION core.outbox_event_order();
+CREATE TRIGGER trg_fanout AFTER  INSERT ON core.outbox_event FOR EACH ROW EXECUTE FUNCTION core.outbox_fanout();
 
 CREATE TABLE core.outbox_delivery (
   tenant_id        uuid NOT NULL,
@@ -654,9 +703,20 @@ CREATE INDEX outbox_delivery_order ON core.outbox_delivery (subscriber, tenant_i
 ```
 
 - `core.outbox_event_guard_delete()` حذف را فقط وقتی اجازه می‌دهد که `current_user = 'hk_dispatcher'` باشد **و** همهٔ تحویل‌های رویداد `done` باشند. در غیر این صورت `HK_IMMUTABLE` می‌دهد. رویدادها ۹۰ روز پس از تحویل کامل پاک می‌شوند (پیکربندی).
-- `OutboxWriter` در `UnitOfWork` هم رویداد و هم یک ردیف تحویل برای هر مشترک ثبت‌شدهٔ آن نوع رویداد را **در همان تراکنش** می‌نویسد. پس «رویداد بدون مشترک» یا «تحویل بدون رویداد» ممکن نیست.
+- **fan-out در پایگاه داده (R-OUTBOX، RV-IT-06):**
+  - `OutboxWriter` در `UnitOfWork` **فقط** `core.outbox_event` را درج می‌کند و هرگز ردیف تحویل نمی‌سازد. درج تحویل از کد به `23505` روی `outbox_delivery_pkey` می‌خورد، چون تریگر آن را پیش‌تر ساخته است.
+  - تریگر `AFTER INSERT` به نام `core.outbox_fanout` در **همان تراکنش** برای هر مشترک فعالِ منطبق در کاتالوگ `core.event_subscriber` و `core.event_subscription` یک ردیف `pending` می‌سازد. مشترکی که `requires_webhook_endpoint` دارد فقط وقتی تحویل می‌گیرد که endpoint فعالِ منطبق باشد.
+  - کاتالوگ با migration از `ModuleSpec.subscriptions` همگام می‌شود و `hk lint events` برابری آن دو را می‌سنجد.
+  - پس «رویداد بدون تحویل» حتی با باگ پایتون ممکن نیست، و «تحویل بدون رویداد» را FK می‌گیرد.
+- **ترتیب commit-safe برای هر aggregate (RV-ARCH-02، INV-OPS-02):**
+  - `seq` در لحظهٔ درج تخصیص می‌یابد، نه در commit. شرط `NOT EXISTS` در claim هم تحویلِ commitنشدهٔ کوچک‌تر را نمی‌بیند. اگر چیزی جلوی آن را نگیرد، رویداد `seq=8` پیش از `seq=7` همان aggregate پردازش می‌شود.
+  - پس **تولیدکننده** هر aggregate را سریالی می‌کند. تریگر `BEFORE INSERT` به نام `core.outbox_event_order` پیش از تخصیص `seq` قفل `pg_advisory_xact_lock(<کلاس OUTH>, hash(tenant_id, aggregate_id))` را می‌گیرد و `seq` را **پس از** قفل از نو تخصیص می‌دهد.
+  - تولیدکنندهٔ دوم همان aggregate تا commit یا rollback اولی منتظر می‌ماند. پس هر رویداد commitشده با `seq = s` یعنی همهٔ رویدادهای کوچک‌تر همان aggregate پیش‌تر commit یا rollback شده‌اند، و claim هرگز از روی رویداد در جریان نمی‌پرد.
+  - `OutboxWriter` رویدادهای بافرشده را پایدار بر پایهٔ `(aggregate_id، ترتیب ثبت)` درج می‌کند تا ترتیب گرفتن قفل‌ها ثابت بماند. بن‌بست نادرِ باقی‌مانده `40P01` است که UoW خودکار تکرار می‌کند.
+  - هزینه: دو تراکنش هم‌زمان روی **یک** aggregate سریالی می‌شوند. برای یک سند همین رفتار مطلوب است.
+  - آزمون: `10_core_test` «T20 second producer of the same aggregate waits for the first to commit» و «T20 commit order equals seq order per aggregate» (دو نشست dblink)، و `tests/db/test_outbox.py::test_two_connections_seq_equals_commit_order` (psycopg).
 - **محتوای payload:** رویدادها شناسه‌محورند. payload هرگز راز، کد ملی کامل، شماره کارت یا متن آزاد حساس ندارد. دلیل: `hk_dispatcher` برای پاک‌سازی به این جدول دسترسی خواندن دارد و webhook و uplink از همین payloadها ساخته می‌شوند. `hk lint events` روی اسکیماهای `contracts.events` نام فیلدهای ممنوع را بررسی می‌کند.
-- چرا جدول تحویل جدا داریم و cursor نه؟ ترتیب `seq` با ترتیب commit یکی نیست. cursor ممکن است رویدادی را رد کند که دیرتر commit شده. تحویل جدا با `SKIP LOCKED` این مشکل را ندارد.
+- چرا جدول تحویل جدا داریم و cursor نه؟ ترتیب سراسری `seq` با ترتیب commit یکی نیست، چون قفل تولیدکننده فقط درون هر aggregate است. cursor سراسری ممکن است رویدادی را رد کند که دیرتر commit شده. تحویل جدا با `SKIP LOCKED` این مشکل را ندارد، و ترتیب درون هر aggregate را قفل بالا تضمین می‌کند.
 
 ### ۴-۳. `core.job` و `core.job_schedule` — صف کار و زمان‌بندی مستأجری
 
@@ -721,10 +781,11 @@ CREATE POLICY dispatcher_purge ON core.idempotency_key AS PERMISSIVE FOR ALL   T
 CREATE POLICY dispatcher_read ON core.tenant          AS PERMISSIVE FOR SELECT TO hk_dispatcher USING (true);
 GRANT SELECT, INSERT, UPDATE ON core.job TO hk_dispatcher;      -- INSERT: کار حاصل از زمان‌بند
 GRANT SELECT, UPDATE ON core.job_schedule, core.outbox_delivery TO hk_dispatcher;
-GRANT SELECT, DELETE ON core.outbox_event, core.idempotency_key TO hk_dispatcher;
+GRANT SELECT (tenant_id, id, occurred_at), DELETE ON core.outbox_event TO hk_dispatcher;   -- فقط کلید و زمان (RV-ARCH-04/09)
+GRANT SELECT (tenant_id, id, expires_at),  DELETE ON core.idempotency_key TO hk_dispatcher;
 GRANT DELETE ON core.outbox_delivery TO hk_dispatcher;
 GRANT SELECT (id, slug, status) ON core.tenant TO hk_dispatcher;
-GRANT SELECT, INSERT, UPDATE ON core.job, core.job_schedule, core.outbox_delivery TO hk_app;
+GRANT SELECT, INSERT, UPDATE ON core.job, core.job_schedule, core.outbox_delivery TO hk_app;   -- INSERT تحویل فقط از تریگر fan-out
 GRANT SELECT, INSERT ON core.outbox_event TO hk_app;
 ```
 
@@ -802,7 +863,8 @@ CREATE TABLE core.system_task_run (
   detail      jsonb,
   PRIMARY KEY (task, fire_at),
   CHECK ((finished_at IS NULL) = (outcome IS NULL))
-);   -- hk_dispatcher: SELECT, INSERT, UPDATE.  hk_app: هیچ.
+);   -- hk_dispatcher: SELECT, INSERT, UPDATE و DELETE (فقط پاک‌سازی).  hk_app: هیچ.
+CREATE INDEX system_task_run_finished ON core.system_task_run (finished_at) WHERE finished_at IS NOT NULL;
 
 -- اطلاعات این نصب (یک ردیف)
 CREATE TABLE core.deployment_info (
@@ -821,8 +883,70 @@ CREATE TABLE core.deployment_info (
 -- جدول نسخهٔ Alembic در اسکیمای core قرار می‌گیرد (version_table_schema='core').
 ```
 
+- **نگهداری `core.system_task_run` (RV-ARCH-24):** کارهای سیستمی هر ۳۰ ثانیه تا هر روز اجرا می‌شوند (۵-۶)، پس روزانه چند هزار ردیف می‌سازند. ردیف `succeeded` پس از ۷ روز و ردیف `failed` پس از ۹۰ روز در همان `core.purge_ephemeral` پاک می‌شود. ردیف بی‌پایان (`finished_at IS NULL`) پاک نمی‌شود و پس از یک ساعت هشدار `hk_system_task_stuck` می‌دهد. آزمون: `tests/db/test_jobs.py::test_system_task_run_retention`.
 - `core.tenant.deployment` در foundation ویژگی **مستأجر** است: SaaS مشترک، SaaS اختصاصی یا On-prem.
 - `core.deployment_info.profile` ویژگی **این نصب** است. یک مستأجر SaaS می‌تواند یک یا چند سرور لبه داشته باشد که `profile = 'edge'` دارند.
+
+### ۴-۵-ب. حالت مطلوب اعمال‌شده و حق استفاده (`core.tenant_desired_state`، `core.tenant_entitlement`)
+
+این قرارداد پاسخ RV-ARCH-11 است. صفحهٔ داده باید حق‌ها و وضعیت را از `TenantDesiredState` اجرا کند و «نسخهٔ ≤ اعمال‌شده» را نادیده بگیرد، پس نسخهٔ اعمال‌شده و حق‌ها باید **پایدار** در پایگاه دادهٔ سلول باشند. Valkey و حافظهٔ فرایند فقط کش‌اند. بخش هسته این دو جدول را ساخته است (02 §۵.۲۱).
+
+| جدول | ستون‌ها و قاعده | نوشتن | خواندن |
+|---|---|---|---|
+| `core.tenant_desired_state` | یک ردیف برای هر مستأجر: `version` (فقط بالا؛ تریگر `tenant_desired_state_guard`)، `document` (همان بایت‌های امضاشدهٔ `hkstate/1`)، `doc_sha256` (باید با متن بخواند)، `signature`، `kid`، `applied_at` | فقط `core.apply_desired_state(document, signature, kid)`، تابع definer فهرست مجاز D-32، در UoW سیستمی همان مستأجر | `hk_app` (SELECT) |
+| `core.tenant_entitlement` | `(tenant_id, feature_key)`: `enabled`، `limit_value`، `enforcement ∈ {hard, soft}`، `source_version` | همان تابع؛ جایگزینی کامل با هر سند تازه | `hk_app` (SELECT) |
+
+- **ضد عقب‌گرد:** سند با `version` ≤ نسخهٔ ذخیره‌شده `'ignored'` برمی‌گرداند. پس پس از راه‌اندازی دوباره هم سند قدیمی‌تری که امضایش معتبر است (مثلاً سند پیش از تعلیق) دوباره اعمال نمی‌شود.
+- **وضعیت مستأجر:** تنها مسیر زمان اجرا برای `core.tenant.status` همین تابع است (R-GRANT). گذار `archived` پایانی است و `provisioning` فقط وضعیت آغاز است.
+- **On-prem بدون Valkey:** همین جدول‌ها. سند از `.lic` یا HKSB نوع `state` می‌آید و `hkctl license install` آن را با همان تابع اعمال می‌کند.
+- **یک نام برای درگاه حق:** `kernel.entitlements.EntitlementGate` با متدهای `is_enabled(feature_key)`، `limit(feature_key)` و `check(feature_key, would_be_count)`. پیاده‌سازی پیش‌فرض `core.tenant_entitlement` را می‌خواند. نام‌های دیگری که در بخش‌ها آمده (`EntitlementGuard`، `core.entitlement`، `core.EntitlementQuery`، `core.entitlements.limit`) همه همین درگاه‌اند.
+- **خطا:** سقف سخت `402 core.entitlement.limit_reached` می‌دهد (کاتالوگ `core`؛ `HK_CORE_ENTITLEMENT_LIMIT`). سقف نرم فقط سرآیند هشدار `HK-Entitlement-Warning` و اعلان دارد. نام `core.entitlement.exceeded` به‌شکل `alias_of` در کاتالوگ می‌ماند و صادر نمی‌شود.
+- **سقف سخت در خود پایگاه داده:** کلیدهای شمارشی (`core.members.active`، `core.devices.active`، `core.branches`، `core.companies`، …) با تریگر deferred `entitlement_limit_check` پس از قفل ردیف مستأجر اجبار می‌شوند. پس دو فعال‌سازی هم‌زمان در ۵ از ۵ هر دو نمی‌گذرند.
+- **Q-H:** مبنای قیمت قابل تنظیم می‌ماند. هر مبنای تازه فقط یک `feature_key` و یک شمارش است و قرارداد صفحهٔ داده تغییر نمی‌کند.
+- **مالک کد:** ماژول بی‌حالت `platform_link` (۵-۱) سند را می‌کشد و اعمال می‌کند. `EntitlementGate` در `kernel` است تا هر ماژول بی‌وابستگی به `platform_link` آن را بخواند.
+
+### ۴-۵-ج. حصار نوشتن مستأجر غیرفعال و فهرست مجاز مجری‌ها
+
+این قرارداد پاسخ RV-ARCH-07، RV-ARCH-03 و RV-X2-09 است. تصمیم D-05 «فقط‌خواندنی در خود پایگاه داده» را با دو لایه اجرا می‌کنیم:
+
+1. **لایهٔ برنامه:** `UnitOfWork` برای مستأجر غیر `active` تراکنش `READ ONLY` باز می‌کند. این لایه وضعیت را از نمای مسیریابی و کش می‌خواند که تا ۳۰ ثانیه کهنه است.
+2. **لایهٔ پایگاه داده (مرجع):** تریگر سطح دستور `core.tenant_write_fence` وضعیت را از خود `core.tenant` می‌خواند. پس podی که نمای کهنه دارد، یا مسیری که پرچم UoW را فراموش کرده، هم نمی‌تواند بنویسد.
+
+```sql
+-- کاتالوگ کدمحور (R-REF)؛ آینهٔ deploy/ci/read-only-allowlist.toml که ورود به آن بازبینی دونفره دارد
+CREATE TABLE core.tenant_write_allowlist (
+  executor_kind text NOT NULL CHECK (executor_kind IN ('job','subscriber','route')),
+  name_pattern  text NOT NULL,                     -- مثل tax.moadian.% یا pos.sync.push (الگوی LIKE)
+  mode          text NOT NULL CHECK (mode IN ('write','read')),
+  statuses      text[] NOT NULL CHECK (statuses <@ ARRAY['read_only','suspended','exporting']::text[] AND cardinality(statuses) > 0),
+  reason        text NOT NULL CHECK (length(reason) >= 10),
+  PRIMARY KEY (executor_kind, name_pattern)
+);   -- hk_app و hk_dispatcher: SELECT
+
+-- تریگر BEFORE ... FOR EACH STATEMENT روی هر جدول مستأجری؛ SECURITY DEFINER با مالک hk_core_definer (فهرست مجاز D-32)
+CREATE FUNCTION core.tenant_write_fence() RETURNS trigger ...
+--  context مستأجر نیست                         ← عبور (RLS خودش رد می‌کند؛ dispatcher هرگز context ندارد)
+--  status ∈ {active, provisioning}             ← عبور
+--  hk.tenant_write_scope = 'job:<id>'           ← عبور اگر core.job همان مستأجر running باشد، lock_token = app.job_lock_token،
+--                                                 و (جدول core.job باشد [فقط تکمیل] یا kind با ردیف 'write' و همین وضعیت بخواند)
+--  hk.tenant_write_scope = 'delivery:<event>:<subscriber>' ← همان قاعده با core.outbox_delivery running و lease_owner = app.worker_id
+--  hk.tenant_write_scope = 'route:<name>'       ← عبور فقط اگر ردیف 'route' با همین وضعیت باشد (هرگز exporting)
+--  وگرنه RAISE 'HK_TENANT_READ_ONLY: …' USING ERRCODE = '25006'   ← 423 core.tenant.read_only
+CREATE TRIGGER trg_tenant_write_fence BEFORE INSERT OR UPDATE OR DELETE ON <هر جدول مستأجری>
+  FOR EACH STATEMENT EXECUTE FUNCTION core.tenant_write_fence();
+
+-- تخلیه پیش از snapshot صدور یا جابه‌جایی؛ SECURITY DEFINER با مالک NOLOGIN عضو pg_read_all_stats
+-- true وقتی هیچ backend کلاینتِ این پایگاه که xact_start < p_since دارد نمانده باشد (هر دور pg_stat_clear_snapshot)
+CREATE FUNCTION core.tenant_write_drain(p_since timestamptz, p_timeout interval) RETURNS boolean ...;
+```
+
+- **نصب:** `core.enable_tenant_rls()` در پایه، وقتی `core.tenant_write_fence()` وجود دارد، تریگر را هم می‌گذارد. `10_core.sql` آن را روی جدول‌های مستأجری پیش از خودش می‌گذارد. `core.security_lint()` هر جدول مستأجری بی‌تریگر را با `tenant_table_without_write_fence` می‌گیرد.
+- **جدول‌های معاف:** فقط `core.tenant`، `core.tenant_desired_state` و `core.tenant_entitlement`، چون `apply_desired_state` در هر وضعیتی باید بتواند مستأجر را برگرداند.
+- **چرا سطح دستور و نه policy محدودکننده؟** policy محدودکننده روی `UPDATE` و `DELETE` ردیف را بی‌صدا پنهان می‌کند و دستور «۰ ردیف» برمی‌گرداند. تریگر سطح دستور همیشه خطای صریح `25006` می‌دهد، حتی برای دستوری که هیچ ردیفی را نمی‌گیرد. هزینه‌اش یک جست‌وجوی کلید اصلی در هر دستور نوشتنی است.
+- **`hk.tenant_write_scope`** در رجیستری R-GUC ثبت است و فقط `UnitOfWork` آن را از روی `JobSpec`، `SubscriptionSpec` یا `hk_route(allow_in_read_only_tenant=…)` تنظیم می‌کند. حوزهٔ `job:` و `delivery:` را پایگاه داده با `lock_token` یا lease می‌سنجد. حوزهٔ `route:` را نمی‌تواند بسنجد و ریسک باقی‌مانده‌اش «کد آلوده» است، نه «کش کهنه»؛ برای همین در `exporting` و `archived` هیچ مسیری مجاز نیست.
+- **وضعیت `exporting`:** فقط `core.export.*` و مشترک `uplink` می‌نویسند (فقط ردیف‌های core که صادر نمی‌شوند). **وضعیت `archived`:** هیچ نوشتنی.
+- **تخلیه (drain):** پس از commit وضعیت `exporting`، کار صدور در تراکنش تازه‌ای که `exporting` را می‌بیند `p_since := clock_timestamp()` را ثبت می‌کند و `core.tenant_write_drain(p_since, '5 min')` را صدا می‌زند. هر تراکنشی که پیش از آن آغاز شده، و ممکن است حصار را با وضعیت `active` گذرانده باشد، باید تمام شود. هر تراکنشی که پس از آن آغاز شود وضعیت تازه را می‌بیند و حصار جلویش را می‌گیرد. فقط پس از `true` صدور snapshot `SERIALIZABLE READ ONLY DEFERRABLE` می‌گیرد. `false` یعنی شکست قابل‌تکرار `core.export.drain_timeout` و هشدار؛ مستأجر در `exporting` می‌ماند.
+- **راستی‌آزمایی:** این سازوکار روی پایگاه دادهٔ یکپارچهٔ موقت (PostgreSQL 18.7) با دو نشست آزموده شد: نوشتن در `exporting` با `25006` رد شد؛ مسیر مجاز در `read_only` پذیرفته و همان مسیر در `exporting` رد شد؛ `tenant_write_drain` تا وقتی نویسندهٔ باز پیش از `exporting` باز بود `false` و پس از commit آن `true` داد، و ردیف آن نویسنده در snapshot صدور دیده شد.
 
 ### ۴-۶. ذخیره‌ساز محلی کلاینت (لایهٔ عمومی `packages/offline` و `packages/sync`)
 
@@ -881,6 +1005,9 @@ erDiagram
   TENANT ||--o{ WEBHOOK_ENDPOINT : "tenant_id"
   WEBHOOK_ENDPOINT ||--o{ WEBHOOK_DELIVERY : "(tenant_id, endpoint_id)"
   OUTBOX_EVENT ||--o{ WEBHOOK_DELIVERY : "(tenant_id, event_id)"
+  TENANT ||--o| TENANT_DESIRED_STATE : "tenant_id (۴-۵-ب)"
+  TENANT ||--o{ TENANT_ENTITLEMENT : "tenant_id"
+  TENANT_WRITE_ALLOWLIST ||..o{ JOB : "kind LIKE name_pattern (۴-۵-ج)"
   DEPLOYMENT_INFO {
     boolean singleton PK
     text profile
@@ -917,10 +1044,11 @@ erDiagram
 | `contracts` | — | اسکیمای رویدادها، DTOهای کانال کنترل و uplink، پیام‌های همگام‌سازی (برگ؛ فقط Pydantic) | — | — |
 | `ref` | L0 | پرس‌وجوی دادهٔ مرجع: ارز، واحد سنجش مؤدیان، بانک، استان، تقویم، snapshot کاتالوگ `sstid` | — | `ref` |
 | `core` | L0 | مستأجر، شرکت، شعبه، کاربر، نقش، مجوز، نشست، ممیزی، شماره‌گذاری، تنظیمات، فایل، job، outbox، webhook، snapshot حق‌ها، اعلان و پیامک، ثبت دستگاه | `ref` | `core` |
-| `integrations` | L1 | درگاه و آداپتر **بی‌حالت**: `SmsSender`، `PaymentGateway`، `MoadianTransport`، `BankStatementFormat`، `RemoteSigner`. پیکربندی و لاگ هر کدام در ماژول صدازننده است | `core`، `ref` | — |
+| `integrations` | L1 | درگاه و آداپتر **بی‌حالت**: `SmsSender`، `PaymentGateway`، `MoadianTransport`، `BankStatementFormat`، `RemoteSigner`، و `llm` (آداپتر API سازگار با OpenAI برای درگاه `contracts.ports.llm.LlmCompletionPort`؛ R-AI). پیکربندی و لاگ هر کدام در ماژول صدازننده است. import-linter فقط به `assistant` اجازهٔ import `integrations.llm` را می‌دهد | `core`، `ref` | — |
+| `platform_link` | L1 | پیوند **بی‌حالت** سلول با صفحهٔ کنترل: `PlatformSync` (کشیدن حالت مطلوب، نمای مسیریابی و فرمان‌های سلول و اعمال با `core.apply_desired_state`)، مشترک `uplink`، انتشار لنگر ممیزی، راستی‌آزمایی ادعای ورود به‌جای کاربر. حالتش در جدول‌های `core` است (۴-۵-ب) | `core`، `ref` | — |
 | `rules` | L1 | بسته‌های قواعد و پارامترهای تاریخ‌دار، snapshot نسخه | `core`، `ref` | `rules` |
 | `parties` | L2 | اشخاص و شناسه‌های قانونی | `core`، `ref`، `rules` | `parties` |
-| `catalog` | L2 | کالا و خدمت، variant، واحد، بارکد | `core`، `ref`، `rules` | `catalog` |
+| `catalog` | L2 | کالا و خدمت، variant، واحد، بارکد | `core`، `ref`، `rules`، `parties` (04:CR-01) | `catalog` |
 | `ledger` | L3 | دفتر کل، `PostingRequest`، کدینگ و ابعاد، سال و دوره، مقادیر کنترلی | `core`، `ref`، `rules`، `parties` | `ledger` |
 | `inventory` | L4 | انبار، دفتر موجودی، ارزیابی | `core`، `ref`، `rules`، `parties`، `catalog`، `ledger` | `inventory` |
 | `treasury` | L4 | صندوق، بانک، چک، کارتخوان، تنخواه، مغایرت | `core`، `ref`، `rules`، `parties`، `ledger`، `integrations` | `treasury` |
@@ -930,17 +1058,23 @@ erDiagram
 | `purchase` | L5 | خرید | L0 تا L4 به‌جز `assets` | `purchase` |
 | `payroll` | L5 | حقوق و بیمه | `core`، `ref`، `rules`، `parties`، `ledger`، `treasury`، `integrations` | `payroll` |
 | `pos` | L6 | صندوق، شیفت، دستگاه، دریافت فرمان همگام‌سازی | `core`، `ref`، `rules`، `parties`، `catalog`، `inventory`، `treasury`، `tax`، `sales`، `integrations` | `pos` |
-| `reports` | L7 | گزارش (فقط خواندن) | سرویس‌های پرس‌وجو و ویوهای L0 تا L6 | `reports` |
+| `reports` | L7 | داشبورد، نمای ذخیره‌شده و Pivot، خروجی ناهمگام Excel و PDF، Applier بخش `reports` بستهٔ صنفی (قرارداد ۵-۲۶؛ مالک ساخت: بخش ۱۱، D-35) | سرویس‌های پرس‌وجو و ویوهای L0 تا L6 | `reports` |
 | `migration` | L7 | ورود داده از نرم‌افزار قبلی | سرویس‌های import در L0 تا L6 | `migration` |
+| `packs` | L7 | نصب‌کنندهٔ بستهٔ صنفی (05:CR-C02): بسته فقط داده است و `packs` هر بخش مانیفست را به `PackApplier` ماژول مالکش می‌دهد. جدول‌های وضعیت بسته در `rules` هستند (05:CR-C01). مجوزها `packs.pack.read` و `packs.pack.manage` | سرویس‌های `api` در L0 تا L7 جز `migration` | — |
+| `assistant` | L8 | دستیار هوشمند اختیاری (R-AI، 10:C-AS-05): فقط پیشنهاد می‌دهد و هیچ FKی از ماژول دیگر به آن نیست. تنها مصرف‌کنندهٔ `integrations.llm` | L0 تا L7 | `assistant` |
 | `platform` | جدا | صفحهٔ کنترل (پایگاه دادهٔ جدا) | فقط `kernel` و `contracts` | `platform` |
 | `edge` | سیم‌کشی نقش | کلاینت همگام‌سازی بالادستی، رلهٔ فرمان، پیکربندی پل | `core`، `catalog`، `pos` | — |
 
-**قاعدهٔ ماژول‌های آینده (Q-A):** ماژول جدید (مثلاً `manufacturing` در L5، `distribution` در L6 و `contracting` در L5) با یک ADR و یک اسکیمای جدید اضافه می‌شود و جای خود را در همین DAG می‌گیرد. «بستهٔ صنفی» (Industry Pack) ماژول نیست. Pack فقط داده و پیکربندی است.
+**منبع پایگاه داده‌ای DAG:** `core.module_registry()` در `00_foundation.sql` (ماژول، لایه، `depends_on`) برای ماژول‌های دارای اسکیما برابر همین جدول است و `ModuleSpec.depends_on` باید با آن برابر باشد. ماژول‌های بی‌اسکیما (`kernel`، `contracts`، `integrations`، `platform_link`، `packs`، `edge`) در آن نیستند. ستون «وابستگی مجاز» **فهرست کامل** است، نه بستار گذرا: مثلاً `pos` به `ledger` وابسته نیست، هرچند `treasury` هست (R-XFK بند ۵).
+
+**قاعدهٔ ماژول‌های آینده (Q-A):** صنف‌های کامل v1 کافه و رستوران، کفش و پوشاک، کالای برق و کسب‌وکار عمومی‌اند و صنف‌های دیگر بعداً «بستهٔ صنفی» می‌شوند (تصمیم صاحب محصول، دور دوم). ماژول جدید (مثلاً `manufacturing` در L5، `distribution` در L6 و `contracting` در L5) با یک ADR و یک اسکیمای جدید اضافه می‌شود و جای خود را در همین DAG می‌گیرد. «بستهٔ صنفی» (Industry Pack) ماژول نیست. Pack فقط داده و پیکربندی است.
 
 ### ۵-۲. DAG و اجرای آن
 
 ```mermaid
 flowchart TD
+  assistant --> reports & migration
+  packs --> pos
   reports & migration --> pos
   pos --> sales
   sales & purchase --> inventory & treasury & tax
@@ -948,7 +1082,8 @@ flowchart TD
   inventory & treasury & tax & assets --> ledger
   ledger --> parties
   inventory & tax --> catalog
-  parties & catalog --> rules
+  catalog --> parties
+  parties --> rules
   treasury & tax --> integrations
   rules & integrations --> core
   core --> ref
@@ -964,7 +1099,7 @@ flowchart TD
    - `forbidden` برای `hesabketab.<m>.domain|infra|http` از بیرون ماژول `m`.
    - `independence` بین `platform` و صفحهٔ داده.
 2. **زمان اجرا در آزمون:** شنوندهٔ `before_cursor_execute` در SQLAlchemy برای هر `INSERT`، `UPDATE`، `DELETE` یا `COPY` اسکیمای هدف را با «ماژول جاری» مقایسه می‌کند. ماژول جاری یک contextvar است که دکوراتور سرویس کاربردی تنظیمش می‌کند. نوشتن در اسکیمای ماژول دیگر شکست آزمون است (INV-ARCH-08).
-3. **پایگاه داده:** هر FK بین اسکیماها باید هم‌جهت DAG باشد، یعنی از بالادست به پایین‌دست (INV-ARCH-09 و قاعدهٔ بخش ۱۲).
+3. **پایگاه داده:** برای هر FK بین اسکیماها، ماژول مقصد باید **در `depends_on` ماژول مبدأ** باشد، نه فقط در «لایهٔ پایین‌تر» (RV-ARCH-08). مقایسهٔ شمارهٔ لایه یال هم‌لایه (چرخهٔ `inventory ↔ tax`) و یال رو به پایینِ اعلام‌نشده (`treasury → catalog`) را نمی‌گیرد. `core.xfk_dag_violations()` این را روی `pg_constraint` می‌سنجد و خودآزمایی پایانی `99_cross_fk.sql` با `HK_XFK_DAG` متوقف می‌شود. استثنا فقط FK با برچسب `COMMENT ON CONSTRAINT … 'HK_DAG_EXCEPTION: …'` است که در جدول استثناهای R-XFK بند ۵ آمده باشد (INV-ARCH-09 و قاعدهٔ بخش ۱۲).
 
 ### ۵-۳. ساختار داخلی ماژول و `ModuleSpec`
 
@@ -989,11 +1124,12 @@ from enum import StrEnum
 
 class Role(StrEnum):
     API = "api"; WORKER = "worker"; SCHEDULER = "scheduler"; EDGE = "edge"; MIGRATE = "migrate"
+    ASSISTANT = "assistant"            # اختیاری؛ فقط ماژول assistant (10:C-AS-05)
     PLATFORM_API = "platform-api"; PLATFORM_WORKER = "platform-worker"
 
 @dataclass(frozen=True, slots=True)
 class PermissionSpec:
-    code: str                 # '^[a-z]+(\.[a-z_]+){2}$'  مثل ledger.journal.post
+    code: str                 # '^[a-z]+(\.[a-z_]+){2,3}$'  مثل ledger.journal.post یا core.member.contact.read (02:۱۳.۱۵)
     title_key: str            # کلید i18n
     sensitive: bool = False   # در پشتیبانی/ورود به‌جای کاربر به‌طور پیش‌فرض داده نمی‌شود
 
@@ -1013,7 +1149,7 @@ class ModuleSpec:
     permissions: tuple[PermissionSpec, ...]
     publishes: frozenset[str]               # نوع رویدادهای منتشرشده
     subscriptions: tuple[SubscriptionSpec, ...]
-    job_kinds: frozenset[str]
+    job_kinds: frozenset[str]               # هر kind ردهٔ read_only_tenant دارد (pause|read|write؛ ۵-۶)
     routers: tuple[str, ...]                 # مسیر نقطه‌ای APIRouterها
     enabled_in_roles: frozenset[Role]
     control_totals: str | None = None        # مسیر ControlTotalsProvider (۵-۱۴-۴)
@@ -1052,7 +1188,7 @@ class DomainEvent(BaseModel, frozen=True):          # پایهٔ همهٔ payloa
 - **تکامل:** درون یک `VERSION` فقط فیلد اختیاری اضافه می‌شود. تغییر ناسازگار یعنی `VERSION + 1` و یک «upcaster» در `contracts` تا مشترکِ نسخهٔ قدیم هم کار کند.
 - **معنای تحویل:**
   - حداقل یک بار (at-least-once).
-  - برای مشترک `ordered=True`، به ترتیب `seq` در هر `(tenant, aggregate)`.
+  - برای مشترک `ordered=True`، به ترتیب `seq` در هر `(tenant, aggregate)`. این ترتیب همان ترتیب commit است، چون تولیدکننده هر aggregate را با قفل advisory تراکنشی سریالی می‌کند (۴-۲).
   - handler باید با `event.id` idempotent باشد، ولی چون تکمیل تحویل در همان تراکنش اثر است، تکرار فقط وقتی رخ می‌دهد که اثر commit نشده باشد.
 - **رویدادهای این بخش:** `core.webhook_endpoint.disabled`، `core.job.dead_lettered`، `core.deployment.upgraded` (فقط On-prem و لبه، که مستأجر دارند) و `core.backup.verified` (فقط On-prem). در SaaS رویدادهای سطح سلول رویداد دامنه نیستند و مستقیم به صفحهٔ کنترل گزارش می‌شوند.
 
@@ -1074,8 +1210,8 @@ sequenceDiagram
   A->>B: BEGIN [SET TRANSACTION READ ONLY]
   A->>D: SELECT set_config('app.tenant_id',..,true), set_config('app.user_id',..,true), ...
   A->>D: [INSERT idempotency_key ... ON CONFLICT DO NOTHING]
-  A->>D: کار سرویس کاربردی (RLS فعال)
-  A->>D: INSERT outbox_event + outbox_delivery، INSERT audit، UPDATE idempotency_key
+  A->>D: کار سرویس کاربردی (RLS فعال؛ حصار نوشتن مستأجر در هر دستور نوشتنی)
+  A->>D: INSERT outbox_event (تریگرها: قفل aggregate، fan-out تحویل)، INSERT audit، UPDATE idempotency_key
   A->>D: SELECT pg_notify('hk_wake', :cell)
   A->>B: COMMIT
   A->>A: after_commit: invalidation در Valkey، SSE
@@ -1088,9 +1224,9 @@ sequenceDiagram
 |---|---|---|---|
 | 1 | `RequestContextMiddleware` | `request_id` (پذیرش `X-Request-Id` معتبر یا ساخت UUIDv7)، شروع trace، bind کردن contextvarهای structlog، **reset در `finally`** | — |
 | 2 | `BodyLimitMiddleware` | JSON حداکثر ۲ MiB؛ قطعهٔ upload حداکثر ۸ MiB | `413 core.request.too_large` |
-| 3 | `PreAuthRateLimit` | برای `/api/v1/auth/*` بر اساس IP و شماره | `429 core.rate_limit.exceeded` |
+| 3 | `PreAuthRateLimit` | برای `/api/v1/auth/*` بر اساس IP و شماره؛ برای میزبان ناشناخته بر اساس IP (کلاس `unknown_host`) | `429 core.rate_limit.exceeded` |
 | 4 | `Authentication` | ساخت `Principal` (کاربر، کلید API، دستگاه یا ناشناس) | `401 core.auth.unauthenticated` |
-| 5 | `TenantResolution` | از Host به slug و از slug به `TenantRoute`. اگر `principal.tenant_id ≠ route.tenant_id`، خطا **۴۰۴** است تا شمارش مستأجرها ممکن نباشد | `404 core.tenant.not_found`، `503 core.tenant.provisioning`، `410 core.tenant.archived` |
+| 5 | `TenantResolution` | از Host به slug و از slug به `TenantRoute`، **فقط از نمای امضاشدهٔ محلی** (بدون پرس‌وجوی همگام به صفحهٔ کنترل؛ ۵-۱۱). اگر `principal.tenant_id ≠ route.tenant_id`، خطا **۴۰۴** است تا شمارش مستأجرها ممکن نباشد | `404 core.tenant.not_found`، `503 core.tenant.provisioning`، `410 core.tenant.archived` |
 | 6 | `ClientCompatibility` | خواندن `X-HK-Client: pos/2027.3.1 (android; psp-sep)` و مقایسه با `min_client_versions` | `426 core.client.upgrade_required` |
 | 7 | `TenantRateLimit` | کلاس نرخ مسیر، برای هر (مستأجر، principal) | `429` |
 | 8 | dependency مسیر | `require(permission)` ← `unit_of_work(mode)` ← `idempotency` ← handler | `403 core.auth.forbidden` |
@@ -1104,10 +1240,12 @@ READ_ONLY_TENANT_STATUSES = frozenset({"read_only", "suspended", "exporting", "a
 async def unit_of_work(ctx: RequestContext, mode: TxMode, *,
                        isolation: Isolation = Isolation.READ_COMMITTED,
                        statement_timeout: timedelta | None = None,
-                       allow_write_in_read_only_tenant: bool = False) -> AsyncIterator[UnitOfWork]:
+                       write_scope: WriteScope | None = None) -> AsyncIterator[UnitOfWork]:
+    # write_scope: فقط مجری فهرست مجاز (job، مشترک، مسیر) در مستأجر غیرفعال؛ پایگاه داده آن را دوباره می‌سنجد (۴-۵-ج)
     engine = db_router.engine(ctx.tenant.cell_id, replica=(mode is TxMode.REPORT))
     read_only = mode is not TxMode.WRITE or (
-        ctx.tenant.status in READ_ONLY_TENANT_STATUSES and not allow_write_in_read_only_tenant)
+        ctx.tenant.status in READ_ONLY_TENANT_STATUSES
+        and not (write_scope is not None and write_scope.allows(ctx.tenant.status)))
     async with AsyncSession(engine, expire_on_commit=False) as session:
         session.info["hk_ctx"] = ctx                        # شنوندهٔ after_begin بدون این خطا می‌دهد
         async with session.begin():
@@ -1119,10 +1257,12 @@ async def unit_of_work(ctx: RequestContext, mode: TxMode, *,
                 "user_id": str(ctx.principal.user_id or ""),
                 "request_id": ctx.request_id,
                 "statement_timeout": f"{int((statement_timeout or ROUTE_DEFAULT).total_seconds()*1000)}ms",
-                "lock_timeout": "5000ms"})
+                "lock_timeout": "5000ms",
+                "write_scope": write_scope.guc if write_scope else "",           # 'job:<id>' | 'delivery:…' | 'route:<name>'
+                "job_lock_token": str(write_scope.lock_token) if write_scope and write_scope.lock_token else ""})
             uow = UnitOfWorkImpl(session, ctx)
             yield uow
-            written = await uow.events.flush()                 # outbox_event + outbox_delivery؛ تعداد رویداد
+            written = await uow.events.flush()                 # فقط outbox_event (تحویل‌ها با تریگر outbox_fanout)؛ تعداد رویداد
             await uow.audit.flush()                            # بخش هسته
             if written:                                        # NOTIFY تراکنشی است و فقط پس از COMMIT تحویل می‌شود
                 await session.execute(text("SELECT pg_notify('hk_wake', :c)"), {"c": ctx.tenant.cell_id})
@@ -1134,9 +1274,13 @@ SET_CONTEXT_SQL = text("""
          set_config('app.user_id', :user_id, true),
          set_config('app.request_id', :request_id, true),
          set_config('statement_timeout', :statement_timeout, true),
-         set_config('lock_timeout', :lock_timeout, true)""")
+         set_config('lock_timeout', :lock_timeout, true),
+         set_config('hk.tenant_write_scope', :write_scope, true),
+         set_config('app.job_lock_token', :job_lock_token, true)""")
 ```
 
+- **یک تراکنش، یک مستأجر (R-TX، 03:C-L05):** `UnitOfWork` تنها جای تنظیم `app.tenant_id` است. شنوندهٔ `before_cursor_execute` هر `set_config('app.tenant_id', …)` دیگر را رد می‌کند و ledger هم با `assert_tenant_context` fail-safe است. تنظیم GUCهای `hk.*` که در رجیستری R-GUC نیستند هم رد می‌شود. **تنها استثنا:** هماهنگ‌کنندهٔ stream دستیار (`POST /api/v1/assistant/threads/{id}/messages`) در یک درخواست HTTP چند UoW کوتاه پشت سر هم باز می‌کند و هر کدام یک مستأجر دارد (10:C-AS-15).
+- **بافر savepoint‌آگاه (RV-ARCH-15):** رویدادها (`uow.events`) و ممیزی (`uow.audit`) در حافظه بافر می‌شوند و در پایان UoW یک‌جا درج می‌شوند. `async with uow.savepoint():` یک «قاب» بافر و یک `SAVEPOINT` باز می‌کند. rollback قاب رویدادها و ممیزی ثبت‌شده در آن را دور می‌ریزد و موفقیت قاب آن‌ها را به قاب بیرونی می‌دهد. هیچ کدی `session.begin_nested()` را مستقیم صدا نمی‌زند (قاعدهٔ lint `hk/no-raw-savepoint`). پس رویداد یا ممیزی تغییری که برگشته هرگز درج نمی‌شود.
 - **تکرار خودکار:** `40001` و `40P01` تا ۳ بار با jitter بین ۲۰ و ۲۰۰ میلی‌ثانیه، فقط برای مسیرهایی که `retry_safe=True` دارند. همهٔ مسیرهای API چنین‌اند، چون اثر بیرونی ندارند و هر اثر بیرونی از outbox می‌رود.
 - **سطح جداسازی:** پیش‌فرض `READ COMMITTED`. ماژولی که `SERIALIZABLE` می‌خواهد آن را در `hk_route(isolation=...)` اعلام می‌کند.
 - **درخواست گزارش** (`TxMode.REPORT`) به replica و نقش `hk_reports` می‌رود. پاسخ سرآیند `X-HK-Data-As-Of` دارد که از `pg_last_xact_replay_timestamp()` گرفته می‌شود.
@@ -1146,11 +1290,14 @@ SET_CONTEXT_SQL = text("""
 def hk_route(*, permission: str, tx: TxMode, idempotency: Idem = Idem.OPTIONAL,
              money_moving: bool = False, rate_class: RateClass = RateClass.WRITE,
              isolation: Isolation = Isolation.READ_COMMITTED,
-             allow_in_read_only_tenant: bool = False) -> Callable[[F], F]:
-    """money_moving=True ⇒ idempotency=REQUIRED (INV-API-01)."""
+             allow_in_read_only_tenant: bool = False, returns_secret: bool = False) -> Callable[[F], F]:
+    """money_moving=True ⇒ idempotency=REQUIRED (INV-API-01).
+    allow_in_read_only_tenant=True فقط برای مسیرهای ردیف 'route' در core.tenant_write_allowlist (۴-۵-ج).
+    returns_secret=True ⇒ بدنهٔ بازپخش بی‌راز ذخیره می‌شود (۴-۱).
+    permission باید در کاتالوگ core.permission باشد (INV-ARCH-13)."""
 ```
 
-**نگاشت خطای پایگاه داده به problem** (`kernel.http.db_errors`):
+**نگاشت خطای پایگاه داده به problem** (`kernel.http.db_errors`). این جدول **منبع یکتا**ی نگاشت SQLSTATE در کل محصول است (R-ERR، RV-ARCH-12). بخش‌ها آن را تکرار یا بازتعریف نمی‌کنند و فقط پیشوندهای `HK_*` خودشان را در `errors.yaml` ماژول نگاشت می‌کنند. ردیفی که زیر RLS دیده نمی‌شود خطای پایگاه داده نیست و سرویس برایش `404 core.resource.not_found` می‌دهد. ولی رد امتیاز (`42501`) یا شکست WITH CHECK هرگز بی‌صدا ۴۰۴ یا ۴۰۳ نمی‌شود، چون در کد درست رخ نمی‌دهد و نشانهٔ باگ جداسازی است. هم‌روندی خوش‌بینانه هم یک نگاشت دارد: عدم تطابق `If-Match` ← `412 core.concurrency.stale` و نبودش ← `428 core.concurrency.precondition_required` (۵-۲۲-۳).
 
 | SQLSTATE / الگو | کد خطا | HTTP | یادداشت |
 |---|---|---|---|
@@ -1161,10 +1308,10 @@ def hk_route(*, permission: str, tx: TxMode, idempotency: Idem = Idem.OPTIONAL,
 | `P0001` با پیشوند `HK_<X>` | کد ثبت‌شده در `errors.yaml` (`db.message_prefix`) | طبق کاتالوگ | مثل `HK_IMMUTABLE` → `core.record.immutable` (409) |
 | `40001` و `40P01` (پس از تکرار) | `core.concurrency.conflict` | 409 | `retryable=true` |
 | `55P03` | `core.concurrency.locked` (و در idempotency: `core.idempotency.in_progress`) | 409 | `Retry-After: 2` |
-| `25006` | `core.tenant.read_only` | 423 | |
+| `25006` (تراکنش READ ONLY، یا حصار نوشتن با پیام `HK_TENANT_READ_ONLY`) | `core.tenant.read_only` | 423 | `params.status` = وضعیت مستأجر |
 | `57014` | `core.request.timeout` | 503 | `retryable=true` |
-| `42501` یا «violates row-level security» | `internal.tenant_isolation` | 500 | هشدار Sev-1 و افزایش `hk_tenant_isolation_violations_total`. در کد درست هرگز نباید رخ دهد |
-| هر استثنای دیگر | `internal.unexpected` | 500 | بدون stack؛ همراه `trace_id` |
+| `42501` یا «violates row-level security» | `core.internal.tenant_isolation` | 500 | هشدار Sev-1 و افزایش `hk_tenant_isolation_violations_total`. در کد درست هرگز نباید رخ دهد |
+| هر استثنای دیگر | `core.internal.unexpected` | 500 | بدون stack؛ همراه `trace_id` |
 
 ### ۵-۵-ب. نوع فرایندها
 
@@ -1174,6 +1321,7 @@ def hk_route(*, permission: str, tx: TxMode, idempotency: Idem = Idem.OPTIONAL,
 | `worker` | `hk worker --queues=<…>` | `hk_dispatcher` برای claim، heartbeat و reaper؛ `hk_app` برای اجرا؛ یک اتصال **مستقیم** برای `LISTEN hk_wake` | Deployment جدا برای هر گروه صف: `worker-default`، `worker-heavy`، `worker-moadian`، `worker-webhook` و `worker-sync`. در On-prem یک فرایند برای همهٔ صف‌ها | همه |
 | `scheduler` | `hk scheduler` | `hk_dispatcher` | ۲ نسخه (بی‌نیاز از رهبر). در On-prem داخل همان فرایند worker (`--with-scheduler`) | همه |
 | `edge` | `hk serve --role=edge` و `hk worker --role=edge` | PostgreSQL محلی؛ کلاینت HTTPS به ابر با توکن لبه | یک نمونه برای هر شعبه | edge |
+| `assistant` (اختیاری؛ 10:C-AS-05) | `hk serve --role=assistant` | `hk_app`؛ کلاینت خروجی فقط به endpoint ارائه‌دهندهٔ مدل در allowlist اپراتور (`platform.ai_provider` و بلوک `assistant_policy` امضاشده؛ R-AI)؛ کلید از `KeyPurpose.LLM_API_KEY` | افقی | SaaS و On-prem؛ برای هر مستأجر خاموش به‌طور پیش‌فرض |
 | `migrate` | `hk migrate [--phase …]` (Job در k8s، یا `hkctl`) | `hk_migrator` با اتصال **مستقیم** (نه PgBouncer)، چون `CONCURRENTLY` و قفل‌ها به نشست نیاز دارند | یک‌باره | همه |
 | `platform-api` و `platform-worker` | `hk serve --plane control --role=platform-api` | فقط پایگاه دادهٔ `platform`؛ OpenBao صفحهٔ کنترل؛ Keycloak | افقی | فقط SaaS (صفحهٔ کنترل) |
 | `hk-bridge` (Rust) | سرویس ویندوز یا systemd | USB، سریال، TCP 9100، BT | یک نمونه برای هر رایانه یا لبه | On-prem، لبه، رایانهٔ صندوق |
@@ -1186,13 +1334,15 @@ def hk_route(*, permission: str, tx: TxMode, idempotency: Idem = Idem.OPTIONAL,
 | از | به | رویداد | اثر جانبی |
 |---|---|---|---|
 | — | `queued` | `JobQueue.enqueue` در UoW | با `dedupe_key`، تکراری فعال نادیده گرفته می‌شود (`ON CONFLICT DO NOTHING`) |
-| `queued` | `running` | claim توسط `hk_dispatcher` | `attempts+1`، lease ۶۰ ثانیه، `started_at` |
+| `queued` | `running` | claim توسط `hk_dispatcher` با `core.job_claim`. کار مستأجر غیر `active` فقط وقتی برداشته می‌شود که kind در `core.tenant_write_allowlist` با همان وضعیت باشد | `attempts+1`، lease ۶۰ ثانیه، `lock_token` تازه، `started_at` |
+| `queued` | `queued` (مکث) | مستأجر غیر `active` و kind در فهرست مجاز نیست (ردهٔ `pause`) | برداشته نمی‌شود و `attempts` بالا نمی‌رود. پس از بازگشت مستأجر به `active` اجرا می‌شود. هرگز `dead` نمی‌شود |
 | `running` | `succeeded` | handler موفق؛ **در همان تراکنش اثرها** | `result`، `finished_at`؛ پاک شدن lease |
 | `running` | `queued` | خطای قابل‌تکرار و `attempts < max_attempts` | `run_after = now() + backoff`، `last_error` |
 | `running` | `failed` | handler `JobFailed` می‌دهد (شکست تجاری، بی‌تکرار) | `last_error` و اعلان به سازندهٔ کار |
-| `running` | `dead` | `attempts = max_attempts`، یا lease منقضی پس از آخرین تلاش | رویداد `core.job.dead_lettered` و هشدار عملیاتی |
+| `running` | `dead` | `attempts = max_attempts`، یا lease منقضی پس از آخرین تلاش (درو با `hk_dispatcher`) | تریگر `core.job_dead_letter_notice` در **همان تراکنش** کار `core.job.dead_letter_notify` را درج می‌کند (صف `maintenance`، `dedupe_key = dead:<job_id>`). `hk_dispatcher` اجازهٔ درج در `core.outbox_event` ندارد، پس رویداد را همان کار پیگیر در UoW مستأجر با `hk_app` می‌سازد: رویداد `core.job.dead_lettered`، اعلان به سازندهٔ کار و مدیران، و هشدار عملیاتی (RV-ARCH-16). پس صف مرده هرگز بی‌صدا نیست |
 | `running` | `queued` | «درو» (reaper): `lease_expires_at < now()` | فقط اگر `attempts < max_attempts` |
-| `queued` | `cancelled` | `POST /jobs/{id}/cancel` | — |
+| `queued` | `cancelled` | `POST /api/v1/core/jobs/{id}/cancel` | — |
+| `dead` یا `failed` | `queued` | `POST /api/v1/core/jobs/{id}/requeue` (`core.job.manage`) | `attempts` صفر می‌شود |
 
 - **backoff:** `delay = min(cap, base × 2^(attempts−1)) × U(0.8, 1.2)`. پیش‌فرض `base` ۱۵ ثانیه و `cap` ۶ ساعت است. هر handler می‌تواند مقدار خودش را داشته باشد.
 - **claim** (روی اتصال `hk_dispatcher`؛ آزموده‌شده در ۴-۷):
@@ -1229,25 +1379,62 @@ RETURNING j.tenant_id, j.id, j.kind, j.queue;
 
 claim هم‌زمان در دو worker ممکن است به ایندکس `job_concurrency_running` بخورد و `23505` بگیرد. dispatcher این خطا را می‌گیرد و claim را با `n=1` تکرار می‌کند.
 
+پیاده‌سازی مرجع همین پرس‌وجو تابع `core.job_claim(queues, worker, n, lease, per_tenant)` در بخش هسته است (02:۱۳.۱۶): نوبت‌گردشی بین مستأجرها، سقف دقیق هر صف و مستأجر از `core.job_queue` و `core.job_tenant_state`، `lock_token` برای fencing، و فیلتر وضعیت مستأجر بالا. متن بالا معنای قرارداد را نشان می‌دهد.
+
 - **اجرا:**
 
 ```
-execute(row):
-  route ← TenantRouter.by_id(row.tenant_id)
+execute(row):                                         # row از core.job_claim، با lock_token
+  route ← TenantRouter.by_id(row.tenant_id)           # وضعیت مستأجر را همان لحظه از پایگاه داده هم می‌خواند
   spec ← JOB_REGISTRY[row.kind]
-  async with unit_of_work(system_ctx(route, job=row), TxMode.WRITE,
-                          allow_write_in_read_only_tenant=spec.runs_in_read_only_tenant) as uow:
-      job ← SELECT … FROM core.job WHERE id=row.id AND status='running' AND lease_owner=:me FOR UPDATE
-      if job is None: return                          # lease گرفته و به دیگری داده شده
-      result ← await spec.handler(uow, spec.payload_model.model_validate(job.payload))
-      UPDATE core.job SET status='succeeded', result=…, finished_at=now(), lease_owner=NULL, lease_expires_at=NULL
+  scope ← JobScope(row.id, row.lock_token)            # hk.tenant_write_scope = 'job:<id>' و app.job_lock_token
+  if spec.read_only_tenant == "read" and route.status != "active":
+      # ردهٔ read: handler هیچ نوشتنی ندارد؛ خروجی فایلی در ذخیره‌ساز شیء
+      async with unit_of_work(system_ctx(route, job=row), TxMode.READ) as uow:
+          result ← await spec.handler(uow, payload)
+      async with unit_of_work(system_ctx(route, job=row), TxMode.WRITE, write_scope=scope) as uow:   # فقط core.job
+          UPDATE core.job SET status='succeeded', result=…, finished_at=now(), lock_token=NULL, lease_owner=NULL, lease_expires_at=NULL
+           WHERE id=row.id AND status='running' AND lock_token=:token
+  else:
+      async with unit_of_work(system_ctx(route, job=row), TxMode.WRITE, write_scope=scope) as uow:
+          job ← SELECT … FROM core.job WHERE id=row.id AND status='running' AND lock_token=:token FOR UPDATE
+          if job is None: return                      # lease از دست رفته و کار به دیگری داده شده
+          result ← await spec.handler(uow, spec.payload_model.model_validate(job.payload))
+          UPDATE core.job SET status='succeeded', result=…, finished_at=now(), lock_token=NULL, lease_owner=NULL, lease_expires_at=NULL
+  except JobFailed: تراکنش جدا: status ← failed و اعلان به سازنده
   except Retryable/Exception as e:
-      در تراکنش جدا: status ← queued یا dead (طبق attempts)، last_error ← problem(e)
-heartbeat: هر lease/3 ثانیه lease کارهای در حال اجرای همین worker تمدید می‌شود (hk_dispatcher)
-reaper (کار سیستمی هر ۳۰ ثانیه): کار running با lease منقضی ← queued یا dead
+      در تراکنش جدا: status ← queued یا dead (طبق attempts)، last_error ← problem(e)؛ dead ← تریگر صف مرده
+heartbeat: هر lease/3 ثانیه lease کارهای در حال اجرای همین worker تمدید می‌شود (hk_dispatcher، با lock_token)
+reaper (کار سیستمی ops.reap_leases هر ۳۰ ثانیه، core.job_reap_expired): کار running با lease منقضی ← queued یا dead
 ```
 
-- `runs_in_read_only_tenant=True` فهرست مجاز و بازبینی‌شده دارد. در v1 فقط این‌هاست: `tax.moadian.*`، چون مهلت قانونی ارسال صورتحساب‌های قبلاً صادرشده با تعلیق مستأجر از بین نمی‌رود؛ و `core.export.*` و `core.diagnostics.*`.
+**کار و مشترکِ مستأجر غیرفعال (RV-ARCH-03، RV-X2-09):** تراکنش READ ONLY نمی‌تواند خود `core.job` را هم `succeeded` کند. اگر هر کاری در مستأجر غیرفعال اجرا شود، UPDATE تکمیل با `25006` می‌شکند و کار پس از ده تلاش `dead` می‌شود. پس هر `JobSpec` و `SubscriptionSpec` یکی از سه رده را دارد (`read_only_tenant`):
+
+| رده | معنا | در مستأجر غیر `active` |
+|---|---|---|
+| `pause` (پیش‌فرض) | کار عادی که در دادهٔ مستأجر می‌نویسد | `core.job_claim` و `core.outbox_claim` آن را برنمی‌دارند و `core.schedule_due` زمان‌بندی‌اش را آتش نمی‌کند. کار `queued` و تحویل `pending` می‌ماند، `attempts` بالا نمی‌رود و پس از بازگشت به `active` اجرا می‌شود. زمان‌بندی جاافتاده طبق سیاست misfire یک بار اجرا می‌شود. `GET /api/v1/core/jobs` دلیل `blocked_reason = tenant_<status>` را نشان می‌دهد |
+| `read` | handler فقط می‌خواند (مثلاً خروجی گزارش) | handler در تراکنش READ ONLY اجرا می‌شود و خروجی فایلی را در ذخیره‌ساز شیء می‌گذارد. تکمیل در یک UoW کوتاه دوم فقط `core.job` را می‌نویسد، که حصار با `lock_token` می‌پذیرد. چون handler اثر پایگاه داده‌ای ندارد، جدا بودن تکمیل «دقیقاً یک بار» را نمی‌شکند |
+| `write` | فهرست مجاز بازبینی‌شده | UoW نوشتنی با `write_scope`. حصار پایگاه داده kind، وضعیت و `lock_token` را دوباره می‌سنجد |
+
+فهرست مجاز v1 (`core.tenant_write_allowlist`، آینهٔ `deploy/ci/read-only-allowlist.toml`؛ افزودن به آن بازبینی دونفرهٔ امنیتی لازم دارد):
+
+| مجری | الگو | رده | وضعیت‌ها | دلیل |
+|---|---|---|---|---|
+| job | `tax.moadian.%` | write | `read_only`، `suspended` | مهلت قانونی ارسال صورتحساب‌های قبلاً صادرشده با تعلیق مستأجر از بین نمی‌رود |
+| route | `pos.sync.push` | write | `read_only`، `suspended` | فروش آفلاینی که پیش از تعلیق امضا شده نباید از بین برود (06 INV-SYNC-14). مسیر فقط دسته را ذخیره می‌کند و `pos.command.process` را صف می‌کند |
+| job | `pos.command.process` | write | `read_only`، `suspended` | فقط فرمانی که `occurred_at ≤ core.tenant.status_since` دارد، یعنی پیش از خروج مستأجر از `active` روی دستگاه رخ داده، پذیرفته و ثبت می‌شود: فاکتور فروش، سند مؤدیان با `taxid` ساخت دستگاه، و دریافت خزانه در **همان** UoW. فرمان دیرتر با دلیل `tenant_read_only` به `review` می‌رود و پس از بازگشت به `active` پردازش می‌شود |
+| job | `core.export.%` | write | `read_only`، `suspended`، `exporting` | خروج داده همیشه آزاد است |
+| job | `core.diagnostics.%` | write | `read_only`، `suspended` | پشتیبانی |
+| job | `core.audit.verify`، `core.job.dead_letter_notify`، `core.notify.send` | write | `read_only`، `suspended` | فقط ردیف‌های دفتری خود core (checkpoint، اعلان، رویداد صف مرده) |
+| subscriber | `uplink` | write | `read_only`، `suspended`، `exporting` | مصرف و سلامتِ رویدادهای commitشده باید به صفحهٔ کنترل برسد، از جمله برای تسویهٔ بدهی. فقط `core.outbox_delivery` را می‌نویسد که صادر نمی‌شود |
+| subscriber | `core.webhooks`، `platform_link.audit_anchor`، `core.authz.cache_invalidate` | write | `read_only`، `suspended` | تحویل رویدادهای commitشدهٔ پیش از تعلیق |
+| route | `core.export.request`، `core.billing.portal_claim` | write | `read_only`، `suspended` | درخواست صدور و ورود به پرتال پرداخت اشتراک |
+| job | `reports.%.export`، `ledger.report.%` | read | `read_only`، `suspended` | گزارش و خروجی Excel یا PDF؛ مستأجر بدهکار هم باید بتواند داده‌اش را ببیند |
+
+- مسیر `POST /api/v1/pos/sync/push` و کار `pos.command.process` در `exporting` و `archived` مجاز **نیستند**: پاسخ `423 core.tenant.read_only` است و دستگاه فرمان را نگه می‌دارد (فرمان فقط پس از ack ابر پاک می‌شود؛ INV-DEV-04). پس هیچ فروش امضاشده‌ای از بین نمی‌رود.
+- `core.tenant.status_since` لحظهٔ آخرین تغییر وضعیت است و `core.apply_desired_state` آن را می‌نویسد (درخواست به پایه و هسته در §۱۳).
+- **تغییر وضعیت وسط اجرا:** اگر مستأجر وسط اجرای کار یا تحویل غیرفعال شود، حصار پایگاه داده با `25006` جلوی نوشتن را می‌گیرد و تراکنش برمی‌گردد. dispatcher این خطا را «مکث» حساب می‌کند: کار را بی‌شمردن تلاش (`attempts − 1`) به `queued` و تحویل را به `pending` برمی‌گرداند. پس این خطا هرگز کاری را به `dead` نمی‌رساند (`::test_status_change_mid_run_pauses_without_attempt`).
+- آزمون: `tests/db/test_read_only_tenant.py::test_only_allowlisted_jobs_write`، `::test_paused_job_resumes_on_active_never_dead`، `::test_read_class_job_completes_without_business_writes`، `::test_schedule_not_fired_while_paused`، و `tests/integration/test_read_only_pos.py::test_offline_ticket_synced_after_read_only_reaches_moadian` (مستأجر `read_only` می‌شود، سپس فروش آفلاینِ پیش از آن همگام می‌شود و سند مؤدیانش ساخته و ارسال می‌شود).
 - **صف‌ها و سقف هم‌روندی پیش‌فرض** (پیکربندی؛ برای هر مستأجر یا worker):
 
   | صف | سقف |
@@ -1285,9 +1472,7 @@ reaper (کار سیستمی هر ۳۰ ثانیه): کار running با lease م�
 
   | کار | تناوب |
   |---|---|
-  | `maintenance.purge_idempotency` | ساعتی |
-  | `maintenance.purge_jobs` | روزانه |
-  | `maintenance.purge_outbox` | روزانه |
+  | `maintenance.purge_ephemeral` (`core.purge_ephemeral`: کلید idempotency منقضی، job پایان‌یافته، تحویل و رویداد outbox، تحویل webhook، `system_task_run`، OTP و توکن منقضی) | ساعتی |
   | `ops.reap_leases` | هر ۳۰ ثانیه |
   | `ops.backup_freshness` | هر ۵ دقیقه |
   | `ops.cert_expiry` | روزانه |
@@ -1301,8 +1486,8 @@ reaper (کار سیستمی هر ۳۰ ثانیه): کار running با lease م�
 
 | از | به | شرط | اثر |
 |---|---|---|---|
-| — | `pending` | درج هم‌زمان با رویداد | — |
-| `pending` | `running` | claim. اگر مشترک `ordered` باشد، هیچ تحویل نا-`done` با `event_seq` کوچک‌تر در همان (مشترک، مستأجر، aggregate) نباید باشد | lease |
+| — | `pending` | تریگر `core.outbox_fanout` در همان تراکنش رویداد (R-OUTBOX؛ ۴-۲) | — |
+| `pending` | `running` | claim با `core.outbox_claim`. اگر مشترک `ordered` باشد، هیچ تحویل نا-`done` با `event_seq` کوچک‌تر در همان (مشترک، مستأجر، aggregate) نباید باشد. چون تولیدکننده هر aggregate را سریالی کرده است (۴-۲)، تحویلِ commitنشدهٔ کوچک‌تری وجود ندارد. مشترک ردهٔ `pause` برای مستأجر غیر `active` برداشته نمی‌شود (۵-۶) | lease |
 | `running` | `done` | handler مشترک موفق، در **همان** تراکنش | `done_at` |
 | `running` | `pending` | خطای قابل‌تکرار | `next_attempt_at` با backoff |
 | `running` | `dead` | ۲۵ تلاش یا خطای غیرقابل‌تکرار | هشدار. در مشترک `ordered`، رویدادهای بعدی همان aggregate **عمداً** تا حل دستی منتظر می‌مانند |
@@ -1311,8 +1496,16 @@ reaper (کار سیستمی هر ۳۰ ثانیه): کار running با lease م�
 
 **مشترکان سامانه‌ای:**
 - `core.webhooks`: برای هر endpoint فعالِ منطبق یک `webhook_delivery` می‌سازد.
-- `uplink`: دسته‌های رویداد برای صفحهٔ کنترل.
+- `uplink`: دسته‌های رویداد برای صفحهٔ کنترل (پایین).
 - `pos.sync_streams`: نسخهٔ جریان‌های همگام‌سازی را بالا می‌برد.
+
+**مشترک دسته‌ای `uplink` (RV-ARCH-06):**
+1. رله‌گر برای یک مستأجر تا ۵۰۰ تحویل `pending` را با `core.outbox_claim(ARRAY['uplink'], :worker, 500, p_per_tenant => 500)` برمی‌دارد. **هر** تحویلی که در دسته می‌آید پیش از POST `running` و lease‌دار است. تحویلی که claim نشده هرگز در دسته نمی‌آید، و گذار `pending → done` وجود ندارد.
+2. دسته دقیقاً از همان مجموعهٔ claim‌شده ساخته می‌شود: اقلام به ترتیب `event_seq` و به‌شکل JSON کانونی (RFC 8785)، بدون زمان ارسال یا هر فیلد متغیر دیگر.
+3. `batch_id = UUIDv5(NS_HK_UPLINK, tenant_id ‖ kind ‖ شناسه‌های مرتب رویدادها)`. پس همان مجموعه همیشه همان شناسه و همان `payload_sha256` را دارد، و مجموعهٔ دیگر شناسهٔ دیگر.
+4. POST با timeout پنج‌ثانیه. با پاسخ `2xx`، در همان UoW فقط تحویل‌هایی `done` می‌شوند که هنوز `running` و lease‌شان مال همین worker است.
+5. **POST موفق، commit ناموفق:** lease منقضی می‌شود و درو تحویل‌ها را به `pending` برمی‌گرداند. claim بعدی ممکن است مجموعهٔ دیگری بسازد، چون رویدادهای تازه commit شده‌اند. آن مجموعه شناسهٔ دیگری دارد، پس `HK_PLT_UPLINK_BATCH_CONFLICT` رخ نمی‌دهد. اقلام تکراری را صفحهٔ کنترل با کلید هر قلم، `(tenant_id, event_id[, metric])`، بی‌اثر می‌کند. اگر مجموعه همان باشد، شناسه و hash همان‌اند و دسته بی‌اثر پذیرفته می‌شود.
+6. آزمون (دو پایگاه داده): `tests/integration/test_uplink.py::test_retry_after_commit_failure_new_set_no_conflict`، `::test_same_set_same_batch_id_and_hash`، `::test_unclaimed_delivery_never_batched`.
 
 **بیدار شدن:** `pg_notify('hk_wake', cell)` در تراکنش، به‌اضافهٔ poll پشتیبان هر ۲ ثانیه.
 - LISTEN روی اتصال **مستقیم** به PostgreSQL است، نه PgBouncer.
@@ -1352,7 +1545,8 @@ async def run_idempotent(uow: UnitOfWork, req: IdempotentRequest,
 - `jcs` یعنی JSON کانونی طبق RFC 8785. بدنه **پیش از** اعتبارسنجی Pydantic hash می‌شود تا مقدارهای پیش‌فرض اثری نداشته باشند.
 - **دامنهٔ کلید:** `(tenant_id, principal_id, idem_key)`. کلید یکسان از دو کاربر مختلف تداخل ندارد.
 - **پاسخ خطا** (4xx یا 5xx پیش از commit) ذخیره نمی‌شود، چون کل تراکنش برمی‌گردد. تکرار با همان کلید دوباره اجرا می‌شود و چون اثری ثبت نشده، بی‌خطر است.
-- **کجا اجباری است:** هر مسیر `money_moving`، همهٔ `/bulk`ها، `POST /pos/sync/push`، `POST /uploads/{id}/complete`، ایجاد webhook، چرخش راز، `redeliver` و همهٔ `system/updates` و `system/backups`.
+- **کجا اجباری است:** هر مسیر `money_moving`، همهٔ `/bulk`ها، `POST /pos/sync/push`، `POST /uploads/{id}/complete`، ایجاد webhook، چرخش راز، `redeliver`، همهٔ `system/updates` و `system/backups`، و مسیرهای اجباری بخش‌ها (تصمیم تأیید، رزرو و ابطال شماره؛ R-IDEM).
+- **مسیر دارای راز:** پاسخ ذخیره‌شده بی‌راز است (`returns_secret`؛ ۴-۱، INV-SEC-07).
 - **کجا اختیاری است:** بقیهٔ `POST`، `PUT`، `PATCH` و `DELETE`. اگر کلید آمده باشد رعایت می‌شود.
 - `packages/api-client` برای عملیاتی که `x-hk-idempotency: required` دارند خودکار UUIDv7 می‌سازد و در تکرار شبکه‌ای **همان** کلید را می‌فرستد.
 
@@ -1361,7 +1555,11 @@ async def run_idempotent(uow: UnitOfWork, req: IdempotentRequest,
 **صفحه‌بندی cursor (keyset):**
 - درخواست: `?limit=50&cursor=<opaque>&sort=-posting_date,number`. پیش‌فرض ۵۰ و بیشینه ۲۰۰ است.
 - cursor: `base64url(json{"v":1,"s":<hash مرتب‌سازی و فیلتر>,"k":[مقادیر کلید مرتب‌سازی آخرین ردیف],"id":"<uuid>"}) + "." + base64url(HMAC-SHA256(cell_cursor_key)[:16])`.
-- پرس‌وجو: `WHERE (sort_col, id) > (:k, :id) ORDER BY sort_col, id LIMIT :limit + 1`. `id` همیشه آخرین کلید است تا ترتیب کامل باشد. ستون‌های مرتب‌سازی NOT NULL هستند یا `COALESCE` می‌شوند.
+- پرس‌وجو (RV-ARCH-14): هر کلید جهت خودش را دارد و `id` همیشه آخرین کلید است تا ترتیب کامل باشد. برای کلیدهای `(k1 d1, …, kn dn, id d1)`، شرط ادامه زنجیرهٔ واژه‌نامه‌ای است که برای هر کلید صعودی `>` و برای هر کلید نزولی `<` دارد:
+  `(k1 op1 :v1) OR (k1 = :v1 AND k2 op2 :v2) OR … OR (k1 = :v1 AND … AND kn = :vn AND id op1 :id)`
+  و `ORDER BY` همان جهت‌ها را دارد. مثال `sort=-posting_date,number`: `posting_date < :d OR (posting_date = :d AND (number > :n OR (number = :n AND id < :id)))` با `ORDER BY posting_date DESC, number ASC, id DESC`. شکل ردیفی `(k1, …, id) > (…)` فقط وقتی به کار می‌رود که همهٔ کلیدها یک جهت دارند (چون با ایندکس ترکیبی می‌خواند). شکل ردیفی برای جهت‌های مختلط درست نیست: در مثال بالا پس از صفحهٔ اول هیچ ردیفی برنمی‌گرداند.
+- ستون‌های مرتب‌سازی NOT NULL هستند، یا در یک ستون مولد با `COALESCE` به مقدار نگهبان تبدیل می‌شوند و همان ستون هم در `ORDER BY` و هم در شرط می‌آید.
+- تنها پیاده‌سازی `kernel.pagination.keyset(query, sort_spec, cursor)` است و کد ماژول شرط را دستی نمی‌نویسد. آزمون: `unit/kernel/test_pagination.py::test_keyset_mixed_directions` و ویژگی‌محور `property/test_pagination.py::test_property_no_dup_no_skip_mixed_directions`.
 - cursor با `s` متفاوت (یعنی فیلتر یا مرتب‌سازی عوض شده) خطای `400 core.pagination.cursor_mismatch` می‌دهد. امضای نامعتبر `400 core.pagination.cursor_invalid` می‌دهد.
 - پاسخ: `{"data": [...], "page": {"next_cursor": "…|null", "has_more": true, "limit": 50}}`.
 - شمارش فقط با `include_total=true` و با سقف ۱۰٬۰۰۰ برمی‌گردد: `"total": {"value": 10000, "relation": "gte"}`.
@@ -1379,10 +1577,10 @@ async def run_idempotent(uow: UnitOfWork, req: IdempotentRequest,
 - `POST /api/v1/<module>/<resource>/bulk` با بدنهٔ `{"atomic": true, "items": [{"ref": "r1", "op": "create|update|upsert|delete", "id": "…", "row_version": 3, "data": {…}}]}`.
 - حداکثر ۵۰۰ قلم یا ۵ MiB. `Idempotency-Key` اجباری است.
 - حالت `atomic=true`: یک تراکنش. اولین خطا همه را برمی‌گرداند و پاسخ `422` با `errors[].pointer = "/items/7/data/unit_price"` است.
-- حالت `atomic=false`: برای هر قلم یک SAVEPOINT. پاسخ `200` با `{"results": [{"ref": "r1", "status": 201, "id": "…"}, {"ref": "r2", "status": 422, "problem": {…}}]}`.
+- حالت `atomic=false`: برای هر قلم یک `uow.savepoint()` (۵-۵). رویدادها و ممیزی قلمِ برگشته با قاب بافرش دور ریخته می‌شوند، پس webhook، uplink و `pos.sync_streams` هرگز رویداد تغییری را نمی‌بینند که رخ نداده است (RV-ARCH-15؛ `tests/db/test_bulk.py::test_non_atomic_failed_item_leaves_no_event_or_audit`). پاسخ `200` با `{"results": [{"ref": "r1", "status": 201, "id": "…"}, {"ref": "r2", "status": 422, "problem": {…}}]}`.
 - مسیرهای ثبت سند مالی (`/post`) bulk ندارند. ثبت گروهی سند یک job است.
 
-**کار ناهمگام:** هر عملیاتی که ممکن است بیش از ۵ ثانیه طول بکشد این‌گونه است: پاسخ `202 Accepted`، سرآیند `Location: /api/v1/jobs/{id}` و بدنهٔ منبع `job`:
+**کار ناهمگام:** هر عملیاتی که ممکن است بیش از ۵ ثانیه طول بکشد این‌گونه است: پاسخ `202 Accepted`، سرآیند `Location: /api/v1/core/jobs/{id}` و بدنهٔ منبع `job` (مسیر و مجوز در 02 §۶):
 
 ```json
 {"id": "…", "kind": "reports.trial_balance.export", "status": "running",
@@ -1390,7 +1588,7 @@ async def run_idempotent(uow: UnitOfWork, req: IdempotentRequest,
  "created_at": "…", "finished_at": null}
 ```
 
-پیشرفت از SSE (موضوع `jobs`) هم می‌آید. نتیجهٔ فایلی با `file_id` قابل‌دریافت است.
+پیشرفت از SSE (موضوع `jobs`) هم می‌آید. نتیجهٔ فایلی با `file_id` قابل‌دریافت است (`GET /api/v1/core/attachments/{id}/content`).
 
 ### ۵-۱۰. Webhook، محدودیت نرخ و SSE
 
@@ -1400,7 +1598,7 @@ async def run_idempotent(uow: UnitOfWork, req: IdempotentRequest,
   - `webhook-timestamp: <unix seconds>`
   - `webhook-signature: v1,<base64(HMAC-SHA256(secret, id + "." + timestamp + "." + body))>`
   - در ۲۴ ساعت پس از چرخش راز، دو امضا با فاصله جدا می‌شوند.
-- **راز:** ۳۲ بایت تصادفی که یک بار به شکل `whsec_<base64>` نمایش داده می‌شود و رمزشده (`SealedBlob`) ذخیره می‌شود.
+- **راز:** ۳۲ بایت تصادفی که یک بار به شکل `whsec_<base64>` نمایش داده می‌شود و رمزشده (`SealedBlob`) ذخیره می‌شود. پاسخ ذخیره‌شدهٔ idempotency آن را ندارد و بازپخش فقط `secret_shown_once: true` را برمی‌گرداند (۴-۱).
 - **بدنه** «رویداد نازک» است: `{"id","type","api_version","created_at","tenant_id","company_id","data":{شناسه‌ها و چند فیلد کلیدی}}`. مصرف‌کننده جزئیات را از API می‌خواند، پس دادهٔ حساس با webhook پخش نمی‌شود.
 - **جدول تکرار:**
   - فوری، ۱ دقیقه، ۵ دقیقه، ۳۰ دقیقه، ۲ ساعت، ۶ ساعت، ۱۲ ساعت، ۲۴ ساعت.
@@ -1467,10 +1665,12 @@ flowchart LR
   - `platform-worker` با هر تغییر جای‌گذاری یا وضعیت نسخهٔ جدید می‌سازد.
   - فرایند `api` آن را هر ۳۰ ثانیه از Valkey (کلید `routing:snapshot`) یا endpoint داخلی صفحهٔ کنترل می‌خواند، امضا را بررسی می‌کند، و آخرین نسخهٔ سالم را در حافظه و روی دیسک نگه می‌دارد.
   - نمای قدیمی‌تر از ۱۰ دقیقه هشدار می‌دهد ولی سرویس ادامه دارد.
-  - slug ناشناخته یک پرس‌وجوی تکی به صفحهٔ کنترل می‌فرستد، با کش منفی ۳۰ ثانیه.
-- **حالت مطلوب:** `TenantDesiredState` با `version` یکنواخت. اگر نسخهٔ رسیده ≤ نسخهٔ اعمال‌شده باشد، نادیده گرفته می‌شود. اعمال از راه `core.api.services.apply_desired_state(state)` در UoW سیستمی انجام می‌شود و در ممیزی مستأجر ثبت می‌شود.
+  - **slug ناشناخته فقط از روی همین نما پاسخ `404 core.tenant.not_found` می‌گیرد و هیچ پرس‌وجوی همگامی به صفحهٔ کنترل نمی‌رود** (RV-ARCH-20؛ D-02). DNS wildcard هر میزبان تصادفی را به API می‌رساند، پس پرس‌وجوی همگام یک وابستگی زمان اجرا و یک مسیر DoS برای صفحهٔ کنترل بود. میزبان ناشناخته در `PreAuthRateLimit` با کلاس `unknown_host` برای هر IP محدود می‌شود.
+  - مستأجر تازه با «تلنگر» push صفحهٔ کنترل و pull سی‌ثانیه‌ای دیده می‌شود. جریان ثبت‌نام پس از provisioning منتظر می‌ماند تا `GET /api/v1/system/health/ready` نمای مسیریابی با `version` ≥ نسخهٔ جای‌گذاری را گزارش کند، و بعد کاربر را هدایت می‌کند.
+  - آزمون: `tests/integration/test_routing.py::test_unknown_slug_answered_from_snapshot_without_control_plane_call` و سناریوی Locust «سیل زیردامنهٔ تصادفی» در ۹-۷ (هیچ درخواستی به صفحهٔ کنترل نرسد).
+- **حالت مطلوب:** `TenantDesiredState` (سند `hkstate/1`) با `version` یکنواخت. `platform_link.PlatformSync` امضا را با بستهٔ اعتماد می‌سنجد و در UoW سیستمی همان مستأجر `core.apply_desired_state(document, signature, kid)` را صدا می‌زند. نسخهٔ اعمال‌شده در `core.tenant_desired_state` **پایدار** است (۴-۵-ب)، پس نسخهٔ رسیدهٔ ≤ نسخهٔ اعمال‌شده حتی پس از راه‌اندازی دوباره نادیده گرفته می‌شود. اعمال در ممیزی مستأجر ثبت می‌شود.
 - **uplink:**
-  - دسته‌ها `{batch_id, source, tenant_id, items[]}` هستند. هر دسته فقط مال **یک** مستأجر است: handler مشترک `uplink` در context همان مستأجر و با `hk_app` تا ۵۰۰ تحویل معوق را جمع می‌کند، با timeout پنج‌ثانیه POST می‌کند و در همان تراکنش `done` می‌کند. `batch_id` یک UUIDv5 از شناسهٔ اولین رویداد است، پس اگر POST موفق شود و commit نه، ارسال دوباره همان `batch_id` را دارد و `platform.uplink_batch` آن را حذف تکرار می‌کند.
+  - دسته‌ها `{batch_id, source, tenant_id, kind, items[]}` هستند و هر دسته فقط مال **یک** مستأجر است. handler مشترک `uplink` در context همان مستأجر و با `hk_app` اجرا می‌شود. سازوکار دقیق در ۵-۷ آمده است: هر تحویلِ دسته پیش از POST claim می‌شود، و `batch_id` یک UUIDv5 از **کل مجموعهٔ مرتب** شناسه‌های رویداد است، نه فقط از اولین رویداد. پس تکرار پس از «POST موفق، commit ناموفق» یا همان دسته با همان hash است، یا دستهٔ تازه‌ای که اقلام تکراری‌اش را صفحهٔ کنترل با کلید هر قلم بی‌اثر می‌کند.
   - محتوا: رویدادهای مصرف (صدور فاکتور، ارسال مؤدیان، پیامک، GB ذخیره، کاربر فعال، صندوق فعال)، به‌روزرسانی فهرست ورود (HMAC شماره)، خلاصهٔ سلامت و آمار مؤدیان.
   - **هیچ دادهٔ مالی ریز** در uplink نیست.
 - **On-prem:**
@@ -1508,6 +1708,10 @@ flowchart TB
   - Patroni با etcd سه‌نودی؛ primary و standby همگام در DC1؛ standby ناهمگام در ارائه‌دهندهٔ دوم.
   - vip-manager برای VIP.
   - PgBouncer در k8s با `pool_mode=transaction` و `max_prepared_statements=200`. psycopg با `prepare_threshold` پیش‌فرض کار می‌کند. اگر آزمون `test_pgbouncer_prepared_statements` شکست بخورد، `HK_DB__PREPARE_THRESHOLD=none` گزینهٔ پشتیبان است.
+  - **طرح کش‌شده و مستأجر بزرگ (RV-X4-07):** backendها بین مستأجرها مشترک‌اند. پس از ۵ اجرا، PostgreSQL ممکن است طرح «عمومی» دستور آماده یا تابع PL/pgSQL را برگزیند که برای پارامترهایی مثل `company_id` و `fiscal_year_id` برآورد میانگین دارد. روی دادهٔ کج، یعنی یک مستأجر بزرگ میان هزاران مستأجر کوچک، این طرح index nested loop با برآورد چند ردیف برای میلیون‌ها ردیف واقعی است و از `statement_timeout` سی‌ثانیه‌ای می‌گذرد. پس `plan_cache_mode = force_custom_plan` برای `hk_app` و `hk_reports` با `ALTER ROLE` در پایه تنظیم می‌شود و `hk verify roles` آن را می‌سنجد. هزینه‌اش برنامه‌ریزی دوباره در هر اجراست که آزمون بار باید بپذیرد. prepare فقط parse را صرفه‌جویی می‌کند.
+  - این بخش روی پایگاه دادهٔ موقت بازتولید شد: با ۴۰۰ هزار ردیف برای یک شرکت و ۴٬۰۰۰ شرکت کوچک، طرح عمومی `Index Scan … rows=1` و طرح سفارشی `Seq Scan … rows=320373` برآورد کرد.
+  - **آستانهٔ انتقال به سلول اختصاصی:** مستأجری که بیش از ۱۰ میلیون سطر دفتر کل در سال یا بیش از ۵٪ حجم سلول دارد، یا صدک ۹۵ گزارش‌هایش از SLO می‌گذرد، در فهرست «نامزد سلول اختصاصی» پنل مالک می‌آید (D-L25 بخش دفتر کل).
+  - آزمون کیفیت طرح: `perf/test_skewed_tenant_plans.py` با یک مستأجر ≥ ۱۰ میلیون سطر میان ≥ ۱٬۰۰۰ مستأجر، هم برای دستور آماده و هم برای توابع PL/pgSQL دفتر کل؛ هیچ پرس‌وجوی گزارش اصلی نباید طرحی با خطای برآورد بیش از ۱۰۰ برابر داشته باشد. این آزمون به ریسک R-07 افزوده شد.
   - **LISTEN** فقط روی اتصال مستقیم worker به primary است.
 - **SeaweedFS:** ۳ master، دست‌کم ۳ volume با تکثیر `010`، filer و درگاه S3. **OpenBao:** ۳ نود raft. auto-unseal با یک OpenBao تک‌نودی در ارائه‌دهندهٔ دوم (transit seal) و کلیدهای بازیابی Shamir ۳ از ۵.
 - **اندازهٔ اولیهٔ cell-01** (فرض؛ باید با آزمون بار تأیید شود):
@@ -1539,7 +1743,7 @@ flowchart TB
   |---|---|---|
   | `caddy` | `hk-web` | روشن (CA داخلی) |
   | `api`، `worker`، `scheduler` | `hk-backend` | روشن، با `HK_DEPLOYMENT=onprem` |
-  | `postgres` | `hk-postgres:18.4-<ver>` (PostgreSQL به‌اضافهٔ pgBackRest 2.58.0) | روشن، اتصال مستقیم بدون PgBouncer |
+  | `postgres` | `hk-postgres:18.7-<ver>` (PostgreSQL به‌اضافهٔ pgBackRest 2.58.0؛ نسخه از `versions.lock.toml`) | روشن، اتصال مستقیم بدون PgBouncer |
   | `valkey` | `valkey:8.1.7` | پروفایل `cache`، اختیاری |
   | `bridge` | `hk-bridge` | پروفایل `devices`، برای چاپگر شبکه و ترازو |
 
@@ -1561,15 +1765,18 @@ flowchart TB
   9. راه‌اندازی سرویس‌ها.
   10. ساخت مدیر نخست با کد یک‌بارمصرفی که روی کنسول چاپ می‌شود، چون ممکن است پیامک هنوز پیکربندی نشده باشد.
   11. فعال کردن systemd timer پشتیبان.
-  12. نمایش نشانی دریافت ریشهٔ CA و اثر انگشت آن.
-- **فرمان‌های `hkctl`:** `install`، `status`، `update verify|plan|apply`، `backup run|list|verify|drill`، `restore --to <time|label>`، `ca export-root`، `license request|install`، `diag` (بستهٔ تشخیصی با پوشاندن اطلاعات حساس)، `tenant export`، `secrets rotate` و `uninstall --keep-data`.
+  12. نمایش اثر انگشت ریشهٔ CA محدودشده (۵-۱۹) روی کنسول و در کیت بازیابی. ریشه فقط درون پاسخ امضاشدهٔ جفت‌شدن به کلاینت‌ها می‌رسد.
+- **فرمان‌های `hkctl`:** `install`، `status`، `update verify|plan|apply`، `backup run|list|verify|drill`، `restore --to <time|label>`، `ca fingerprint|verify` (ریشهٔ محدودشده؛ ۵-۱۹)، `license request|install`، `diag` (بستهٔ تشخیصی با پوشاندن اطلاعات حساس)، `tenant export`، `secrets rotate` و `uninstall --keep-data`.
 
-#### ۵-۱۲-۳. On-prem ویندوز (فقط اگر Q-B «بله»)
+#### ۵-۱۲-۳. On-prem ویندوز (بعداً، در صورت نیاز؛ در v1 نیست)
+
+صاحب محصول در دور دوم تصمیم گرفت سرور On-prem در v1 فقط لینوکس (بستهٔ Docker) باشد و Windows Server «در صورت نیاز بعداً» بیاید. این زیربخش فقط طرح آن پروفایل آینده را نگه می‌دارد تا کد v1 آن را ناممکن نکند. هیچ‌کدام از اقلام زیر در v1 ساخته یا آزموده نمی‌شود.
+
 
 | جزء | لینوکس | ویندوز |
 |---|---|---|
 | بسته‌بندی | `.hkpkg` با Compose | نصب‌کنندهٔ Inno Setup (`HesabketabServer-<ver>-x64.exe`) که داخل خود HKSB است |
-| PostgreSQL | کانتینر 18.4 | باینری zip ویندوزی 18.4، `initdb --data-checksums`، سرویس `pg_ctl register` |
+| PostgreSQL | کانتینر 18.7 | باینری zip ویندوزی 18.7، `initdb --data-checksums`، سرویس `pg_ctl register` |
 | Python | ایمیج | Python 3.13.13 embeddable با site-packages از wheelhouse `win_amd64`، بدون uvloop |
 | فرایندها | کانتینر | سرویس ویندوز با WinSW (MIT): `HesabketabApi`، `HesabketabWorker`، `HesabketabScheduler` و `HesabketabCaddy` |
 | کش و نرخ | Valkey اختیاری | بدون Valkey: درون‌فرایندی، و `auth.*` در PostgreSQL |
@@ -1580,15 +1787,16 @@ flowchart TB
 | ارتقا | `hkctl update apply` | `hkctl.exe update apply` با همان `.hku` که payload ویندوزی هم دارد |
 | پشتیبانی | Ubuntu 24.04 و Debian 13 | Windows Server 2019، 2022 و 2025، و Windows 10/11 Pro برای فروشگاه یک‌رایانه‌ای |
 
-- **هزینهٔ «بله»:**
+- **هزینهٔ افزودن این پروفایل در آینده:**
   - یک runner ویندوزی در CI که مجموعهٔ `db-py` را شبانه و پیش از هر انتشار روی PostgreSQL ویندوزی اجرا کند.
   - ماتریس آزمون نصب و ارتقا.
   - همهٔ وابستگی‌های Python باید wheel ویندوزی داشته باشند. CI این را با `uv pip compile --python-platform windows` بررسی می‌کند.
-- **اگر «نه»:** مشتری ویندوزی دو راه دارد: SaaS، یا «جعبهٔ حساب‌کتاب» (مینی‌PC لینوکسی با بستهٔ از پیش نصب‌شده).
+- **در v1:** مشتری‌ای که سرور ویندوزی دارد دو راه دارد: SaaS، یا «جعبهٔ حساب‌کتاب» (مینی‌PC لینوکسی با بستهٔ از پیش نصب‌شده). اپ ویندوز (D-34) روی رایانه‌های کاربران همچنان کار می‌کند.
+- **چیزی که از v1 تضمین می‌شود:** کد بدون Valkey و PgBouncer کار می‌کند، و job شبانهٔ `uv pip compile --python-platform windows` نبودِ wheel ویندوزی را گزارش می‌دهد (فقط هشدار، نه دروازه). عامل مهاجرت جداست و روی ویندوز ۱۰ یا Windows Server 2016 به بالا اجرا می‌شود (تصمیم صاحب محصول، دور سوم؛ 08:CR-MG07).
 
 ### ۵-۱۳. سرور لبهٔ فروشگاه (v2؛ پروتکل از v1 سازگار است)
 
-- **سخت‌افزار:** مینی‌PC x86_64 با ۴ هسته، ۸ GB رم، ۲۵۶ GB SSD و دیسک یا USB پشتیبان، روی Ubuntu 24.04. اگر Q-B «بله» باشد، روی همان ویندوز فروشگاه.
+- **سخت‌افزار:** مینی‌PC x86_64 با ۴ هسته، ۸ GB رم، ۲۵۶ GB SSD و دیسک یا USB پشتیبان، روی Ubuntu 24.04 (سرور لبهٔ ویندوزی فقط اگر پروفایل Windows Server بعداً اضافه شود).
 - **اجزا:** Compose با `caddy`، `api --role=edge`، `worker --role=edge` (صف‌های `sync` و `notify`)، `postgres` و `bridge`.
 - **ماژول‌های فعال:** `core` (کش احراز هویت، دستگاه)، `ref`، `rules` (فقط خواندن)، `catalog` (کپی خواندنی)، `parties` (زیرمجموعه)، `pos` و `edge`.
 - **ماژول‌های غیرفعال در نقش `edge`:** `ledger` (ثبت سند)، `sales` (فاکتور قطعی؛ فاکتور در ابر از روی فرمان ساخته می‌شود)، `tax` (ارسال)، `payroll` و `reports`. این ماژول‌ها در این نقش روتر، job و subscriber ندارند. سرویس‌های نوشتنی‌شان یک «نگهبان نقش» دارند که خطای `core.role.operation_not_available` می‌دهد. import این ماژول‌ها به‌خاطر وابستگی DAG مانعی ندارد (INV-EDGE-01).
@@ -1600,7 +1808,7 @@ flowchart TB
   - میزهای باز فقط از راه لبه مدیریت می‌شوند.
   - اگر لبه در دسترس نباشد، پایانه به «حالت مستقل» می‌رود: فروش سریع بدون میز ممکن است و فرمان‌ها برای لبه یا ابر صف می‌شوند. عملیات میزی که در این حالت انجام شود `table_detached` علامت می‌خورد تا کارکنان تطبیقش دهند.
   - کشف لبه با QR جفت‌شدن یا mDNS (`_hesabketab._tcp.local`) انجام می‌شود.
-- **شمارهٔ مالیاتی آفلاین:** طبق سری هر دستگاه است و با بخش انطباق و صندوق تعیین می‌شود. اگر پاسخ Q-C «کلید روی دستگاه مشتری» باشد، لبه می‌تواند نقش `RemoteSigner` را داشته باشد (۵-۲۱).
+- **شمارهٔ مالیاتی آفلاین:** طبق سری هر صندوق است و شمارهٔ چاپ‌شده روی رسید همان شمارهٔ فاکتور در دفاتر و سامانهٔ مؤدیان است (تصمیم صاحب محصول، دور سوم؛ جزئیات با بخش انطباق و صندوق). برای حافظه‌ای که مشتری امانت کلید را `device_agent` انتخاب کرده (Q-C)، لبه می‌تواند نقش `RemoteDeviceSigner` را داشته باشد (۵-۲۱).
 
 ### ۵-۱۴. ارتقا و migration اسکیما
 
@@ -1618,10 +1826,16 @@ hk_meta = MigrationMeta(module="sales", phase="expand", online_safe=True,
   - `ADD COLUMN` بدون پیش‌فرض یا با پیش‌فرض ثابت.
   - `CREATE INDEX CONCURRENTLY` با `transactional=False`، `IF NOT EXISTS` و پاک‌سازی ایندکس INVALID.
   - `ADD CONSTRAINT … NOT VALID`، و سپس `VALIDATE` در یک migration از نوع `data`.
-  - `ALTER TYPE … ADD VALUE`.
+  - **گسترش فهرست مقدار در CHECK (RV-ARCH-22):** اسکیما برای وضعیت‌ها و دسته‌ها نوع ENUM ندارد و همه `CHECK (x IN (…))` هستند (بیش از ۵۰۰ فهرست در فایل‌های ماژول). افزودن مقدار تازه رایج‌ترین تغییر سازگار است و این الگو در `expand` مجاز است:
+    1. `ADD CONSTRAINT <name>_v<n+1> CHECK (x IN (قدیم ∪ جدید)) NOT VALID`؛
+    2. `VALIDATE CONSTRAINT <name>_v<n+1>` (در migration از نوع `data`؛ فقط قفل `SHARE UPDATE EXCLUSIVE`)؛
+    3. `DROP CONSTRAINT <name>_v<n>`، یعنی قید **باریک‌تر** قدیمی.
+    گام ۳ با این‌که `DROP` است در `expand` مجاز است، چون فقط مجموعهٔ مجاز را گسترش می‌دهد. `hk migrations lint` آن را تشخیص می‌دهد: قید حذف‌شده یک CHECK فهرستی است، و قید تازه‌ای با همان ستون در همان migration یا پیش از آن وجود دارد که فهرستش ابرمجموعهٔ آن است. **باریک کردن** فهرست (حذف مقدار) فقط در `contract` است. برنامهٔ نسخهٔ N هرگز مقدار تازه را نمی‌نویسد تا وقتی همهٔ سلول‌ها و نصب‌های پشتیبانی‌شده `expand` را گرفته باشند (پرچم ویژگی).
+  - `ALTER TYPE … ADD VALUE` فقط برای همان چند ENUM پایه (`core.amount_unit`)؛ ماژول‌ها ENUM تازه نمی‌سازند.
   - `CREATE OR REPLACE FUNCTION`.
   - grant و policy.
-- **ممنوع در `expand`:** `DROP`، `RENAME`، `ALTER COLUMN TYPE` (بازنویسی جدول)، `SET NOT NULL` بدون CHECK از پیش تأییدشده، پیش‌فرض volatile، و تغییر PK.
+- **ممنوع در `expand`:** `DROP` (جز حذف CHECK فهرستی باریک‌تر در الگوی گسترش بالا)، `RENAME`، `ALTER COLUMN TYPE` (بازنویسی جدول)، `SET NOT NULL` بدون CHECK از پیش تأییدشده، پیش‌فرض volatile، و تغییر PK.
+- **پس از هر ارتقا (07:CR-CMP-10):** `hk migrate` در همان اجرا `core.deployment_info.app_version` و `schema_head` را به‌روز می‌کند و کار `rules.golden.rerun` را برای همهٔ مستأجرها صف می‌کند، چون دروازهٔ طلایی بستهٔ قواعد به نسخهٔ برنامه تکیه دارد.
 - **`contract`:** فقط با `contract_floor="YYYY.M.P"`. CI بررسی می‌کند که `contract_floor` ≤ قدیمی‌ترین نسخهٔ پشتیبانی‌شدهٔ On-prem در `deploy/support-matrix.toml` باشد و همهٔ backfillهای `requires_backfill` در همهٔ سلول‌ها `done` باشند. این وضعیت از `platform.cell_rollout` و گزارش backfill می‌آید.
 - **هر دستور:** `lock_timeout=3s` با ۵ بار تکرار و backoff. migration از نوع `data` تا ۱۵ دقیقه `statement_timeout` دارد. خروجی `alembic upgrade --sql` با squawk lint می‌شود.
 - **backfill سنگین:** در Alembic نیست. در چارچوب `hk backfill <name>` است:
@@ -1654,16 +1868,19 @@ hk_meta = MigrationMeta(module="sales", phase="expand", online_safe=True,
 |---|---|---|
 | `uploaded` | `verified` / `verify_failed` | امضای HKSB، زنجیرهٔ keyring، `kind=update` و `manifest.platform` بررسی می‌شوند |
 | `verified` | `planned` / `rejected` | `release_date ≤ license.updates_until`، `installed ≥ min_from_version`، و نسخه جدیدتر از نصب فعلی است (downgrade ممنوع) |
-| `planned` | `preflight_ok` / `preflight_failed` | فضای دیسک ≥ ۲ برابر حجم پایگاه داده، سلامت PostgreSQL، در دسترس بودن مخزن پشتیبان، نبودِ job در `migration`، ساعت معقول |
-| `preflight_ok` | `backup_done` | پشتیبان کامل یا تفاضلی pgBackRest با برچسب `pre-upgrade-<ver>` (در ویندوز: `pg_basebackup`) و ذخیرهٔ **snapshot مقادیر کنترلی** هر مستأجر |
-| `backup_done` | `maintenance_on` | توقف api و worker. صفحهٔ «در حال به‌روزرسانی» نمایش داده می‌شود. **صندوق‌ها آفلاین به فروش ادامه می‌دهند** |
-| `maintenance_on` | `migrating` → `migrated` / `migration_failed` | `docker load`، و سپس `hk migrate` با ایمیج جدید |
+| `planned` | `preflight_ok` / `preflight_failed` | فضای دیسک ≥ ۲ برابر حجم پایگاه داده، سلامت PostgreSQL، در دسترس بودن مخزن پشتیبان، نبودِ job در `migration`، ساعت معقول. یک پشتیبان تفاضلی **پیشاپیش** گرفته می‌شود تا پنجرهٔ نگهداری کوتاه بماند؛ این پشتیبان نقطهٔ برگشت **نیست** |
+| `preflight_ok` | `maintenance_on` | توقف api، worker و scheduler. `hkctl` تا وقتی هیچ backend کلاینتی از `hk_app` و `hk_dispatcher` در پایگاه داده نمانده صبر می‌کند (حداکثر ۵ دقیقه، سپس `pg_terminate_backend` و ثبت در گزارش). صفحهٔ «در حال به‌روزرسانی» نمایش داده می‌شود. **صندوق‌ها آفلاین به فروش ادامه می‌دهند** |
+| `maintenance_on` | `restore_point_taken` | حالا که هیچ نویسنده‌ای نیست: `SELECT pg_create_restore_point('pre-upgrade-<ver>')`، `pg_switch_wal()` و انتظار تا بایگانی شدن آن WAL، و ذخیرهٔ **snapshot مقادیر کنترلی** هر مستأجر. در ویندوز (اگر روزی اضافه شود): `pg_basebackup` پس از توقف |
+| `restore_point_taken` | `migrating` → `migrated` / `migration_failed` | `docker load`، و سپس `hk migrate` با ایمیج جدید |
 | `migrated` | `app_started` / `start_failed` | راه‌اندازی ایمیج‌های جدید |
 | `app_started` | `postflight_ok` / `postflight_failed` | lintهای پایگاه داده و **مقایسهٔ مقادیر کنترلی پیش و پس، که باید برابر باشند** (INV-OPS-04) |
 | `postflight_ok` | `completed` | پایان حالت نگهداری؛ رویداد `core.deployment.upgraded` |
-| `*_failed` (پس از `backup_done`) | `rolling_back` → `rolled_back` / `rollback_failed` | توقف، بازیابی به برچسب `pre-upgrade` (delta restore)، شروع ایمیج‌های قبلی، و مقایسهٔ دوبارهٔ مقادیر کنترلی |
+| شکست پیش از `restore_point_taken` | `aborted` | هیچ migrationی اجرا نشده است: سرویس‌های قبلی دوباره راه‌اندازی می‌شوند و هیچ بازیابی‌ای لازم نیست |
+| `*_failed` (پس از `restore_point_taken`) | `rolling_back` → `rolled_back` / `rollback_failed` | توقف، و بازیابی **دقیقاً** به نقطهٔ نام‌دار: `pgbackrest restore --delta --type=name --target=pre-upgrade-<ver> --target-action=promote`. پیش‌فرض pgBackRest (`--type=default`) تا انتهای بایگانی WAL جلو می‌رود و WAL همان migration شکست‌خورده را هم بازپخش می‌کند، پس هرگز به کار نمی‌رود. سپس شروع ایمیج‌های قبلی و مقایسهٔ دوبارهٔ مقادیر کنترلی با snapshot |
 | `rollback_failed` | — | Sev-1. سامانه در حالت نگهداری و **فقط‌خواندنی** می‌ماند. راهنمای دستی و تماس پشتیبانی نمایش داده می‌شود |
 
+- **چرا این ترتیب (RV-ARCH-01، INV-OPS-15):** نسخهٔ پیشین این جدول پشتیبان و snapshot مقادیر کنترلی را **پیش** از توقف api و worker می‌گرفت. هر نوشتن در آن فاصله (فاکتور، سریال مؤدیان، ارسال) مقایسهٔ پیش و پس را می‌شکست و برگشت خودکار همان نوشتن commitشده را دور می‌ریخت، در حالی که سامانهٔ مؤدیان صورتحساب را گرفته بود و سریال بعداً تکرار می‌شد. اکنون نقطهٔ بازیابی و snapshot پس از تخلیهٔ همهٔ نویسنده‌ها گرفته می‌شوند، پس «پیش = پس» فقط اثر migration را می‌سنجد و برگشت هیچ نوشتن کاربری را از دست نمی‌دهد. آزمون: `frontend/native/hkctl/tests/upgrade_rollback.rs::writes_before_maintenance_survive` (تزریق نوشتن بین `planned` و `maintenance_on`؛ بدون برگشت کاذب و بدون از دست رفتن) و `::rollback_targets_named_restore_point`.
+- **قوانین بدون پشتیبانی فعال (تصمیم صاحب محصول، دور سوم):** بستهٔ `.hkrules` (نرخ مالیات، بیمه، حقوق) به همهٔ نصب‌های On-prem می‌رسد، حتی بدون تمدید پشتیبانی. بررسی `release_date ≤ license.updates_until` فقط برای `.hku` (امکانات و نرم‌افزار) است و هرگز برای `.hkrules` اجرا نمی‌شود.
 - **پنجرهٔ پشتیبانی:** از هر نسخهٔ پشتیبانی‌شده، یعنی ۴ نسخهٔ stable اخیر و LTSهای ۲۴ ماه اخیر، می‌توان با **یک** بسته به آخرین نسخه رسید، چون بسته همهٔ migrationها را دارد. نسخهٔ قدیمی‌تر باید اول به یک LTS «پله» برسد.
 
 #### ۵-۱۴-۴. مقادیر کنترلی
@@ -1705,7 +1922,7 @@ providerهای مورد انتظار را بخش‌های دیگر پیاده م
 
 - **محتوای خزانهٔ ابزار:**
   - python-build-standalone 3.13.13، Node 24.16.0، Rust 1.96.0، JDK 21، Android SDK و NDK و cmdline-tools، Gradle 8.14.3.
-  - WebView2 standalone، Inno Setup، PostgreSQL 18.4 Windows zip، مرورگرهای Playwright 1.60.0.
+  - WebView2 standalone و مرورگرهای Playwright 1.60.0. (Inno Setup و PostgreSQL Windows zip فقط اگر پروفایل Windows Server در آینده اضافه شود.)
 - **ایستگاه:** یک VM سخت‌شده در شبکهٔ جدا که فقط خروجی دارد. اسکریپت‌ها در `deploy/mirrors/import/` هستند و با `lockfile` و `versions.lock.toml` کار می‌کنند.
   - هر واردات گزارش امضاشده دارد: چه چیزی، از کجا، با چه hash، و نتیجهٔ مجوز و آسیب‌پذیری.
   - در قطعی اینترنت بین‌الملل، ایستگاه از میرورهای داخلی تغذیه می‌شود. چون hash از lockfile می‌آید، اعتماد به خود میرور لازم نیست.
@@ -1785,7 +2002,7 @@ licenses = ["AGPL-3.0-only", "AGPL-3.0-or-later", "GPL-3.0-or-later"]
 |---|---|---|---|
 | prepare | `lock-check` | `uv lock --check`، `pnpm install --frozen-lockfile --offline`، `cargo metadata --locked`، `versions.lock` در برابر Dockerfileها | lock ناهماهنگ |
 | lint | `lint-py` | `ruff check` و `ruff format --check` | هر خطا |
-| | `arch-py` | `lint-imports` و `hk lint modules` و `hk lint errors` (کاتالوگ: یکتا، فقط‌افزودنی نسبت به انتشار قبل، fa و en) | هر نقض |
+| | `arch-py` | `lint-imports`، `hk lint modules`، `hk lint errors` (کاتالوگ: یکتا، فقط‌افزودنی نسبت به انتشار قبل، fa و en، قواعد R-ERR)، `hk lint routes` (هر مجوز مسیر در `core.permission`؛ یک تعریف برای هر منبع؛ INV-ARCH-13) و `hk lint events` (برابری `ModuleSpec.subscriptions` با `core.event_subscription`) | هر نقض |
 | | `migrations-lint` | `hk migrations lint` و squawk روی SQL آفلاین | هر نقض |
 | | `openapi` | `hk openapi export` در برابر فایل commitشده؛ `oasdiff breaking` در برابر تگ انتشار قبلی | تفاوت یا تغییر ناسازگار |
 | | `lint-fe` | `eslint` (vue، i18n `no-raw-text`، ممنوعیت utility فیزیکی چپ و راست، ممنوعیت حساب روی `Amount`)، `prettier --check` | هر خطا |
@@ -1797,7 +2014,8 @@ licenses = ["AGPL-3.0-only", "AGPL-3.0-or-later", "GPL-3.0-or-later"]
 | | `unit-fe` | `vitest run --coverage` (fast-check) | پوشش ≥ ۸۰٪ در `packages/*` |
 | | `golden` | اجرای `testdata/**` در pytest و vitest | هر اختلاف |
 | | `rust-test` | `cargo test` | |
-| db | `db-py[direct]` و `db-py[pgbouncer]` | سرویس‌های `postgres:18.4` و `pgbouncer:1.25.2` از Harbor. foundation و `hk migrate`، سپس `pytest -m db -n 4` با نقش `hk_app` (شامل `tests/security`) | هر شکست |
+| db | `db-py[direct]` و `db-py[pgbouncer]` | سرویس‌های `postgres:18.7` و `pgbouncer:1.26.1` از Harbor (نسخه از `versions.lock.toml`؛ job `lock-check` ناهماهنگی را رد می‌کند). foundation و `hk migrate`، سپس `pytest -m db -n 4` با نقش `hk_app` (شامل `tests/security`) | هر شکست |
+| | `mutation-sql` | آزمون جهش همهٔ فایل‌های SQL: هر محل `raise_hk` و هر CHECK یکی‌یکی بی‌اثر و آزمون همان بخش اجرا می‌شود؛ اجرای موازی روی پایگاه قالب پس از `00_foundation`، با جداسازی `ALTER ROLE` از جهش (R-QUALITY، 03:C-L19، 09:CR-PLT-14) | هر جهش زنده بی‌اثبات دسترس‌ناپذیری |
 | | `migration-upgrade` | بازیابی snapshot انتشار قبلی (اسکیما و داده)، ارتقا به head، مقادیر کنترلی، برابری اسکیمای «نصب تازه» و «ارتقایافته»، آزمون‌های انتشار قبل روی اسکیمای جدید | هر شکست |
 | contract | `api-contract` | Compose برای `ci.yml` و سپس `schemathesis run` (problem+json، idempotency، صفحه‌بندی) | هر شکست |
 | build | `build-fe` | `pnpm -r build`؛ `size-limit`؛ اسکن URL خارجی در `dist/` | بودجه یا URL خارجی |
@@ -1809,8 +2027,9 @@ licenses = ["AGPL-3.0-only", "AGPL-3.0-or-later", "GPL-3.0-or-later"]
 | compliance | `license-scan` | ابزارهای ۵-۱۵-۲ و ارزیابی policy | هر deny |
 | | `sbom` | تولید و ادغام CycloneDX | |
 | | `vuln-scan` | osv-scanner و Trivy | |
-| release (فقط روی tag) | `sign-publish` | امضای ایمیج‌ها؛ ساخت `.hkpkg` و `.hku` (لینوکس و ویندوز در صورت Q-B)؛ نصب‌کنندهٔ دسکتاپ؛ APK برای flavorها؛ SBOM؛ manifest انتشار؛ انتشار در Harbor و خزانه؛ ثبت `platform.release` | دو نفر تأیید کنند |
-| nightly | `nightly` | پروفایل Hypothesis به نام `nightly` (۱۰ برابر مثال)؛ ویژگی‌های بلند (دفتر کل، ارزیابی)؛ تمرین بازیابی روی staging؛ مجموعهٔ ویندوزی (Q-B)؛ Locust در برابر SLO؛ migration روی دادهٔ بزرگ بی‌نام؛ گزارش CVE وابستگی‌ها | گزارش و هشدار |
+| | `asvs-trace` | `deploy/security/asvs-5.0.0.yaml` در برابر نتیجهٔ آزمون‌های همین اجرا (۹-۹) | ردیف بی‌آزمون، آزمون قرمز یا استثنای منقضی |
+| release (فقط روی tag) | `sign-publish` | امضای ایمیج‌ها؛ ساخت `.hkpkg` و `.hku` (لینوکس)؛ `.hkrules`؛ عامل مهاجرت ویندوز؛ نصب‌کنندهٔ دسکتاپ؛ APK برای flavorها؛ SBOM؛ manifest انتشار؛ انتشار در Harbor و خزانه؛ ثبت `platform.release` | دو نفر تأیید کنند |
+| nightly | `nightly` | پروفایل Hypothesis به نام `nightly` (۱۰ برابر مثال)؛ ویژگی‌های بلند (دفتر کل، ارزیابی)؛ تمرین بازیابی روی staging؛ بیلد و آزمون عامل مهاجرت روی runner ویندوز (ویندوز ۱۰ و Server 2016؛ `python-tds`، 08:CR-MG07)؛ Locust در برابر SLO؛ migration روی دادهٔ بزرگ بی‌نام؛ گزارش CVE وابستگی‌ها | گزارش و هشدار |
 
 - **زمان هدف:** خط لولهٔ PR حداکثر ۲۰ دقیقه، با موازی‌سازی و کش محلی.
 - **اجرای محلی:** هر job با `tools/ci/run-local.sh <job>` به‌صورت آفلاین قابل اجراست.
@@ -1891,7 +2110,7 @@ pg1-path=/var/lib/postgresql/18/main
   پشتیبان از standby گرفته می‌شود (`backup-standby=y`).
 - **ماهانه:** یک full دیگر با برچسب `monthly` در repo2، با نگهداری ۱۲ ماه.
 - **تمرین بازیابی خودکار** (شنبه‌ها ۰۵:۰۰، به‌تناوب از repo1 و repo2):
-  1. یک Job روی نود `ops` یک VM یا pod موقت با PostgreSQL 18.4 و pgBackRest می‌سازد.
+  1. یک Job روی نود `ops` یک VM یا pod موقت با PostgreSQL 18.7 و pgBackRest می‌سازد.
   2. `restore --type=time --target=<now-15m>`.
   3. شروع PostgreSQL و رسیدن به هدف.
   4. اجرای `hk verify integrity --all-tenants`: lintهای RLS و grant؛ snapshot مقادیر کنترلی و مقایسه با snapshot همان لحظه که هنگام پشتیبان در annotation ذخیره شده؛ راستی‌آزمایی زنجیرهٔ ممیزی برای ۵۰ مستأجر تصادفی؛ شمار ردیف‌ها.
@@ -1915,7 +2134,7 @@ pg1-path=/var/lib/postgresql/18/main
 - **تمرین ماهانه:** `hkctl backup drill` بازیابی را در یک کانتینر موقت روی پورت محلی اجرا و مقادیر کنترلی را مقایسه می‌کند. اگر ۳۵ روز تمرین موفق نباشد، بنر هشدار در اپ نمایش داده می‌شود.
 - **فایل‌های پیوست** (`/var/lib/hesabketab/files`) با کپی افزایشی `hkctl backup files` روی همان دیسک پشتیبان نگه داشته می‌شوند. این کپی content-addressed است (نام = sha256) و مانیفست تاریخ‌دار دارد. ابزار بیرونی مثل restic یا rsync به بسته اضافه نمی‌شود.
 
-#### ۵-۱۸-۳. On-prem ویندوز (اگر Q-B)
+#### ۵-۱۸-۳. On-prem ویندوز (بعداً، در صورت نیاز؛ در v1 نیست)
 
 `hk-backup.exe`:
 - `pg_basebackup -Ft -z` هفتگی.
@@ -1926,23 +2145,32 @@ pg1-path=/var/lib/postgresql/18/main
 
 #### ۵-۱۸-۴. بازیابی یک مستأجر و جابه‌جایی (سازوکار؛ محتوای `.hkx` مال بخش پلتفرم مالک است)
 
-- **صدور:**
-  - کار `core.export.tenant` در صف `heavy` با `hk_app` و context همان مستأجر اجرا می‌شود.
-  - برای هر جدول به ترتیب FK یک `COPY (SELECT …) TO STDOUT` در تراکنش READ ONLY و `REPEATABLE READ` اجرا می‌شود، پس RLS خودش فقط همان مستأجر را بیرون می‌دهد.
-  - مقادیر کنترلی ضمیمه می‌شوند و نتیجه HKSB از نوع `export` است.
-- **وارد کردن** (بازیابی، جابه‌جایی SaaS↔On-prem یا مشترک↔اختصاصی):
-  - `hk tenant import` با نقش `hk_migrator` و **context همان مستأجر** اجرا می‌شود، پس BYPASSRLS به کار نمی‌رود.
-  - تریگرها **روشن** می‌مانند. تریگرهای تغییرناپذیری فقط UPDATE و DELETE را منع می‌کنند و تریگر تراز تأخیری هر سند را بررسی می‌کند.
-  - پس از وارد کردن، مقادیر کنترلی دوباره محاسبه و با manifest مقایسه می‌شوند. اختلاف یعنی rollback کل وارد کردن.
+- **صدور** (پیاده‌سازی: 02 §۵.۱۵):
+  - کار `core.export.build` در صف `heavy` با `hk_app` و context همان مستأجر اجرا می‌شود.
+  - اگر صدور برای جابه‌جایی یا بستن حساب است، مستأجر پیش از آن `exporting` می‌شود و کار پیش از snapshot **تخلیه** را انجام می‌دهد (`core.tenant_write_drain`؛ ۴-۵-ج). صدور پشتیبانی یا درخواست کاربر روی مستأجر `active` به تخلیه نیاز ندارد، چون snapshot سازگار است و هدفش جایگزینی نیست.
+  - خواندن در یک تراکنش `SERIALIZABLE READ ONLY DEFERRABLE` با `app.tenant_id` انجام می‌شود، پس RLS فقط همان مستأجر را بیرون می‌دهد. ترتیب و حالت هر جدول از `core.export_table_registry` (`rows`، `hook`، `skip` با دلیل) می‌آید. برای این‌که snapshot طولانی افق xmin جدول‌های پرتغییر را نگه ندارد، صدور روی replica یا کلون موقت PITR اجرا می‌شود (02؛ RV-X4-08).
+  - مقادیر کنترلی، سر زنجیره‌های ممیزی و سر شمارنده‌ها ضمیمه می‌شوند و نتیجه HKSB از نوع `export` است.
+- **وارد کردن** (بازیابی، جابه‌جایی SaaS↔On-prem یا مشترک↔اختصاصی؛ R-IMPORT، RV-ARCH-05):
+  - `hk tenant import` با نقش `hk_migrator`، context همان مستأجر و `session_replication_role = replica` اجرا می‌شود (R-IMPORT). **`hk_migrator` نقش `BYPASSRLS` است و replica تریگرها و بررسی FK را خاموش می‌کند.** پس در این مسیر نه RLS ضمانتی می‌دهد، نه تریگر، نه FK. متن پیشین این بند («BYPASSRLS به کار نمی‌رود» و «تریگرها روشن می‌مانند») نادرست بود.
+  - به‌جای آن، این کنترل‌ها **اجباری**اند و هر ناهمخوانی کل تراکنش را `ROLLBACK` می‌کند:
+    1. `tenant_id` هر ردیف از مانیفست بازنویسی می‌شود و هرگز از JSON ردیف خوانده نمی‌شود.
+    2. درج به ترتیب رجیستری و سپس قلاب اجباری هر ماژول (`ImportHook.verify`): ledger (D-L27 و بازسازی `balance_bucket`)، inventory (`setval` و `rebuild_derived`)، tax (`package_id`ها، مهر دوبارهٔ کلید، `check_control_accounts`). قلاب‌ها ناورداهایی را که در حالت عادی تریگر نگه می‌دارد از نو می‌سنجند.
+    3. `core.import_verify(target)` پیش از COMMIT: هر ردیفی که همین تراکنش در **هر** جدول مستأجری با `tenant_id ≠ target` نوشته باشد (`foreign_tenant_row`)؛ هر FK آویزان روی ردیف‌های مستأجر هدف، چه بین جدول‌های واردشده و چه به ردیف‌هایی که از پیش در مقصد بوده‌اند (`dangling_fk`، anti-join روی همهٔ FKهای `pg_constraint`)؛ `core.audit_verify` و برابری سر زنجیره‌ها؛ نبود کسری در سری‌های سرور؛ و `core.security_lint()` خالی.
+    4. محاسبهٔ دوبارهٔ همهٔ مقادیر کنترلی و برابری دقیق با مانیفست.
+  - سند تازه‌ای ساخته نمی‌شود و دادهٔ موجود همان‌طور که بود بازمی‌گردد. مهاجرت از نرم‌افزار دیگر همچنان فقط از `PostingRequest` می‌رود.
+  - بستهٔ امضاشده با کلید نصب On-prem «نامعتمد» است: درون‌ریزی آن در SaaS تأیید دونفرهٔ پنل مالک و همهٔ بازراستی‌آزمایی‌های بالا را لازم دارد و هرگز فقط به امضا تکیه نمی‌کند.
+  - آزمون: `10_core_test` «T20 import verification finds a row written into another tenant» و «T20 import verification finds FKs left dangling by replica mode»؛ و سرتاسری `tests/integration/test_hkx.py::test_hkx_foreign_tenant_row_rejected` و `::test_hkx_dangling_fk_rejected` (بستهٔ دست‌کاری‌شده با ردیف مستأجر دیگر و با FK به ردیف ناموجود).
 - **بازیابی تکی از PITR:**
   1. خوشه در یک نمونهٔ موقت تا زمان T بازیابی می‌شود.
   2. از آن نمونه `.hkx` صادر می‌شود.
-  3. در تولید، مستأجر `frozen` می‌شود و سپس جایگزینی کامل یا ادغام انتخابی انجام می‌شود. این تصمیم با پنل مالک و رضایت مستأجر است.
-- **جابه‌جایی مشترک به اختصاصی:**
-  1. `tenant_placement.state=moving` و وضعیت مستأجر `read_only`، که به READ ONLY در پایگاه داده می‌انجامد.
-  2. صدور، وارد کردن در سلول مقصد، برابری مقادیر کنترلی.
-  3. نمای مسیریابی جدید منتشر و مستأجر `active` می‌شود.
-  4. نسخهٔ مبدأ ۳۰ روز `retired` و فقط‌خواندنی می‌ماند و سپس پاک می‌شود.
+  3. در تولید، مستأجر `exporting` می‌شود (حصار نوشتن؛ ۴-۵-ج) و سپس جایگزینی کامل یا ادغام انتخابی انجام می‌شود. این تصمیم با پنل مالک و رضایت مستأجر است.
+- **جابه‌جایی مشترک به اختصاصی، یا SaaS به On-prem** (ترتیب الزامی؛ RV-ARCH-07، INV-OPS-13):
+  1. پنل مالک `tenant_placement.state = moving` را ثبت و حالت مطلوب با `status = exporting` منتشر می‌کند. سلول آن را با `core.apply_desired_state` اعمال و commit می‌کند. از این لحظه حصار پایگاه داده هر نوشتن این مستأجر را رد می‌کند، حتی از podی که نمای مسیریابی کهنه دارد.
+  2. کار صدور فقط پس از دیدن `exporting` شروع می‌شود، `core.tenant_write_drain(p_since)` را تا پایان همهٔ تراکنش‌های قدیمی‌تر صبر می‌کند، و سپس snapshot می‌گیرد. پس هیچ نوشتن commitشده‌ای بیرون از بسته نمی‌ماند.
+  3. وارد کردن در سلول مقصد با کنترل‌های بالا و برابری مقادیر کنترلی.
+  4. نمای مسیریابی جدید منتشر و مستأجر در مقصد `active` می‌شود.
+  5. نسخهٔ مبدأ ۳۰ روز `retired` و در وضعیت `exporting` (بدون نوشتن) می‌ماند و سپس پاک می‌شود.
+  - آزمون: `tests/db/test_tenant_move.py::test_move_race_no_lost_write` (دو اتصال psycopg: نویسنده‌ای که پیش از `exporting` حصار را گذرانده و باز مانده؛ صدور باید تا commit او صبر کند و ردیفش در بسته باشد؛ نویسندهٔ تازه با `25006` رد شود).
 
 ### ۵-۱۹. TLS و PKI بدون Let's Encrypt
 
@@ -1951,9 +2179,10 @@ pg1-path=/var/lib/postgresql/18/main
 | دامنه‌های عمومی SaaS (`*.{APP_DOMAIN}`، `{OPS_DOMAIN}`) | گواهی DV یا OV از دست‌کم **دو CA تجاری** که از ایران قابل‌خرید باشند (از راه نمایندهٔ داخلی). اگر CA از ACME با EAB پشتیبانی کند، Caddy با چند `issuer` به‌ترتیب fallback و DNS-01 روی API ارائه‌دهندهٔ DNS ایرانی کار می‌کند. وگرنه ورود دستی با `kubectl create secret tls` از روی runbook | تمدید از ۵۰٪ عمر شروع می‌شود (با گواهی ۲۰۰ روزه، ۱۰۰ روز حاشیه برای قطعی). هشدار در ۴۵ و ۱۴ روز مانده. همیشه یک گواهی پشتیبان معتبر از CA دوم نگه داشته می‌شود |
 | ارتباط داخلی (api تا PgBouncer و PostgreSQL، Valkey، SeaweedFS، OpenBao، uplink) | ریشهٔ آفلاین ← intermediate در OpenBao PKI ← cert-manager با issuer از نوع Vault؛ گواهی برگ ۳۰ روزه | خودکار؛ `sslmode=verify-full` |
 | uplink و کانال کنترل | mTLS. گواهی کلاینت هر سلول از PKI داخلی، و برای On-prem از فایل لایسنس | ۹۰ روز |
-| On-prem و لبه در LAN | CA داخلی Caddy: ریشهٔ ECDSA P-256 ده‌ساله و برگ کوتاه‌عمر خودکار. ریشه در صفحهٔ HTTP ساده‌ای (`http://<host>/ca`) با اثر انگشت و QR عرضه می‌شود. نصب‌کنندهٔ ویندوز آن را در Machine Root می‌گذارد. اپ اندروید در جفت‌شدن fingerprint ریشه را pin می‌کند (TrustManager سفارشی، فقط برای همان میزبان) | خودکار |
+| On-prem و لبه در LAN (RV-X4-11) | **ریشهٔ محدود به همین نصب:** `hkctl install` ریشهٔ ECDSA P-256 ده‌ساله‌ای می‌سازد که پسوند **بحرانی** `nameConstraints` دارد: `permittedSubtrees` فقط نام‌های DNS همین نصب (`<host>`، `*.{install_id}.lan.{APP_DOMAIN}`) و بازهٔ IP شبکهٔ محلی که مدیر هنگام نصب تأیید می‌کند. `extendedKeyUsage` فقط `serverAuth` است و `pathLen=0`. Caddy همین ریشه را به‌عنوان ریشهٔ PKI خود می‌گیرد (`pki.ca.root`) و برگ کوتاه‌عمر خودکار صادر می‌کند. پس اگر کلید ریشه از سرور مشتری دزدیده شود، هیچ گواهی معتبری برای سایت بانک، `tax.gov.ir` یا دامنهٔ SaaS نمی‌توان ساخت. **توزیع:** ریشه هرگز از HTTP ساده دریافت نمی‌شود. کلاینت آن را درون پاسخ امضاشدهٔ جفت‌شدن می‌گیرد. اثر انگشت SHA-256 هم از کانالی جدا از شبکهٔ محلی می‌آید: کنسول `hkctl`، کیت بازیابی چاپی، یا QR صفحهٔ مدیریتی که مدیر با همان اثر انگشت باز کرده است. **ویندوز:** اپ Tauri ریشه را pin می‌کند و فقط در صورت نیاز مرورگر، با تأیید مدیر، آن را در فروشگاه `CurrentUser\Root` کاربر برنامه می‌گذارد، نه Machine Root. **اندروید:** pin در TrustManager سفارشی، فقط برای همان میزبان | خودکار. `hkctl ca verify` محدودیت‌ها را در هر ارتقا بررسی می‌کند |
 | حالت «نام عمومی LAN» (اختیاری) | `*.{install_id}.lan.{APP_DOMAIN}` که به IP محلی resolve می‌شود. گواهی عمومی را ابر ما با DNS-01 می‌گیرد و `hkctl` می‌کشد | هر بار اینترنت برقرار شود؛ fallback به CA داخلی. روترهای دارای «DNS rebind protection» ممکن است جلویش را بگیرند |
 
+- **حالت «نام عمومی LAN»** هر جا نصب گاه به اینترنت دسترسی دارد بر CA داخلی ترجیح دارد، چون به هیچ ریشهٔ محلی نیاز ندارد (v2؛ ۱۰).
 - **سیاست TLS:** فقط TLS 1.2 و 1.3. HSTS با `max-age=31536000` و `includeSubDomains` روی `{APP_DOMAIN}`. OCSP stapling هرجا CA پشتیبانی کند. بدون اتکا به CDN خارجی.
 
 ### ۵-۲۰. پیکربندی و محیط‌ها
@@ -2015,7 +2244,7 @@ class Settings(BaseSettings):
 ```python
 class KeyPurpose(StrEnum):
     MOADIAN_PRIVATE_KEY = "moadian_pk"; GATEWAY_CREDENTIAL = "gateway_cred"; SMS_CREDENTIAL = "sms_cred"
-    WEBHOOK_SECRET = "webhook_secret"; BANK_TOKEN = "bank_token"; GENERIC = "generic"
+    WEBHOOK_SECRET = "webhook_secret"; BANK_TOKEN = "bank_token"; LLM_API_KEY = "llm_api_key"; GENERIC = "generic"
 
 @dataclass(frozen=True, slots=True)
 class SealedBlob:
@@ -2056,11 +2285,16 @@ class Signer(Protocol):             # امضای JWS مؤدیان و مانند 
   | گواهی‌های TLS | PKI |
 
 - **On-prem:** `LocalKeyManager` یک کلید اصلی ۳۲ بایتی در `/etc/hesabketab/secrets/master.key` با دسترسی `0600` دارد، یا DPAPI در ویندوز. KEK هر مستأجر با HKDF از کلید اصلی و `tenant_id` و نسخه مشتق می‌شود. کیت بازیابی شامل کلید اصلی، `repo-cipher-pass` و رمز `hk_migrator` است. اگر کیت گم شود، کلیدهای مؤدیان و توکن‌ها **بازیابی‌ناپذیرند** و نصب‌کننده باید تحویل کیت را صریحاً تأیید کند.
-- **Q-C (امانت کلید خصوصی مؤدیان)** دو آداپتر برای `Signer` دارد:
-  - `KmsSigner`: کلید رمزشده در سرور است. در SaaS، OpenBao Transit با کلید RSA وارداتی، یا unseal و امضا در حافظه، هر کدام که با الگوریتم سامانه بخواند.
+- **امانت کلید خصوصی مؤدیان (Q-C؛ پاسخ صاحب محصول، دور دوم):** انتخاب با مشتری است. **پیش‌فرض** نگهداری روی سرور ما با رمزنگاری لایه‌ای و قرارداد مسئولیت است (`KmsSigner`، `tax.memory.key_custody = server_kms`). مشتری حساس می‌تواند برای هر شناسهٔ حافظه کلید را روی دستگاه خودش نگه دارد (`RemoteDeviceSigner`، `device_agent`). بخش انطباق قرارداد مسئولیت پذیرفته‌شده (نسخه و زمان) را با CHECK اجبار می‌کند (07 D-CMP-13).
+  - `KmsSigner`، **رمزنگاری لایه‌ای:**
+    1. **لایهٔ کلید:** حالت ترجیحی `kms_key_ref` است: کلید RSA در OpenBao Transit **وارد** می‌شود با `exportable=false` و `allow_plaintext_backup=false`، و امضا با endpoint `sign` خود Transit انجام می‌شود. برنامه هرگز متن ساده را نمی‌بیند. حالت جایگزین `private_key_sealed` است، برای الگوریتمی که Transit ندارد: `SealedBlob` با AAD (مستأجر، جدول، ردیف، ستون) زیر KEK جدای همان مستأجر. باز کردنش فقط در فرایند `worker-moadian`، در حافظهٔ قفل‌شده (`mlock`)، برای همان امضا انجام می‌شود و بلافاصله صفر می‌شود.
+    2. **لایهٔ KEK مستأجر:** کلید Transit جدا برای هر مستأجر (`hk-tenant-<id>`). policy OpenBao هر مستأجر فقط به همان کلید و فقط برای نقش سرویس `worker-moadian` دسترسی می‌دهد. نابودی KEK یعنی crypto-shredding پس از مدت نگهداری قانونی.
+    3. **لایهٔ نگهدارنده:** رمزنگاری barrier خود OpenBao با auto-unseal از OpenBao دوم در ارائه‌دهندهٔ دیگر و کلیدهای بازیابی Shamir ۳ از ۵. پشتیبان OpenBao با کلید جدا رمز می‌شود.
+    4. **لایهٔ دسترسی و ممیزی:** فقط کار `tax.moadian.sign` امضا می‌خواهد. هر امضا یک ردیف ممیزی مستأجر و یک رکورد در audit device خود OpenBao دارد. کارکنان پلتفرم هیچ مسیری برای خواندن کلید ندارند.
+    در On-prem همین لایه‌ها با `LocalKeyManager` (کلید اصلی و HKDF) پیاده می‌شوند.
   - `RemoteDeviceSigner`: کلید روی دستگاه مشتری است. نگهداری در Windows Certificate Store یا PKCS#11 از راه `hk-bridge`، یا در Android Keystore. درخواست امضا یک کار `tax.moadian.sign` است که از کانال SSE و long-poll به «امضاکنندهٔ ثبت‌شده» می‌رسد. پاسخ امضاشده با شناسهٔ درخواست برمی‌گردد. اگر امضاکننده آفلاین باشد، ارسال صبر می‌کند و هشدار مهلت ۷ روزه به کار می‌افتد (بخش انطباق).
 
-  انتخاب آداپتر برای هر شناسهٔ حافظه است. سیاست پیش‌فرض بعد از پاسخ Q-C در پنل مالک تنظیم می‌شود.
+  انتخاب آداپتر برای هر شناسهٔ حافظه است (`tax.memory.key_custody`). پیش‌فرض `server_kms` است (پاسخ Q-C) و تغییر به `device_agent` با تأیید مالک مستأجر ثبت می‌شود.
 - **زنجیرهٔ کلید امضا:** ریشه‌های R1، R2 و R3 (Ed25519) آفلاین‌اند و با Shamir ۳ از ۵ نگه داشته می‌شوند. آن‌ها `keyring.json` را امضا می‌کنند:
 
 ```json
@@ -2088,7 +2322,7 @@ class Signer(Protocol):             # امضای JWS مؤدیان و مانند 
 # backend/src/hesabketab/ledger/api/errors.yaml
 module: ledger
 errors:
-  - code: ledger.journal.unbalanced          # ^[a-z]+(\.[a-z0-9_]+){2}$ — یکتا و فقط‌افزودنی
+  - code: ledger.journal.unbalanced          # ^[a-z]+(\.[a-z0-9_]+){2,3}$ — یکتا و فقط‌افزودنی (R-ERR بند ۱)
     status: 422
     category: validation                      # validation|conflict|not_found|auth|forbidden|rule|integration|rate_limit|unavailable|internal
     retryable: false
@@ -2099,6 +2333,7 @@ errors:
     db: {sqlstate: "P0001", message_prefix: "HK_UNBALANCED"}   # اختیاری
 ```
 
+- **قواعد R-ERR (RV-X1-16):** بخش اول کد نام ماژول تعریف‌کننده از ۵-۱ است (`commerce` ماژول نیست). کاتالوگ عمومی kernel پیشوند `core.` دارد. ردهٔ ۵۰۰ فقط شکل `<module>.internal.<reason>` دارد و هر کد ۵۰۰ همین شکل را دارد (`core.internal.unexpected`، `core.internal.tenant_isolation`، `core.internal.invariant`). نام منسوخ با `alias_of` در کاتالوگ فقط‌افزودنی می‌ماند و هرگز صادر نمی‌شود. `hk lint errors` این قواعد را می‌سنجد (`test_codes_follow_r_err`).
 - **تولید خودکار از کاتالوگ:**
   - Python: `ErrorCode` (StrEnum) و `Problem(code, **params)` که params را با نوع اعلام‌شده اعتبارسنجی می‌کند.
   - TypeScript: `type ErrorCode = …` و `errorMessages` در i18n.
@@ -2142,7 +2377,7 @@ errors:
 1. `hk openapi export --plane data > openapi/data-plane.v1.json` و `--plane control > openapi/control-plane.v1.json`. این فایل‌ها commit می‌شوند و CI تفاوت را بررسی می‌کند.
 2. **نوع‌ها:**
    - `Amount`: `type: string, format: decimal, pattern: ^-?\d{1,20}(\.\d{1,4})?$, x-hk-type: amount`.
-   - `Qty`: ۶ رقم اعشار. `Rate`: ۱۲ رقم اعشار.
+   - `Qty`: رشته با الگوی `^-?\d{1,18}(\.\d{1,6})?$` و `x-hk-type: qty` (هم‌تراز `core.qty`). `Rate`: رشته با الگوی `^-?\d{1,16}(\.\d{1,12})?$` و `x-hk-type: rate` (هم‌تراز `core.rate`). هیچ‌کدام هرگز عدد JSON نیستند (03:C-L12؛ INV-API-06).
    - تاریخ: `format: date`.
    - شناسه: `format: uuid`.
 3. `openapi-typescript` با گزینهٔ `transform` نوع‌های برنددار `Amount`، `IsoDate` و `Uuid` را تولید می‌کند و خروجی در `packages/api-client/src/schema.d.ts` قرار می‌گیرد.
@@ -2160,10 +2395,10 @@ errors:
 
 | برنامه | نشانی | احراز هویت | آفلاین | ردهٔ مرورگر | یادداشت |
 |---|---|---|---|---|---|
-| `apps/web` (برنامهٔ مستأجر: حسابداری و ERP) | `https://{slug}.{APP_DOMAIN}/` یا میزبان On-prem | کوکی نشست | پوستهٔ برنامه، کش خواندنی و پیش‌نویس محلی فرم‌ها. ثبت سند برخط است | A | PWA قابل‌نصب. داشبورد مالک و تأییدها روی موبایل |
+| `apps/web` (برنامهٔ مستأجر: حسابداری و ERP) | `https://{slug}.{APP_DOMAIN}/` یا میزبان On-prem | کوکی نشست | پوستهٔ برنامه، کش خواندنی و پیش‌نویس محلی فرم‌ها. ثبت سند برخط است | A | PWA قابل‌نصب. داشبورد مالک و تأییدها روی موبایل (داشبورد از ماژول `reports`، ۵-۲۶). همچنین در حالت «حسابداری» پوسته‌های ویندوز و اندروید (D-34) |
 | `apps/pos` (صندوق) | `/pos/` از همان origin (scope جدای service worker)، و داخل پوسته‌های Tauri و Capacitor | توکن دستگاه و PIN | **کامل** (۷۲ ساعت پیش‌فرض؛ سیاست مال بخش صندوق است) | B | build جدا با هدف `chrome88` |
 | `apps/admin` (پنل مالک) | `https://admin.{OPS_DOMAIN}` | OIDC با Keycloak و WebAuthn | ندارد | A | **هرگز** کد یا کوکی مشترک با برنامهٔ مستأجر ندارد. CSP سخت‌تر. فقط از VPN یا IP مجاز |
-| `apps/partner` (پرتال نماینده؛ v1 یا v2 بسته به Q-E) | `https://partner.{APP_DOMAIN}` | حساب نماینده در صفحهٔ کنترل (OIDC) | ندارد | A | از `api-client-platform` با scope نماینده استفاده می‌کند |
+| `apps/partner` (پرتال نماینده؛ v1.1، اولین به‌روزرسانی پس از عرضه؛ پاسخ Q-E) | `https://partner.{APP_DOMAIN}` | حساب نماینده در صفحهٔ کنترل (OIDC) | ندارد | A | از `api-client-platform` با scope نماینده استفاده می‌کند |
 
 #### ۵-۲۳-۲. بسته‌های مشترک (`frontend/packages/*`)
 
@@ -2271,7 +2506,7 @@ export interface DeviceKeyStore {
 | رده | هدف | زنجیرهٔ build | آزمون |
 |---|---|---|---|
 | A | Chrome و Edge ≥ ۱۱۱، Firefox ≥ ۱۲۸، Safari ≥ ۱۶٫۴ | Vite 8 پیش‌فرض و Tailwind 4 | Playwright روی Chromium، Firefox و WebKit |
-| B (فقط `apps/pos`) | Chromium یا WebView ≥ ۸۸ (اعداد نهایی پس از بررسی دستگاه‌ها، Q-G) | `build.target: ['chrome88']`، `@vitejs/plugin-legacy` (`modernPolyfills` گزینشی)، PostCSS: `@csstools/postcss-cascade-layers`، و Lightning CSS با `targets: chrome 88` برای پایین آوردن `color-mix`، `oklch`، nesting و `@property` | E2E صندوق روی AVD با WebView پین‌شدهٔ ۸۸ و ۱۰۰، و روی Chromium 88 (Playwright `executablePath` از خزانهٔ ابزار) |
+| B (فقط `apps/pos`) | Chromium یا WebView ≥ ۸۸ (اعداد نهایی پس از بررسی دستگاه‌های پایلوت، OQ-ARCH-01) | `build.target: ['chrome88']`، `@vitejs/plugin-legacy` (`modernPolyfills` گزینشی)، PostCSS: `@csstools/postcss-cascade-layers`، و Lightning CSS با `targets: chrome 88` برای پایین آوردن `color-mix`، `oklch`، nesting و `@property` | E2E صندوق روی AVD با WebView پین‌شدهٔ ۸۸ و ۱۰۰، و روی Chromium 88 (Playwright `executablePath` از خزانهٔ ابزار) |
 
 - `capacitor.config.ts` مقدار `android.minWebViewVersion: 88` و `server.errorPath: 'webview-too-old.html'` را دارد. این صفحهٔ HTML ساده به فارسی راه «حالت همراه» را توضیح می‌دهد.
 
@@ -2329,7 +2564,7 @@ export interface DeviceKeyStore {
 |---|---|---|
 | `styles/main.css` → `@theme` (طیف `ink-950..100`، `bone`، `one-300/400/500`، `mint-400`، `rose-400`، `amber-300`، `--radius-card: 1.25rem`، `--ease-spring`، keyframeهای `rise`، `pop`، `float` و `drift`) | **بازاستفاده** در `packages/ui/tokens.css` | نام‌گذاری معنایی: `--color-surface-*`، `--color-text-*`، `--color-brand-*`، `--color-success` و `--color-danger`. **`text-muted` به `#85858e` می‌رود** (۵٫۲۴:۱ روی `#0f0f11`؛ مقدار اصلی ۳٫۶۳:۱ بود). **`brand-600: #d63a0c`** برای پس‌زمینهٔ دکمهٔ اصلی با متن سفید (۴٫۷:۱؛ اصلی ۳٫۲۹:۱). تم روشن با پس‌زمینهٔ `bone` و متن `ink-900` اضافه می‌شود، همراه با تم پرکنتراست |
 | utilityهای `btn-primary`، `btn-ghost`، `card`، `field`، `label-caps`، `stagger`، `num` | **بازاستفاده** | `btn-danger` و `field-invalid` اضافه می‌شوند. حلقهٔ `focus-visible` اضافه می‌شود. sheen و spotlight فقط وقتی `liteMode` خاموش است |
-| `components/AppShell.vue` (سایدبار راست ثابت، هدر چسبان با blur، بخش‌بندی منو، نشانگر فعال فنری، کشوی موبایل) | **بازاستفاده** به نام `HkAppShell` | منو از route meta و مجوز ساخته می‌شود. انتخابگر شرکت، شعبه و سال مالی اضافه می‌شود. منطق ساعت باز و بستهٔ کافه و AgentDock و صدا حذف می‌شوند (AgentDock فقط اگر Q-F). `aria-current` حفظ می‌شود |
+| `components/AppShell.vue` (سایدبار راست ثابت، هدر چسبان با blur، بخش‌بندی منو، نشانگر فعال فنری، کشوی موبایل) | **بازاستفاده** به نام `HkAppShell` | منو از route meta و مجوز ساخته می‌شود. انتخابگر شرکت، شعبه و سال مالی اضافه می‌شود. منطق ساعت باز و بستهٔ کافه و صدا حذف می‌شوند. جای دستیار (AgentDock) به اسلات `assistant` بستهٔ `packages/assistant` بخش ۱۰ داده می‌شود که فقط وقتی دستیار برای مستأجر روشن است دیده می‌شود (پاسخ Q-F). `aria-current` حفظ می‌شود |
 | `Modal.vue` (Teleport، bottom-sheet روی موبایل، اسلات footer) | **بازاستفاده** به نام `HkModal` | ARIA و تلهٔ فوکوس (۵-۲۳-۱۰) |
 | `Panel.vue`، `StatCard.vue` (با `RollingNumber` و نشان تغییر)، `Segmented.vue`، `EmptyState.vue`، `ToastHost.vue` و `lib/toast.js` | **بازاستفاده** | `StatCard` به‌جای `formatMoney` از `formatAmount` استفاده می‌کند. toast به i18n و `aria-live` وصل می‌شود |
 | `RollingNumber.vue` و `AnimatedNumber.vue` | **بازاستفاده** فقط برای داشبورد | مقدار ورودی `Amount` (رشته) است و فقط برای نمایش به عدد تبدیل می‌شود |
@@ -2340,7 +2575,7 @@ export interface DeviceKeyStore {
 | `lib/motion.js` → `liteMode` (reduced-motion، CPU ضعیف، saveData، پوستهٔ بومی) | **بازاستفاده** | در `pos` و ردهٔ B همیشه `true` است |
 | `lib/viewTransitions.js` | **بازاستفاده** در `web` | فقط وقتی `liteMode` خاموش است |
 | `lib/sound.js` | **اختیاری** | خاموش به‌طور پیش‌فرض. در صندوق فقط بوق اسکن و خطا |
-| `LiquidBackdrop`، `SteamBackground`، `IntroSplash`، `OneLogo`، `AgentDock`، `AgentOrb`، `AgentBlocks`، `mock/*`، صفحه‌ها | **کنار گذاشته** | برند ONE، WebGL، دمو و دستیار. دستیار فقط اگر Q-F «v1» باشد |
+| `LiquidBackdrop`، `SteamBackground`، `IntroSplash`، `OneLogo`، `AgentDock`، `AgentOrb`، `AgentBlocks`، `mock/*`، صفحه‌ها | **کنار گذاشته** | برند ONE، WebGL و دمو. زبان بصری `AgentDock` و `AgentOrb` فقط به‌عنوان الگو در `packages/assistant` بخش ۱۰ بازطراحی می‌شود، چون دستیار طبق پاسخ Q-F در v1 هست (اختیاری و خاموش به‌طور پیش‌فرض) |
 | `lib/api.js` (RPC به سبک Frappe، `/api/method/...`) | **کنار گذاشته** | جایش `api-client` تولیدشده از OpenAPI است |
 | `public/sw.js` (فقط صفحهٔ offline) | **جایگزین** | Workbox با `vite-plugin-pwa`: precache نسخه‌دار و سیاست به‌روزرسانی (۵-۲۳-۱۲) |
 | فونت‌های Vazirmatn (۹ وزن) | **بازاستفاده** | به ۴ وزن و زیرمجموعه کم می‌شوند |
@@ -2367,7 +2602,7 @@ export interface DeviceKeyStore {
 
 #### ۵-۲۴-۲. ویندوز: Tauri 2
 
-- **ساختار:** WebView2 برنامهٔ `pos` را بار می‌کند (فایل‌های محلی بسته‌بندی‌شده، نه URL راه دور). فرمان‌های Rust از سیستم capability Tauri در اختیار JS قرار می‌گیرند و فقط این‌ها هستند:
+- **ساختار:** در حالت «صندوق»، WebView2 برنامهٔ `pos` را بار می‌کند (فایل‌های محلی بسته‌بندی‌شده، نه URL راه دور). در حالت «حسابداری» (D-34) پنجرهٔ جدایی `apps/web` را از مبدأ مستأجر بار می‌کند، با allowlist ناوبری فقط همان مبدأ و مبدأهای عمومی پلتفرم، و فقط فرمان‌های چاپ و ذخیرهٔ فایل را در اختیارش می‌گذارد، نه فرمان‌های پل صندوق یا `LocalStore`. فرمان‌های Rust از سیستم capability Tauri در اختیار JS قرار می‌گیرند و فقط این‌ها هستند:
 
   | گروه | فرمان‌ها |
   |---|---|
@@ -2391,7 +2626,7 @@ export interface DeviceKeyStore {
 |---|---|---|---|---|
 | `direct` | APK روی سرور ما (ابر یا On-prem) | `hk-updater`: دانلود، بررسی امضای Ed25519 روی sha256 در manifest، بررسی گواهی امضای APK برابر گواهی pin‌شده، و نصب با PackageInstaller | `REQUEST_INSTALL_PACKAGES` | کلید ما |
 | `bazaar` و `myket` | کافه‌بازار و مایکت | از فروشگاه؛ updater غیرفعال | — | کلید ما (یا کلید جدا برای هر فروشگاه، طبق سیاست فروشگاه) |
-| `psp-<vendor>` | فروشگاه یا MDM خود PSP | از کانال PSP | طبق SDK | **کلید یا فرایند امضای PSP، اگر الزامی باشد** (بسته به Q-G) |
+| `psp-<vendor>` | فروشگاه یا MDM خود PSP | از کانال PSP | طبق SDK | **کلید یا فرایند امضای PSP، اگر الزامی باشد** (بسته به بررسی دستگاه‌های پایلوت، OQ-ARCH-01) |
 
 - **پلاگین‌های Kotlin:**
 
@@ -2414,7 +2649,7 @@ export interface DeviceKeyStore {
 
 ```json
 {"version": "2027.3.1", "min_supported_version": "2027.1.0", "released_at": "2027-03-20",
- "artifact_url": "/api/v1/files/…", "sha256": "…", "size": 41234567,
+ "artifact_url": "/api/v1/client-releases/artifacts/…", "sha256": "…", "size": 41234567,
  "signature": "<Ed25519 روی manifest کانونی>", "kid": "release-2027a", "rollout_percent": 25,
  "notes_key": "release_notes.2027_3_1"}
 ```
@@ -2502,7 +2737,7 @@ hesabketab/
 │   ├── migrations/              # env.py، versions/<YYYY>/… (صفحهٔ داده؛ version_table_schema=core)
 │   ├── platform_migrations/     # Alembic صفحهٔ کنترل
 │   └── tests/
-│       ├── conftest.py          # PostgreSQL 18.4 واقعی (testcontainers)، نقش hk_app، fixtureهای مستأجر
+│       ├── conftest.py          # PostgreSQL 18.7 واقعی (testcontainers)، نقش hk_app، fixtureهای مستأجر
 │       ├── unit/  property/  db/  security/  integration/  contract/  migration/  perf/
 │       └── golden -> ../../testdata
 ├── frontend/
@@ -2533,7 +2768,7 @@ hesabketab/
 │   ├── postgres/                # postgresql.conf (پروفایل‌ها)، pgbouncer.ini، patroni.yml، pgbackrest.conf
 │   ├── observability/           # قواعد Prometheus، Alertmanager، داشبوردهای Grafana، Alloy، OTel Collector
 │   ├── onprem/                  # سازندهٔ .hkpkg و .hku، واحدهای systemd، قالب کیت بازیابی
-│   ├── windows/                 # (Q-B) اسکریپت‌های Inno Setup، پیکربندی WinSW
+│   ├── windows/                 # (بعداً، اگر پروفایل Windows Server اضافه شود) اسکریپت‌های Inno Setup، پیکربندی WinSW
 │   ├── mirrors/                 # پیکربندی Harbor، devpi، Verdaccio، panamax، Reposilite و aptly؛ import/ (ایستگاه)
 │   └── ci/                      # license-policy.toml، vuln-waivers.toml، اسکریپت SBOM و امضا
 ├── tools/
@@ -2544,11 +2779,36 @@ hesabketab/
 └── testdata/                    # بردارهای طلایی بین‌زبانی: money/، text-normalization/، jalali/، pricing/، tax/
 ```
 
+### ۵-۲۶. ماژول `reports`: قرارداد حداقلی v1 (D-35؛ RV-X3-06)
+
+پژوهش ۰۶ داشبورد، Pivot و فیلتر ذخیره‌شده، و خروجی Excel و PDF را برای v1 لازم دانسته است، و صاحب محصول «کامل‌ترین» محصول را خواسته است. این زیربخش قرارداد الزام‌آور v1 است و بخش ۱۱ آن را می‌سازد.
+
+| جدول (اسکیمای `reports`، همه مستأجری با RLS و `UNIQUE (tenant_id, id)`) | محتوا و قاعده |
+|---|---|
+| `reports.query_def` (کاتالوگ کدمحور، بدون `tenant_id`) | هر پرس‌وجوی قابل‌استفاده در گزارش‌ساز و داشبورد: کد (`<module>.<name>`)، ماژول مالک، سرویس پرس‌وجو یا ویوی منتشرشدهٔ `security_invoker`، `FilterSpec` و ستون‌ها، مجوز خواندن، ستون‌های حساس با `field_guard` (مثلاً بها و حاشیه با `inventory.cost.read`). فقط migration می‌نویسد |
+| `reports.saved_view` | نمای ذخیره‌شده: `query_code`، فیلترها (با همان `FilterSpec` اعتبارسنجی می‌شوند)، مرتب‌سازی، تعریف Pivot (سطرها، ستون‌ها، مقدارها و تجمیع)، دامنه (`personal`، `role` یا `company`)، مالک. اجرای آن همیشه با مجوزهای **بیننده** است، نه سازنده |
+| `reports.dashboard` و `reports.dashboard_widget` | داشبورد و ابزارک: نوع (`kpi`، `chart`، `table`، `pivot`)، `query_code` یا `saved_view_id`، پارامترها، چیدمان. منبع `system`، `pack` یا `tenant`. ابزارکی که بیننده مجوز پرس‌وجویش را ندارد به‌جای خطا «دسترسی ندارید» نشان می‌دهد |
+| (بدون جدول تازه) خروجی | خروجی ناهمگام Excel یا PDF کاری از ردهٔ `read` است (`reports.<query>.export`؛ ۵-۶): خروجی در ذخیره‌ساز شیء و `file_id` در `core.attachment` با `purpose = report_export`. برای مستأجر فقط‌خواندنی هم کار می‌کند |
+
+- **خواندن فقط از سرویس پرس‌وجو یا ویوی منتشرشدهٔ ماژول‌ها:** `reports` هیچ جدولی از ماژول دیگر را مستقیم نمی‌خواند (DAG). گزارش سنگین روی replica و `hk_reports` اجرا می‌شود (`TxMode.REPORT`).
+- **مالکیت گزارش‌های تخصصی:** گزارش‌های قانونی و دفتری مال ماژول مالک‌اند (تراز آزمایشی و دفاتر: ledger؛ ماندهٔ شخص، کارت حساب و سن بدهی: **treasury**، طبق 05:CR-C06؛ اظهارنامه: tax). `reports` آن‌ها را فقط از راه `query_def` در داشبورد و گزارش‌ساز می‌آورد.
+- **داشبورد استاندارد هر بستهٔ v1** (منبع `pack`): کافه و رستوران (`cafe_daily_v1`: فروش روز، میانگین فاکتور، پرفروش‌ها، صندوق و کارتخوان)؛ کفش و پوشاک (فروش و موجودی به تفکیک سایز و رنگ، کالای کم‌گردش)؛ کالای برق (مطالبات، چک‌های سررسید، فروش اعتباری)؛ کسب‌وکار عمومی (فروش، هزینه، نقدینگی، مالیات پیش رو).
+- **Applier بستهٔ صنفی:** بخش `reports` مانیفست `hkpack/1` (`print_templates` و `dashboards`) دو مقصد دارد: قالب چاپ در رجیستری `core.print_template` (02 §۵.۲۲) و داشبورد در `reports.dashboard` با `source = 'pack'`. `packs` آن را به `reports.PackApplier` می‌سپارد.
+- **مجوزها:** `reports.view.read`، `reports.view.manage`، `reports.dashboard.read`، `reports.dashboard.manage`، `reports.export.create`.
+- **آزمون‌های لازم (بخش ۱۱):** اجرای نمای ذخیره‌شده با مجوز بیننده و نه سازنده؛ پنهان ماندن ستون بها بدون `inventory.cost.read`؛ ماتریس بین‌مستأجری؛ خروجی برای مستأجر `read_only`؛ نصب و حذف داشبورد بسته.
+
 ---
 
 ## ۶. API
 
-این جدول فقط endpointهای **این بخش** را دارد. endpointهای کاربر، نشست، نقش و جفت‌شدن دستگاه مال بخش هسته‌اند، و endpointهای همگام‌سازی صندوق (`/api/v1/pos/sync/*`) مال بخش صندوق. قواعد انتقال، idempotency، نرخ و نسخه‌گذاری این بخش بر همه حاکم است.
+این جدول فقط endpointهای **این بخش** را دارد. قواعد انتقال، idempotency، نرخ و نسخه‌گذاری این بخش بر همه حاکم است.
+
+**یک تعریف برای هر منبع (RV-ARCH-10، RV-X1-19):**
+- منابع `core` (کار و صف مرده، webhook، پیوست، کاربر، نشست، نقش، دستگاه، اعلان، حالت مطلوب) **فقط** در 02 §۶ و زیر `/api/v1/core/*` تعریف می‌شوند: `/api/v1/core/jobs` (`core.job.read`، `core.job.read_all`، `core.job.cancel`، `core.job.manage`)، `/api/v1/core/webhooks/endpoints` و `/deliveries` (`core.webhook.read`، `core.webhook.manage`)، و `/api/v1/core/attachments` (`core.attachment.*`). نسخهٔ پیشین این جدول همان منابع را با مسیر و مجوز دیگری (`/api/v1/jobs`، `/api/v1/webhooks/endpoints`) تکرار کرده بود.
+- این بخش فقط چیزهایی را تعریف می‌کند که به kernel و استقرار مربوط‌اند: سلامت و نسخه، کاتالوگ خطا و OpenAPI، SSE، **پروتکل بارگذاری قطعه‌قطعه** (`/api/v1/uploads`)، manifest کلاینت، و مسیرهای `system/*` در On-prem.
+- مسیرهای همگام‌سازی صندوق (`/api/v1/pos/sync/*`) و **جفت‌شدن و پیکربندی سرور لبه** (`/api/v1/pos/edge-nodes`) مال بخش صندوق (06 §۶) هستند.
+- **پروتکل بارگذاری یکی است:** `kernel.uploads.ResumableUpload` (شروع، قطعهٔ ۸ MiB با `Content-SHA256`، پایان با sha256 کل). `/api/v1/uploads` با `purpose` ← `file_id` = شناسهٔ `core.attachment` (سقف ۱ GiB). مسیرهای `/api/v1/migration/jobs/{id}/uploads` همان پروتکل و همان کد kernel را با مقصد `migration.upload` (سقف ۶۴ GiB، فضای نام `t/<tenant>/migration/…`، پاک‌سازی پس از ingest؛ 08:CR-MG04) به کار می‌برند. سازوکار سومی وجود ندارد.
+- **هر مجوزی که در `hk_route(permission=…)` می‌آید باید در `core.permission` ثبت باشد** (INV-ARCH-13). همهٔ مجوزهای این جدول ثبت‌شده‌اند: `core.file.upload`، `core.update.read`، `core.update.manage`، `core.update.apply`، `core.backup.read`، `core.backup.run` و `core.diagnostics.create` (10_core؛ ۰۲ §۶).
 - «اجباری» یعنی نبودِ `Idempotency-Key` به `428` می‌انجامد.
 - «اختیاری» یعنی اگر کلید آمده باشد رعایت می‌شود.
 - مسیرهای `system/*` در SaaS پاسخ `404 core.deployment.not_applicable` می‌دهند.
@@ -2563,25 +2823,13 @@ hesabketab/
 | GET | `/api/v1/meta/client-compat` | کمینهٔ نسخهٔ هر کلاینت و flavor | عمومی | — |
 | GET | `/api/v1/meta/client-config` | پیکربندی عمومی کلاینت (DSN GlitchTip، ویژگی‌های فعال، واحد نمایش پیش‌فرض) | احراز هویت‌شده | — |
 | GET | `/api/v1/meta/openapi.json` | قرارداد OpenAPI صفحهٔ داده | عمومی | — |
-| GET | `/api/v1/jobs` | فهرست کارها (cursor؛ فیلتر `kind`، `status`، `created_by=me`) | `core.job.read` (فقط کارهای خود) یا `core.job.read_all` | — |
-| GET | `/api/v1/jobs/{job_id}` | وضعیت، پیشرفت، نتیجه و problem | مثل بالا | — |
-| POST | `/api/v1/jobs/{job_id}/cancel` | لغو کار `queued` | `core.job.cancel` | اختیاری |
 | GET | `/api/v1/events/stream` | SSE (`topics`، `Last-Event-ID`) | احراز هویت‌شده؛ موضوع با مجوز فیلتر می‌شود | — |
 | POST | `/api/v1/uploads` | شروع upload چندقطعه‌ای (`filename`، `size`، `content_type`، `sha256`، `purpose`) | `core.file.upload` | اختیاری |
 | PUT | `/api/v1/uploads/{upload_id}/parts/{part_no}` | قطعهٔ حداکثر ۸ MiB با سرآیند `Content-SHA256` | `core.file.upload` | ذاتاً idempotent برای (upload، part، hash) |
-| POST | `/api/v1/uploads/{upload_id}/complete` | بررسی sha256 کل و ساخت `file_id` | `core.file.upload` | **اجباری** |
-| GET | `/api/v1/files/{file_id}` | دانلود (مجوز منبع مالک فایل؛ `Content-Disposition`) | مجوز منبع مالک | — |
-| GET | `/api/v1/webhooks/event-types` | انواع رویداد قابل‌اشتراک و نسخهٔ payload | `core.webhook.read` | — |
-| GET | `/api/v1/webhooks/endpoints` | فهرست endpointها | `core.webhook.read` | — |
-| POST | `/api/v1/webhooks/endpoints` | ساخت. راز **یک بار** در پاسخ برمی‌گردد | `core.webhook.manage` | **اجباری** |
-| GET | `/api/v1/webhooks/endpoints/{endpoint_id}` | جزئیات (بدون راز) | `core.webhook.read` | — |
-| PATCH | `/api/v1/webhooks/endpoints/{endpoint_id}` | تغییر URL، رویدادها یا وضعیت (`If-Match` اجباری) | `core.webhook.manage` | اختیاری |
-| DELETE | `/api/v1/webhooks/endpoints/{endpoint_id}` | غیرفعال کردن دائمی (تاریخچه می‌ماند) | `core.webhook.manage` | اختیاری |
-| POST | `/api/v1/webhooks/endpoints/{endpoint_id}/rotate-secret` | چرخش راز با ۲۴ ساعت هم‌پوشانی | `core.webhook.manage` | **اجباری** |
-| POST | `/api/v1/webhooks/endpoints/{endpoint_id}/test` | ارسال `core.webhook.ping` | `core.webhook.manage` | اختیاری |
-| GET | `/api/v1/webhooks/deliveries` | فهرست تحویل‌ها (فیلتر `endpoint_id`، `status`، `event_type`) | `core.webhook.read` | — |
-| POST | `/api/v1/webhooks/deliveries/{delivery_id}/redeliver` | ارسال دوباره (همان `webhook-id`) | `core.webhook.manage` | **اجباری** |
+| POST | `/api/v1/uploads/{upload_id}/complete` | بررسی sha256 کل و ساخت `file_id` (= شناسهٔ `core.attachment` با `purpose`). دانلود و پیوند به سند از `/api/v1/core/attachments/*` (02 §۶) | `core.file.upload` | **اجباری** |
+| GET | `/api/v1/meta/event-types` | انواع رویداد قابل‌اشتراک webhook و نسخهٔ payload (از `contracts.events`) | `core.webhook.read` | — |
 | GET | `/api/v1/client-releases/latest` | manifest به‌روزرسانی کلاینت (`app`، `platform`، `flavor`، `channel`) | دستگاه یا کاربر احراز هویت‌شده | — |
+| GET | `/api/v1/client-releases/artifacts/{artifact_id}` | دانلود APK یا نصب‌کننده (همان sha256 و امضای manifest) | دستگاه یا کاربر احراز هویت‌شده | — |
 | GET | `/api/v1/system/updates` | On-prem و لبه: بسته‌های بارگذاری‌شده و تاریخچهٔ ارتقا | `core.update.read` | — |
 | POST | `/api/v1/system/updates` | On-prem: ثبت `.hku` بارگذاری‌شده (`file_id`) و راستی‌آزمایی؛ پاسخ شامل plan است | `core.update.manage` | **اجباری** |
 | POST | `/api/v1/system/updates/{update_id}/apply` | زمان‌بندی اجرای ارتقا (فوری یا زمان مشخص). در حالت «تأیید دونفره»، تأییدکنندهٔ دوم لازم است | `core.update.apply` | **اجباری** |
@@ -2589,10 +2837,6 @@ hesabketab/
 | POST | `/api/v1/system/backups` | On-prem: پشتیبان فوری (`full` یا `diff`)، به‌صورت job | `core.backup.run` | **اجباری** |
 | POST | `/api/v1/system/backups/drill` | On-prem: تمرین بازیابی، به‌صورت job | `core.backup.run` | **اجباری** |
 | POST | `/api/v1/system/diagnostics` | ساخت بستهٔ تشخیصی با پوشاندن اطلاعات حساس (job، سپس `file_id`) | `core.diagnostics.create` | اختیاری |
-| POST | `/api/v1/edge/nodes` | ثبت سرور لبه با کد جفت‌شدن و کلید عمومی لبه | `pos.edge.manage` | **اجباری** |
-| GET | `/api/v1/edge/nodes` | فهرست سرورهای لبه و وضعیت همگام‌سازی | `pos.edge.read` | — |
-| DELETE | `/api/v1/edge/nodes/{edge_id}` | ابطال اعتبار لبه | `pos.edge.manage` | اختیاری |
-| GET | `/api/v1/edge/nodes/{edge_id}/config` | پیکربندی و جریان‌های لبه (با اعتبار خود لبه) | توکن لبه | — |
 
 **API داخلی (شنوندهٔ جدا روی شبکهٔ خوشه، mTLS؛ عمومی نیست):** `GET /internal/v1/metrics` روی پورت `9464`. کانال کنترل و uplink روی **صفحهٔ کنترل** هستند: `GET /internal/v1/control/desired-state?cursor=`، `GET /internal/v1/control/routing-snapshot` و `POST /internal/v1/uplink/batches`. قرارداد DTOها در `contracts.control.v1` و `contracts.uplink.v1` است و جدول‌هایشان مال بخش پلتفرم مالک است.
 
@@ -2610,40 +2854,50 @@ hesabketab/
 | **INV-ARCH-06** | context مستأجر هرگز بین تراکنش‌ها، درخواست‌ها یا اتصال‌های pool نشت نمی‌کند (مستقیم و PgBouncer) | فقط `set_config(…, true)`؛ reset contextvar در `finally` | `tests/security/test_context.py::test_property_no_context_leak_under_interleaving` (Hypothesis؛ `db-py[pgbouncer]`) |
 | **INV-ARCH-07** | گراف import ماژول‌ها DAG است و با `ModuleSpec.depends_on` برابر است. فقط `<m>.api` عمومی است. `platform` و صفحهٔ داده import متقابل ندارند | import-linter (تولیدشده) | job `arch-py`؛ `tests/unit/arch/test_modulespec.py::test_specs_match_layers_and_importlinter` |
 | **INV-ARCH-08** | هیچ ماژولی در اسکیمای ماژول دیگر نمی‌نویسد | شنوندهٔ `before_cursor_execute` در آزمون؛ مدل‌های ORM هر اسکیما فقط در بستهٔ خودش | `tests/integration/test_arch_writes.py::test_no_cross_module_writes` (روی کل مجموعهٔ integration) |
-| **INV-ARCH-09** | هر FK بین جدول‌های مستأجری ترکیبی و شامل `tenant_id` است. هر FK بین اسکیماها هم‌جهت DAG است | lint روی `pg_constraint` | `tests/security/test_fk_lint.py::test_all_tenant_fks_are_composite`، `::test_cross_schema_fks_follow_dag` |
+| **INV-ARCH-09** | هر FK بین جدول‌های مستأجری ترکیبی و شامل `tenant_id` است. برای هر FK بین اسکیماها، ماژول مقصد در `depends_on` ماژول مبدأ است (نه فقط «لایهٔ پایین‌تر»)، مگر استثنای برچسب‌دار `HK_DAG_EXCEPTION` که در جدول R-XFK بند ۵ آمده باشد. `core.module_registry()` با `ModuleSpec.depends_on` برابر است (RV-ARCH-08، 07:CR-CMP-08) | `core.xfk_dag_violations()` و خودآزمایی `HK_XFK_DAG` در `99_cross_fk.sql`؛ lint روی `pg_constraint` | `tests/security/test_fk_lint.py::test_all_tenant_fks_are_composite`، `::test_cross_schema_fks_follow_dag` (همان تابع، به‌اضافهٔ برابری `core.module_registry()` و `ModuleSpec`)، `99_integration_test` «A2.cross_schema_fks_follow_dag» و «A2.dag_exceptions_match_rulings» |
 | **INV-ARCH-10** | در زمان اجرا هیچ فراخوانی به میزبان خارج از allowlist نیست، و فایل‌های وب هیچ URL خارجی ندارند | `OutboundHttpClient`؛ NetworkPolicy؛ CSP؛ اسکن `dist/` | `tests/unit/kernel/test_outbound.py::test_rejects_unlisted_host`، `frontend/e2e/specs/web/no-external.spec.ts`، job `build-fe` |
 | **INV-ARCH-11** | صفحهٔ کنترل هیچ DSN یا اعتبار صفحهٔ داده ندارد | اعتبارسنج `Settings` در `platform`؛ import-linter | `tests/unit/platform/test_settings.py::test_platform_has_no_dataplane_credentials` |
 | **INV-ARCH-12** | اسکیمای «نصب تازه» دقیقاً با اسکیمای «ارتقایافته از انتشار قبل» برابر است. head در SaaS، On-prem و لبه یکی است | `hk migrate`؛ مقایسه با `pg_dump --schema-only` کانونی | `tests/migration/test_schema_parity.py::test_fresh_vs_upgraded_schema_identical` |
+| **INV-ARCH-13** | هر مجوزی که در `hk_route(permission=…)` یا `JobSpec` یا قالب نقش می‌آید در `core.permission` ثبت است، و هر منبع API فقط یک تعریف (مسیر و مجوز) دارد (RV-ARCH-10، RV-X1-19) | `hk lint routes` در job `arch-py` (OpenAPI در برابر کاتالوگ پایگاه داده) | `tests/contract/test_routes.py::test_route_permissions_exist_in_catalog`، `::test_no_duplicate_resource_paths` |
+| **INV-ARCH-14** | میزبان یا slug ناشناخته فقط از نمای مسیریابی امضاشدهٔ محلی پاسخ می‌گیرد و هیچ درخواست همگامی به صفحهٔ کنترل نمی‌فرستد (RV-ARCH-20) | `TenantResolution`؛ `PreAuthRateLimit` کلاس `unknown_host` | `tests/integration/test_routing.py::test_unknown_slug_answered_from_snapshot_without_control_plane_call` |
 | **INV-API-01** | هر مسیر `money_moving` بدون `Idempotency-Key` پاسخ `428` می‌دهد | `hk_route`؛ `x-hk-idempotency` | `tests/contract/test_routes.py::test_money_moving_routes_require_idempotency` (بررسی همهٔ مسیرها) |
 | **INV-API-02** | درخواست تکراری با (principal، key، hash) یکسان اثرش دقیقاً یک بار اعمال می‌شود و پاسخش یکسان بازپخش می‌شود. hash متفاوت پاسخ `422` می‌گیرد | ایندکس یکتا و درج در همان تراکنش | `tests/db/test_idempotency.py::test_replay_identical`، `::test_property_concurrent_duplicates_apply_once`، `::test_key_reuse_with_different_body_rejected` |
 | **INV-API-03** | کلید idempotency commit می‌شود اگر و فقط اگر اثر تجاری commit شود | همان تراکنش؛ `trg_idem_completed` | `tests/db/test_idempotency.py::test_rollback_leaves_no_key`، `::test_commit_without_response_rejected` |
 | **INV-API-04** | هر پاسخ خطا problem+json با `code` موجود در کاتالوگ است و stack trace ندارد | handlerهای استثنا؛ نگاشت ۵-۵ | `tests/contract/test_schemathesis.py` (check سفارشی)، `tests/unit/kernel/test_problem.py::test_all_raised_codes_exist_in_catalog` |
 | **INV-API-05** | کاتالوگ خطا فقط‌افزودنی است و هر کد عنوان `fa` و `en` دارد | `hk lint errors` | `tests/unit/kernel/test_error_catalog.py::test_append_only_vs_previous_release` |
-| **INV-API-06** | مبلغ در JSON رشتهٔ دهدهی با الگوی `^-?\d{1,20}(\.\d{1,4})?$` است، هرگز عدد | نوع `Amount`؛ اسکیمای OpenAPI | `tests/contract/test_openapi.py::test_amount_fields_are_strings`، `tests/property/test_amount_json.py::test_property_roundtrip` |
-| **INV-API-07** | پیمایش cursor برای ردیف‌هایی که در شروع پیمایش وجود داشته‌اند، با وجود درج هم‌زمان، نه تکرار دارد و نه جاافتادگی | keyset با `id` به‌عنوان آخرین کلید | `tests/db/test_pagination.py::test_property_no_dup_no_skip_under_inserts` |
+| **INV-API-06** | مبلغ در JSON رشتهٔ دهدهی با الگوی `^-?\d{1,20}(\.\d{1,4})?$` است، هرگز عدد؛ مقدار (`Qty`) و نرخ (`Rate`) هم رشته‌اند (۵-۲۲-۴) | نوع `Amount`؛ اسکیمای OpenAPI | `tests/contract/test_openapi.py::test_amount_fields_are_strings`، `tests/property/test_amount_json.py::test_property_roundtrip` |
+| **INV-API-07** | پیمایش cursor برای ردیف‌هایی که در شروع پیمایش وجود داشته‌اند، با وجود درج هم‌زمان و با هر ترکیب جهت مرتب‌سازی (صعودی، نزولی یا مختلط)، نه تکرار دارد و نه جاافتادگی | `kernel.pagination.keyset` با شرط واژه‌نامه‌ای جهت‌دار و `id` به‌عنوان آخرین کلید (۵-۹) | `tests/db/test_pagination.py::test_property_no_dup_no_skip_under_inserts`، `unit/kernel/test_pagination.py::test_keyset_mixed_directions`، `property/test_pagination.py::test_property_no_dup_no_skip_mixed_directions` |
 | **INV-API-08** | پارامتر فیلتر یا مرتب‌سازی ناشناخته پاسخ `400` می‌گیرد و بی‌صدا نادیده گرفته نمی‌شود | `FilterSpec` | `tests/unit/kernel/test_filters.py::test_unknown_filter_rejected` |
 | **INV-API-09** | درون `/api/v1` تغییر ناسازگار رخ نمی‌دهد | oasdiff در CI | job `openapi` |
 | **INV-API-10** | هر تحویل webhook طبق Standard Webhooks امضا می‌شود، در هر تکرار همان `webhook-id` را دارد، و هر (endpoint، رویداد) فقط یک ردیف تحویل دارد | `UNIQUE (tenant_id, endpoint_id, event_id)`؛ امضاکننده | `tests/unit/kernel/test_webhook_sign.py::test_standard_webhooks_vectors`، `tests/db/test_webhooks.py::test_retry_keeps_same_id` |
-| **INV-API-11** | نوشتن برای مستأجر `read_only`، `suspended`، `exporting` یا `archived` در **پایگاه داده** شکست می‌خورد (`25006`). استثنا فقط کارهای allowlist است | `SET TRANSACTION READ ONLY` در UoW | `tests/db/test_read_only_tenant.py::test_writes_rejected_at_db`، `::test_only_allowlisted_jobs_write` |
+| **INV-API-11** | نوشتن برای مستأجر `read_only`، `suspended`، `exporting` یا `archived` در **پایگاه داده** شکست می‌خورد (`25006`)، حتی از فرایندی که وضعیت کهنه دارد. استثنا فقط مجری‌های `core.tenant_write_allowlist` با وضعیت منطبق است که پایگاه داده با `lock_token` یا lease می‌سنجد. کار ردهٔ `pause` مستأجر غیرفعال `queued` می‌ماند و پس از بازگشت اجرا می‌شود و هرگز `dead` نمی‌شود | لایهٔ ۱: `SET TRANSACTION READ ONLY` در UoW؛ لایهٔ ۲: تریگر `core.tenant_write_fence`؛ فیلتر وضعیت در `job_claim`، `outbox_claim` و `schedule_due` (۴-۵-ج، ۵-۶) | `tests/db/test_read_only_tenant.py::test_writes_rejected_at_db`، `::test_stale_route_cache_cannot_write`، `::test_only_allowlisted_jobs_write`، `::test_paused_job_resumes_on_active_never_dead`، `::test_read_class_job_completes_without_business_writes`، `tests/integration/test_read_only_pos.py::test_offline_ticket_synced_after_read_only_reaches_moadian` |
 | **INV-API-12** | دسترسی بین‌مستأجری `404` برمی‌گرداند و پیام خطای یکتایی هرگز مقدار ستون را نشان نمی‌دهد | `TenantResolution`؛ نگاشت خطای پایگاه داده | `tests/integration/test_isolation_api.py::test_cross_tenant_is_404`، `tests/unit/kernel/test_db_errors.py::test_unique_violation_has_no_values` |
-| **INV-OPS-01** | رویداد outbox ذخیره می‌شود اگر و فقط اگر تراکنش مبدأ commit شود، و هر مشترک در همان تراکنش ردیف تحویل می‌گیرد | `OutboxWriter.flush` در UoW | `tests/db/test_outbox.py::test_event_and_deliveries_atomic` |
-| **INV-OPS-02** | مشترک `ordered` رویدادهای هر (مستأجر، aggregate) را به ترتیب `seq` پردازش می‌کند، و `dead` جلوی بعدی‌ها را می‌گیرد | شرط `NOT EXISTS` در claim | `tests/db/test_outbox.py::test_ordered_blocks_until_head_done`، `tests/property/test_outbox_order.py::test_property_order_per_aggregate` |
-| **INV-OPS-03** | تکمیل کار هم‌تراکنش با اثر handler است. lease منقضی کار را به صف برمی‌گرداند. برای هر (مستأجر، `concurrency_key`) حداکثر یک اجرا هست | `job_concurrency_running`؛ UoW | `tests/db/test_jobs.py::test_success_atomic_with_effects`، `::test_lease_expiry_requeues`، `::test_concurrency_key_hard_guard` |
+| **INV-API-13** | در `/bulk` با `atomic=false` قلمِ برگشته هیچ رویداد outbox و هیچ ردیف ممیزی به جا نمی‌گذارد (RV-ARCH-15) | بافر قاب‌دار `uow.savepoint()` (۵-۵) | `tests/db/test_bulk.py::test_non_atomic_failed_item_leaves_no_event_or_audit` |
+| **INV-API-14** | SQLSTATE هر خطای پایگاه داده فقط با جدول ۵-۵ به problem نگاشت می‌شود و هر کد ۵۰۰ شکل `<module>.internal.<reason>` دارد (R-ERR، RV-ARCH-12) | `kernel.http.db_errors`؛ `hk lint errors` | `tests/unit/kernel/test_db_errors.py::test_sqlstate_mapping_table`، `tests/unit/kernel/test_error_catalog.py::test_codes_follow_r_err` |
+| **INV-OPS-01** | رویداد outbox ذخیره می‌شود اگر و فقط اگر تراکنش مبدأ commit شود، و هر مشترک منطبق در همان تراکنش ردیف تحویل می‌گیرد. `OutboxWriter` فقط رویداد را درج می‌کند و هرگز تحویل نمی‌سازد (R-OUTBOX، RV-IT-06) | تریگر `core.outbox_fanout` روی کاتالوگ `core.event_subscription` | `tests/db/test_outbox.py::test_event_and_deliveries_atomic`، `::test_writer_inserts_events_only`، `10_core_test` «T26 wildcard subscriber matched» |
+| **INV-OPS-02** | مشترک `ordered` رویدادهای هر (مستأجر، aggregate) را به ترتیب `seq` پردازش می‌کند، و `dead` جلوی بعدی‌ها را می‌گیرد. ترتیب `seq` درون هر aggregate با ترتیب commit یکی است (RV-ARCH-02) | قفل advisory تراکنشی تولیدکننده و تخصیص `seq` پس از قفل (`core.outbox_event_order`)؛ شرط `NOT EXISTS` در claim | `tests/db/test_outbox.py::test_ordered_blocks_until_head_done`، `::test_two_connections_seq_equals_commit_order`، `tests/property/test_outbox_order.py::test_property_order_per_aggregate`، `10_core_test` «T20 commit order equals seq order per aggregate» |
+| **INV-OPS-03** | تکمیل کار هم‌تراکنش با اثر handler است (ردهٔ `read` اثر پایگاه داده‌ای ندارد و تکمیلش در UoW کوتاه دوم فقط `core.job` را می‌نویسد). lease منقضی کار را به صف برمی‌گرداند. برای هر (مستأجر، `concurrency_key`) حداکثر یک اجرا هست. هر گذار به `dead` در همان تراکنش کار اعلان صف مرده می‌سازد | `job_concurrency_running`؛ `lock_token`؛ UoW؛ تریگر `core.job_dead_letter_notice` | `tests/db/test_jobs.py::test_success_atomic_with_effects`، `::test_lease_expiry_requeues`، `::test_concurrency_key_hard_guard`، `10_core_test` «T26 dead-lettering is never silent (notice job in the same tx)» |
 | **INV-OPS-04** | ارتقا مقادیر کنترلی را حفظ می‌کند (پیش = پس). در غیر این صورت برگشت خودکار رخ می‌دهد | ماشین حالت `hkctl` (۵-۱۴-۳) | `tests/migration/test_upgrade.py::test_upgrade_preserves_control_totals`، `frontend/native/hkctl/tests/upgrade_rollback.rs::failed_postflight_triggers_rollback` |
 | **INV-OPS-05** | زمان‌بند با N نسخه هر (schedule، fire_time) را حداکثر یک بار اجرا می‌کند | `SKIP LOCKED`؛ پیش‌بردن در همان تراکنش؛ `dedupe_key` | `tests/property/test_scheduler.py::test_property_at_most_once_with_replicas` |
 | **INV-OPS-06** | یک head وجود دارد. انتشار فقط `expand` و `data` دارد، مگر `contract` با `contract_floor` برآورده | `hk migrations lint` | `tests/unit/migrations/test_lint.py::test_phases_and_single_head` |
 | **INV-OPS-07** | هر artifact قابل‌نصب پیش از نصب امضایش بررسی می‌شود. keyring به ۲ از ۳ ریشه نیاز دارد و نسخه‌اش کم نمی‌شود | `kernel.security.hksb` و `hkctl` | `tests/unit/kernel/test_hksb.py::test_rejects_unsigned_or_tampered`، `::test_keyring_requires_two_roots`، `::test_keyring_rollback_rejected` |
-| **INV-OPS-08** | downgrade و نصب بسته‌ای با `release_date > updates_until` رد می‌شود | `hkctl update plan` | `frontend/native/hkctl/tests/plan.rs::refuses_downgrade`، `::respects_updates_until` |
+| **INV-OPS-08** | downgrade و نصب بستهٔ `.hku` با `release_date > updates_until` رد می‌شود. بستهٔ قوانین `.hkrules` هرگز به `updates_until` بسته نیست (تصمیم صاحب محصول، دور سوم) | `hkctl update plan` | `frontend/native/hkctl/tests/plan.rs::refuses_downgrade`، `::respects_updates_until` |
 | **INV-OPS-09** | سن بایگانی WAL کمتر از ۵ دقیقه است و تمرین بازیابی هفتگی با برابری مقادیر کنترلی موفق است | هشدار Prometheus؛ job تمرین | job `nightly` (تمرین روی staging)، `deploy/observability/tests/test_alert_rules.py` (promtool) |
 | **INV-OPS-10** | هیچ مجوز ممنوعی در scopeهای shipped نیست | دروازهٔ `license-scan` | job `license-scan` |
 | **INV-OPS-11** | بیلدها بدون اینترنت تکرارپذیرند و lockfileها hash دارند | NetworkPolicy runnerها؛ `lock-check` | jobهای `lock-check` و `images` (بدون egress) |
 | **INV-OPS-12** | برنامهٔ انتشار قبلی روی اسکیمای expand‌شدهٔ جدید درست کار می‌کند | expand/contract | `tests/migration/test_compat.py::test_previous_release_suite_on_new_schema` |
+| **INV-OPS-13** | صدور برای جابه‌جایی یا بستن حساب snapshot را فقط پس از دیدن `exporting` و تخلیهٔ همهٔ تراکنش‌های قدیمی‌تر می‌گیرد؛ هیچ نوشتن commitشده‌ای بیرون از بسته نمی‌ماند (RV-ARCH-07) | `core.tenant_write_fence`؛ `core.tenant_write_drain`؛ ترتیب ۵-۱۸-۴ | `tests/db/test_tenant_move.py::test_move_race_no_lost_write` |
+| **INV-OPS-14** | uplink: هر تحویلِ دسته پیش از POST `running` است؛ `batch_id` تابع مجموعهٔ مرتب رویدادهاست؛ تکرار پس از commit ناموفق هرگز `HK_PLT_UPLINK_BATCH_CONFLICT` نمی‌دهد (RV-ARCH-06) | handler `uplink` (۵-۷)؛ `core.outbox_claim` | `tests/integration/test_uplink.py::test_retry_after_commit_failure_new_set_no_conflict`، `::test_same_set_same_batch_id_and_hash`، `::test_unclaimed_delivery_never_batched` |
+| **INV-OPS-15** | ارتقای On-prem هیچ نوشتن commitشده‌ای را از دست نمی‌دهد: snapshot مقادیر کنترلی و نقطهٔ بازیابی پس از توقف و تخلیهٔ همهٔ نویسنده‌ها گرفته می‌شوند و برگشت دقیقاً به همان نقطهٔ نام‌دار است (RV-ARCH-01) | ماشین حالت `hkctl` (۵-۱۴-۳) | `frontend/native/hkctl/tests/upgrade_rollback.rs::writes_before_maintenance_survive`، e2e شبانهٔ `onprem/install-upgrade-rollback` |
+| **INV-OPS-16** | `core.system_task_run` بی‌حد رشد نمی‌کند: `succeeded` ۷ روز و `failed` ۹۰ روز (RV-ARCH-24) | `core.purge_ephemeral` | `tests/db/test_jobs.py::test_system_task_run_retention` |
 | **INV-SEC-01** | در پروفایل SaaS هیچ اتصال پایگاه داده‌ای بدون `sslmode=verify-full` پذیرفته نمی‌شود. در On-prem و لبهٔ تک‌میزبانه، اتصال فقط روی سوکت محلی یا شبکهٔ داخلی Docker است | اعتبارسنج `Settings` | `tests/unit/kernel/test_settings.py::test_reject_insecure_db_tls_in_saas` |
 | **INV-SEC-02** | راز، توکن، شماره کارت، شبا و کد ملی کامل هرگز لاگ نمی‌شوند | `RedactingProcessor` | `tests/property/test_log_redaction.py::test_property_sensitive_patterns_redacted` |
 | **INV-SEC-03** | `SealedBlob` به (مستأجر، جدول، ردیف، ستون) گره خورده است و باز کردنش با AAD دیگر شکست می‌خورد | AES-GCM AAD در `KeyManager` | `tests/unit/kernel/test_keys.py::test_aad_mismatch_fails`، `::test_cross_tenant_unseal_fails` |
 | **INV-SEC-04** | webhook و کلاینت خروجی در SaaS به شبکهٔ خصوصی نمی‌رسند و IP resolve‌شده pin می‌شود | `OutboundHttpClient` | `tests/unit/kernel/test_ssrf.py::test_blocks_private_ranges`، `::test_dns_rebinding_uses_pinned_ip` |
 | **INV-SEC-05** | کوکی‌ها `__Host-`، `Secure`، `HttpOnly` و `SameSite=Lax` هستند و متدهای ناامن مرورگر بدون CSRF رد می‌شوند | middleware نشست | `tests/integration/test_session.py::test_cookie_flags`، `::test_csrf_required_on_unsafe_methods` |
 | **INV-SEC-06** | API پنل مالک نشست مستأجر را نمی‌پذیرد و bundle مستأجر کلاینت API پلتفرم ندارد | جدایی دامنه و احراز هویت؛ import-linter فرانت | `tests/integration/platform/test_auth.py::test_admin_api_rejects_tenant_session`، `frontend/e2e/specs/admin/bundle-isolation.spec.ts` |
+| **INV-SEC-08** | ریشهٔ CA داخلی On-prem و لبه پسوند بحرانی `nameConstraints` (فقط نام‌ها و بازهٔ IP همین نصب) و EKU فقط `serverAuth` دارد، هرگز از HTTP ساده توزیع نمی‌شود و در Machine Root ویندوز نصب نمی‌شود (RV-X4-11) | `hkctl install` و `hkctl ca verify`؛ اپ Tauri | `native/hkctl/tests/ca.rs::root_is_name_constrained_and_server_auth_only`، `::foreign_name_leaf_rejected_by_verifier` (برگ برای `bank.example` با همان ریشه در OpenSSL و CryptoAPI رد شود) |
+| **INV-SEC-07** | پاسخ ذخیره‌شدهٔ idempotency هرگز راز یک‌بارنمایش ندارد، و `hk_dispatcher` و `hk_readonly` بدنهٔ پاسخ ذخیره‌شده را نمی‌خوانند (RV-ARCH-04) | تریگر `core.idem_no_secret`؛ `returns_secret`؛ GRANT ستونی | `10_core_test` (`HK_IDEMPOTENCY_SECRET` برای `secret` و `api_key`)، `tests/db/test_idempotency.py::test_secret_route_replay_is_redacted`، `tests/security/test_grants.py::test_no_role_reads_idempotency_body_except_app` |
 | **INV-FE-01** | هیچ متن کاربری خامی در کد نیست و همهٔ کلیدها در `fa` وجود دارند | eslint `@intlify/vue-i18n/no-raw-text` و `no-missing-keys` | job `lint-fe` |
 | **INV-FE-02** | `parse(format(x)) == x` برای هر مبلغ دامنه. هیچ حساب `number` روی `Amount` نیست | `packages/money`؛ قاعدهٔ `hk/no-amount-arithmetic` | `frontend/packages/money/test/money.property.spec.ts` (fast-check) |
 | **INV-FE-03** | `normalizeFa` در TS و Python روی بردارهای طلایی و ورودی‌های تصادفی یک خروجی می‌دهند | `testdata/text-normalization` | `frontend/packages/text/test/vectors.spec.ts`، `backend/tests/golden/test_text_vectors.py` |
@@ -2670,12 +2924,12 @@ hesabketab/
 | 3 | Valkey از دسترس خارج است | کش مستقیم از پایگاه داده خوانده می‌شود. محدودیت نرخ fallback دارد (۵-۱۰). SSE درون‌فرایندی می‌شود و کلاینت‌هایی که به پاد دیگری وصل‌اند هر ۳۰ ثانیه poll می‌کنند. نمای مسیریابی از دیسک محلی خوانده می‌شود. **هیچ دادهٔ پایدار از دست نمی‌رود** |
 | 4 | صفحهٔ کنترل از دسترس خارج است | API با آخرین نمای مسیریابی و حالت مطلوب کار می‌کند. ثبت مستأجر جدید ممکن نیست. تحویل‌های `uplink` در outbox صف می‌شوند و طول صف پایش می‌شود (هشدار در ۱ ساعت). تغییر حالت مطلوب با تأخیر اعمال می‌شود |
 | 5 | نمای مسیریابی با امضای نامعتبر یا نسخهٔ کمتر می‌رسد | رد می‌شود و آخرین نمای سالم می‌ماند. هشدار Sev-2 |
-| 6 | درخواستی در حین جابه‌جایی مستأجر می‌رسد | وضعیت `read_only` است و نوشتن `423` می‌گیرد. پس از جابه‌جایی، نمای جدید درخواست را به سلول مقصد می‌برد. نشست‌ها در `core` هستند و همراه بسته منتقل می‌شوند |
+| 6 | درخواستی در حین جابه‌جایی مستأجر می‌رسد، حتی به podی که نمای مسیریابی‌اش هنوز `active` می‌گوید | وضعیت در پایگاه داده `exporting` است و حصار نوشتن (`core.tenant_write_fence`) هر نوشتن را با `25006` ← `423 core.tenant.read_only` رد می‌کند، هرچه کش pod بگوید. نوشتنی که پیش از `exporting` آغاز شده تخلیه می‌شود و در بسته می‌آید (INV-OPS-13). پس از جابه‌جایی، نمای جدید درخواست را به سلول مقصد می‌برد. نشست‌ها در `core` هستند و همراه بسته منتقل می‌شوند |
 | 7 | ساعت سرور On-prem یا لبه عقب کشیده می‌شود | `ops.clock_guard` زمان را با `deployment_info.max_seen_at` مقایسه می‌کند. عقب‌گرد بیش از ۴۸ ساعت یعنی بنر هشدار، و ماژول‌ها می‌توانند ثبت سند با تاریخ مشکوک را مسدود کنند. به‌روزرسانی `max_seen_at` فقط رو به جلوست |
 | 8 | دیسک On-prem پر می‌شود | `hkctl status` و صفحهٔ وضعیت در ۸۰٪ هشدار و در ۹۰٪ بنر قرمز نشان می‌دهند. مخزن پشتیبان روی دیسک دیگر است. PostgreSQL پیش از پر شدن کامل نوشتن را متوقف می‌کند، و `hkctl` برای جلوگیری از این، در ۹۵٪ برنامه را فقط‌خواندنی می‌کند |
 | 9 | migration به `lock_timeout` می‌خورد | ۵ بار تکرار با backoff. سپس شکست اتمی (`transactional=True`) رخ می‌دهد: در On-prem به `migration_failed` و بازیابی، در SaaS به `failed` و توقف حلقه |
 | 10 | `CREATE INDEX CONCURRENTLY` نیمه‌کاره می‌ماند | migration خودش ایندکس `INVALID` را پیدا می‌کند، `DROP INDEX CONCURRENTLY` می‌کند و دوباره می‌سازد، پس idempotent است |
-| 11 | بستهٔ `.hku` قدیمی‌تر از نصب است، یا پس از `updates_until` منتشر شده | رد در `planned` (INV-OPS-08) با پیام فارسی |
+| 11 | بستهٔ `.hku` قدیمی‌تر از نصب است، یا پس از `updates_until` منتشر شده | رد در `planned` (INV-OPS-08) با پیام فارسی. بستهٔ `.hkrules` همیشه پذیرفته می‌شود، حتی پس از پایان پشتیبانی |
 | 12 | پس از بازیابی، نسخهٔ برنامه با اسکیما نمی‌خواند | `hk serve` در شروع `alembic_version` را با فهرست revisionهای شناخته‌شدهٔ خودش مقایسه می‌کند. head ناشناخته (جدیدتر) یعنی خروج با کد ۷۸ و پیام روشن. `hkctl` همیشه ایمیج و پایگاه داده را جفت بازیابی می‌کند |
 | 13 | کلاینت صندوق از `min_supported` قدیمی‌تر است | API معمولی `426` می‌دهد، ولی `sync/push` پذیرفته می‌شود (INV-DEV-03). پس از بستن شیفت، فروش جدید تا به‌روزرسانی مسدود است |
 | 14 | پس از قطعی سراسری هجوم همگام‌سازی می‌آید | کلاس نرخ `sync` برای هر دستگاه و سقف `sync` برای هر مستأجر اعمال می‌شود. پاسخ `429` یا `503` با `Retry-After` است. backoff کلاینت `min(10min, 2^n s) × U(0.5, 1.5)` است. توصیه به بخش صندوق: push فرمان‌ها را دوام‌پذیر در صندوق ورودی ثبت کند و `202` بدهد، و پردازش در صف `sync` باشد |
@@ -2697,15 +2951,20 @@ hesabketab/
 | 30 | تأخیر replica زیاد است | گزارش با `X-HK-Data-As-Of` و بنر «داده تا ساعت …» نمایش داده می‌شود. اگر تأخیر بیش از ۱۵ دقیقه باشد، گزارش‌های سبک به primary با `statement_timeout=30s` می‌روند |
 | 31 | استخر اتصال تمام می‌شود | حداکثر ۲ ثانیه انتظار، سپس `503 core.db.busy` با `retryable` و ثبت متریک |
 | 32 | دو scheduler با ساعت متفاوت | زمان از `now()` پایگاه داده گرفته می‌شود، نه ساعت برنامه |
-| 33 | مستأجر `exporting` کار مؤدیان در صف دارد | فقط کارهای allowlist (`tax.moadian.*`) با تراکنش نوشتنی اجرا می‌شوند. بقیه READ ONLY هستند (INV-API-11) |
+| 33 | مستأجر `read_only` یا `suspended` کار مؤدیان، گزارش و کار عادی در صف دارد | `tax.moadian.*` در فهرست مجاز است و با تراکنش نوشتنی اجرا می‌شود. گزارش (ردهٔ `read`) خوانده و تکمیل می‌شود. کار عادی (ردهٔ `pause`) `queued` می‌ماند و پس از بازگشت به `active` اجرا می‌شود، و هرگز با تلاش‌های بی‌حاصل `dead` نمی‌شود (INV-API-11). در `exporting` فقط `core.export.*` و `uplink` می‌نویسند |
 | 34 | کارتخوان پس از پرداخت موفق قطع می‌شود و نتیجه `unknown` است | ارسال دوبارهٔ خودکار ممنوع است. `lastTransaction()` و تطبیق دستی انجام می‌شود (INV-DEV-01) |
 | 35 | سرور لبه وسط شیفت از کار می‌افتد | پایانه‌ها به حالت مستقل می‌روند. فرمان‌های تأییدنشده توسط ابر روی پایانه می‌مانند (INV-EDGE-03). میزهای باز روی لبه تا بازیابی لبه از پشتیبان محلی در دسترس نیستند، و کارکنان سفارش‌های باز را از چاپ آشپزخانه بازسازی می‌کنند |
+| 36 | کافه آفلاین فروخته و پیش از همگام‌سازی، مستأجر به‌خاطر بدهی `read_only` شده (یا لایسنس On-prem منقضی شده) | `POST /pos/sync/push` و `pos.command.process` در فهرست مجازند. فرمانی که پیش از `status_since` روی دستگاه رخ داده ثبت می‌شود و سند مؤدیانش ساخته و در مهلت قانونی ارسال می‌شود. فرمان پس از آن به `review` می‌رود. دستگاه هیچ فرمانی را پیش از ack پاک نمی‌کند (RV-X2-09، 06 INV-SYNC-14) |
+| 37 | handler `uplink` دسته را POST می‌کند، صفحهٔ کنترل می‌پذیرد، ولی commit سلول شکست می‌خورد | lease منقضی می‌شود و تحویل‌ها `pending` می‌شوند. دستهٔ بعدی یا همان مجموعه و همان `batch_id` و hash است، یا مجموعهٔ دیگری با شناسهٔ دیگر که اقلام تکراری‌اش با کلید هر قلم بی‌اثر می‌شوند. هیچ `409` و هیچ تحویل `dead` رخ نمی‌دهد (INV-OPS-14) |
+| 38 | حسابداری پیش از شروع ارتقای On-prem فاکتور ثبت می‌کند و کار مؤدیان آن را ارسال می‌کند | ماشین حالت ۵-۱۴-۳ ابتدا api، worker و scheduler را متوقف و تخلیه می‌کند و فقط سپس نقطهٔ بازیابی و snapshot مقادیر کنترلی را می‌گیرد. پس آن فاکتور در snapshot هست، برابری پیش و پس برقرار است و برگشت کاذب رخ نمی‌دهد. اگر برگشت لازم شود، دقیقاً به همان نقطهٔ نام‌دار است، پس سریال مؤدیان تکرار نمی‌شود (INV-OPS-15) |
+| 39 | سیل درخواست به زیردامنه‌های تصادفی `*.{APP_DOMAIN}` | پاسخ `404` از نمای محلی و محدودیت نرخ `unknown_host` برای هر IP. هیچ درخواستی به صفحهٔ کنترل نمی‌رسد (INV-ARCH-14) |
+| 40 | در `/bulk` با `atomic=false`، قلم سوم شکست می‌خورد | SAVEPOINT همان قلم و قاب بافر رویداد و ممیزی‌اش برمی‌گردند. قلم‌های موفق رویداد و ممیزی دارند، قلم برگشته هیچ (INV-API-13) |
 
 ---
 
 ## ۹. برنامهٔ آزمون
 
-همهٔ آزمون‌های پایگاه داده روی **PostgreSQL 18.4 واقعی** اجرا می‌شوند: testcontainers با ایمیج Harbor در CI، یا خوشهٔ محلی. نقش اتصال `hk_app` یا `hk_dispatcher` است، نه superuser. SQLite هرگز استفاده نمی‌شود. آزمون‌هایی که در جدول ۷ نام برده شده‌اند جزو این برنامه‌اند و این‌جا تکرار نمی‌شوند.
+همهٔ آزمون‌های پایگاه داده روی **PostgreSQL 18.7 واقعی** (کف C-06؛ از `versions.lock.toml`) اجرا می‌شوند: testcontainers با ایمیج Harbor در CI، یا خوشهٔ محلی. نقش اتصال `hk_app` یا `hk_dispatcher` است، نه superuser. SQLite هرگز استفاده نمی‌شود. آزمون‌هایی که در جدول ۷ نام برده شده‌اند جزو این برنامه‌اند و این‌جا تکرار نمی‌شوند.
 
 ### ۹-۱. واحد (`backend/tests/unit`، `frontend/packages/*/test`)
 
@@ -2801,7 +3060,8 @@ hesabketab/
 | `onprem/install-upgrade-rollback` (شبانه، روی VM) | `hkctl install` ← داده ← `update apply` ← تزریق خطا در postflight ← برگشت خودکار ← برابری مقادیر کنترلی |
 
 ### ۹-۷. کارایی، آشوب و DR
-- **Locust:** `perf/locustfile.py` با سناریوهای «۵۰۰ مستأجر هم‌زمان، ترکیب ۷۰٪ خواندن» و «هجوم همگام‌سازی ۲٬۰۰۰ دستگاه». معیار، SLOهای ۵-۱۲-۱ است.
+- **Locust:** `perf/locustfile.py` با سناریوهای «۵۰۰ مستأجر هم‌زمان، ترکیب ۷۰٪ خواندن»، «هجوم همگام‌سازی ۲٬۰۰۰ دستگاه» و «سیل زیردامنهٔ تصادفی» (هیچ درخواستی به صفحهٔ کنترل نرسد و تأخیر مستأجران واقعی در SLO بماند؛ INV-ARCH-14). معیار، SLOهای ۵-۱۲-۱ است.
+- **کیفیت طرح روی دادهٔ کج:** `perf/test_skewed_tenant_plans.py` (۵-۱۲-۱؛ R-07).
 - **size-limit و Lighthouse:** INV-FE-06.
 - **آشوب (staging، ماهانه):**
   - کشتن PgBouncer زیر بار.
@@ -2818,6 +3078,36 @@ hesabketab/
 - اندروید: آزمون instrumentation پلاگین‌ها روی AVD، با SDK ساختگی PSP و یک نمونهٔ واقعی روی دستگاه پایلوت در چک‌لیست انتشار.
 - دسکتاپ: E2E روی runner ویندوز با `tauri-driver` (WebDriver) برای جفت‌شدن، فروش آفلاین و چاپ به چاپگر TCP ساختگی.
 
+### ۹-۹. ردیابی OWASP ASVS 5.0.0 (دروازهٔ انتشار؛ RV-X4-12)
+
+پژوهش ۰۷ مبنای امنیت را OWASP ASVS 5.0.0 (۳۰ مه ۲۰۲۵) گذاشته است: **سطح L2 برای کل محصول** و **L3 برای احراز هویت، مدیریت نشست، رمزنگاری و کلیدها، و پنل مالک**.
+
+- **قرارداد:** فایل `deploy/security/asvs-5.0.0.yaml` برای **هر** الزام L2 (و L3 در فصل‌های V6، V7 و V11 و در همهٔ فصل‌ها برای پنل مالک) یک ردیف دارد: شناسهٔ الزام، بخش مالک، کنترل (قید پایگاه داده، سرویس یا پیکربندی)، شناسهٔ آزمون خودکار، یا استثنای پذیرفته با دلیل و تاریخ انقضا.
+- **دروازه:** job `asvs-trace` در مرحلهٔ compliance (۵-۱۶) قرمز می‌شود اگر ردیفی آزمون نداشته باشد، آزمونش در همان اجرا سبز نشده باشد، یا استثنایش منقضی باشد. انتشار (`sign-publish`) بدون سبز بودن آن ممکن نیست.
+- **نگاشت فصل‌ها** (شماره‌گذاری ASVS 5.0.0):
+
+| فصل | موضوع | مالک اصلی | کنترل‌های محوری | آزمون‌های نمونه |
+|---|---|---|---|---|
+| V1 | Encoding and Sanitization | ۰۱ (kernel)، ۰۲ | پارامتری بودن همهٔ SQL؛ بدون SQL پویا از ورودی (D-32)؛ رستر چاپ؛ sandbox قالب چاپ (02 §۵.۲۲) | `test_functions.py`، `test_print_sandbox` |
+| V2 | Validation and Business Logic | همهٔ بخش‌ها | CHECK و تریگرهای پایگاه داده؛ ماشین‌های حالت؛ `FilterSpec` با رد ناشناخته؛ تأیید چهارچشمی | آزمون‌های SQL هر بخش؛ INV-API-08 |
+| V3 | Web Frontend Security | ۰۱ (FE) | CSP سخت، `__Host-`، بدون URL خارجی (INV-ARCH-10)، جدایی bundle پنل مالک | `no-external.spec.ts`، `bundle-isolation.spec.ts` |
+| V4 | API and Web Service | ۰۱ | RFC 9457، idempotency، نرخ، یک تعریف برای هر منبع و مجوز ثبت‌شده (INV-ARCH-13)، `If-Match` | `test_schemathesis.py`، `test_routes.py` |
+| V5 | File Handling | ۰۲، ۰۸ | پروتکل بارگذاری یکتا با sha256، سقف اندازه، امنیت zip و HKSB، فضای نام شیء | `test_uploads.py`، INV-MIG-29 |
+| V6 | Authentication (L3) | ۰۲ | OTP و TOTP، کد بازیابی، WebAuthn پنل مالک، توکن دستگاه با امضای challenge | آزمون‌های T* بخش ۰۲، `test_session.py` |
+| V7 | Session Management (L3) | ۰۲، ۰۱ | کوکی کدر `__Host-`، ابطال همهٔ نشست‌ها، مهلت بی‌کاری و مطلق، پایان نشست با لغو رضایت | `test_cookie_flags`، INV-IMP-05 |
+| V8 | Authorization | ۰۲، همه | RLS اجباری، FK ترکیبی، دامنهٔ مجوز، SoD، حصار نوشتن مستأجر، ماتریس بین‌مستأجری همهٔ مسیرها | `test_every_route_cross_tenant_matrix`، INV-API-11، INV-ARCH-02 |
+| V9 | Self-contained Tokens | ۰۹، ۰۱ | امضای Ed25519 حالت مطلوب، نمای مسیریابی، ادعای ورود به‌جای کاربر (`jti`، عمر ≤ ۶۰ ثانیه)، HKSB | `test_control_channel.py`، `test_hksb.py` |
+| V10 | OAuth and OIDC | ۰۹ | Keycloak فقط برای کارکنان پلتفرم و نماینده | آزمون‌های پنل مالک (۰۹ §۹) |
+| V11 | Cryptography (L3) | ۰۱ | `KeyManager`، AES-256-GCM با AAD، crypto-shredding، زنجیرهٔ کلید ریشهٔ آفلاین، بدون راز در idempotency | INV-SEC-03، INV-SEC-07، INV-OPS-07 |
+| V12 | Secure Communication | ۰۱ | TLS 1.2+، mTLS داخلی، `verify-full`، ریشهٔ محدود On-prem | INV-SEC-01، INV-SEC-08 |
+| V13 | Configuration | ۰۱ | `Settings` با اعتبارسنجی پروفایل، بدون راز در env، NetworkPolicy، دروازهٔ مجوز و SBOM | `test_profile_consistency_matrix`، jobهای `secrets` و `license-scan` |
+| V14 | Data Protection | ۰۲، ۰۱ | GRANT ستونی برای راز، پوشاندن لاگ، نگهداری و پاک‌سازی، توقیف قانونی | INV-SEC-02، آزمون‌های نگهداری ۰۲ |
+| V15 | Secure Coding and Architecture | ۰۱ | DAG ماژول‌ها، فهرست مجاز `SECURITY DEFINER`، بیلد آفلاین و lockfile با hash | INV-ARCH-04، INV-ARCH-07، INV-OPS-11 |
+| V16 | Security Logging and Error Handling | ۰۲، ۰۱ | زنجیرهٔ hash ممیزی با لنگر بیرونی، بدون stack در problem، هشدار Sev-1 نقض جداسازی | INV-API-04، `T* audit` بخش ۰۲ |
+| V17 | WebRTC | — | به کار نمی‌رود؛ همهٔ ردیف‌ها «نامربوط» با دلیل | — |
+
+- شماره‌های فصل بالا همان ASVS 5.0.0 است. ارجاع 09 §۹-۶ (V2 = احراز، V4 = دسترسی، V8 = داده، V11 = منطق کسب‌وکار) شماره‌گذاری نسخهٔ 4 است و باید به V6، V8، V14 و V2 اصلاح شود (درخواست در §۱۳).
+
 ---
 
 ## ۱۰. فازبندی
@@ -2825,11 +3115,12 @@ hesabketab/
 | قابلیت | v1 | v2 | بعداً |
 |---|---|---|---|
 | مونولیت ماژولار، DAG، import-linter، شنوندهٔ نوشتن | ● | | |
-| صفحهٔ کنترل حداقلی، نمای مسیریابی، حالت مطلوب، uplink | ● | | |
+| صفحهٔ کنترل حداقلی، نمای مسیریابی، حالت مطلوب پایدار (`core.tenant_desired_state`)، `EntitlementGate`، uplink با `batch_id` قطعی | ● | | |
+| حصار نوشتن مستأجر غیرفعال، فهرست مجاز مجری‌ها، تخلیه پیش از صدور (۴-۵-ج) | ● | | |
 | SaaS با یک سلول (RKE2، Patroni، دو ارائه‌دهنده) | ● | | |
 | سلول دوم، سلول اختصاصی، ابزار جابه‌جایی مستأجر | | ● | |
 | Citus | | | ارزیابی |
-| صف کار، زمان‌بند، outbox و تحویل مرتب روی PostgreSQL | ● | | |
+| صف کار، زمان‌بند، outbox (fan-out با تریگر) و تحویل مرتب commit-safe روی PostgreSQL | ● | | |
 | idempotency، problem+json و کاتالوگ، cursor، فیلتر، bulk، job ناهمگام، upload چندقطعه‌ای، SSE | ● | | |
 | Webhook (HMAC، Standard Webhooks) | ● | | |
 | امضای نامتقارن webhook (Ed25519) | | ● | |
@@ -2837,7 +3128,7 @@ hesabketab/
 | محدودیت نرخ GCRA و fallback | ● | | |
 | OpenAPI به TS (`openapi-typescript` و `openapi-fetch`) | ● | | |
 | On-prem لینوکس: `.hkpkg`، `hkctl` (نصب، ارتقا، پشتیبان، تمرین، diag) و CA داخلی | ● | | |
-| On-prem ویندوز | | ● اگر Q-B «بله» | |
+| On-prem ویندوز (Windows Server) | | | ● در صورت نیاز (پاسخ Q-B: v1 فقط لینوکس) |
 | HKSB و زنجیرهٔ کلید ریشهٔ آفلاین | ● | | |
 | pgBackRest با دو مخزن، تمرین خودکار، مقادیر کنترلی | ● | | |
 | گاوصندوق ابری پشتیبان On-prem | | ● | |
@@ -2850,32 +3141,51 @@ hesabketab/
 | بیلد آفلاین، میرورها، SBOM، دروازهٔ مجوز، اسکن آسیب‌پذیری، امضای ایمیج | ● | | |
 | خط لولهٔ CI کامل (۵-۱۶) | ● | | |
 | `apps/web`، `apps/pos` (PWA)، `apps/admin` | ● | | |
-| `apps/partner` | Q-E | Q-E | |
+| `apps/partner` (پرتال کامل نماینده: کمیسیون، فروش، تسویه) | مدل داده و scope نماینده در API پلتفرم | ● v1.1، اولین به‌روزرسانی پس از عرضه (پاسخ Q-E) | |
 | بستهٔ UI (ONE CAFE با اصلاحات)، i18n، RTL، جلالی، دسترس‌پذیری، بودجه | ● | | |
 | صندوق ویندوز (Tauri) با پل: ESC/POS رستری، کشو، HID و یک PSP از نوع PC-POS | ● | | |
 | PSPهای بیشتر، ترازو، نمایشگر مشتری | | ● | |
-| صندوق اندروید (Capacitor) با flavorهای `direct`، `bazaar`، `myket` و یک `psp-*` | ● (یک PSP، بسته به Q-G) | سایر PSPها | |
+| صندوق اندروید (Capacitor) با flavorهای `direct`، `bazaar`، `myket` و یک `psp-*` | ● (یک PSP؛ انتخابش پس از بررسی دستگاه‌های پایلوت، OQ-ARCH-01) | سایر PSPها | |
+| حالت «حسابداری» در پوسته‌های ویندوز و اندروید (D-34؛ تأیید در OQ-ARCH-02) | ● | | |
+| ماژول `reports`: داشبورد، نمای ذخیره‌شده و Pivot، خروجی ناهمگام، Applier بسته (۵-۲۶؛ ساخت: بخش ۱۱) | ● | گزارش‌ساز آزاد با فرمول | |
+| ردیابی OWASP ASVS 5.0.0 به‌عنوان دروازهٔ انتشار (۹-۹) | ● | | |
+| عامل مهاجرت ویندوزی (ویندوز ۱۰ و Server 2016 به بالا) و CI ویندوزی آن | ● | | |
 | GeckoView برای دستگاه‌های خیلی قدیمی | | | ● |
 | سرور لبهٔ فروشگاه | پروتکل سازگار | ● | |
 | SQLCipher برای پایگاه دادهٔ محلی دسکتاپ | | ● | |
 | SSO سازمانی (OIDC و LDAP) برای On-prem | | ● | |
-| دستیار هوش مصنوعی خودمیزبان | Q-F | Q-F | Q-F |
+| دستیار هوشمند (`assistant`، L8؛ R-AI): ارائه‌دهندهٔ قابل تنظیم (API سازگار با OpenAI، سرویس‌دهندهٔ داخلی یا مدل خودمیزبان)، خاموش به‌طور پیش‌فرض، فقط پیشنهاد؛ AgentDock ONE CAFE با `packages/assistant` جایگزین می‌شود (بخش ۱۰) | ● | | |
 | ارتقای TypeScript 6 و vue-router 5 | | ● | |
 
 ---
 
 ## ۱۱. وابستگی‌ها و تصمیم‌های باز
 
-| پرسش | اثر بر این بخش | اگر «بله» یا گزینهٔ اول | اگر «نه» یا گزینهٔ دوم |
+**پاسخ‌های صاحب محصول** (`docs/00-decisions.md`، دور دوم ۲۶ آبان ۱۴۰۵ و دور سوم ۲۸ آبان ۱۴۰۵). هیچ‌کدام از Q-A تا Q-H دیگر باز نیست، جز این‌که مبنای قیمت (Q-H) عمداً قابل تنظیم می‌ماند.
+
+| پرسش | پاسخ صاحب محصول | اثر بر این بخش |
+|---|---|---|
+| **Q-A** صنف‌های v1 | کافه و رستوران، کفش و پوشاک، کالای برق و کسب‌وکار عمومی کوچک و متوسط. صنف‌های دیگر بعداً «بستهٔ صنفی» می‌شوند | DAG بدون تغییر. صنف فقط بستهٔ داده‌ای است و `packs` نصبش می‌کند (۵-۱). ماژول تازه مثل `manufacturing` در L5، `distribution` در L6 یا `contracting` در L5 فقط با ADR و اسکیمای تازه می‌آید |
+| **Q-B** سرور On-prem | v1 فقط لینوکس (بستهٔ Docker)؛ Windows Server در صورت نیاز بعداً | ۵-۱۲-۳ و ۵-۱۸-۳ فقط طرح آینده‌اند. D-10، ۵-۱۶ و §۱۰ بی‌ویندوز سرور. کد از روز اول بی‌Valkey و بی‌PgBouncer کار می‌کند |
+| **Q-C** امانت کلید مؤدیان در SaaS | انتخاب مشتری: پیش‌فرض روی سرور ما با رمزنگاری لایه‌ای و قرارداد مسئولیت؛ مشتری حساس کلید را روی دستگاه خودش نگه می‌دارد | `KmsSigner` پیش‌فرض با چهار لایه (۵-۲۱)؛ `RemoteDeviceSigner` اختیاری برای هر شناسهٔ حافظه؛ قرارداد مسئولیت در CHECK بخش انطباق |
+| **Q-D** حقوق v1 | قانون کار، ساعتی و پاره‌وقت؛ فیش، بیمه و مالیات؛ فایل برای بارگذاری دستی | اثری جز صف `heavy` و فایل‌های خروجی ندارد |
+| **Q-E** شبکهٔ نمایندگی | مدل داده در v1؛ پرتال کامل در اولین به‌روزرسانی پس از عرضه | `apps/partner` و `partner.{APP_DOMAIN}` در v1.1 (۵-۲۳-۱، §۱۰). scope نماینده در API پلتفرم از v1 |
+| **Q-F** دستیار هوشمند | در محصول است؛ ارائه‌دهندهٔ مدل قابل تنظیم (API سازگار با OpenAI، سرویس‌دهندهٔ داخلی یا مدل خودمیزبان)؛ اختیاری و بی‌اثر بر حسابداری؛ فقط پیشنهاد می‌دهد | R-AI: تنها استثنای «بدون فراخوانی خارجی». ماژول `assistant` در L8 (۵-۱)، درگاه `contracts.ports.llm.LlmCompletionPort` با آداپتر `integrations.llm`، نقش فرایند اختیاری `assistant`، `KeyPurpose.LLM_API_KEY`، پاسخ جریانی روی POST (D-33). ابزارهای دستیار از سرویس پرس‌وجوی درون‌فرایند می‌آیند (10 D-AS-01). فرض پیشین «فقط مدل خودمیزبان روی GPU» کنار رفت (10:C-AS-06) |
+| **Q-G** دادهٔ نمونه برای آزمون انتقال | صاحب محصول با رضایت کتبی مشتریان بکاپ یا Excel تهیه می‌کند | نمونه فقط پس از بی‌نام‌سازی به محیط `staging` می‌رود (۵-۲۰). **این پاسخ پرسش سخت‌افزار پایلوت را پوشش نمی‌دهد**؛ آن پرسش جدا در OQ-ARCH-01 آمده است |
+| **Q-H** مبنای قیمت | قابل تنظیم می‌ماند | قیمت‌گذاری فقط در صفحهٔ کنترل است. صفحهٔ داده فقط `feature_key`ها و شمارش‌ها را از `core.tenant_entitlement` با `EntitlementGate` اجرا می‌کند و سقف سخت را در خود پایگاه داده (۴-۵-ب). هر مبنای تازه قرارداد صفحهٔ داده را تغییر نمی‌دهد |
+| دور سوم: کمینهٔ ویندوز عامل مهاجرت | ویندوز ۱۰ و Windows Server 2016 به بالا؛ روی قدیمی‌تر، بارگذاری دستی فایل بکاپ | runner ویندوزی CI برای عامل (۵-۱۶)؛ `python-tds` (MIT) (08:CR-MG07) |
+| دور سوم: بستهٔ قوانین On-prem | برای همهٔ نصب‌ها، حتی بدون تمدید پشتیبانی | `.hkrules` هرگز به `updates_until` بسته نیست (۵-۱۴-۳، INV-OPS-08) |
+| دور سوم: شمارهٔ رسید صندوق | همان شمارهٔ فاکتور در دفاتر و مؤدیان؛ سری جدا برای هر صندوق | اثری جز ۵-۱۳ ندارد؛ مالک بخش صندوق و انطباق |
+| دور سوم: شرکت آزمایشی، تسعیر ارز، سقف پیامک، سرفصل آماده | به ترتیب: رایگان و بیرون از سقف و خودکار پاک‌شونده و هرگز ارسال‌نشده؛ v1؛ توقف پیامک عادی و ارسال همیشگی OTP؛ سرفصل کامل قابل تغییر | اثر مستقیم بر این بخش ندارند (مالک: ۰۲، ۰۳، ۰۷، ۰۸، ۰۹). شمارش `core.companies` در `EntitlementGate` شرکت آزمایشی را نمی‌شمارد |
+
+**پرسش‌های باز برای صاحب محصول** (پاسخ‌داده‌نشده):
+
+| شناسه | پرسش | اثر | پیش‌فرض تا پاسخ |
 |---|---|---|---|
-| **Q-A** دامنهٔ صنفی v1 | فقط شمار ماژول‌ها در DAG | ماژول جدید با ADR در لایهٔ مناسب (۵-۱): `manufacturing` در L5، `distribution` در L6 (با همان پروتکل همگام‌سازی برای ویزیتور آفلاین)، `contracting` در L5. اسکیمای جدید به قرارداد مشترک افزوده می‌شود | معماری بدون تغییر؛ صنف‌ها فقط Pack داده‌ای‌اند |
-| **Q-B** On-prem ویندوز | پروفایل ۵-۱۲-۳، `hk-backup`، runner ویندوزی، wheelهای ویندوزی | v2: نصب بومی با PostgreSQL ویندوزی، Python embeddable، WinSW، بدون Valkey و Docker. کد از روز اول بدون Valkey و PgBouncer کار می‌کند و wheel ویندوزی در CI بررسی می‌شود، پس «بله» در v2 بازطراحی لازم ندارد | فقط لینوکس، به‌اضافهٔ «جعبهٔ حساب‌کتاب» لینوکسی برای مشتری ویندوزی |
-| **Q-C** امانت کلید مؤدیان در SaaS | `Signer` (۵-۲۱) | `KmsSigner` با OpenBao Transit یا unseal در حافظه، کلید جدا برای هر مستأجر، crypto-shredding | `RemoteDeviceSigner` از راه `hk-bridge` (ویندوز) یا Android Keystore یا لبه. «انتخاب مشتری» یعنی هر دو، با تنظیم برای هر شناسهٔ حافظه. هر سه حالت در v1 پشتیبانی‌پذیرند و پیش‌فرض در پنل مالک تعیین می‌شود |
-| **Q-D** دامنهٔ حقوق | ندارد (فقط صف `heavy` و فایل‌های خروجی) | — | — |
-| **Q-E** پرتال نماینده | `apps/partner` و scope نماینده در API پلتفرم | v1: برنامه در فاز ۱ ساخته می‌شود | v2: جای خالی در monorepo و DAG فرانت. API پلتفرم از روز اول scope نماینده دارد، پس هزینهٔ تأخیر کم است |
-| **Q-F** دستیار هوش مصنوعی | نقش فرایند اختیاری `ai`، و AgentDock از ONE CAFE | سرویس مدل خودمیزبان روی نود GPU در SaaS (vLLM، Apache-2.0، یا llama.cpp، MIT) پشت `integrations.ai`. ابزارهای دستیار همان API با همان مجوزهای کاربرند. همیشه خاموش به‌طور پیش‌فرض و هرگز در مسیر حیاتی | چیزی ساخته نمی‌شود و AgentDock کنار گذاشته می‌شود |
-| **Q-G** نرم‌افزار، سخت‌افزار و پشتیبان مشتریان پایلوت | کمینهٔ WebView ردهٔ B، فهرست PSP و flavorها، چاپگرها، اولویت عامل ویندوزی | ۸۸ موقت است و با بررسی دستگاه‌ها نهایی می‌شود. اولین `psp-<vendor>` همانی است که پایلوت دارد. نمونهٔ پشتیبان با رضایت کتبی به محیط `staging` و پس از بی‌نام‌سازی می‌رود | اگر داده نباشد: صندوق ردهٔ W و A اول. ردهٔ P با SDK ساختگی و بدون تأیید میدانی (ریسک R-01 و R-02) |
-| **Q-H** مبنای قیمت | uplink مصرف، `EntitlementGuard` | data plane فقط **سقف‌های عمومی** را اجرا می‌کند: `users`، `companies`، `branches`، `pos_devices`، `warehouses`، `modules[]`، `invoices_per_month`، `storage_gb`. این‌ها از حالت مطلوب می‌آیند | قیمت‌گذاری فقط در صفحهٔ کنترل است، پس هر مبنایی بدون تغییر صفحهٔ داده ممکن است |
+| **OQ-ARCH-01** | بررسی دستگاه‌های مشتریان پایلوت: کدام کارتخوان اندرویدی (و نسخهٔ WebView)، کدام PSP و SDK، آیا PSP امضا یا توزیع از کانال خودش را الزامی می‌کند، کدام چاپگر و ترازو؟ (پرسش ۱ پژوهش، بخش سخت‌افزار). پیش‌تر این پرسش به نام Q-G آمده بود که با پاسخ Q-G صاحب محصول (دادهٔ نمونهٔ مهاجرت) برخورد داشت | کمینهٔ ردهٔ B (D-27)، اولین flavor `psp-<vendor>` (D-26)، فهرست چاپگرهای پشتیبانی‌شده (۵-۲۴) | کمینهٔ موقت Chromium 88؛ ردهٔ W و A اول؛ ردهٔ P با SDK ساختگی و بدون تأیید میدانی (ریسک R-01 و R-02) |
+| **OQ-ARCH-02** | آیا «اپ ویندوز» و «اپ اندروید» در تصمیم دستگاه‌ها شامل برنامهٔ حسابداری هم هست؟ | D-34 | برداشت این بخش: بله؛ همان پوسته با حالت «حسابداری» در v1 |
+
+**وابستگی به بخش‌های دیگر:** قراردادهای ۴-۵-ب و ۴-۵-ج و سازوکار تخلیه را بخش هسته و پایه می‌سازند؛ `core.tenant.status_since` را پایه و هسته؛ ماژول `reports` را بخش ۱۱؛ و کد مجوز `packs.pack.*` را بخش تجارت ثبت می‌کند (همه در §۱۳).
 
 **ریسک‌ها و وابستگی‌های فنی دیگر:**
 
@@ -2885,9 +3195,9 @@ hesabketab/
 | R-02 | الزام امضا یا توزیع از کانال PSP | پرسش از هر PSP. flavor جدا. زمان‌بندی انتشار مستقل |
 | R-03 | گواهی Authenticode زیر تحریم | بررسی حقوقی و تجاری. در نبودِ آن: hash عمومی، ارسال به آنتی‌ویروس‌های داخلی، استقرار سازمانی با گواهی داخلی سازمان |
 | R-04 | دسترسی به CA عمومی و کوتاه شدن عمر گواهی | دو CA، تمدید از نیمهٔ عمر، runbook ورود دستی، پایش |
-| R-05 | نسخه‌های پین‌شده با CVE بعدی (PgBouncer 1.25.2 → 1.26.1؛ PostgreSQL 18.4 → 18.7) | سیاست C-06 |
+| R-05 | نسخه‌های پین‌شده با CVE بعدی (PgBouncer 1.25.2 → 1.26.1؛ PostgreSQL 18.4 → 18.7) | سیاست C-06 اعمال شد: همهٔ پین‌های این سند، Compose، CI، تمرین بازیابی و testcontainers روی کف تازه‌اند |
 | R-06 | انتخاب ارائه‌دهندهٔ ابری ایرانی (پرسش ۱۱ پژوهش) | معماری IaaS-agnostic: VM، S3 و L4 |
-| R-07 | psycopg، prepared statement و PgBouncer | `db/test_pgbouncer.py` در فاز ۰. پشتیبان: `prepare_threshold=None` |
+| R-07 | psycopg، prepared statement و PgBouncer؛ کیفیت طرح کش‌شده روی مستأجر بزرگ (RV-X4-07) | `db/test_pgbouncer.py` و `perf/test_skewed_tenant_plans.py` در فاز ۰. `plan_cache_mode = force_custom_plan` برای `hk_app` و `hk_reports`. پشتیبان: `prepare_threshold=None` برای مسیرهای گزارش و دفتر کل |
 | R-08 | سازگاری cosign (KMS URI) و cert-manager (issuer از نوع Vault) با OpenBao | spike در فاز ۰. پشتیبان cosign: کلید فایل‌دار در راز CI. پشتیبان cert-manager: issuer از نوع CA با intermediate صادرشده از OpenBao |
 | R-09 | پشتیبانی Vazirmatn از `tnum` | بررسی فونت. پشتیبان در ۵-۲۳-۸ |
 | R-10 | ingress-nginx بازنشسته است | Caddy به‌عنوان Deployment پشت L4. Gateway API در آینده |
@@ -2900,33 +3210,75 @@ hesabketab/
 
 قاعده‌ای که این بخش برای یکپارچه‌کننده تعیین می‌کند (INV-ARCH-09):
 
-1. FK فقط از ماژول بالادست به پایین‌دست در DAG ۵-۱ مجاز است، مثلاً `sales.invoice_line → catalog.item`. FK خلاف جهت، مثل `catalog → sales`، رد می‌شود و باید با رویداد یا ارجاع نرم (ستون uuid بدون FK، همراه با تطبیق شبانه) جایگزین شود.
+1. FK بین اسکیماها فقط وقتی مجاز است که ماژول مقصد **در `depends_on` ماژول مبدأ** باشد (ستون «وابستگی مجاز» ۵-۱ و `core.module_registry()`)، مثلاً `sales.invoice_line → catalog.item`. «لایهٔ پایین‌تر» کافی نیست (RV-ARCH-08): یال هم‌لایه یا یال رو به پایینِ اعلام‌نشده هم رد می‌شود. FK خلاف جهت، مثل `catalog → sales`، باید با رویداد یا ارجاع نرم (ستون uuid بدون FK، همراه با تطبیق شبانه) جایگزین شود. تنها استثناها FKهای برچسب‌دار `HK_DAG_EXCEPTION` در جدول R-XFK بند ۵ هستند (مثلاً `core.role_assignment_scope → inventory.warehouse` و `pos.cash_movement → ledger.posting_key`)؛ آزمون `A2.dag_exceptions_match_rulings` جلوی برچسب‌زدن خودسرانه را می‌گیرد.
 2. هر FK بین جدول‌های مستأجری ترکیبی است: `FOREIGN KEY (tenant_id, x_id) REFERENCES <schema>.<t>(tenant_id, id)`.
 3. FK به `ref.*` تک‌ستونی است، چون `ref` مستأجر ندارد.
 4. نام قید `fk_<from_table>__<to_schema>_<to_table>` است تا نگاشت خطای ۵-۵ پایدار بماند.
-5. lint آزمون `test_cross_schema_fks_follow_dag` روی خروجی نهایی `99_cross_fk.sql` اجرا می‌شود.
+5. lint `core.xfk_dag_violations()` (خودآزمایی `HK_XFK_DAG` در `99_cross_fk.sql`) و آزمون `test_cross_schema_fks_follow_dag` روی خروجی نهایی اجرا می‌شوند. آزمون برابری `core.module_registry()` با `ModuleSpec.depends_on` را هم می‌سنجد.
+6. قراردادهای تازهٔ این دور (۴-۵-ب و ۴-۵-ج) هم همه در اسکیمای `core` هستند و FK بین‌ماژولی ندارند.
 
 ---
 
 ## ۱۳. تعارض‌ها و درخواست تغییر
 
-| # | مورد | درخواست |
+### ۱۳-۱. درخواست‌های مرحلهٔ ۱ این بخش و تصمیم یکپارچه‌سازی
+
+تصمیم‌ها از [`change-requests.md`](change-requests.md) (جدول ۱ و ۳) آمده‌اند و این بخش از همه پیروی می‌کند.
+
+| # | مورد | درخواست | تصمیم یکپارچه‌سازی | وضعیت در این بخش |
+|---|---|---|---|---|
+| C-01 | `00_foundation.sql` نقش‌های `hk_app` و `hk_readonly` را با `LOGIN` و رمز ثابت (`'hk_app'`) می‌سازد | در SQL نقش‌ها `NOLOGIN` ساخته شوند و `hk migrate` یا `hkctl` هنگام استقرار `ALTER ROLE … LOGIN PASSWORD` را از `SecretStore` اجرا کند. در محیط آزمون می‌توان همان رمز ساده را گذاشت. رمز ثابت هرگز نباید به تولید برسد | پذیرفته (R-ROLE) | انجام‌شده (پایه و `dev_roles.sql`) |
+| C-02 | نقش‌های لازم در foundation نیستند | افزودن: `hk_migrator` (مالک همهٔ اشیاء؛ `BYPASSRLS`؛ فقط استقرار و نگهداری)، `hk_dispatcher` (`NOBYPASSRLS`؛ policyهای اختصاصی بخش ۴)، `hk_reports` (`NOBYPASSRLS`؛ replica). همچنین `ALTER ROLE hk_app SET statement_timeout='30s'` و `idle_in_transaction_session_timeout='15s'`، و برای `hk_reports`: `statement_timeout='300s'` | پذیرفته (D-06) | انجام‌شده؛ `hk_reports` عضو `hk_readonly` شد |
+| C-03 | policy مربوط به `core.tenant` فقط `id = current_tenant_id()` است | افزودن `CREATE POLICY dispatcher_read ON core.tenant FOR SELECT TO hk_dispatcher USING (true)` و grant ستونی `(id, slug, status)` | پذیرفته | انجام‌شده (10_core) |
+| C-04 | `GRANT SELECT ON ALL TABLES IN SCHEMA ref` فقط جدول‌های موجود در آن لحظه را می‌گیرد | افزودن `ALTER DEFAULT PRIVILEGES FOR ROLE hk_migrator IN SCHEMA ref GRANT SELECT ON TABLES TO hk_app, hk_readonly`. برای اسکیماهای تجاری فقط `SELECT` به‌عنوان پیش‌فرض، و هر فایل grant نوشتن را صریح بدهد | فقط برای `ref` پذیرفته؛ بخش اسکیماهای تجاری **رد** (R-GRANT، تعارض با 02:۱۳.۶) | پیروی: هر فایل GRANT صریح می‌دهد؛ پیش‌فرض فقط روی `ref` |
+| C-05 | «ref برای برنامه فقط‌خواندنی است»، ولی snapshot کاتالوگ `sstid` و فهرست بانک‌ها در زمان اجرا به‌روز می‌شوند | به‌روزرسانی `ref` فقط از راه migration داده یا بستهٔ امضاشدهٔ `.hkrules` یا `ref` باشد. اعمال با فرایند `migrate` (`hk_migrator`) انجام شود، نه با `hk_app`. برای On-prem، `hkctl rules apply` | پذیرفته (R-REF) | انجام‌شده |
+| C-06 | قاعدهٔ «فقط نسخه‌های پیش از ۲۰۲۶-۰۶» با وصلهٔ امنیتی تعارض دارد. PgBouncer 1.25.2 در برابر CVEهایی که 1.26.1 (۲۰۲۶-۱۰) رفع کرده آسیب‌پذیر است. PostgreSQL 18.4 به 18.7 رسیده است | جدول ۳-ب «کف» است. **نسخهٔ patch یا minor امنیتی بعدی همیشه مجاز و اجباری است** و از راه پیشنهاد ماهانهٔ وابستگی و دروازهٔ آسیب‌پذیری اعمال می‌شود. major و minor غیرامنیتی جدید فقط با ADR | پذیرفته؛ کف PostgreSQL 18.7 و PgBouncer 1.26.1 | انجام‌شده در این دور: همهٔ پین‌های ۳-ب، Compose، CI، تمرین و آزمون (RV-ARCH-23) |
+| C-07 | چند قالب فایل امضاشده در پژوهش‌ها و بخش‌های دیگر هست (`.hkx`، `.hku`، `.hkrules`، `.lic`) | همه HKSB v1 باشند (D-13): یک قالب، یک راستی‌آزما و زنجیرهٔ کلید با ریشهٔ آفلاین. بخش‌های پلتفرم مالک، انطباق و مهاجرت فقط `payload` و نوع خود را تعریف کنند | پذیرفته (قاعده) | انجام‌شده؛ تکمیل با امضاکنندهٔ نصب (09:CR-PLT-03) و نوع `hif` (08:CR-MG06) در D-13 |
+| C-08 | قرارداد «ماژول‌ها سند دفتر کل را فقط با PostingRequest می‌سازند» | **استثنای صریح** لازم است برای «وارد کردن بستهٔ صادراتی راستی‌آزمایی‌شدهٔ همان مستأجر» (بازیابی و جابه‌جایی، ۵-۱۸-۴). این وارد کردن سند جدید نمی‌سازد و دادهٔ موجود را با تریگرهای روشن و برابری مقادیر کنترلی بازمی‌گرداند. مهاجرت از نرم‌افزار قبلی همچنان باید از PostingRequest برود | **رد برای مسیر درون‌ریزی**؛ روش replica و قلاب‌های اجباری برگزیده شد (R-IMPORT). اصل «بی‌سند تازه، برابری کنترل» پذیرفته | پیروی: ۵-۱۸-۴ بازنویسی شد (RV-ARCH-05)؛ ادعای «BYPASSRLS به کار نمی‌رود / تریگرها روشن» حذف شد |
+| C-09 | پیشنهاد پژوهش ۰۷ برای نقش `hk_platform BYPASSRLS` که پنل مالک با آن پایگاه دادهٔ مستأجر را بخواند | رد شد (D-06، D-09). بخش پلتفرم مالک نباید دسترسی مستقیم به پایگاه دادهٔ صفحهٔ داده فرض کند. تحلیل درآمد و مصرف از uplink و پشتیبانی از «ورود به‌جای کاربر با رضایت» در API معمولی می‌آید | پذیرفته | انجام‌شده (۰۹) |
+| C-10 | ماژول `integrations` در فهرست اسکیماها نیست | تأیید: `integrations` **بی‌حالت** است و اسکیما ندارد. پیکربندی و لاگ هر درگاه در ماژول صدازننده است: پیکربندی درگاه پرداخت در `treasury`، شناسهٔ حافظه و تنظیم ارسال در `tax`، و پیکربندی و لاگ پیامک در `core`. اگر بخشی جدول برای `integrations` لازم داشت، باید درخواست اسکیمای جدید بدهد | پذیرفته | انجام‌شده؛ `integrations.llm` افزوده شد (R-AI) |
+| C-11 | «زبان طراحی ONE CAFE» در قرارداد | کد ONE CAFE بی‌تغییر قابل استفاده نیست: کنتراست زیر AA (۳٫۶۳:۱ و ۳٫۲۹:۱)، فقط تم تیره، `formatMoney` با `Math.round` روی float، RPC به سبک Frappe، متن سخت‌کد و Modal بدون ARIA. زبان بصری حفظ می‌شود و اصلاحات ۵-۲۳-۱۱ الزامی‌اند | پذیرفته | باز تا پیاده‌سازی بستهٔ UI؛ اصلاحات ۵-۲۳-۱۱ الزامی‌اند |
+| C-12 | «یک کد Vue برای همهٔ کلاینت‌ها» در برابر کمینهٔ مرورگر Tailwind 4 (Chrome 111+) | یک کد می‌ماند، ولی `apps/pos` یک **build دوم** ردهٔ B دارد. دستگاه زیر کمینه پشتیبانی نمی‌شود و حالت همراه دارد | پذیرفته | باز (۰۱/۰۶): build دوم ردهٔ B |
+| C-13 | «Valkey فقط برای کش، محدودیت نرخ و قفل گذرا» | تفسیر این بخش: pub/sub و Stream کوتاه‌عمر Valkey برای fan-out اعلان SSE «گذرا» حساب می‌شود، چون هیچ تحویل پایداری به آن وابسته نیست. اگر قرارداد سخت‌گیرانه‌تر است، SSE در SaaS هم درون‌فرایندی می‌شود و کلاینت‌های پاد دیگر poll می‌کنند | پذیرفته | انجام‌شده |
+| C-14 | جای جدول نسخهٔ Alembic | `core.alembic_version` (با `version_table_schema='core'`)، بدون `tenant_id` و RLS. lint RLS آن را نادیده می‌گیرد، چون ستون `tenant_id` ندارد | پذیرفته | باز تا نخستین migration Alembic؛ lint جدول بی‌`tenant_id` را نادیده می‌گیرد |
+| C-15 | `core.tenant.deployment` مقدار `edge` ندارد | تغییر لازم نیست. «لبه» ویژگی نصب است، نه مستأجر، و در `core.deployment_info.profile` ثبت می‌شود (۴-۵). بخش هسته این جدول را بسازد | پذیرفته | انجام‌شده (`core.deployment_info.profile`) |
+| C-16 | جدول‌های قرارداد بخش ۴ (`idempotency_key`، `outbox_*`، `job*`، `webhook_*`، `system_task_run`، `deployment_info`، `backfill_progress`) | درخواست از بخش هسته: این‌ها را با همین ستون‌ها، قیدها، تریگرها، policyها و grantها در فایل SQL خود بسازد، و آزمون‌های `db/test_contracts_ddl.py` را بپذیرد | پذیرفته | انجام‌شده؛ 10_core ابرمجموعه را ساخت (02:۱۳.۱۶) |
+| C-17 | پیشنهاد کتابخانه در پژوهش‌ها: asyncpg، و Valkey برای صف کار | قرارداد مشترک (psycopg 3، صف روی PostgreSQL) معتبر است. پرسش باز ۱۸ پژوهش ۰۷ دربارهٔ PgBouncer با آزمون‌های `db/test_pgbouncer.py` برای **psycopg** پاسخ داده می‌شود | پذیرفته | انجام‌شده |
+| C-18 | در خوشهٔ مشترک آزمون نقش‌های `hk_core_definer` و `hk_audit_writer` دیده شد. احتمالاً بخش هسته از `SECURITY DEFINER` برای زنجیرهٔ ممیزی استفاده می‌کند | مجاز است، به شرط ورود به `secdef-allowlist.toml` و رعایت پنج شرط D-32 و INV-ARCH-04. این بخش «ممنوعیت کامل» پژوهش ۰۷ را به «فهرست مجاز بازبینی‌شده» تبدیل کرده است | پذیرفته | انجام‌شده؛ فهرست مجاز v1 در D-32 |
+
+### ۱۳-۲. درخواست‌ها و قاعده‌هایی که یکپارچه‌سازی به این بخش سپرد
+
+| شناسه | موضوع | اجرا در این نسخه |
 |---|---|---|
-| C-01 | `00_foundation.sql` نقش‌های `hk_app` و `hk_readonly` را با `LOGIN` و رمز ثابت (`'hk_app'`) می‌سازد | در SQL نقش‌ها `NOLOGIN` ساخته شوند و `hk migrate` یا `hkctl` هنگام استقرار `ALTER ROLE … LOGIN PASSWORD` را از `SecretStore` اجرا کند. در محیط آزمون می‌توان همان رمز ساده را گذاشت. رمز ثابت هرگز نباید به تولید برسد |
-| C-02 | نقش‌های لازم در foundation نیستند | افزودن: `hk_migrator` (مالک همهٔ اشیاء؛ `BYPASSRLS`؛ فقط استقرار و نگهداری)، `hk_dispatcher` (`NOBYPASSRLS`؛ policyهای اختصاصی بخش ۴)، `hk_reports` (`NOBYPASSRLS`؛ replica). همچنین `ALTER ROLE hk_app SET statement_timeout='30s'` و `idle_in_transaction_session_timeout='15s'`، و برای `hk_reports`: `statement_timeout='300s'` |
-| C-03 | policy مربوط به `core.tenant` فقط `id = current_tenant_id()` است | افزودن `CREATE POLICY dispatcher_read ON core.tenant FOR SELECT TO hk_dispatcher USING (true)` و grant ستونی `(id, slug, status)` |
-| C-04 | `GRANT SELECT ON ALL TABLES IN SCHEMA ref` فقط جدول‌های موجود در آن لحظه را می‌گیرد | افزودن `ALTER DEFAULT PRIVILEGES FOR ROLE hk_migrator IN SCHEMA ref GRANT SELECT ON TABLES TO hk_app, hk_readonly`. برای اسکیماهای تجاری فقط `SELECT` به‌عنوان پیش‌فرض، و هر فایل grant نوشتن را صریح بدهد |
-| C-05 | «ref برای برنامه فقط‌خواندنی است»، ولی snapshot کاتالوگ `sstid` و فهرست بانک‌ها در زمان اجرا به‌روز می‌شوند | به‌روزرسانی `ref` فقط از راه migration داده یا بستهٔ امضاشدهٔ `.hkrules` یا `ref` باشد. اعمال با فرایند `migrate` (`hk_migrator`) انجام شود، نه با `hk_app`. برای On-prem، `hkctl rules apply` |
-| C-06 | قاعدهٔ «فقط نسخه‌های پیش از ۲۰۲۶-۰۶» با وصلهٔ امنیتی تعارض دارد. PgBouncer 1.25.2 در برابر CVEهایی که 1.26.1 (۲۰۲۶-۱۰) رفع کرده آسیب‌پذیر است. PostgreSQL 18.4 به 18.7 رسیده است | جدول ۳-ب «کف» است. **نسخهٔ patch یا minor امنیتی بعدی همیشه مجاز و اجباری است** و از راه پیشنهاد ماهانهٔ وابستگی و دروازهٔ آسیب‌پذیری اعمال می‌شود. major و minor غیرامنیتی جدید فقط با ADR |
-| C-07 | چند قالب فایل امضاشده در پژوهش‌ها و بخش‌های دیگر هست (`.hkx`، `.hku`، `.hkrules`، `.lic`) | همه HKSB v1 باشند (D-13): یک قالب، یک راستی‌آزما و زنجیرهٔ کلید با ریشهٔ آفلاین. بخش‌های پلتفرم مالک، انطباق و مهاجرت فقط `payload` و نوع خود را تعریف کنند |
-| C-08 | قرارداد «ماژول‌ها سند دفتر کل را فقط با PostingRequest می‌سازند» | **استثنای صریح** لازم است برای «وارد کردن بستهٔ صادراتی راستی‌آزمایی‌شدهٔ همان مستأجر» (بازیابی و جابه‌جایی، ۵-۱۸-۴). این وارد کردن سند جدید نمی‌سازد و دادهٔ موجود را با تریگرهای روشن و برابری مقادیر کنترلی بازمی‌گرداند. مهاجرت از نرم‌افزار قبلی همچنان باید از PostingRequest برود |
-| C-09 | پیشنهاد پژوهش ۰۷ برای نقش `hk_platform BYPASSRLS` که پنل مالک با آن پایگاه دادهٔ مستأجر را بخواند | رد شد (D-06، D-09). بخش پلتفرم مالک نباید دسترسی مستقیم به پایگاه دادهٔ صفحهٔ داده فرض کند. تحلیل درآمد و مصرف از uplink و پشتیبانی از «ورود به‌جای کاربر با رضایت» در API معمولی می‌آید |
-| C-10 | ماژول `integrations` در فهرست اسکیماها نیست | تأیید: `integrations` **بی‌حالت** است و اسکیما ندارد. پیکربندی و لاگ هر درگاه در ماژول صدازننده است: پیکربندی درگاه پرداخت در `treasury`، شناسهٔ حافظه و تنظیم ارسال در `tax`، و پیکربندی و لاگ پیامک در `core`. اگر بخشی جدول برای `integrations` لازم داشت، باید درخواست اسکیمای جدید بدهد |
-| C-11 | «زبان طراحی ONE CAFE» در قرارداد | کد ONE CAFE بی‌تغییر قابل استفاده نیست: کنتراست زیر AA (۳٫۶۳:۱ و ۳٫۲۹:۱)، فقط تم تیره، `formatMoney` با `Math.round` روی float، RPC به سبک Frappe، متن سخت‌کد و Modal بدون ARIA. زبان بصری حفظ می‌شود و اصلاحات ۵-۲۳-۱۱ الزامی‌اند |
-| C-12 | «یک کد Vue برای همهٔ کلاینت‌ها» در برابر کمینهٔ مرورگر Tailwind 4 (Chrome 111+) | یک کد می‌ماند، ولی `apps/pos` یک **build دوم** ردهٔ B دارد. دستگاه زیر کمینه پشتیبانی نمی‌شود و حالت همراه دارد |
-| C-13 | «Valkey فقط برای کش، محدودیت نرخ و قفل گذرا» | تفسیر این بخش: pub/sub و Stream کوتاه‌عمر Valkey برای fan-out اعلان SSE «گذرا» حساب می‌شود، چون هیچ تحویل پایداری به آن وابسته نیست. اگر قرارداد سخت‌گیرانه‌تر است، SSE در SaaS هم درون‌فرایندی می‌شود و کلاینت‌های پاد دیگر poll می‌کنند |
-| C-14 | جای جدول نسخهٔ Alembic | `core.alembic_version` (با `version_table_schema='core'`)، بدون `tenant_id` و RLS. lint RLS آن را نادیده می‌گیرد، چون ستون `tenant_id` ندارد |
-| C-15 | `core.tenant.deployment` مقدار `edge` ندارد | تغییر لازم نیست. «لبه» ویژگی نصب است، نه مستأجر، و در `core.deployment_info.profile` ثبت می‌شود (۴-۵). بخش هسته این جدول را بسازد |
-| C-16 | جدول‌های قرارداد بخش ۴ (`idempotency_key`، `outbox_*`، `job*`، `webhook_*`، `system_task_run`، `deployment_info`، `backfill_progress`) | درخواست از بخش هسته: این‌ها را با همین ستون‌ها، قیدها، تریگرها، policyها و grantها در فایل SQL خود بسازد، و آزمون‌های `db/test_contracts_ddl.py` را بپذیرد |
-| C-17 | پیشنهاد کتابخانه در پژوهش‌ها: asyncpg، و Valkey برای صف کار | قرارداد مشترک (psycopg 3، صف روی PostgreSQL) معتبر است. پرسش باز ۱۸ پژوهش ۰۷ دربارهٔ PgBouncer با آزمون‌های `db/test_pgbouncer.py` برای **psycopg** پاسخ داده می‌شود |
-| C-18 | در خوشهٔ مشترک آزمون نقش‌های `hk_core_definer` و `hk_audit_writer` دیده شد. احتمالاً بخش هسته از `SECURITY DEFINER` برای زنجیرهٔ ممیزی استفاده می‌کند | مجاز است، به شرط ورود به `secdef-allowlist.toml` و رعایت پنج شرط D-32 و INV-ARCH-04. این بخش «ممنوعیت کامل» پژوهش ۰۷ را به «فهرست مجاز بازبینی‌شده» تبدیل کرده است |
+| R-OUTBOX، 02:۱۳.۱۴، RV-IT-06 | fan-out تحویل با تریگر؛ `OutboxWriter` فقط رویداد | انجام‌شده: ۴-۲، ۵-۵، ۵-۷، INV-OPS-01 |
+| RV-ARCH-08، 07:CR-CMP-08 | «هم‌جهت DAG» یعنی «در `depends_on`» | انجام‌شده: ۵-۱ (منبع پایگاه داده‌ای)، ۵-۲ بند ۳، INV-ARCH-09، §۱۲ بند ۱ |
+| 04:CR-01 | `catalog.depends_on += parties` | انجام‌شده: جدول ۵-۱ و نمودار ۵-۲ (import-linter از `ModuleSpec` تولید می‌شود) |
+| 05:CR-C02 | ماژول کدی `packs` و مجوزهای `packs.pack.*` | ردیف ۵-۱ انجام‌شده؛ ثبت مجوز در `core.permission` با بخش تجارت (۱۳-۳) |
+| 03:C-L06، 05:CR-C04 | فایل `secdef-allowlist.toml` | انجام‌شده: فهرست v1 در D-32 |
+| 08:CR-MG06 | لنگر کلید نشست برای HKSB نوع `hif` | انجام‌شده: D-13 |
+| 08:CR-MG07 | کمینهٔ ویندوز عامل، `python-tds`، CI ویندوز | صاحب محصول پاسخ داد (ویندوز ۱۰ و Server 2016)؛ انجام‌شده: ۵-۱۲-۳، ۵-۱۶، §۱۰، §۱۱ |
+| 09:CR-PLT-03 | HKSB نوع `state` با امضاکنندهٔ نصب | انجام‌شده: D-13 |
+| 09:CR-PLT-12، 09:CR-PLT-18 | مبدأهای `billing.` و `activate.`؛ برچسب‌های رزرو و تقدم مسیر Caddy | انجام‌شده: D-03 |
+| 10:C-AS-05 | `assistant` در L8، `integrations.llm`، نقش `assistant`، `LLM_API_KEY`، stream روی POST، `contracts.ports.llm` | انجام‌شده: ۵-۱، ۵-۳، ۵-۵-ب، ۵-۲۱، D-33 |
+| 10:C-AS-06، RV-X1-22، RV-X3-15 | فرض‌های پیش از پاسخ Q-F و دیگر پرسش‌های پاسخ‌داده | انجام‌شده: §۱۰ و §۱۱ |
+| 10:C-AS-15، 03:C-L05 (R-TX) | یک تراکنش یک مستأجر؛ استثنای stream دستیار | انجام‌شده: D-05 و ۵-۵ |
+| 02:۱۳.۱۶ | PIN برای هر عضویت؛ `core.job_claim` | انجام‌شده: D-21 و ۵-۶ |
+| 07:CR-CMP-10 | `hk migrate` نسخه را ثبت و `rules.golden.rerun` را صف کند | انجام‌شده: ۵-۱۴-۱ |
+| 03:C-L12 | نوع JSON برای `Qty` و `Rate` | انجام‌شده: ۵-۲۲-۴ و INV-API-06 |
+| 03:C-L19، 09:CR-PLT-14 (R-QUALITY) | آزمون جهش SQL در CI | انجام‌شده: job `mutation-sql` در ۵-۱۶ |
+| RV-X1-16 (R-ERR) | regex `{2,3}`، ردهٔ ۵۰۰ `<module>.internal.<reason>` | انجام‌شده: ۵-۵ و ۵-۲۲-۲ |
+| R-IDEM | ۴۲۸ برای کلید غایب، ۴۲۲ برای استفادهٔ دوباره | از پیش هم‌خوان (۵-۸)؛ تغییری لازم نبود |
+
+### ۱۳-۳. درخواست‌های تازهٔ این دور به مالکان دیگر
+
+| مالک | درخواست | دلیل |
+|---|---|---|
+| پایه (یکپارچه‌ساز) | (۱) `core.enable_tenant_rls()` وقتی `core.tenant_write_fence()` وجود دارد تریگر `trg_tenant_write_fence` (`BEFORE INSERT OR UPDATE OR DELETE … FOR EACH STATEMENT`) را هم بگذارد؛ (۲) ستون `core.tenant.status_since timestamptz NOT NULL DEFAULT now()`؛ (۳) `ALTER ROLE hk_app SET plan_cache_mode = force_custom_plan` و همین برای `hk_reports`؛ (۴) نقش `NOLOGIN NOBYPASSRLS` به نام `hk_stats_reader` عضو `pg_read_all_stats` برای مالکیت `core.tenant_write_drain`؛ (۵) پروندهٔ طراحی بخش ۱۱ (`docs/design/11-reports.md`، `sql/55_reports.sql`) و زنجیره‌اش در `run_all.sh` | RV-ARCH-07، RV-X2-09، RV-X4-07، RV-X3-06 |
+| هسته (۰۲) | (۱) `core.tenant_write_allowlist` و `core.tenant_write_fence()` (definer، `hk_core_definer`) طبق ۴-۵-ج، نصب روی جدول‌های مستأجری موجود، معافیت فقط `core.tenant*`، و یافتهٔ `tenant_table_without_write_fence` در `security_lint`؛ (۲) `core.tenant_write_drain(p_since, p_timeout)` و فراخوانی آن در `core.export.build` پیش از snapshot وقتی وضعیت `exporting` است؛ (۳) فیلتر وضعیت مستأجر و فهرست مجاز در `core.job_claim`، `core.outbox_claim` و `core.schedule_due` (ردهٔ `pause`)؛ (۴) `apply_desired_state` ستون `status_since` را هنگام تغییر وضعیت بنویسد؛ (۵) `core.purge_ephemeral` ردیف‌های `core.system_task_run` را پاک کند (`succeeded` پس از ۷ روز، `failed` پس از ۹۰ روز) و `hk_dispatcher` روی آن `DELETE` بگیرد؛ (۶) آزمون‌های بازگشت هر پنج مورد در `10_core_test.sql` | RV-ARCH-07، RV-ARCH-03، RV-X2-09، RV-ARCH-24 |
+| پلتفرم مالک (۰۹) | (۱) متن 09:229 و 09:1204 «`batch_id` = UUIDv5 اولین رویداد» به «UUIDv5 روی مجموعهٔ مرتب شناسه‌های رویداد دسته» (۵-۷) تغییر کند و آزمون «تکرار پس از commit ناموفق سلول» در دو پایگاه داده افزوده شود؛ (۲) گام‌های جابه‌جایی (09:1074 به بعد): پس از انتشار `exporting`، فرمان صدور تا اعمال وضعیت در سلول صبر کند و صدور تخلیه را انجام دهد (۵-۱۸-۴)؛ (۳) شماره‌های فصل ASVS در 09 §۹-۶ به ASVS 5.0.0 اصلاح شود (V6 احراز، V7 نشست، V8 دسترسی، V14 داده، V2 منطق کسب‌وکار) و پنل مالک در `asvs-5.0.0.yaml` با سطح L3 ثبت شود | RV-ARCH-06، RV-ARCH-07، RV-X4-12 |
+| خزانه و صندوق (۰۶) | (۱) مسیر جفت‌شدن و پیکربندی لبه فقط `/api/v1/pos/edge-nodes` (و `/pos/edge-nodes/{id}/config`) در 06 §۶؛ ارجاع 06:1667 به «`POST /api/v1/edge/nodes` (بخش ۰۱)» اصلاح شود؛ (۲) قاعدهٔ مستأجر فقط‌خواندنی در 06: `pos.sync.push` و `pos.command.process` در فهرست مجاز با شرط `occurred_at ≤ core.tenant.status_since`، فرمان دیرتر به `review` با دلیل `tenant_read_only`، و آزمون سرتاسری فروش آفلاین پس از `read_only` | RV-X1-19، RV-X2-09 |
+| تجارت (۰۵) | ثبت مجوزهای `packs.pack.read` و `packs.pack.manage` در `core.permission` (هنوز در هیچ فایل SQL نیست)؛ و ارجاع `core.EntitlementQuery` (05:956) به `EntitlementGate` | 05:CR-C02، RV-ARCH-11 |
+| دادهٔ پایه (۰۴) | (۱) نام `core.entitlements.limit` و کد `core.entitlement.exceeded` (04:1743) به `EntitlementGate.check` و `402 core.entitlement.limit_reached`؛ (۲) §۲-۲: ماندهٔ شخص و سن بدهی مال **treasury** است (05:CR-C06)، نه «ledger و reports» | RV-ARCH-11، RV-X3-06 |
+| دفتر کل (۰۳) | ارجاع `core.entitlement` (03:1373) به `EntitlementGate`؛ ایندکس جزئی `journal_line (tenant_id, company_id, fiscal_year_id) WHERE is_memo` برای `check_trial_balance` (RV-X4-07) | RV-ARCH-11، RV-X4-07 |
+| مهاجرت (۰۸) | مسیرهای `/migration/uploads/*` همان پروتکل `kernel.uploads.ResumableUpload` را به کار ببرند (§۶) | RV-X1-19 |
+| یکپارچه‌ساز | (۱) ردیف «بخش ۱۱: گزارش و داشبورد» به فهرست بخش‌ها و R-ORDER افزوده شود (D-35)؛ (۲) فهرست مجاز A5 در `99_integration_test.sql` با فهرست v1 در D-32 هم‌خوان شود (اکنون `apply_desired_state`، `provision_tenant`، `member_invite`، `device_revoke_sessions`، توابع `number_*`، `audit_checkpoint_create` و `ledger.fiscal_period_history` را «بیرون از فهرست» می‌شمارد) | RV-X3-06، 03:C-L06 |
