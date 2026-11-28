@@ -1,0 +1,58 @@
+# حساب‌کتاب — ruff (job «lint-py» در ۰۱ §۵-۱۶: ruff check و ruff format --check)
+target-version = "py313"
+line-length = 120
+src = ["src", "tests", "../tools/arch"]
+extend-exclude = ["openapi"]
+
+[lint]
+select = [
+  "E", "W", "F",     # pycodestyle، pyflakes
+  "I",               # ترتیب import
+  "B",               # bugbear
+  "UP",              # نحو جدید پایتون
+  "N",               # نام‌گذاری
+  "S",               # امنیت (bandit)
+  "SIM", "C4", "PIE", "RET",
+  "RUF",
+  "ASYNC",
+  "PT",              # سبک pytest
+  "T20",             # print ممنوع (لاگ با structlog)
+  "DTZ",             # datetime بی‌منطقهٔ زمانی ممنوع
+  "TID",             # import نسبی و API ممنوع
+  "BLE",             # except Exception بی‌دلیل
+  "FBT003",
+  "PL",
+]
+ignore = [
+  # متن فارسی در رشته، docstring و توضیح عمدی است (۰۱: «متن فارسی، شناسه انگلیسی»)؛ حروف فارسی با لاتین
+  # «هم‌شکل» گزارش می‌شوند. شناسهٔ غیر ASCII را PLC2401 و PLC2403 همچنان رد می‌کنند.
+  "RUF001", "RUF002", "RUF003",
+  "PLR0913",         # امضای سازنده‌های تنظیمات و ModuleSpec عمداً پرپارامترند
+  "PLC0415",         # import درون تابع برای بار تنبل (نقش‌ها فقط ماژول‌های خودشان را بار می‌کنند؛ D-08)
+]
+
+[lint.per-file-ignores]
+"tests/**" = [
+  "S101",            # assert در آزمون
+  "S105", "S106",    # رمز شناخته‌شدهٔ توسعه (dev_roles.sql: رمز = نام نقش)
+  "S608",            # SQL ساخته‌شده از شناسهٔ quote‌شده در آزمون
+  "PLR2004",
+]
+"migrations/versions/**" = ["N999"]
+"platform_migrations/versions/**" = ["N999"]
+"../tools/arch/**" = ["T20"]
+
+[lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[lint.flake8-tidy-imports.banned-api]
+# هیچ SET سطح نشست؛ context فقط با set_config(…, true) در UnitOfWork (۰۱ D-05)
+"sqlalchemy.orm.Session.begin_nested".msg = "از uow.savepoint() استفاده کنید (۰۱ §۵-۵، RV-ARCH-15)"
+"random".msg = "برای راز و توکن از secrets استفاده کنید"
+
+[lint.isort]
+known-first-party = ["hesabketab", "gen_importlinter"]
+
+[format]
+quote-style = "double"
+line-ending = "lf"

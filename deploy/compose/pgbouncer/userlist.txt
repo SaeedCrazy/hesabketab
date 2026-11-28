@@ -1,0 +1,4 @@
+"hk_app" "hk_app"
+"hk_reports" "hk_reports"
+"hk_platform_app" "hk_platform_app"
+"pgbouncer_exporter" "pgbouncer_exporter"

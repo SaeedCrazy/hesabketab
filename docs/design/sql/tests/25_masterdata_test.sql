@@ -344,6 +344,28 @@ BEGIN
        ('25a00000-0000-7000-8000-000000000001','25a00000-0000-7000-8000-00000000a103','employee',1000,'IRR')$q$, 'party_role_credit_roles');
 END $$;
 
+-- ---------- T07b (D4-3، ۰۵ §۵-۱۸): نقش‌های امانی امانت‌گذار و امانت‌گیر ----------
+DO $$
+DECLARE t uuid := '25a00000-0000-7000-8000-000000000001'; a jsonb;
+BEGIN
+  PERFORM set_config('app.tenant_id', t::text, true);
+  INSERT INTO parties.party_role (tenant_id, party_id, role) VALUES
+    (t, '25a00000-0000-7000-8000-00000000a102', 'consignor'), (t, '25a00000-0000-7000-8000-00000000a103', 'consignee');
+  PERFORM public.md_assert((SELECT count(*) FROM parties.party_role WHERE tenant_id = t AND role IN ('consignor','consignee')) = 2,
+                           'D4-3 consignor and consignee are party roles');
+  a := parties.posting_attributes('25a00000-0000-7000-8000-00000000a102', 'consignor', NULL);
+  PERFORM public.md_assert(a IS NOT NULL, 'D4-3 posting attributes resolve for the consignor role');
+  PERFORM public.md_expect_error('D4-3 no credit limit on the consignor role',
+    $q$UPDATE parties.party_role SET credit_limit = 1000, credit_currency = 'IRR' WHERE party_id = '25a00000-0000-7000-8000-00000000a102' AND role = 'consignor'$q$,
+    'party_role_credit_roles');
+  PERFORM public.md_expect_error('D4-3 anonymous party cannot be a consignor',
+    $q$INSERT INTO parties.party_role (tenant_id, party_id, role) VALUES
+       ('25a00000-0000-7000-8000-000000000001','25a00000-0000-7000-8000-00000000a107','consignor')$q$, 'HK_PARTY_ANONYMOUS_ROLE');
+  PERFORM public.md_expect_error('D4-3 an unknown role stays refused',
+    $q$INSERT INTO parties.party_role (tenant_id, party_id, role) VALUES
+       ('25a00000-0000-7000-8000-000000000001','25a00000-0000-7000-8000-00000000a103','agent_x')$q$, 'party_role_role_check');
+END $$;
+
 -- ---------- T08 (INV-PTY-10..12): ارتباط، نشانی، حساب بانکی ----------
 DO $$
 DECLARE t uuid := '25a00000-0000-7000-8000-000000000001';
@@ -1008,6 +1030,27 @@ BEGIN
    WHERE id = '25a00000-0000-7000-8000-00000000c136';
   INSERT INTO catalog.item_variant (tenant_id, item_id, code, axis1_value_id) VALUES
     (t, '25a00000-0000-7000-8000-00000000c108', 'TSHIRT-41', '25a00000-0000-7000-8000-00000000c022');
+END $$;
+
+-- ---------- T13c (D4-3، ۰۵ §۵-۱۸): پذیرش امانی variant ----------
+DO $$
+DECLARE t uuid := '25a00000-0000-7000-8000-000000000001';
+BEGIN
+  PERFORM set_config('app.tenant_id', t::text, true);
+  PERFORM public.md_assert((SELECT consignment_policy FROM catalog.item_variant WHERE id = '25a00000-0000-7000-8000-00000000c131') = 'none',
+                           'D4-3 a variant is own-stock only by default');
+  -- کالای قفل‌شده (کفش c102): «هم خود فروشگاه هم امانی» آزاد است، گذار به/از «فقط امانی» بسته است
+  UPDATE catalog.item_variant SET consignment_policy = 'allowed' WHERE id = '25a00000-0000-7000-8000-00000000c121';
+  PERFORM public.md_expect_error('D4-3 a used item''s variant cannot become consigned-only',
+    $q$UPDATE catalog.item_variant SET consignment_policy = 'consigned_only' WHERE id = '25a00000-0000-7000-8000-00000000c121'$q$,
+    'HK_CATALOG_CONSIGNMENT_POLICY');
+  UPDATE catalog.item_variant SET consignment_policy = 'none' WHERE id = '25a00000-0000-7000-8000-00000000c121';
+  -- کالای قفل‌نشده: «فقط امانی» و بازگشت آزاد
+  UPDATE catalog.item_variant SET consignment_policy = 'consigned_only' WHERE id = '25a00000-0000-7000-8000-00000000c135';
+  UPDATE catalog.item_variant SET consignment_policy = 'none' WHERE id = '25a00000-0000-7000-8000-00000000c135';
+  PERFORM public.md_expect_error('D4-3 policy values are closed',
+    $q$UPDATE catalog.item_variant SET consignment_policy = 'maybe' WHERE id = '25a00000-0000-7000-8000-00000000c135'$q$,
+    'item_variant_consignment_policy_check');
 END $$;
 
 -- ---------- T13b (RV-X3-12، 07:CR-CMP-26): شناسهٔ رهگیری کالا — جای اختیاری بی‌قاعده ----------
@@ -2351,7 +2394,8 @@ BEGIN
     ('catalog.price_list_assignment', 'valid_from = ''2020-01-02'', valid_to = ''2020-01-01''', 'true', 'price_list_assignment_check2'),
     ('catalog.bom', 'status = ''active'', valid_from = NULL', 'status = ''draft''', 'bom_check'),
     ('catalog.bom', 'status = ''archived''', 'status = ''active''', 'bom_check1'),
-    ('catalog.bom', 'valid_to = ''2020-01-01''', 'valid_from > ''2020-01-01''', 'bom_check2')
+    ('catalog.bom', 'valid_to = ''2020-01-01''', 'valid_from > ''2020-01-01''', 'bom_check2'),
+    ('catalog.item_variant', 'consignment_policy = ''zz_bad''', 'true', 'item_variant_consignment_policy_check')   -- D4-3
   ) AS v(tbl, set_clause, where_clause, con) LOOP
     v_ctid := NULL;
     EXECUTE format('SELECT ctid FROM %s WHERE tenant_id = %L AND (%s) LIMIT 1', r.tbl, '25a00000-0000-7000-8000-000000000001', r.where_clause)

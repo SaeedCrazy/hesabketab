@@ -1,0 +1,44 @@
+# حساب‌کتاب — پیش‌فرض: متن با LF (۰۱ §۵-۲۵)
+* text=auto eol=lf
+
+# اسکریپت‌های ویندوز (عامل مهاجرت، پوستهٔ دسکتاپ)
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+*.ps1  text eol=crlf
+
+# دودویی
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.ico   binary
+*.webp  binary
+*.woff  binary
+*.woff2 binary
+*.ttf   binary
+*.otf   binary
+*.pdf   binary
+*.zip   binary
+*.gz    binary
+*.tar   binary
+*.dbf   binary
+*.xlsx  binary
+*.apk   binary
+*.aab   binary
+*.jar   binary
+*.keystore binary
+*.hkpkg binary
+*.hku   binary
+*.hkrules binary
+*.hkx   binary
+
+# فایل‌های قفل تولیدشده: در diff و آمار زبان نمی‌آیند و هرگز دستی ادغام نمی‌شوند
+backend/uv.lock                 linguist-generated=true -diff merge=binary
+agent/uv.lock                   linguist-generated=true -diff merge=binary
+frontend/pnpm-lock.yaml         linguist-generated=true -diff merge=binary
+**/Cargo.lock                   linguist-generated=true -diff merge=binary
+backend/.importlinter           linguist-generated=true
+backend/openapi/*.json          linguist-generated=true
+
+# زبان فایل‌های SQL طراحی
+docs/design/sql/*.sql           linguist-language=PLpgSQL

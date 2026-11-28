@@ -326,7 +326,7 @@ $$;
 CREATE TABLE IF NOT EXISTS parties.party_group (
   tenant_id    uuid NOT NULL REFERENCES core.tenant(id),
   id           uuid NOT NULL DEFAULT uuidv7(),
-  role         text NOT NULL CHECK (role IN ('customer','supplier','employee','shareholder','bank','sales_agent','other')),
+  role         text NOT NULL CHECK (role IN ('customer','supplier','employee','shareholder','bank','sales_agent','consignor','consignee','other')),   -- consignor/consignee: امانی (D4-3)
   code         text NOT NULL CHECK (code ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$'),
   name         text NOT NULL CHECK (name = core.fa_normalize_text(name) AND char_length(name) BETWEEN 1 AND 200 AND strpos(name, E'\n') = 0),
   is_default   boolean NOT NULL DEFAULT false,
@@ -462,7 +462,7 @@ CREATE TABLE IF NOT EXISTS parties.party_role (
   tenant_id                          uuid NOT NULL REFERENCES core.tenant(id),
   id                                 uuid NOT NULL DEFAULT uuidv7(),
   party_id                           uuid NOT NULL,
-  role                               text NOT NULL CHECK (role IN ('customer','supplier','employee','shareholder','bank','sales_agent','other')),
+  role                               text NOT NULL CHECK (role IN ('customer','supplier','employee','shareholder','bank','sales_agent','consignor','consignee','other')),   -- امانت‌گذار/امانت‌گیر (D4-3)
   company_id                         uuid,          -- NULL = پیش‌فرض همهٔ شرکت‌ها؛ ردیف شرکت‌محور آن را برای همان شرکت بازنویسی می‌کند
   group_id                           uuid,
   is_active                          boolean NOT NULL DEFAULT true,
@@ -492,6 +492,21 @@ CREATE TABLE IF NOT EXISTS parties.party_role (
 );
 SELECT core.enable_tenant_rls('parties.party_role');
 CREATE INDEX IF NOT EXISTS party_role_lookup ON parties.party_role (tenant_id, role, group_id);
+-- نقش‌های امانی (D4-3؛ ۰۵ §۵-۱۸): امانت‌گذار (consignor، کالایش نزد ما) و امانت‌گیر (consignee، کالای ما نزد او). ارتقای پایگاه
+-- نسخهٔ پیشین: قید هم‌نام با فهرست تازه بازساخته می‌شود (idempotent)؛ parties.code_series در ادامهٔ همین فایل همین کار را می‌کند.
+DO $$
+DECLARE r record;
+BEGIN
+  FOR r IN SELECT * FROM (VALUES ('parties.party_group', 'party_group_role_check', false),
+                                 ('parties.party_role', 'party_role_role_check', false)) v(tbl, con, nullable) LOOP
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = r.tbl::regclass AND conname = r.con
+                      AND pg_get_constraintdef(oid) LIKE '%consignee%') THEN
+      EXECUTE format('ALTER TABLE %s DROP CONSTRAINT IF EXISTS %I', r.tbl, r.con);
+      EXECUTE format('ALTER TABLE %s ADD CONSTRAINT %I CHECK (role IN (''customer'',''supplier'',''employee'',''shareholder'',''bank'','
+                     '''sales_agent'',''consignor'',''consignee'',''other''))', r.tbl, r.con);
+    END IF;
+  END LOOP;
+END $$;
 
 CREATE TABLE IF NOT EXISTS parties.party_contact (
   tenant_id     uuid NOT NULL REFERENCES core.tenant(id),
@@ -738,7 +753,7 @@ CREATE INDEX IF NOT EXISTS party_taxpayer_inquiry_last ON parties.party_taxpayer
 CREATE TABLE IF NOT EXISTS parties.code_series (
   tenant_id    uuid NOT NULL REFERENCES core.tenant(id),
   id           uuid NOT NULL DEFAULT uuidv7(),
-  role         text CHECK (role IN ('customer','supplier','employee','shareholder','bank','sales_agent','other')),
+  role         text CHECK (role IN ('customer','supplier','employee','shareholder','bank','sales_agent','consignor','consignee','other')),
   group_id     uuid,
   prefix       text NOT NULL DEFAULT '' CHECK (prefix ~ '^([A-Za-z0-9][A-Za-z0-9._/-]{0,11})?$'),
   pad_width    smallint NOT NULL DEFAULT 5 CHECK (pad_width BETWEEN 1 AND 12),
@@ -754,6 +769,15 @@ CREATE TABLE IF NOT EXISTS parties.code_series (
   CHECK (group_id IS NULL OR role IS NOT NULL)
 );
 SELECT core.enable_tenant_rls('parties.code_series');
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'parties.code_series'::regclass AND conname = 'code_series_role_check'
+                    AND pg_get_constraintdef(oid) LIKE '%consignee%') THEN
+    ALTER TABLE parties.code_series DROP CONSTRAINT IF EXISTS code_series_role_check;
+    ALTER TABLE parties.code_series ADD CONSTRAINT code_series_role_check
+      CHECK (role IN ('customer','supplier','employee','shareholder','bank','sales_agent','consignor','consignee','other'));
+  END IF;
+END $$;
 
 -- =====================================================================
 -- ۵. parties — تریگرها
@@ -1346,7 +1370,7 @@ CREATE OR REPLACE FUNCTION parties.posting_attributes(p_party_id uuid, p_role te
 LANGUAGE plpgsql STABLE AS $$
 DECLARE p parties.party; v_group_id uuid; v_group text;
 BEGIN
-  IF p_role IS NULL OR p_role NOT IN ('customer','supplier','employee','shareholder','bank','sales_agent','other') THEN
+  IF p_role IS NULL OR p_role NOT IN ('customer','supplier','employee','shareholder','bank','sales_agent','consignor','consignee','other') THEN
     RAISE EXCEPTION 'HK_PARTY_ROLE_INVALID: %', p_role USING ERRCODE = 'P0001';
   END IF;
   SELECT * INTO p FROM parties.party x WHERE x.id = p_party_id;
@@ -1705,6 +1729,17 @@ CREATE TABLE IF NOT EXISTS catalog.item_variant (
   CONSTRAINT variant_sstid_pair CHECK ((sstid IS NULL) = (sstid_kind IS NULL))
 );
 SELECT core.enable_tenant_rls('catalog.item_variant');
+-- پذیرش امانی هر variant (D4-3؛ ۰۵ §۵-۱۸): none = فقط کالای خود فروشگاه (پیش‌فرض)؛ allowed = هم خود فروشگاه هم امانی (ترتیب مصرف
+-- با تنظیم inventory.consignment.consume_order)؛ consigned_only = فقط امانی (صندوق آفلاین مالکیت را از خود variant می‌داند؛ لازمهٔ
+-- قرارداد حق‌العملی). موجودی را inventory می‌سنجد؛ catalog فقط گذار به/از consigned_only را پس از قفل کاربرد کالا می‌بندد.
+ALTER TABLE catalog.item_variant ADD COLUMN IF NOT EXISTS consignment_policy text NOT NULL DEFAULT 'none';
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'catalog.item_variant'::regclass AND conname = 'item_variant_consignment_policy_check') THEN
+    ALTER TABLE catalog.item_variant ADD CONSTRAINT item_variant_consignment_policy_check
+      CHECK (consignment_policy IN ('none','allowed','consigned_only'));
+  END IF;
+END $$;
 -- «یک variant پیش‌فرض» ایندکس جدا ندارد: variant_default_no_axes پیش‌فرض را بی‌محور می‌کند و یکتای NULLS NOT DISTINCT
 -- ترکیب محورها دومی را رد می‌کند (ایندکس پیشین item_variant_one_default دسترس‌ناپذیر بود؛ RV-MD-07).
 DROP INDEX IF EXISTS catalog.item_variant_one_default;
@@ -2246,6 +2281,11 @@ BEGIN
     OR (OLD.axis2_value_id IS NOT NULL AND NEW.axis2_value_id IS DISTINCT FROM OLD.axis2_value_id)
     OR (OLD.axis3_value_id IS NOT NULL AND NEW.axis3_value_id IS DISTINCT FROM OLD.axis3_value_id)) THEN
     RAISE EXCEPTION 'HK_CATALOG_VARIANT_LOCKED: axis values of a used item''s variant cannot change' USING ERRCODE = 'P0001';
+  END IF;
+  -- «فقط امانی» تعیین می‌کند کدام موجودی مصرف می‌شود (صندوق آفلاین)؛ پس از قفل کاربرد کالا گذار به آن یا از آن بسته است (D4-3)
+  IF v_locked IS NOT NULL AND NEW.consignment_policy IS DISTINCT FROM OLD.consignment_policy
+     AND 'consigned_only' IN (NEW.consignment_policy, OLD.consignment_policy) THEN
+    RAISE EXCEPTION 'HK_CATALOG_CONSIGNMENT_POLICY: a used item''s variant cannot switch to or from consigned_only' USING ERRCODE = 'P0001';
   END IF;
   RETURN NEW;
 END $$;

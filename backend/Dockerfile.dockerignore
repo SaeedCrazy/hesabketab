@@ -1,0 +1,12 @@
+# context ساخت backend/Dockerfile ریشهٔ مخزن است؛ فقط همین‌ها فرستاده می‌شوند
+*
+!backend/pyproject.toml
+!backend/uv.lock
+!backend/README.md
+!backend/src
+!backend/alembic.ini
+!backend/migrations
+!backend/platform_migrations
+!docs/design/sql/*.sql
+**/__pycache__
+**/*.pyc

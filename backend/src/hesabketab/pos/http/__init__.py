@@ -1,0 +1,4 @@
+"""روترهای FastAPI خصوصی ماژول `pos`؛ ریشهٔ ترکیب آن‌ها را با مسیر نقطه‌ای `ModuleSpec.routers` بار می‌کند.
+
+از بیرون `pos` import نمی‌شود (قرارداد protected در backend/.importlinter؛ ۰۱ §۵-۲).
+"""

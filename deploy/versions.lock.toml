@@ -1,0 +1,228 @@
+# حساب‌کتاب — منبع اجرایی نسخه‌ها (۰۱ §۳-ب، §۵-۱۵-۱، §۵-۱۶ job lock-check)
+#
+# قاعده (۰۱ §۳-ب): آخرین نسخهٔ پایدار منتشرشده پیش از 2026-06-01؛ استثنای آگاهانه با `pinned_older = true`.
+# وصلهٔ امنیتی جدیدتر همیشه مجاز و اجباری است (C-06) و با `security_floor` ثبت می‌شود.
+# ایمیج‌ها با digest (فهرست چندمعماری OCI) پین‌اند؛ digest ناشناخته صریحاً "TODO-pin" است و ایستگاه واردات پیش از
+# نخستین انتشار آن را پر می‌کند. sha256 ابزارهای «خزانهٔ ابزار» هم همین قاعده را دارد.
+# هم‌خوانی این فایل با backend/pyproject.toml، backend/uv.lock، backend/Dockerfile و deploy/compose/*.yml را
+# backend/tests/contract/test_versions_lock.py می‌سنجد.
+
+schema = 1
+selection_cutoff = "2026-06-01"
+
+# ---------------------------------------------------------------- زمان اجرا و ابزار پایه
+[runtime]
+python = "3.13.13"          # ایمیج؛ توسعهٔ محلی هر 3.13.x (پروژه: requires-python >=3.13,<3.14)
+uv = "0.11.17"
+node = "24.16.0"            # فقط بیلد فرانت
+pnpm = "10.34.1"            # pinned_older: 11.0 هنوز جا نیفتاده (۰۱ §۳-ب)
+rust = "1.96.0"
+postgresql = "18.7"         # security_floor (C-06)
+pgbouncer = "1.26.1"        # security_floor (C-06؛ 1.25.2 به‌خاطر CVE کنار گذاشته شد)
+pgbackrest = "2.58.0"
+valkey = "8.1.7"
+caddy = "2.11.3"
+openbao = "2.5.4"
+seaweedfs = "4.30"
+patroni = "4.1.3"
+etcd = "3.6.11"
+keycloak = "26.6.2"
+docker_engine = "28.5.2"
+docker_compose = "2.40.3"
+rke2 = "v1.35.5+rke2r2"
+helm = "3.21.0"
+debian = "13"               # پایهٔ ایمیج‌ها (trixie)
+
+[runtime.security_floor]
+postgresql = "18.7"
+pgbouncer = "1.26.1"
+
+# ---------------------------------------------------------------- Python (backend؛ آینهٔ مستقیم pyproject + uv.lock)
+[python.backend]
+fastapi = "0.136.3"
+pydantic = "2.13.4"
+pydantic-settings = "2.14.1"
+sqlalchemy = "2.0.50"
+psycopg = "3.3.4"
+psycopg-binary = "3.3.4"
+psycopg-pool = "3.3.1"
+alembic = "1.18.4"
+uvicorn = "0.48.0"
+uvloop = "0.22.1"
+httptools = "0.8.0"
+structlog = "25.5.0"
+typer = "0.26.4"
+
+[python.backend-dev]
+pytest = "9.0.3"
+pytest-asyncio = "1.4.0"
+pytest-xdist = "3.8.0"
+hypothesis = "6.155.1"
+httpx2 = "2.2.0"            # کلاینت TestClient در Starlette 1.2 (به‌جای httpx؛ ADR 0004)
+ruff = "0.15.15"
+mypy = "2.1.0"
+import-linter = "2.11"
+
+[python.build]
+uv_build = "0.11.17"
+
+# بسته‌های طراحی‌شده که هنوز در هیچ فاز ساخته‌شده‌ای وارد نشده‌اند (۰۱ §۳-ب)؛ با ورودشان به pyproject منتقل می‌شوند
+[python.planned]
+valkey = "6.1.1"
+aiobotocore = "3.7.0"
+hvac = "2.4.0"
+cryptography = "48.0.0"
+argon2-cffi = "25.1.0"
+webauthn = "2.7.1"
+pyotp = "2.9.0"
+joserfc = "1.6.8"
+opentelemetry-sdk = "1.42.1"
+opentelemetry-instrumentation = "0.63b1"
+prometheus-client = "0.25.0"
+sentry-sdk = "2.61.0"
+jdatetime = "5.3.0"
+openpyxl = "3.1.5"
+jinja2 = "3.1.6"
+weasyprint = "68.1"
+testcontainers = "4.14.2"
+schemathesis = "4.21.0"
+respx = "0.23.1"
+freezegun = "1.5.5"
+polyfactory = "3.3.0"
+coverage = "7.14.1"
+locust = "2.44.0"
+cython = "3.2.5"
+pyinstaller = "6.20.0"
+cyclonedx-bom = "7.3.0"
+pip-licenses = "5.5.5"
+scancode-toolkit = "32.5.0"
+
+# ---------------------------------------------------------------- Frontend (منبع اجرایی: frontend/pnpm-lock.yaml)
+[npm]
+vue = "3.5.35"
+vue-router = "4.6.4"        # pinned_older (هم‌خوان با ONE CAFE)
+pinia = "3.0.4"
+vite = "8.0.14"
+"@vitejs/plugin-vue" = "6.0.7"
+"@vitejs/plugin-legacy" = "8.0.2"
+tailwindcss = "4.3.0"
+"@tailwindcss/vite" = "4.3.0"
+typescript = "5.9.3"        # pinned_older
+vue-tsc = "3.3.3"
+vue-i18n = "11.4.4"
+"decimal.js" = "10.6.0"
+"@tanstack/vue-query" = "5.100.14"
+"@playwright/test" = "1.60.0"
+"@axe-core/playwright" = "4.11.3"
+vitest = "4.1.7"
+size-limit = "12.1.0"
+"@lhci/cli" = "0.15.1"
+
+# ---------------------------------------------------------------- Native (منبع اجرایی: Cargo.lock، verification-metadata.xml)
+[native]
+tauri = "2.11.2"
+capacitor = "8.3.4"
+android_compile_sdk = 36
+android_min_sdk = 24
+agp = "8.13.0"
+gradle = "8.14.3"
+kotlin = "2.2.0"
+jdk = "temurin-21"
+
+# ---------------------------------------------------------------- ابزار CI و زنجیرهٔ تأمین («خزانهٔ ابزار»؛ sha256 هر artifact)
+[tools.gitleaks]
+version = "8.30.1"
+sha256 = "TODO-pin"
+
+[tools.trivy]
+version = "0.70.0"
+sha256 = "TODO-pin"
+
+[tools.syft]
+version = "1.44.0"
+sha256 = "TODO-pin"
+
+[tools.cosign]
+version = "2.6.3"
+sha256 = "TODO-pin"
+
+[tools.osv-scanner]
+version = "2.3.8"
+sha256 = "TODO-pin"
+
+[tools.oasdiff]
+version = "1.18.1"
+sha256 = "TODO-pin"
+
+[tools.squawk-cli]
+version = "2.55.0"
+sha256 = "TODO-pin"
+
+[tools.forgejo]
+version = "15.0.2"
+sha256 = "TODO-pin"
+
+[tools.harbor]
+version = "2.15.1"
+sha256 = "TODO-pin"
+
+[tools.verdaccio]
+version = "6.7.2"
+sha256 = "TODO-pin"
+
+[tools.devpi-server]
+version = "6.20.1"
+sha256 = "TODO-pin"
+
+[tools.python-build-standalone]
+version = "3.13.13"
+sha256 = "TODO-pin"
+
+# ---------------------------------------------------------------- ایمیج‌های OCI (Harbor پروژهٔ upstream آینهٔ همین‌هاست)
+# digestها از رجیستری بالادست در 2026-11-27 خوانده شدند (فهرست چندمعماری). `used_by` مسیر فایل‌هایی است که ارجاع دارند.
+[images.postgres]
+ref = "docker.io/library/postgres:18.7-trixie"
+digest = "sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328"
+used_by = ["deploy/compose/dev.yml", "deploy/docker/pgbouncer/Dockerfile"]
+
+[images.python]
+ref = "docker.io/library/python:3.13.13-slim-trixie"
+digest = "sha256:aa938a849bcb82dce8f49480f056ab82bf5c1c3ebc294f0430f37b6820e7f286"
+used_by = ["backend/Dockerfile"]
+
+[images.uv]
+ref = "ghcr.io/astral-sh/uv:0.11.17"
+digest = "sha256:03bdc89bb9798628846e60c3a9ad19006c8c3c724ccd2985a33145c039a0577b"
+used_by = ["backend/Dockerfile"]
+
+[images.valkey]
+ref = "docker.io/valkey/valkey:8.1.7-trixie"
+digest = "sha256:9917e842cfc3220e4ac3e819eb98a975cc171eff5e532c79cb75558030eb9078"
+used_by = ["deploy/compose/dev.yml"]
+
+[images.caddy]
+ref = "docker.io/library/caddy:2.11.3"
+digest = "TODO-pin"
+used_by = []
+
+[images.openbao]
+ref = "quay.io/openbao/openbao:2.5.4"
+digest = "TODO-pin"
+used_by = []
+
+[images.mssql-express]
+ref = "mcr.microsoft.com/mssql/server:2025-latest"
+digest = "TODO-pin"
+used_by = []                # پروفایل اختیاری migration-sandbox در On-prem (۰۱ §۵-۱۲-۲)
+
+# ایمیج‌هایی که خودمان می‌سازیم (Harbor پروژهٔ hk)؛ digest پس از امضا با cosign در release ثبت می‌شود
+[images.hk-backend]
+ref = "hk-backend"
+build = "backend/Dockerfile"
+digest = "TODO-pin"
+
+[images.hk-pgbouncer]
+ref = "hk-pgbouncer"
+build = "deploy/docker/pgbouncer/Dockerfile"
+version = "1.26.1"
+digest = "TODO-pin"

@@ -3423,7 +3423,17 @@ INSERT INTO ledger.posting_key (key, owner_module, expected_account_types, is_re
   ('assets.acquisition_clearing',    'assets',    '{asset,liability}',  false, 'واسط تحصیل دارایی ثابت', '1.0'),
   ('assets.disposal_clearing',       'assets',    '{asset,liability}',  false, 'واسط فروش دارایی ثابت', '1.0'),
   ('assets.disposal_gain',           'assets',    '{income}',           false, 'سود فروش دارایی ثابت', '1.0'),
-  ('assets.disposal_loss',           'assets',    '{expense}',          false, 'زیان واگذاری دارایی ثابت', '1.0')
+  ('assets.disposal_loss',           'assets',    '{expense}',          false, 'زیان واگذاری دارایی ثابت', '1.0'),
+  -- امانی (D4-3؛ ۰۵ §۵-۱۸): تعریف مال inventory و sales (30_commerce با همین تعریف)؛ حساب‌ها و نگاشت مال ledger (D3-7)
+  ('inventory.consigned_out',              'inventory', '{asset}',     false, 'کالای امانی نزد دیگران', '1.0'),
+  ('inventory.consigned_in_memo',          'inventory', '{memo}',      false, 'کالای امانی نزد ما (انتظامی)', '1.0'),
+  ('inventory.consigned_in_memo_contra',   'inventory', '{memo}',      false, 'طرف کالای امانی نزد ما (انتظامی)', '1.0'),
+  ('inventory.consignment_cogs',           'inventory', '{expense}',   false, 'بهای تمام‌شدهٔ کالای امانی فروش‌رفته', '1.0'),
+  ('inventory.consignment_accrued',        'inventory', '{liability}', false, 'بدهی کالای امانی فروش‌رفتهٔ تسویه‌نشده', '1.0'),
+  ('inventory.consignment_shrinkage',      'inventory', '{expense}',   false, 'کسری کالای امانی به عهدهٔ فروشگاه', '1.0'),
+  ('sales.consignment_agency_clearing',    'sales',     '{liability}', false, 'سهم امانت‌گذار از فروش حق‌العملی', '1.0'),
+  ('sales.consignment_commission_income',  'sales',     '{income}',    false, 'درآمد حق‌العمل فروش امانی', '1.0'),
+  ('sales.consignment_commission_expense', 'sales',     '{expense}',   false, 'هزینهٔ حق‌العمل امانت‌گیران', '1.0')
 ON CONFLICT (key) DO NOTHING;
 
 -- ---------- قالب کدینگ عمومی (نمونهٔ v1؛ پیش از انتشار تولیدی باید حسابدار رسمی بازبینی کند) ----------
@@ -3462,6 +3472,8 @@ FROM (VALUES
   ('1309', '13', 3, 'واسط درگاه پرداخت اینترنتی',      'posting', 'asset', 'debit', 'GATEWAY_CLEARING', '{bs.ca.other_receivables}', 'open', '{}', NULL, 'base_only', false, '{"payment_gateway":"required"}'),
   ('14',   '1',  2, 'موجودی مواد و کالا',              'group',   'asset', 'debit', NULL, '{}', 'open', '{}', NULL, 'base_only', false, '{}'),
   ('1401', '14', 3, 'موجودی کالا',                    'posting', 'asset', 'debit', 'INVENTORY', '{bs.ca.inventory}', 'subledger_only', '{inventory,migration}', 'inventory', 'base_only', false, '{}'),
+  -- کالای ما نزد امانت‌گیر (consignment-out) هنوز موجودی ماست، به بها؛ زیردفتر inventory (حرکت‌های انبار امانت‌گیر؛ D4-3)
+  ('1403', '14', 3, 'کالای امانی نزد دیگران',         'posting', 'asset', 'debit', 'CONSIGNED_OUT_INVENTORY', '{bs.ca.inventory}', 'subledger_only', '{inventory,migration}', 'inventory', 'base_only', false, '{}'),
   ('1402', '14', 3, 'کالای در راه',                   'posting', 'asset', 'debit', 'GOODS_IN_TRANSIT', '{bs.ca.inventory}', 'open', '{}', NULL, 'base_only', false, '{"party":"optional"}'),
   ('15',   '1',  2, 'پیش‌پرداخت‌ها',                    'group',   'asset', 'debit', NULL, '{}', 'open', '{}', NULL, 'base_only', false, '{}'),
   -- پیش‌پرداخت و پیش‌دریافت قلم غیرپولی‌اند و تسعیر نمی‌شوند (اصل IAS 21؛ ⚠ ارجاع استاندارد ایران تأییدنشده؛ D3-4)
@@ -3483,6 +3495,9 @@ FROM (VALUES
   ('3101', '31', 3, 'حساب‌های پرداختنی تجاری',         'posting', 'liability', 'credit', 'AP_TRADE', '{bs.cl.trade_payables}', 'subledger_only', '{sales,purchase,treasury,payroll,migration}', 'party', 'any', true, '{"party":"required","project":"optional"}'),
   ('3102', '31', 3, 'اسناد پرداختنی',                  'posting', 'liability', 'credit', 'NOTES_PAYABLE', '{bs.cl.trade_payables}', 'subledger_only', '{treasury,migration}', 'cheque_payable', 'base_only', false, '{"party":"required"}'),
   ('3103', '31', 3, 'کالای دریافتی صورتحساب‌نشده',      'posting', 'liability', 'credit', 'GRNI', '{bs.cl.trade_payables}', 'open', '{}', NULL, 'base_only', false, '{"party":"optional"}'),
+  -- امانی (D4-3): بدهی کالای امانی فروش‌رفته تا صورت‌حساب تسویه (مدل خرید-فروش و کسری) و سهم امانت‌گذار از فروش حق‌العملی
+  ('3105', '31', 3, 'بدهی کالای امانی فروش‌رفته (تسویه‌نشده)', 'posting', 'liability', 'credit', 'CONSIGNMENT_ACCRUED', '{bs.cl.trade_payables}', 'open', '{}', NULL, 'base_only', false, '{"party":"required"}'),
+  ('3106', '31', 3, 'سهم امانت‌گذار از فروش حق‌العملی', 'posting', 'liability', 'credit', 'CONSIGNMENT_AGENCY_CLEARING', '{bs.cl.trade_payables}', 'open', '{}', NULL, 'base_only', false, '{"party":"required"}'),
   ('3104', '31', 3, 'واسط هزینه‌های جانبی خرید',        'posting', 'liability', 'none',   'LANDED_COST_CLEARING', '{bs.cl.trade_payables}', 'open', '{}', NULL, 'base_only', false, '{"party":"optional"}'),
   ('32',   '3',  2, 'سایر پرداختنی‌ها',                'group',   'liability', 'credit', NULL, '{}', 'open', '{}', NULL, 'base_only', false, '{}'),
   ('3201', '32', 3, 'سایر حساب‌های پرداختنی',          'posting', 'liability', 'credit', NULL, '{bs.cl.other_payables}', 'open', '{}', NULL, 'base_only', false, '{"party":"required"}'),
@@ -3528,6 +3543,7 @@ FROM (VALUES
   ('6103', '61', 3, 'برگشت از فروش',                   'posting', 'income', 'debit',  'SALES_RETURNS', '{pl.revenue_deductions}', 'open', '{}', NULL, 'base_only', false, '{"cost_center":"optional"}'),
   ('6104', '61', 3, 'تخفیفات فروش',                    'posting', 'income', 'debit',  'SALES_DISCOUNTS', '{pl.revenue_deductions}', 'open', '{}', NULL, 'base_only', false, '{"cost_center":"optional"}'),
   ('6105', '61', 3, 'درآمد حق سرویس',                  'posting', 'income', 'credit', 'SALES', '{pl.revenue}', 'open', '{}', NULL, 'base_only', false, '{"cost_center":"optional"}'),
+  ('6107', '61', 3, 'درآمد حق‌العمل فروش امانی',         'posting', 'income', 'credit', NULL, '{pl.revenue}', 'open', '{}', NULL, 'base_only', false, '{"cost_center":"optional"}'),
   ('6106', '61', 3, 'درآمد فروش اقساطی',               'posting', 'income', 'credit', 'INSTALLMENT_INCOME', '{pl.revenue}', 'open', '{}', NULL, 'base_only', false, '{"cost_center":"optional"}'),
   ('62',   '6',  2, 'سایر درآمدها',                     'group',   'income', 'credit', NULL, '{}', 'open', '{}', NULL, 'base_only', false, '{}'),
   ('6201', '62', 3, 'سود تسعیر ارز',                   'posting', 'income', 'credit', 'FX_GAIN', '{pl.other_nonop}', 'open', '{}', NULL, 'base_only', false, '{}'),
@@ -3544,6 +3560,7 @@ FROM (VALUES
   ('7105', '71', 3, 'خرید کالا',                       'posting', 'expense', 'debit', 'PURCHASES', '{pl.cogs}', 'open', '{}', NULL, 'base_only', false, '{"cost_center":"optional"}'),
   ('7106', '71', 3, 'برگشت از خرید',                   'posting', 'expense', 'credit', 'PURCHASE_RETURNS', '{pl.cogs}', 'open', '{}', NULL, 'base_only', false, '{}'),
   ('7107', '71', 3, 'تخفیفات خرید',                    'posting', 'expense', 'credit', 'PURCHASE_DISCOUNTS', '{pl.cogs}', 'open', '{}', NULL, 'base_only', false, '{}'),
+  ('7109', '71', 3, 'بهای تمام‌شدهٔ کالای امانی فروش‌رفته', 'posting', 'expense', 'debit', NULL, '{pl.cogs}', 'open', '{}', NULL, 'base_only', false, '{"cost_center":"optional"}'),
   ('7108', '71', 3, 'تفاوت قیمت خرید',                 'posting', 'expense', 'none',  NULL, '{pl.cogs}', 'open', '{}', NULL, 'base_only', false, '{}'),
   ('72',   '7',  2, 'هزینه‌های عمومی، اداری و فروش',     'group',   'expense', 'debit', NULL, '{}', 'open', '{}', NULL, 'base_only', false, '{}'),
   ('7201', '72', 3, 'حقوق و دستمزد',                   'posting', 'expense', 'debit', 'EXPENSE_PAYROLL', '{pl.opex}', 'open', '{}', NULL, 'base_only', false, '{"cost_center":"optional","project":"optional"}'),
@@ -3556,6 +3573,7 @@ FROM (VALUES
   ('7208', '72', 3, 'هزینهٔ پورسانت فروش',              'posting', 'expense', 'debit', NULL, '{pl.opex}', 'open', '{}', NULL, 'base_only', false, '{"cost_center":"optional"}'),
   ('7209', '72', 3, 'ارزش افزودهٔ خرید غیرقابل‌کسر',     'posting', 'expense', 'debit', NULL, '{pl.opex}', 'open', '{}', NULL, 'base_only', false, '{}'),
   ('7210', '72', 3, 'کسری و اضافهٔ صندوق',              'posting', 'expense', 'none',  'CASH_OVER_SHORT', '{pl.opex}', 'open', '{}', NULL, 'base_only', false, '{"cash_box":"optional"}'),
+  ('7212', '72', 3, 'هزینهٔ حق‌العمل امانت‌گیران',         'posting', 'expense', 'debit', NULL, '{pl.opex}', 'open', '{}', NULL, 'base_only', false, '{"cost_center":"optional"}'),
   ('7211', '72', 3, 'هزینهٔ مطالبات سوخت‌شده',            'posting', 'expense', 'debit', 'BAD_DEBT_EXPENSE', '{pl.opex}', 'open', '{}', NULL, 'base_only', false, '{"cost_center":"optional"}'),
   ('73',   '7',  2, 'هزینه‌های مالی و غیرعملیاتی',       'group',   'expense', 'debit', NULL, '{}', 'open', '{}', NULL, 'base_only', false, '{}'),
   ('7301', '73', 3, 'هزینه‌های مالی',                   'posting', 'expense', 'debit', 'EXPENSE_FINANCE', '{pl.finance_costs}', 'open', '{}', NULL, 'base_only', false, '{}'),
@@ -3569,6 +3587,9 @@ FROM (VALUES
   ('8102', '81', 3, 'اسناد تضمینی پرداختی',            'posting', 'memo', 'debit',  'MEMO_GUARANTEE_GIVEN', '{}', 'subledger_only', '{treasury,migration}', 'guarantee_given', 'base_only', false, '{"party":"required"}'),
   ('82',   '8',  2, 'طرف حساب‌های انتظامی',             'group',   'memo', 'credit', NULL, '{}', 'open', '{}', NULL, 'base_only', false, '{}'),
   ('8201', '82', 3, 'طرف اسناد تضمینی دریافتی',        'posting', 'memo', 'credit', 'MEMO_GUARANTEE_RECEIVED_CONTRA', '{}', 'subledger_only', '{treasury,migration}', NULL, 'base_only', false, '{"party":"required"}'),
+  -- کالای امانی نزد ما (D4-3): بیرون از ترازنامه؛ ثبت انتظامی اختیاری به ارزش مرجع قرارداد (consignment_agreement.memo_tracking)
+  ('8103', '81', 3, 'کالای امانی نزد ما',              'posting', 'memo', 'debit',  'MEMO_CONSIGNED_IN', '{}', 'open', '{}', NULL, 'base_only', false, '{"party":"required"}'),
+  ('8203', '82', 3, 'طرف کالای امانی نزد ما',          'posting', 'memo', 'credit', 'MEMO_CONSIGNED_IN_CONTRA', '{}', 'open', '{}', NULL, 'base_only', false, '{"party":"required"}'),
   ('8202', '82', 3, 'طرف اسناد تضمینی پرداختی',        'posting', 'memo', 'credit', 'MEMO_GUARANTEE_GIVEN_CONTRA', '{}', 'subledger_only', '{treasury,migration}', NULL, 'base_only', false, '{"party":"required"}')
 ) AS v(code, parent, lvl, name, kind, atype, nature, role, tags, policy, mods, subledger, cur, reval, dims)
 ON CONFLICT DO NOTHING;
@@ -3620,7 +3641,13 @@ INSERT INTO ledger.coa_template_posting_rule (template_code, template_version, p
   ('ir.general', 1, 'payroll.leave_provision', '3208'), ('ir.general', 1, 'payroll.employee_loan', '1308'),
   ('ir.general', 1, 'payroll.employee_advance', '1307'), ('ir.general', 1, 'payroll.other_deduction_payable', '3209'),
   ('ir.general', 1, 'assets.acquisition_clearing', '3206'), ('ir.general', 1, 'assets.disposal_clearing', '1306'),
-  ('ir.general', 1, 'assets.disposal_gain', '6203'), ('ir.general', 1, 'assets.disposal_loss', '7305')
+  ('ir.general', 1, 'assets.disposal_gain', '6203'), ('ir.general', 1, 'assets.disposal_loss', '7305'),
+  -- امانی (D4-3؛ ۰۵ §۵-۱۸): هر جریان امانی بی‌تنظیم ثبت می‌شود
+  ('ir.general', 1, 'inventory.consigned_out', '1403'), ('ir.general', 1, 'inventory.consigned_in_memo', '8103'),
+  ('ir.general', 1, 'inventory.consigned_in_memo_contra', '8203'), ('ir.general', 1, 'inventory.consignment_cogs', '7109'),
+  ('ir.general', 1, 'inventory.consignment_accrued', '3105'), ('ir.general', 1, 'inventory.consignment_shrinkage', '7102'),
+  ('ir.general', 1, 'sales.consignment_agency_clearing', '3106'), ('ir.general', 1, 'sales.consignment_commission_income', '6107'),
+  ('ir.general', 1, 'sales.consignment_commission_expense', '7212')
 ON CONFLICT DO NOTHING;
 
 -- شرط‌های پیش‌فرض قالب (CR-T02): طرف حساب «سایر» (party_role=other) به دریافتنی/پرداختنی غیرتجاری می‌رود
@@ -3657,6 +3684,10 @@ FROM (VALUES
   ('ir.apparel',    '6112', '61', 'فروش پوشاک',                     'income',  'credit', '{pl.revenue}'),
   ('ir.apparel',    '7111', '71', 'بهای تمام‌شدهٔ کفش فروش‌رفته',      'expense', 'debit',  '{pl.cogs}'),
   ('ir.apparel',    '7112', '71', 'بهای تمام‌شدهٔ پوشاک فروش‌رفته',    'expense', 'debit',  '{pl.cogs}'),
+  -- کفش و پوشاک امانی (D4-3): بهای تمام‌شدهٔ کالای امانی و درآمد حق‌العمل به تفکیک گروه
+  ('ir.apparel',    '7113', '71', 'بهای تمام‌شدهٔ کفش امانی فروش‌رفته',  'expense', 'debit',  '{pl.cogs}'),
+  ('ir.apparel',    '7114', '71', 'بهای تمام‌شدهٔ پوشاک امانی فروش‌رفته', 'expense', 'debit',  '{pl.cogs}'),
+  ('ir.apparel',    '6113', '61', 'درآمد حق‌العمل پوشاک و کفش امانی',   'income',  'credit', '{pl.revenue}'),
   -- کالای برق: فروش عمده به همکاران (گروه شخص CONTRACTOR) جدا از خرده‌فروشی؛ ذخیرهٔ گارانتی later
   ('ir.electrical', '6121', '61', 'فروش عمده به همکاران',            'income',  'credit', '{pl.revenue}')
 ) AS v(t, code, parent, name, atype, nature, tags)
@@ -3668,6 +3699,11 @@ INSERT INTO ledger.coa_template_posting_rule (template_code, template_version, p
   ('ir.apparel',    1, 'sales.revenue',  50, '{"attr:item_posting_group":"APPAREL"}', '6112'),
   ('ir.apparel',    1, 'inventory.cogs', 50, '{"attr:item_posting_group":"SHOES"}',   '7111'),
   ('ir.apparel',    1, 'inventory.cogs', 50, '{"attr:item_posting_group":"APPAREL"}', '7112'),
+  ('ir.apparel',    1, 'inventory.consignment_cogs', 50, '{"attr:item_posting_group":"SHOES"}',   '7113'),
+  ('ir.apparel',    1, 'inventory.consignment_cogs', 50, '{"attr:item_posting_group":"APPAREL"}', '7114'),
+  ('ir.apparel',    1, 'sales.consignment_commission_income', 50, '{"attr:item_posting_group":"SHOES"}',   '6113'),
+  -- کلید جدول قالب (کلید، اولویت، حساب) شرط ندارد؛ دو گروه با یک حساب اولویت جدا می‌گیرند (هر دو پیش از گروه شخص ۶۰)
+  ('ir.apparel',    1, 'sales.consignment_commission_income', 51, '{"attr:item_posting_group":"APPAREL"}', '6113'),
   ('ir.electrical', 1, 'sales.revenue',  60, '{"attr:customer_group":"CONTRACTOR"}',  '6121')
 ON CONFLICT DO NOTHING;
 

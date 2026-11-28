@@ -1,0 +1,76 @@
+# حساب‌کتاب — فایل‌های نادیده (۰۱ §۵-۲۵)
+
+# --- Python / backend ---
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.import_linter_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+*.prof
+
+# --- Node / frontend ---
+node_modules/
+.pnpm-store/
+.vite/
+.turbo/
+*.tsbuildinfo
+.eslintcache
+.lighthouseci/
+frontend/e2e/test-results/
+frontend/e2e/playwright-report/
+frontend/e2e/blob-report/
+
+# --- خروجی بیلد ---
+dist/
+build/
+# agent/build/ مشخصهٔ PyInstaller (کد منبع) است، نه خروجی
+!/agent/build/
+out/
+target/
+*.whl
+*.tar.gz
+!deploy/**/fixtures/*.tar.gz
+sbom/*.json
+
+# --- بومی ---
+frontend/native/desktop/src-tauri/gen/
+frontend/native/android/**/build/
+frontend/native/android/.gradle/
+frontend/native/android/local.properties
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# --- محیط محلی و راز (رازها فقط SecretRef؛ ۰۱ §۵-۲۰) ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+!deploy/**/test-fixtures/*.pem
+secrets/
+deploy/compose/.data/
+
+# --- ابزار و ویرایشگر ---
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# --- کار موقت و لاگ ---
+scratch/
+tmp/
+*.log
+hk-harness-logs/

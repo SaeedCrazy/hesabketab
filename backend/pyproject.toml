@@ -1,0 +1,67 @@
+# حساب‌کتاب — backend (۰۱ §۳-ب، §۵-۲۵). همهٔ وابستگی‌ها دقیق پین می‌شوند و uv.lock با hash commit می‌شود.
+# قاعدهٔ انتخاب نسخه (۰۱ §۳-ب): آخرین نسخهٔ پایدار پیش از 2026-06-01؛ وصلهٔ امنیتی جدیدتر همیشه مجاز و اجباری است
+# (C-06) و با exclude-newer-package همین‌جا ثبت می‌شود. جدول مرجع نسخه‌ها: deploy/versions.lock.toml.
+
+[project]
+name = "hesabketab"
+version = "2026.11.0"
+description = "Hesabketab accounting/ERP platform — backend (modular monolith)"
+readme = "README.md"
+requires-python = ">=3.13,<3.14"
+classifiers = ["Private :: Do Not Upload", "Programming Language :: Python :: 3.13"]
+dependencies = [
+  "fastapi==0.136.3",
+  "pydantic==2.13.4",
+  "pydantic-settings==2.14.1",
+  "sqlalchemy[asyncio]==2.0.50",
+  "psycopg[binary,pool]==3.3.4",
+  "psycopg-pool==3.3.1",
+  "alembic==1.18.4",
+  "uvicorn==0.48.0",
+  "uvloop==0.22.1; sys_platform == 'linux'",
+  "httptools==0.8.0; sys_platform == 'linux'",
+  "structlog==25.5.0",
+  "typer==0.26.4",
+]
+
+[project.scripts]
+hk = "hesabketab.cli:main"
+
+[dependency-groups]
+dev = [
+  "pytest==9.0.3",
+  "pytest-asyncio==1.4.0",
+  "pytest-xdist==3.8.0",
+  "hypothesis==6.155.1",
+  "httpx2==2.2.0",  # کلاینت TestClient در Starlette 1.2 (httpx منسوخ شد؛ ADR 0004)
+  "ruff==0.15.15",
+  "mypy==2.1.0",
+  "import-linter==2.11",
+]
+
+[build-system]
+requires = ["uv_build==0.11.17"]
+build-backend = "uv_build"
+
+[tool.uv]
+required-version = ">=0.11.17,<0.12"
+# بازتولیدپذیری وابستگی‌های گذرا با همان قاعدهٔ ۰۱ §۳-ب
+exclude-newer = "2026-06-01T00:00:00Z"
+
+[tool.uv.build-backend]
+module-name = "hesabketab"
+module-root = "src"
+
+[tool.pytest.ini_options]
+minversion = "9.0"
+testpaths = ["tests"]
+pythonpath = ["../tools/arch"]
+addopts = ["--import-mode=importlib", "--strict-markers", "--strict-config", "-ra"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+  "db: needs a real PostgreSQL 18 cluster (HK_TEST_PG_DSN)",
+  "pgbouncer: needs PgBouncer in transaction mode (HK_TEST_PGBOUNCER_DSN); skipped otherwise",
+  "slow: long-running (applies the full design SQL)",
+]
+filterwarnings = ["error"]

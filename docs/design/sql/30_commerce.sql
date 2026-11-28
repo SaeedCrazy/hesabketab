@@ -78,7 +78,7 @@ CREATE TABLE IF NOT EXISTS inventory.warehouse (
   code                 text NOT NULL CHECK (code ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$'),
   name                 text NOT NULL CHECK (name = core.fa_normalize_text(name) AND char_length(name) BETWEEN 1 AND 200),
   name_search          text GENERATED ALWAYS AS (core.fa_search_key(name)) STORED,
-  kind                 text NOT NULL DEFAULT 'standard' CHECK (kind IN ('standard','transit')),
+  kind                 text NOT NULL DEFAULT 'standard' CHECK (kind IN ('standard','transit','consignee')),   -- consignee: انبار امانت‌گیر (§۵-۱۸)
   negative_policy      text NOT NULL DEFAULT 'inherit' CHECK (negative_policy IN ('inherit','allow','allow_warn','block')),
   is_default_transit   boolean NOT NULL DEFAULT false,
   is_active            boolean NOT NULL DEFAULT true,
@@ -102,6 +102,7 @@ CREATE TABLE IF NOT EXISTS inventory.warehouse (
   CHECK ((source_pack IS NULL) = (source_pack_version IS NULL))
 );
 SELECT core.enable_tenant_rls('inventory.warehouse');
+ALTER TABLE inventory.warehouse ADD COLUMN IF NOT EXISTS consignee_party_id uuid;            -- امانت‌گیر (kind=consignee؛ D4-3، قیدها در §۲۲-ب)
 CREATE UNIQUE INDEX IF NOT EXISTS warehouse_one_default_transit ON inventory.warehouse (tenant_id, company_id)
   WHERE is_default_transit AND is_active;
 
@@ -500,11 +501,12 @@ CREATE TABLE IF NOT EXISTS inventory.stock_move (
   posting_seq          bigint NOT NULL,
   move_kind            text NOT NULL CHECK (move_kind IN (
                          'receipt','purchase_return','sale_issue','sale_return','transfer_out','transfer_in',
-                         'adjust_in','adjust_out','production_in','production_out','backflush','consumption','waste','opening')),
+                         'adjust_in','adjust_out','production_in','production_out','backflush','consumption','waste','opening',
+                         'consign_receipt','consign_return')),     -- رسید و برگشت کالای امانی نزد ما (D4-3؛ §۵-۱۸)
   qty_base             core.qty NOT NULL CHECK (qty_base <> 0),
   uom_id               uuid NOT NULL,
   qty_uom              core.qty NOT NULL CHECK (qty_uom > 0),
-  valuation_rule       text NOT NULL CHECK (valuation_rule IN ('input','pool_out','pool_in','source','reverse','components')),
+  valuation_rule       text NOT NULL CHECK (valuation_rule IN ('input','pool_out','pool_in','source','reverse','components','none')),  -- none: امانی، بی‌ارزش
   input_value          core.amount CHECK (input_value >= 0),
   input_unit_cost      core.rate CHECK (input_unit_cost >= 0),
   input_cost_status    text NOT NULL DEFAULT 'known' CHECK (input_cost_status IN ('known','unknown')),
@@ -560,6 +562,7 @@ CREATE TABLE IF NOT EXISTS inventory.stock_move (
                                               AND (origin <> 'offline_device' OR source_module IN ('pos','sales')))
 );
 SELECT core.enable_tenant_rls('inventory.stock_move');
+ALTER TABLE inventory.stock_move ADD COLUMN IF NOT EXISTS consignment_agreement_id uuid;     -- بُعد مالکیت: NULL = مال فروشگاه (D4-3؛ §۲۲-ب)
 CREATE UNIQUE INDEX IF NOT EXISTS stock_move_seq_uq ON inventory.stock_move (tenant_id, posting_seq);
 CREATE UNIQUE INDEX IF NOT EXISTS stock_move_one_reversal ON inventory.stock_move (tenant_id, reversal_of_move_id) WHERE reversal_of_move_id IS NOT NULL;
 -- تلهٔ «تکرار افتتاحیهٔ انبار» (پژوهش ۰۱): یک افتتاحیهٔ «زنده» برای هر (شرکت، انبار، SKU، بچ) — در stock_move_before زیر قفل
@@ -720,6 +723,7 @@ CREATE TABLE IF NOT EXISTS inventory.stock_balance (
   FOREIGN KEY (tenant_id, item_id, batch_id) REFERENCES inventory.batch(tenant_id, item_id, id)
 );
 SELECT core.enable_tenant_rls('inventory.stock_balance');
+ALTER TABLE inventory.stock_balance ADD COLUMN IF NOT EXISTS consignment_agreement_id uuid;  -- بُعد مالکیت در کلید موجودی (D4-3؛ §۲۲-ب)
 
 -- استثنای انبار (موجودی منفی، تعارض سریال، فروش بچ منقضی، بهای نامعلوم) — درج فقط موتور؛ رسیدگی با برنامه
 CREATE TABLE IF NOT EXISTS inventory.stock_exception (
@@ -938,8 +942,9 @@ $$;
 -- علامت طبیعی هر نوع حرکت: +۱ ورود، −۱ خروج
 CREATE OR REPLACE FUNCTION inventory.kind_sign(p_kind text) RETURNS smallint
 LANGUAGE sql IMMUTABLE AS $$
-  SELECT CASE WHEN p_kind IN ('receipt','sale_return','transfer_in','adjust_in','production_in','opening') THEN 1::smallint
-              WHEN p_kind IN ('purchase_return','sale_issue','transfer_out','adjust_out','production_out','backflush','consumption','waste') THEN -1::smallint
+  SELECT CASE WHEN p_kind IN ('receipt','sale_return','transfer_in','adjust_in','production_in','opening','consign_receipt') THEN 1::smallint
+              WHEN p_kind IN ('purchase_return','sale_issue','transfer_out','adjust_out','production_out','backflush','consumption','waste',
+                              'consign_return') THEN -1::smallint
          END
 $$;
 
@@ -1314,6 +1319,7 @@ LANGUAGE plpgsql AS $$
 DECLARE
   v_t uuid := inventory.require_tenant(); sku record; wh inventory.warehouse; src inventory.stock_move; pol inventory.company_policy;
   v_expect smallint; v_base_qty numeric; v_open date; v_bstatus text; v_bno text; v_bexp date; v_used numeric; dev record;
+  ag record;   -- قرارداد امانی (جدولش در بخش ۲۲-ب ساخته می‌شود)
 BEGIN
   SELECT s.item_type, s.track_batch, s.base_uom_id, s.item_id INTO sku FROM catalog.v_sku s WHERE s.variant_id = NEW.variant_id;
   IF NOT FOUND OR sku.item_id <> NEW.item_id THEN
@@ -1327,7 +1333,8 @@ BEGIN
   ELSIF NOT sku.track_batch AND NEW.batch_id IS NOT NULL THEN
     PERFORM core.raise_hk('HK_INV_BATCH_NOT_TRACKED', 'item is not batch-tracked');
   END IF;
-  IF NOT inventory.rule_allowed(NEW.move_kind, NEW.valuation_rule) THEN
+  -- حرکت امانی قاعدهٔ ارزیابی ندارد (none، یا reverse برای برگشت)؛ CHECK stock_move_consignment_rule (D4-3)
+  IF NEW.consignment_agreement_id IS NULL AND NOT inventory.rule_allowed(NEW.move_kind, NEW.valuation_rule) THEN
     PERFORM core.raise_hk('HK_INV_MOVE_RULE', format('valuation rule %s not allowed for %s', NEW.valuation_rule, NEW.move_kind));
   END IF;
   v_expect := inventory.kind_sign(NEW.move_kind) * CASE WHEN NEW.reversal_of_move_id IS NULL THEN 1 ELSE -1 END;
@@ -1346,9 +1353,49 @@ BEGIN
     PERFORM core.raise_hk('HK_INV_WAREHOUSE_INACTIVE', 'warehouse is inactive');
   END IF;
   NEW.branch_id := wh.branch_id;
-  -- حساب GL موجودی روی حرکت (D-C13، RV-COM-17): دائمی ← الزامی و کلید طرف مقابل (پیش‌فرض نوع حرکت)؛ ادواری ← هیچ‌کدام
+  -- امانی (D4-3؛ §۵-۱۸، INV-CSG-01..04): انبار امانت‌گیر فقط کالای خودمان را که نزد او گذاشته‌ایم نگه می‌دارد (انتقال، فروش و برگشت
+  -- گزارش‌شده، شمارش؛ هرگز صندوق یا کالای امانی دیگران). کالای امانی نزد ما فقط در انبار عادی، فقط با قرارداد ورودی همان شرکت،
+  -- فقط انواع مجاز، فقط variant واجد شرایط با سطر مؤثر قرارداد؛ رسید فقط در قرارداد فعال و در بازهٔ اعتبار. variant «فقط امانی»
+  -- حرکت مالکیت خود فروشگاه نمی‌پذیرد (صندوق آفلاین مالکیت را از همان variant می‌داند).
+  IF wh.kind = 'consignee' AND (NEW.move_kind NOT IN ('transfer_out','transfer_in','sale_issue','sale_return','adjust_in','adjust_out')
+                                OR NEW.origin = 'offline_device' OR NEW.consignment_agreement_id IS NOT NULL) THEN
+    PERFORM core.raise_hk('HK_INV_CONSIGNEE_KIND',
+      'a consignee warehouse holds our own goods placed with an agent: transfers, reported sales/returns and counts only (no POS, no consigned-in stock)');
+  END IF;
+  IF NEW.consignment_agreement_id IS NOT NULL THEN
+    SELECT * INTO ag FROM inventory.consignment_agreement a WHERE a.tenant_id = v_t AND a.id = NEW.consignment_agreement_id;
+    IF ag.direction <> 'in' OR ag.company_id <> NEW.company_id OR wh.kind <> 'standard'
+       OR NEW.move_kind NOT IN ('consign_receipt','consign_return','sale_issue','sale_return','transfer_out','transfer_in','adjust_in','adjust_out')
+       OR (NEW.move_kind IN ('sale_issue','sale_return')) <> (NEW.source_doc_type IN ('sales.invoice','sales.return'))
+       OR (NEW.move_kind NOT IN ('sale_issue','sale_return') AND NEW.source_doc_type <> 'inventory.consignment_doc') THEN
+      PERFORM core.raise_hk('HK_INV_CONSIGN_MOVE_KIND',
+        format('consigned-in stock moves only as %s of a sales invoice/return or a consignment document, under an inbound agreement of the same company in a standard warehouse',
+               'consign_receipt/consign_return/sale/return/transfer/adjust'));
+    END IF;
+    IF NEW.reversal_of_move_id IS NULL AND (ag.status NOT IN ('active','suspended')
+         OR (NEW.move_kind = 'consign_receipt' AND (ag.status <> 'active' OR NEW.move_date < ag.valid_from
+                                                    OR NEW.move_date > coalesce(ag.valid_to, NEW.move_date)))) THEN
+      PERFORM core.raise_hk('HK_INV_CONSIGN_AGREEMENT_STATE',
+        format('agreement %s is %s (valid %s..%s): receipts need an active agreement within its validity, other moves an active or suspended one',
+               ag.code, ag.status, ag.valid_from, ag.valid_to));
+    END IF;
+    IF NEW.reversal_of_move_id IS NULL AND (
+         NOT EXISTS (SELECT 1 FROM inventory.consignment_agreement_line l
+                      WHERE l.tenant_id = v_t AND l.agreement_id = ag.id AND l.variant_id = NEW.variant_id AND l.is_active
+                        AND l.effective_from <= NEW.move_date)
+         OR EXISTS (SELECT 1 FROM catalog.item_variant v WHERE v.tenant_id = v_t AND v.id = NEW.variant_id AND v.consignment_policy = 'none')) THEN
+      PERFORM core.raise_hk('HK_INV_CONSIGN_NOT_ELIGIBLE', 'the variant is not eligible for consignment or has no effective line in the agreement');
+    END IF;
+  ELSIF NEW.reversal_of_move_id IS NULL
+        AND EXISTS (SELECT 1 FROM catalog.item_variant v WHERE v.tenant_id = v_t AND v.id = NEW.variant_id AND v.consignment_policy = 'consigned_only') THEN
+    PERFORM core.raise_hk('HK_INV_CONSIGN_ONLY_VARIANT', 'this variant is stocked only on consignment; own-stock moves are refused');
+  END IF;
+  -- حساب GL موجودی روی حرکت (D-C13، RV-COM-17): دائمی ← الزامی و کلید طرف مقابل (پیش‌فرض نوع حرکت)؛ ادواری ← هیچ‌کدام.
+  -- کالای امانی نزد ما هرگز در ترازنامه نیست: بی حساب و بی کلید (CHECK stock_move_consignment_no_value)
   pol := inventory.policy_on(NEW.company_id, NEW.move_date);
-  IF pol.inventory_mode = 'perpetual' THEN
+  IF NEW.consignment_agreement_id IS NOT NULL THEN
+    NULL;
+  ELSIF pol.inventory_mode = 'perpetual' THEN
     IF NEW.asset_account_id IS NULL THEN
       PERFORM core.raise_hk('HK_INV_ASSET_ACCOUNT_REQUIRED', 'perpetual-mode moves carry the resolved inventory GL account');
     END IF;
@@ -1368,7 +1415,8 @@ BEGIN
     SELECT * INTO src FROM inventory.stock_move s WHERE s.tenant_id = v_t AND s.id = NEW.reversal_of_move_id;
     IF src.reversal_of_move_id IS NOT NULL OR src.variant_id <> NEW.variant_id OR src.warehouse_id <> NEW.warehouse_id
        OR src.batch_id IS DISTINCT FROM NEW.batch_id OR src.move_kind <> NEW.move_kind OR src.qty_base <> -NEW.qty_base
-       OR src.move_date <> NEW.move_date OR src.asset_account_id IS DISTINCT FROM NEW.asset_account_id THEN
+       OR src.move_date <> NEW.move_date OR src.asset_account_id IS DISTINCT FROM NEW.asset_account_id
+       OR src.consignment_agreement_id IS DISTINCT FROM NEW.consignment_agreement_id THEN
       PERFORM core.raise_hk('HK_INV_REVERSAL_MISMATCH', 'reversal must mirror the original move (same key, kind, date, account; negated qty)');
     END IF;
     -- حرکتی که مبدأ بهای حرکت زنده‌ای است (برگشت از فروش، ورود انتقال، برگشت از خرید) پیش از آن وابسته‌ها برنمی‌گردد
@@ -1439,7 +1487,9 @@ BEGIN
   -- قفل کاربرد کالا (D-M18 بخش ۰۴، RV-MD-01): نخستین حرکت، واحد پایه/نوع/ردیابی/ضریب واحدها را ثابت می‌کند
   UPDATE catalog.item i SET usage_locked_at = now()
    WHERE i.tenant_id = v_t AND i.id = NEW.item_id AND i.usage_locked_at IS NULL;
-  NEW.pool_id := inventory.pool_acquire(NEW.company_id, NEW.item_id, NEW.variant_id, NEW.warehouse_id, NEW.move_date);
+  -- کالای امانی استخر بها ندارد و هرگز به میانگین/FIFO و بهای تمام‌شدهٔ فروشگاه نمی‌رسد (INV-CSG-01)
+  NEW.pool_id := CASE WHEN NEW.consignment_agreement_id IS NULL
+                      THEN inventory.pool_acquire(NEW.company_id, NEW.item_id, NEW.variant_id, NEW.warehouse_id, NEW.move_date) END;
   NEW.posting_seq := nextval('inventory.posting_seq');
   NEW.created_at := now();
   RETURN NEW;
@@ -1453,6 +1503,32 @@ DECLARE
   v_eff text; v_backdated boolean; v_status text; b inventory.batch;
 BEGIN
   SELECT * INTO wh FROM inventory.warehouse w WHERE w.tenant_id = NEW.tenant_id AND w.id = NEW.warehouse_id;
+  -- کالای امانی نزد ما (D4-3؛ INV-CSG-01/02): فقط مقدار، در بُعد مالکیت (قرارداد)؛ بی‌ارزیابی و بی‌استخر. ماندهٔ امانی هیچ نقطه‌ای
+  -- منفی نمی‌شود، حتی آفلاین: تخصیص مالکیت فروش صندوق در سرور است و بیش از ماندهٔ امانی به کالای خود فروشگاه می‌رود (§۵-۱۸).
+  IF NEW.consignment_agreement_id IS NOT NULL THEN
+    INSERT INTO inventory.stock_balance AS sb (tenant_id, company_id, warehouse_id, item_id, variant_id, batch_id, consignment_agreement_id,
+                                               qty, last_move_date)
+    VALUES (NEW.tenant_id, NEW.company_id, NEW.warehouse_id, NEW.item_id, NEW.variant_id, NEW.batch_id, NEW.consignment_agreement_id,
+            NEW.qty_base, NEW.move_date)
+    ON CONFLICT (tenant_id, warehouse_id, variant_id, batch_id, consignment_agreement_id)
+    DO UPDATE SET qty = sb.qty + EXCLUDED.qty, last_move_date = greatest(sb.last_move_date, EXCLUDED.last_move_date), updated_at = now()
+    RETURNING sb.qty INTO v_bal;
+    IF NEW.qty_base < 0 THEN
+      SELECT min(v_bal - coalesce(x.after_qty, 0)) INTO v_min FROM (
+        SELECT sum(s.qty_base) OVER (ORDER BY s.move_date DESC, s.posting_seq DESC
+                                     ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS after_qty
+          FROM inventory.stock_move s
+         WHERE s.tenant_id = NEW.tenant_id AND s.warehouse_id = NEW.warehouse_id AND s.variant_id = NEW.variant_id
+           AND s.batch_id IS NOT DISTINCT FROM NEW.batch_id AND s.consignment_agreement_id = NEW.consignment_agreement_id
+           AND (s.move_date, s.posting_seq) >= (NEW.move_date, NEW.posting_seq)) x;
+      IF least(v_bal, coalesce(v_min, v_bal)) < 0 THEN
+        PERFORM core.raise_hk('HK_INV_CONSIGN_NEGATIVE',
+          format('consigned stock of agreement %s in warehouse %s would go negative (%s)', NEW.consignment_agreement_id, wh.code,
+                 least(v_bal, coalesce(v_min, v_bal))));
+      END IF;
+    END IF;
+    RETURN NULL;
+  END IF;
   pol := inventory.policy_on(NEW.company_id, NEW.move_date);
   SELECT * INTO p FROM inventory.cost_pool c WHERE c.tenant_id = NEW.tenant_id AND c.id = NEW.pool_id;
   v_backdated := p.last_date IS NOT NULL AND (NEW.move_date, NEW.posting_seq) < (p.last_date, p.last_seq);
@@ -1460,13 +1536,14 @@ BEGIN
   -- موجودی جاری
   INSERT INTO inventory.stock_balance AS sb (tenant_id, company_id, warehouse_id, item_id, variant_id, batch_id, qty, last_move_date)
   VALUES (NEW.tenant_id, NEW.company_id, NEW.warehouse_id, NEW.item_id, NEW.variant_id, NEW.batch_id, NEW.qty_base, NEW.move_date)
-  ON CONFLICT (tenant_id, warehouse_id, variant_id, batch_id)
+  ON CONFLICT (tenant_id, warehouse_id, variant_id, batch_id, consignment_agreement_id)
   DO UPDATE SET qty = sb.qty + EXCLUDED.qty, last_move_date = greatest(sb.last_move_date, EXCLUDED.last_move_date), updated_at = now()
   RETURNING sb.qty INTO v_bal;
 
-  -- سیاست موجودی منفی (انبار در راه همیشه block؛ صندوق آفلاین هرگز رد نمی‌شود ولی استثنا ثبت می‌کند)
+  -- سیاست موجودی منفی (انبار در راه و انبار امانت‌گیر همیشه block؛ صندوق آفلاین هرگز رد نمی‌شود ولی استثنا ثبت می‌کند)
   IF NEW.qty_base < 0 THEN
-    v_eff := CASE WHEN wh.kind = 'transit' THEN 'block' WHEN wh.negative_policy = 'inherit' THEN pol.negative_stock_default ELSE wh.negative_policy END;
+    v_eff := CASE WHEN wh.kind IN ('transit','consignee') THEN 'block' WHEN wh.negative_policy = 'inherit' THEN pol.negative_stock_default
+                  ELSE wh.negative_policy END;
     v_min := v_bal;
     IF v_eff = 'block' AND v_backdated THEN
       -- کمینهٔ ماندهٔ جاری از نقطهٔ این حرکت به بعد = ماندهٔ فعلی − بیشینهٔ «جمع حرکت‌های پس از هر نقطه». فقط بازهٔ پس از
@@ -1476,7 +1553,7 @@ BEGIN
                                      ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS after_qty
           FROM inventory.stock_move s
          WHERE s.tenant_id = NEW.tenant_id AND s.warehouse_id = NEW.warehouse_id AND s.variant_id = NEW.variant_id
-           AND s.batch_id IS NOT DISTINCT FROM NEW.batch_id
+           AND s.batch_id IS NOT DISTINCT FROM NEW.batch_id AND s.consignment_agreement_id IS NULL
            AND (s.move_date, s.posting_seq) >= (NEW.move_date, NEW.posting_seq)) x;
     END IF;
     IF v_min < 0 THEN
@@ -1619,6 +1696,13 @@ BEGIN
   SELECT * INTO s FROM inventory.serial x WHERE x.tenant_id = NEW.tenant_id AND x.id = NEW.serial_id;
   IF s.variant_id <> mv.variant_id OR s.item_id <> mv.item_id OR s.batch_id IS DISTINCT FROM coalesce(mv.batch_id, s.batch_id) THEN
     PERFORM core.raise_hk('HK_INV_SERIAL_SKU', 'serial does not belong to the moved SKU/batch');
+  END IF;
+  -- مالکیت سریال موجود = مالکیت آخرین حرکت ورودش (D4-3؛ INV-CSG-05): سریال امانی فقط با حرکت همان قرارداد و سریال خود فروشگاه
+  -- فقط با حرکت بی‌قرارداد خارج می‌شود (حتی آفلاین؛ تخصیص مالکیت سریال در سرور از همین سریال است)
+  IF mv.qty_base < 0 AND s.status = 'in_stock'
+     AND (SELECT m.consignment_agreement_id FROM inventory.stock_move m WHERE m.tenant_id = s.tenant_id AND m.id = s.last_move_id)
+         IS DISTINCT FROM mv.consignment_agreement_id THEN
+    PERFORM core.raise_hk('HK_INV_CONSIGN_SERIAL_OWNER', format('serial %s is held under another ownership than this move''s', s.serial_no));
   END IF;
   NEW.company_id := mv.company_id;
   NEW.qty_sign := sign(mv.qty_base)::smallint;
@@ -2348,15 +2432,22 @@ SELECT v.*, sum(v.qty_base) OVER w AS running_qty, sum(v.total_value) OVER w AS 
 WINDOW w AS (PARTITION BY v.tenant_id, v.warehouse_id, v.variant_id ORDER BY v.move_date, v.posting_seq ROWS UNBOUNDED PRECEDING);
 
 -- موجودی جاری با بهای استخر (دامنهٔ شرکت: مقدار × میانگین استخر؛ دامنهٔ انبار: ارزش دقیق استخر)
+-- بُعد مالکیت (D4-3): ستون‌های تازه در انتها؛ ردیف امانی نزد ما بها و ارزش فروشگاه ندارد (INV-CSG-01؛ ارزش انتظامی در v_consigned_stock)
 CREATE OR REPLACE VIEW inventory.v_stock_on_hand WITH (security_invoker = true) AS
 SELECT b.tenant_id, b.company_id, b.warehouse_id, b.item_id, b.variant_id, b.batch_id, b.qty, p.id AS pool_id, p.method,
        CASE WHEN p.qty > 0 THEN round(p.value / p.qty, 12) ELSE p.last_unit_cost END AS unit_cost,
-       CASE WHEN p.warehouse_id IS NOT NULL AND b.batch_id IS NULL
+       CASE WHEN b.consignment_agreement_id IS NOT NULL THEN NULL
+            WHEN p.warehouse_id IS NOT NULL AND b.batch_id IS NULL
             THEN p.value
             ELSE round(b.qty * coalesce(CASE WHEN p.qty > 0 THEN p.value / p.qty ELSE p.last_unit_cost END, 0), 4) END AS value,
-       (p.dirty_from_date IS NOT NULL) AS valuation_pending
+       (p.dirty_from_date IS NOT NULL) AS valuation_pending,
+       b.consignment_agreement_id,
+       CASE WHEN b.consignment_agreement_id IS NOT NULL THEN 'consigned_in'
+            WHEN w.kind = 'consignee' THEN 'consigned_out' ELSE 'own' END AS ownership
   FROM inventory.stock_balance b
-  LEFT JOIN inventory.cost_pool p ON p.tenant_id = b.tenant_id AND p.company_id = b.company_id AND p.variant_id = b.variant_id
+  JOIN inventory.warehouse w ON w.tenant_id = b.tenant_id AND w.id = b.warehouse_id
+  LEFT JOIN inventory.cost_pool p ON b.consignment_agreement_id IS NULL
+                                  AND p.tenant_id = b.tenant_id AND p.company_id = b.company_id AND p.variant_id = b.variant_id
                                   AND (p.warehouse_id = b.warehouse_id OR p.warehouse_id IS NULL);
 
 -- دسترس‌پذیری بچ برای FEFO
@@ -2419,9 +2510,10 @@ LANGUAGE sql STABLE AS $$
   UNION ALL
   SELECT b.id, format('balance %s <> moves %s', b.qty, coalesce(m.q, 0))
     FROM inventory.stock_balance b
-    LEFT JOIN (SELECT warehouse_id, variant_id, batch_id, sum(qty_base) q FROM inventory.stock_move
-                WHERE company_id = p_company_id GROUP BY 1, 2, 3) m
+    LEFT JOIN (SELECT warehouse_id, variant_id, batch_id, consignment_agreement_id, sum(qty_base) q FROM inventory.stock_move
+                WHERE company_id = p_company_id GROUP BY 1, 2, 3, 4) m
       ON m.warehouse_id = b.warehouse_id AND m.variant_id = b.variant_id AND m.batch_id IS NOT DISTINCT FROM b.batch_id
+     AND m.consignment_agreement_id IS NOT DISTINCT FROM b.consignment_agreement_id
    WHERE b.company_id = p_company_id AND b.qty <> coalesce(m.q, 0)
   UNION ALL
   SELECT s.id, format('serial %s state %s disagrees with last move', s.serial_no, s.status)
@@ -2433,7 +2525,7 @@ LANGUAGE sql STABLE AS $$
   UNION ALL
   SELECT m.id, 'move has no current cost state'
     FROM inventory.stock_move m
-   WHERE m.company_id = p_company_id
+   WHERE m.company_id = p_company_id AND m.consignment_agreement_id IS NULL
      AND NOT EXISTS (SELECT 1 FROM inventory.move_cost_state c WHERE c.tenant_id = m.tenant_id AND c.move_id = m.id)
 $$;
 
@@ -2977,6 +3069,7 @@ CREATE TABLE IF NOT EXISTS sales.invoice_line (
   CONSTRAINT invoice_line_total CHECK (line_total = net_amount + vat_amount + other_tax_amount + other_levy_amount)
 );
 SELECT core.enable_tenant_rls('sales.invoice_line');
+ALTER TABLE sales.invoice_line ADD COLUMN IF NOT EXISTS consignment_agreement_id uuid;       -- مالکیت اعلام‌شدهٔ سطر (D4-3؛ §۲۲-ب)
 CREATE INDEX IF NOT EXISTS invoice_line_original_idx ON sales.invoice_line (tenant_id, original_line_id) WHERE original_line_id IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS invoice_line_pos_line_uq ON sales.invoice_line (tenant_id, pos_ticket_line_id) WHERE pos_ticket_line_id IS NOT NULL;
 
@@ -3527,13 +3620,16 @@ $$;
 CREATE OR REPLACE FUNCTION sales.invoice_gl_expected(p_inv sales.invoice) RETURNS jsonb
 LANGUAGE plpgsql STABLE AS $$
 DECLARE r numeric := p_inv.exchange_rate; bm smallint := inventory.company_minor(p_inv.company_id); a record; b record; prev sales.invoice;
+        v_res jsonb;
 BEGIN
+  -- سطرهای امانی مدل حق‌العملی (D4-3؛ INV-CSG-09) درآمد، تخفیف و مالیات فروشگاه نیستند: جدا می‌شوند و در sales.consignment_gl_part
+  -- به حساب واسط سهم امانت‌گذار و درآمد حق‌العمل می‌روند
   SELECT coalesce(sum(gross_amount) FILTER (WHERE line_kind = 'goods'), 0) AS g,
          coalesce(sum(gross_amount) FILTER (WHERE line_kind = 'service_charge'), 0) AS sc,
          coalesce(sum(net_amount) FILTER (WHERE line_kind = 'installment_markup'), 0) AS mk,
          coalesce(sum(discount_amount) FILTER (WHERE line_kind <> 'installment_markup'), 0) AS d, coalesce(sum(vat_amount), 0) AS v,
          coalesce(sum(other_tax_amount), 0) AS ot, coalesce(sum(other_levy_amount), 0) AS ol
-    INTO a FROM sales.invoice_line WHERE tenant_id = p_inv.tenant_id AND invoice_id = p_inv.id;
+    INTO a FROM sales.invoice_line WHERE tenant_id = p_inv.tenant_id AND invoice_id = p_inv.id AND NOT sales.is_agency_line(consignment_agreement_id);
   IF p_inv.doc_kind = 'correction' THEN
     SELECT * INTO prev FROM sales.invoice WHERE tenant_id = p_inv.tenant_id AND id = p_inv.supersedes_invoice_id;
     SELECT coalesce(sum(gross_amount) FILTER (WHERE line_kind = 'goods'), 0) AS g,
@@ -3541,24 +3637,26 @@ BEGIN
            coalesce(sum(net_amount) FILTER (WHERE line_kind = 'installment_markup'), 0) AS mk,
            coalesce(sum(discount_amount) FILTER (WHERE line_kind <> 'installment_markup'), 0) AS d, coalesce(sum(vat_amount), 0) AS v,
            coalesce(sum(other_tax_amount), 0) AS ot, coalesce(sum(other_levy_amount), 0) AS ol
-      INTO b FROM sales.invoice_line WHERE tenant_id = prev.tenant_id AND invoice_id = prev.id;
+      INTO b FROM sales.invoice_line WHERE tenant_id = prev.tenant_id AND invoice_id = prev.id AND NOT sales.is_agency_line(consignment_agreement_id);
     RETURN jsonb_build_object('sales.receivable', p_inv.total_base - prev.total_base, 'sales.returns', 0,
              'sales.revenue', -round((a.g - b.g) * r, bm), 'sales.service_charge', -round((a.sc - b.sc) * r, bm),
              'sales.installment_unearned', -round((a.mk - b.mk) * r, bm),
              'sales.discount', round((a.d - b.d) * r, bm), 'tax.vat_payable', -round((a.v - b.v) * r, bm),
              'tax.other_tax_payable', -round((a.ot - b.ot) * r, bm), 'tax.levy_payable', -round((a.ol - b.ol) * r, bm));
   ELSIF p_inv.doc_kind = 'return' THEN
-    RETURN jsonb_build_object('sales.receivable', -p_inv.total_base, 'sales.revenue', 0,
+    v_res := jsonb_build_object('sales.receivable', -p_inv.total_base, 'sales.revenue', 0,
              'sales.returns', round(a.g * r, bm), 'sales.service_charge', round(a.sc * r, bm),
              'sales.installment_unearned', round(a.mk * r, bm),
              'sales.discount', -round(a.d * r, bm), 'tax.vat_payable', round(a.v * r, bm),
              'tax.other_tax_payable', round(a.ot * r, bm), 'tax.levy_payable', round(a.ol * r, bm));
+    RETURN v_res || sales.consignment_gl_part(p_inv);
   END IF;
-  RETURN jsonb_build_object('sales.receivable', p_inv.total_base, 'sales.returns', 0,
+  v_res := jsonb_build_object('sales.receivable', p_inv.total_base, 'sales.returns', 0,
            'sales.revenue', -round(a.g * r, bm), 'sales.service_charge', -round(a.sc * r, bm),
            'sales.installment_unearned', -round(a.mk * r, bm),
            'sales.discount', round(a.d * r, bm), 'tax.vat_payable', -round(a.v * r, bm),
            'tax.other_tax_payable', -round(a.ot * r, bm), 'tax.levy_payable', -round(a.ol * r, bm));
+  RETURN v_res || sales.consignment_gl_part(p_inv);
 END $$;
 
 -- جمع و قرینهٔ نگاشت‌های کلید ← مبلغ
@@ -3635,6 +3733,8 @@ BEGIN
                   AND NOT EXISTS (SELECT 1 FROM inventory.stock_move r WHERE r.tenant_id = m.tenant_id AND r.reversal_of_move_id = m.id)) THEN
       PERFORM core.raise_hk('HK_SALES_CANCEL_STOCK', 'every stock move of a cancelled invoice must be reversed');
     END IF;
+    -- تعهد امانی هر حرکت برگشت‌خورده هم برگشت خورده است (D4-3؛ INV-CSG-07)
+    PERFORM inventory.assert_consignment_reversals(NEW.id);
     IF NEW.gl_mode = 'per_document' THEN
       PERFORM inventory.assert_gl_link(NEW.cancel_journal_id, 'sales', NEW.id);
       PERFORM inventory.assert_gl_link(NEW.gl_journal_id, 'sales', NEW.id, true);
@@ -3650,6 +3750,7 @@ BEGIN
         PERFORM inventory.assert_gl_amounts(NEW.cancel_journal_id, sales.gl_negate(sales.invoice_gl_expected(NEW)), v_tol);
         PERFORM inventory.assert_gl_link(NEW.cancel_stock_journal_id, 'inventory', NEW.id);
         PERFORM inventory.assert_stock_journal(NEW.cancel_stock_journal_id, ARRAY[NEW.id], true);
+        PERFORM inventory.assert_gl_amounts(NEW.cancel_stock_journal_id, inventory.consignment_gl_expected(ARRAY[NEW.id], true), 0);
       ELSIF NEW.cancel_journal_id IS NOT NULL OR NEW.cancel_stock_journal_id IS NOT NULL THEN
         PERFORM core.raise_hk('HK_SALES_BATCH_CANCEL_GL', 'an invoice of an open batch is simply left out of the batch journal');
       END IF;
@@ -3731,6 +3832,8 @@ BEGIN
     PERFORM inventory.assert_gl_amounts(NEW.gl_journal_id, sales.invoice_gl_expected(NEW), v_tol);
     PERFORM inventory.assert_gl_link(NEW.stock_journal_id, 'inventory', NEW.id);
     PERFORM inventory.assert_stock_journal(NEW.stock_journal_id, ARRAY[NEW.id]);
+    -- تعهد امانی مدل خرید-فروش و ارزش انتظامی در همان سند موجودی (D4-3؛ INV-CSG-08)
+    PERFORM inventory.assert_gl_amounts(NEW.stock_journal_id, inventory.consignment_gl_expected(ARRAY[NEW.id], false), 0);
   ELSIF NEW.gl_mode = 'batched' THEN
     -- FOR SHARE با UPDATE ثبت دسته تعارض دارد و وضعیت متعهدشده را دوباره می‌خواند (RV-COM-15)
     SELECT b.status INTO v_batch FROM sales.gl_batch b WHERE b.tenant_id = NEW.tenant_id AND b.id = NEW.gl_batch_id FOR SHARE;
@@ -3828,7 +3931,11 @@ BEGIN
                         AND o.source_line_id = x.original_line_id AND o.move_kind = 'sale_issue'))
                OR (m.valuation_rule = 'input' AND NOT EXISTS (
                      SELECT 1 FROM inventory.stock_move o WHERE o.tenant_id = m.tenant_id AND o.source_line_id = x.original_line_id
-                        AND o.move_kind = 'sale_issue' AND o.reversal_of_move_id IS NULL)))) THEN
+                        AND o.move_kind = 'sale_issue' AND o.reversal_of_move_id IS NULL))
+               -- کالای امانی (D4-3): بی‌بها؛ به همان قرارداد خروج سطر اصلی برمی‌گردد (سقف در sales.consignment_verify)
+               OR (m.valuation_rule = 'none' AND EXISTS (
+                     SELECT 1 FROM inventory.stock_move o WHERE o.tenant_id = m.tenant_id AND o.source_line_id = x.original_line_id
+                        AND o.move_kind = 'sale_issue' AND o.consignment_agreement_id = m.consignment_agreement_id)))) THEN
       PERFORM core.raise_hk('HK_SALES_RETURN_COST', 'a sales return restocks at the original issue cost (cost source = the sold line''s issue move)');
     END IF;
   ELSIF NEW.stock_mode = 'via_delivery' THEN
@@ -3850,6 +3957,8 @@ BEGIN
       END IF;
     END LOOP;
   END IF;
+  -- امانی (D4-3؛ INV-CSG-06..10): سطر و حرکت امانی، ردیف تعهد هر حرکت، سقف برگشت امانی، اصلاحی
+  PERFORM sales.consignment_verify(NEW);
   -- فروش آفلاین فقط از کانال صندوق و همان دستگاه (RV-COM-20)
   IF EXISTS (SELECT 1 FROM inventory.stock_move m WHERE m.tenant_id = NEW.tenant_id AND m.source_doc_id = NEW.id
                 AND m.origin = 'offline_device' AND (NEW.channel <> 'pos' OR m.device_id IS DISTINCT FROM NEW.device_id)) THEN
@@ -3962,6 +4071,8 @@ BEGIN
   PERFORM inventory.assert_gl_amounts(NEW.gl_journal_id, v_exp, v_tol * greatest(cardinality(v_ids), 1));
   PERFORM inventory.assert_gl_link(NEW.stock_journal_id, 'inventory', NEW.id);
   PERFORM inventory.assert_stock_journal(NEW.stock_journal_id, coalesce(v_ids, '{}'::uuid[]));
+  -- تعهد امانی و ارزش انتظامی فاکتورهای عضو در سند موجودی دسته (D4-3؛ INV-CSG-08)
+  PERFORM inventory.assert_gl_amounts(NEW.stock_journal_id, inventory.consignment_gl_expected(coalesce(v_ids, '{}'::uuid[]), false), 0);
   RETURN NULL;
 END $$;
 DROP TRIGGER IF EXISTS trg_gl_batch_verify ON sales.gl_batch;
@@ -4970,10 +5081,11 @@ BEGIN
     PERFORM core.raise_hk('HK_INV_COMPANY_NOT_FOUND', 'company not found in the current tenant');
   END IF;
   DELETE FROM inventory.stock_balance b WHERE b.tenant_id = v_t AND b.company_id = p_company_id;
-  INSERT INTO inventory.stock_balance (tenant_id, company_id, warehouse_id, item_id, variant_id, batch_id, qty, last_move_date)
-  SELECT v_t, m.company_id, m.warehouse_id, m.item_id, m.variant_id, m.batch_id, sum(m.qty_base), max(m.move_date)
+  INSERT INTO inventory.stock_balance (tenant_id, company_id, warehouse_id, item_id, variant_id, batch_id, consignment_agreement_id,
+                                       qty, last_move_date)
+  SELECT v_t, m.company_id, m.warehouse_id, m.item_id, m.variant_id, m.batch_id, m.consignment_agreement_id, sum(m.qty_base), max(m.move_date)
     FROM inventory.stock_move m WHERE m.tenant_id = v_t AND m.company_id = p_company_id
-   GROUP BY m.company_id, m.warehouse_id, m.item_id, m.variant_id, m.batch_id;
+   GROUP BY m.company_id, m.warehouse_id, m.item_id, m.variant_id, m.batch_id, m.consignment_agreement_id;
   SELECT min(m.move_date) AS d INTO v_first FROM inventory.stock_move m WHERE m.tenant_id = v_t AND m.company_id = p_company_id;
   INSERT INTO inventory.repost_run (tenant_id, company_id, trigger_reason, gl_floor_date)
   VALUES (v_t, p_company_id, 'integrity', coalesce(v_first.d, current_date)) RETURNING id INTO v_run;
@@ -5015,6 +5127,1111 @@ ALTER FUNCTION inventory.rebuild_derived(uuid) OWNER TO hk_inventory_definer;
 COMMENT ON FUNCTION inventory.rebuild_derived(uuid) IS 'HK_DEFINER_REVIEWED: 05-commerce §5-3; import hook / repair, RLS-bound to app.tenant_id';
 REVOKE ALL ON FUNCTION inventory.rebuild_derived(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION inventory.rebuild_derived(uuid) TO hk_app;
+
+-- =====================================================================
+-- ۲۲-ب. امانی — کالای امانی نزد ما (امانت‌گذار؛ consignment-in) و کالای ما نزد دیگران (امانت‌گیر؛ consignment-out)
+--       تصمیم مالک D4-3 (docs/00-decisions.md، دور چهارم): کالا مال امانت‌گذار است و فروشگاه پس از فروش سهم او را تسویه
+--       می‌کند؛ کالای امانی جزو دارایی و بهای موجودی فروشگاه نیست. سند: 05-commerce.md §۵-۱۸ (D-C33)، ناورداها INV-CSG-01..16.
+--   * قرارداد (consignment_agreement + سطر تاریخ‌دار هر variant): جهت، مدل مالیاتی (خرید-فروش/حق‌العملی)، مبنای قیمت (بهای
+--     توافقی یا درصد حق‌العمل از خالص فروش)، دورهٔ تسویه، قاعدهٔ برگشت، تحمل‌کنندهٔ کسری، ردیابی انتظامی.
+--   * بُعد مالکیت در دفتر موجودی: stock_move.consignment_agreement_id (NULL = مال خود فروشگاه). حرکت امانی استخر، لایهٔ ارزش،
+--     حساب موجودی و بهای تمام‌شدهٔ میانگین/FIFO ندارد (valuation_rule = 'none')؛ موجودی جاری کلید مالکیت دارد.
+--   * سند امانی (رسید، برگشت به امانت‌گذار، تعدیل/کسری، انتقال) و ردیف تعهد (consignment_entry، فقط‌افزودنی) برای هر حرکت
+--     امانی فروش، برگشت از فروش و کسری به عهدهٔ نگه‌دارنده؛ صورت‌حساب تسویه (purchase) ردیف‌های تعهد را به قلم پرداختنی
+--     تأمین‌کننده تبدیل می‌کند؛ گزارش فروش امانت‌گیر (sales) فاکتور فروش به امانت‌گیر را می‌سازد.
+-- =====================================================================
+
+-- ---------- قرارداد امانی ----------
+CREATE TABLE IF NOT EXISTS inventory.consignment_agreement (
+  tenant_id             uuid NOT NULL REFERENCES core.tenant(id),
+  id                    uuid NOT NULL DEFAULT uuidv7(),
+  company_id            uuid NOT NULL,
+  direction             text NOT NULL CHECK (direction IN ('in','out')),      -- in: کالای امانی نزد ما؛ out: کالای ما نزد امانت‌گیر
+  party_id              uuid NOT NULL,                                        -- امانت‌گذار (in) یا امانت‌گیر (out)
+  code                  text NOT NULL CHECK (code ~ '^[A-Za-z0-9][A-Za-z0-9._/-]{0,39}$'),
+  title                 text CHECK (title = core.fa_normalize_text(title) AND char_length(title) BETWEEN 1 AND 200),
+  status                text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','active','suspended','closed')),
+  valid_from            date NOT NULL,
+  valid_to              date,
+  -- principal: فروشگاه به نام خود می‌فروشد و امانت‌گذار به فروشگاه صورتحساب می‌دهد (پیش‌فرض)؛ agency: حق‌العمل‌کاری (⚠ مشاور)
+  tax_model             text NOT NULL DEFAULT 'principal' CHECK (tax_model IN ('principal','agency')),
+  pricing_basis         text NOT NULL DEFAULT 'agreed_cost' CHECK (pricing_basis IN ('agreed_cost','commission')),   -- پیش‌فرض سطرها
+  commission_percent    numeric(9,6) CHECK (commission_percent >= 0 AND commission_percent < 100),
+  currency              char(3) NOT NULL REFERENCES ref.currency(code),
+  settlement_period     text NOT NULL DEFAULT 'monthly' CHECK (settlement_period IN ('weekly','biweekly','monthly','quarterly','on_demand')),
+  payment_days          smallint NOT NULL DEFAULT 0 CHECK (payment_days BETWEEN 0 AND 365),
+  return_policy         text NOT NULL DEFAULT 'any_time' CHECK (return_policy IN ('any_time','period_end','not_allowed')),
+  -- کسری انبارگردانی: holder = نگه‌دارنده (فروشگاه برای in، امانت‌گیر برای out) می‌پردازد؛ owner = مالک کالا تحمل می‌کند
+  shrinkage_bearer      text NOT NULL DEFAULT 'holder' CHECK (shrinkage_bearer IN ('holder','owner')),
+  memo_tracking         boolean NOT NULL DEFAULT false,                       -- ثبت انتظامی (۸۱۰۳/۸۲۰۳) به ارزش مرجع
+  warehouse_id          uuid,                                                 -- out: انبار امانت‌گیر (kind=consignee)؛ in: انبار پیش‌فرض دریافت
+  moadian_contract_uid  text CHECK (moadian_contract_uid ~ '^[0-9A-Za-z-]{4,64}$'),   -- ⚠ شناسهٔ یکتای قرارداد حق‌العمل‌کاری در کارپوشه
+  notes                 text CHECK (notes = core.fa_normalize_text(notes)),
+  activated_at          timestamptz,
+  activated_by          uuid,
+  closed_at             timestamptz,
+  created_by            uuid,
+  created_at            timestamptz NOT NULL DEFAULT now(),
+  updated_at            timestamptz NOT NULL DEFAULT now(),
+  row_version           integer NOT NULL DEFAULT 1,
+  PRIMARY KEY (id),
+  UNIQUE (tenant_id, id),
+  UNIQUE (tenant_id, company_id, id),
+  UNIQUE (tenant_id, company_id, code),
+  FOREIGN KEY (tenant_id, company_id) REFERENCES core.company(tenant_id, id),
+  FOREIGN KEY (tenant_id, party_id) REFERENCES parties.party(tenant_id, id),
+  FOREIGN KEY (tenant_id, company_id, warehouse_id) REFERENCES inventory.warehouse(tenant_id, company_id, id),
+  FOREIGN KEY (tenant_id, activated_by) REFERENCES core.tenant_membership(tenant_id, user_id),
+  FOREIGN KEY (tenant_id, created_by) REFERENCES core.tenant_membership(tenant_id, user_id),
+  CONSTRAINT consign_agreement_validity CHECK (valid_to IS NULL OR valid_to >= valid_from),
+  CONSTRAINT consign_agreement_basis CHECK ((pricing_basis = 'commission') = (commission_percent IS NOT NULL)),
+  CONSTRAINT consign_agreement_agency CHECK (tax_model <> 'agency' OR pricing_basis = 'commission'),
+  CONSTRAINT consign_agreement_out_shape CHECK ((direction = 'in' OR warehouse_id IS NOT NULL) AND (direction = 'in' OR NOT memo_tracking)),
+  -- حق‌العمل‌کاری نزد ما: صورتحساب مؤدیان شناسهٔ قرارداد ثبت‌شده در کارپوشه را می‌خواهد (⚠ پژوهش §۵-۱۸؛ مشاور مالیاتی)
+  CONSTRAINT consign_agreement_agency_uid CHECK (status = 'draft' OR tax_model <> 'agency' OR direction <> 'in' OR moadian_contract_uid IS NOT NULL),
+  CONSTRAINT consign_agreement_activation CHECK ((status = 'draft') = (activated_at IS NULL)),
+  CONSTRAINT consign_agreement_closed CHECK ((status = 'closed') = (closed_at IS NOT NULL))
+);
+SELECT core.enable_tenant_rls('inventory.consignment_agreement');
+CREATE INDEX IF NOT EXISTS consign_agreement_party_idx ON inventory.consignment_agreement (tenant_id, company_id, party_id, direction, status);
+
+-- سطر قرارداد: شرایط هر variant از تاریخ مؤثر (نسخهٔ تازه = سطر تازه با تاریخ بعدی؛ سطر پس از درج فقط غیرفعال می‌شود)
+CREATE TABLE IF NOT EXISTS inventory.consignment_agreement_line (
+  tenant_id           uuid NOT NULL REFERENCES core.tenant(id),
+  id                  uuid NOT NULL DEFAULT uuidv7(),
+  agreement_id        uuid NOT NULL,
+  item_id             uuid NOT NULL,
+  variant_id          uuid NOT NULL,
+  effective_from      date NOT NULL,
+  pricing_basis       text NOT NULL CHECK (pricing_basis IN ('agreed_cost','commission')),
+  agreed_unit_cost    core.rate CHECK (agreed_unit_cost >= 0),        -- هر واحد پایه به ارز قرارداد؛ out: قیمت توافقی فروش به امانت‌گیر
+  commission_percent  numeric(9,6) CHECK (commission_percent >= 0 AND commission_percent < 100),
+  reference_price     core.rate CHECK (reference_price >= 0),         -- قیمت فروش پیشنهادی امانت‌گذار (ارزش انتظامی و کسری کمیسیونی)
+  is_active           boolean NOT NULL DEFAULT true,
+  created_at          timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (id),
+  UNIQUE (tenant_id, id),
+  UNIQUE (tenant_id, agreement_id, id),
+  UNIQUE (tenant_id, agreement_id, variant_id, effective_from),
+  FOREIGN KEY (tenant_id, agreement_id) REFERENCES inventory.consignment_agreement(tenant_id, id) ON DELETE CASCADE,
+  FOREIGN KEY (tenant_id, item_id, variant_id) REFERENCES catalog.item_variant(tenant_id, item_id, id),
+  CONSTRAINT consign_line_basis CHECK ((pricing_basis = 'agreed_cost') = (agreed_unit_cost IS NOT NULL)
+                                       AND (pricing_basis = 'commission') = (commission_percent IS NOT NULL))
+);
+SELECT core.enable_tenant_rls('inventory.consignment_agreement_line');
+CREATE INDEX IF NOT EXISTS consign_line_variant_idx ON inventory.consignment_agreement_line (tenant_id, variant_id, effective_from);
+
+-- ---------- بُعد مالکیت روی جدول‌های موجود (ارتقای امن و idempotent؛ ستون‌ها کنار CREATE TABLE هر جدول افزوده می‌شوند) ----------
+-- انبار امانت‌گیر (out): کالای خودمان نزد عامل؛ همیشه block؛ شخص امانت‌گیر
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'inventory.warehouse'::regclass AND conname = 'warehouse_kind_check'
+                    AND pg_get_constraintdef(oid) LIKE '%consignee%') THEN
+    ALTER TABLE inventory.warehouse DROP CONSTRAINT IF EXISTS warehouse_kind_check;
+    ALTER TABLE inventory.warehouse ADD CONSTRAINT warehouse_kind_check CHECK (kind IN ('standard','transit','consignee'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'inventory.warehouse'::regclass AND conname = 'warehouse_consignee_shape') THEN
+    ALTER TABLE inventory.warehouse ADD CONSTRAINT warehouse_consignee_shape
+      CHECK ((kind = 'consignee') = (consignee_party_id IS NOT NULL) AND (kind <> 'consignee' OR negative_policy = 'block'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'inventory.warehouse'::regclass AND conname = 'warehouse_consignee_party_fk') THEN
+    ALTER TABLE inventory.warehouse ADD CONSTRAINT warehouse_consignee_party_fk
+      FOREIGN KEY (tenant_id, consignee_party_id) REFERENCES parties.party(tenant_id, id);
+  END IF;
+END $$;
+
+-- حرکت: مالکیت = قرارداد ورودی (NULL = مال فروشگاه)؛ حرکت امانی بی‌استخر، بی‌قاعدهٔ ارزیابی (none) و بی‌حساب GL
+ALTER TABLE inventory.stock_move ALTER COLUMN pool_id DROP NOT NULL;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'inventory.stock_move'::regclass AND conname = 'stock_move_move_kind_check'
+                    AND pg_get_constraintdef(oid) LIKE '%consign_receipt%') THEN
+    ALTER TABLE inventory.stock_move DROP CONSTRAINT IF EXISTS stock_move_move_kind_check;
+    ALTER TABLE inventory.stock_move ADD CONSTRAINT stock_move_move_kind_check CHECK (move_kind IN (
+      'receipt','purchase_return','sale_issue','sale_return','transfer_out','transfer_in','adjust_in','adjust_out','production_in',
+      'production_out','backflush','consumption','waste','opening','consign_receipt','consign_return'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'inventory.stock_move'::regclass AND conname = 'stock_move_valuation_rule_check'
+                    AND pg_get_constraintdef(oid) LIKE '%''none''%') THEN
+    ALTER TABLE inventory.stock_move DROP CONSTRAINT IF EXISTS stock_move_valuation_rule_check;
+    ALTER TABLE inventory.stock_move ADD CONSTRAINT stock_move_valuation_rule_check
+      CHECK (valuation_rule IN ('input','pool_out','pool_in','source','reverse','components','none'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'inventory.stock_move'::regclass AND conname = 'stock_move_consignment_rule') THEN
+    -- INV-CSG-01: حرکت امانی (جز برگشتِ برگشت‌خورده‌ها) none و حرکت خود فروشگاه هرگز none؛ استخر فقط برای کالای خود فروشگاه
+    ALTER TABLE inventory.stock_move ADD CONSTRAINT stock_move_consignment_rule
+      CHECK ((valuation_rule = 'none') = (consignment_agreement_id IS NOT NULL AND reversal_of_move_id IS NULL)
+             AND (pool_id IS NULL) = (consignment_agreement_id IS NOT NULL));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'inventory.stock_move'::regclass AND conname = 'stock_move_consignment_no_value') THEN
+    ALTER TABLE inventory.stock_move ADD CONSTRAINT stock_move_consignment_no_value
+      CHECK ((consignment_agreement_id IS NULL OR (asset_account_id IS NULL AND contra_posting_key IS NULL AND input_value IS NULL
+                                                   AND input_unit_cost IS NULL AND cost_source_move_id IS NULL AND cost_group_id IS NULL))
+             AND (move_kind NOT IN ('consign_receipt','consign_return') OR consignment_agreement_id IS NOT NULL));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'inventory.stock_move'::regclass AND conname = 'stock_move_consignment_agreement_fk') THEN
+    ALTER TABLE inventory.stock_move ADD CONSTRAINT stock_move_consignment_agreement_fk
+      FOREIGN KEY (tenant_id, company_id, consignment_agreement_id) REFERENCES inventory.consignment_agreement(tenant_id, company_id, id);
+  END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS stock_move_consignment_idx ON inventory.stock_move (tenant_id, consignment_agreement_id, variant_id, move_date)
+  WHERE consignment_agreement_id IS NOT NULL;
+
+-- موجودی جاری: کلید (انبار، SKU، بچ، مالکیت)
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'inventory.stock_balance'::regclass
+                AND conname = 'stock_balance_tenant_id_warehouse_id_variant_id_batch_id_key') THEN
+    ALTER TABLE inventory.stock_balance DROP CONSTRAINT stock_balance_tenant_id_warehouse_id_variant_id_batch_id_key;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'inventory.stock_balance'::regclass AND conname = 'stock_balance_key') THEN
+    ALTER TABLE inventory.stock_balance ADD CONSTRAINT stock_balance_key
+      UNIQUE NULLS NOT DISTINCT (tenant_id, warehouse_id, variant_id, batch_id, consignment_agreement_id);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'inventory.stock_balance'::regclass AND conname = 'stock_balance_consignment_agreement_fk') THEN
+    ALTER TABLE inventory.stock_balance ADD CONSTRAINT stock_balance_consignment_agreement_fk
+      FOREIGN KEY (tenant_id, company_id, consignment_agreement_id) REFERENCES inventory.consignment_agreement(tenant_id, company_id, id);
+  END IF;
+END $$;
+
+-- سطر فاکتور: مالکیتی که هنگام قیمت‌گذاری/صدور معلوم است (variant «فقط امانی»؛ اجباری برای قرارداد حق‌العملی؛ INV-CSG-06)
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'sales.invoice_line'::regclass AND conname = 'invoice_line_consignment_agreement_fk') THEN
+    ALTER TABLE sales.invoice_line ADD CONSTRAINT invoice_line_consignment_agreement_fk
+      FOREIGN KEY (tenant_id, consignment_agreement_id) REFERENCES inventory.consignment_agreement(tenant_id, id);
+  END IF;
+END $$;
+
+-- ---------- سند امانی: رسید از امانت‌گذار، برگشت به امانت‌گذار، تعدیل/کسری، انتقال بین انبارهای خودمان ----------
+CREATE TABLE IF NOT EXISTS inventory.consignment_doc (
+  tenant_id          uuid NOT NULL REFERENCES core.tenant(id),
+  id                 uuid NOT NULL DEFAULT uuidv7(),
+  company_id         uuid NOT NULL,
+  branch_id          uuid,
+  agreement_id       uuid NOT NULL,
+  doc_type           text NOT NULL CHECK (doc_type IN ('receipt','return','adjustment','transfer')),
+  status             text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','posted','cancelled')),
+  doc_date           date NOT NULL,
+  number_issued_id   uuid,
+  doc_no             text CHECK (char_length(doc_no) BETWEEN 1 AND 100),
+  warehouse_id       uuid NOT NULL,
+  to_warehouse_id    uuid,
+  origin             text NOT NULL DEFAULT 'online' CHECK (origin IN ('online','migration')),   -- migration: افتتاحیهٔ کالای امانی
+  consignor_ref      text CHECK (char_length(consignor_ref) BETWEEN 1 AND 100),               -- شمارهٔ حواله/بارنامهٔ امانت‌گذار
+  count_session_id   uuid,
+  reason_code        text CHECK (reason_code ~ '^[a-z][a-z0-9_]{1,40}$'),
+  gl_journal_id      uuid,          -- سند انتظامی و تعهد کسری (source_module='inventory')؛ فقط اگر مبلغی هست
+  cancel_journal_id  uuid,
+  description        text CHECK (description = core.fa_normalize_text(description)),
+  posted_by          uuid,
+  posted_at          timestamptz,
+  cancelled_by       uuid,
+  cancelled_at       timestamptz,
+  cancel_reason      text,
+  created_by         uuid,
+  created_at         timestamptz NOT NULL DEFAULT now(),
+  updated_at         timestamptz NOT NULL DEFAULT now(),
+  row_version        integer NOT NULL DEFAULT 1,
+  PRIMARY KEY (id),
+  UNIQUE (tenant_id, id),
+  UNIQUE (tenant_id, company_id, id),
+  UNIQUE (tenant_id, number_issued_id),
+  FOREIGN KEY (tenant_id, company_id, agreement_id) REFERENCES inventory.consignment_agreement(tenant_id, company_id, id),
+  FOREIGN KEY (tenant_id, company_id, branch_id) REFERENCES core.branch(tenant_id, company_id, id),
+  FOREIGN KEY (tenant_id, company_id, warehouse_id) REFERENCES inventory.warehouse(tenant_id, company_id, id),
+  FOREIGN KEY (tenant_id, company_id, to_warehouse_id) REFERENCES inventory.warehouse(tenant_id, company_id, id),
+  FOREIGN KEY (tenant_id, number_issued_id) REFERENCES core.number_issued(tenant_id, id),
+  FOREIGN KEY (tenant_id, company_id, count_session_id) REFERENCES inventory.count_session(tenant_id, company_id, id),
+  FOREIGN KEY (tenant_id, company_id, gl_journal_id) REFERENCES ledger.journal(tenant_id, company_id, id),
+  FOREIGN KEY (tenant_id, company_id, cancel_journal_id) REFERENCES ledger.journal(tenant_id, company_id, id),
+  FOREIGN KEY (tenant_id, posted_by) REFERENCES core.tenant_membership(tenant_id, user_id),
+  FOREIGN KEY (tenant_id, cancelled_by) REFERENCES core.tenant_membership(tenant_id, user_id),
+  FOREIGN KEY (tenant_id, created_by) REFERENCES core.tenant_membership(tenant_id, user_id),
+  CONSTRAINT consign_doc_number CHECK ((status <> 'draft') = (number_issued_id IS NOT NULL AND doc_no IS NOT NULL AND posted_at IS NOT NULL)),
+  CONSTRAINT consign_doc_cancel CHECK ((status = 'cancelled') = (cancelled_at IS NOT NULL AND cancel_reason IS NOT NULL)
+                                       AND (status <> 'cancelled' OR gl_journal_id IS NULL OR cancel_journal_id IS NOT NULL)),
+  CONSTRAINT consign_doc_transfer CHECK ((doc_type = 'transfer') = (to_warehouse_id IS NOT NULL)
+                                         AND (to_warehouse_id IS NULL OR to_warehouse_id <> warehouse_id)),
+  CONSTRAINT consign_doc_migration CHECK (origin = 'online' OR doc_type = 'receipt')
+);
+SELECT core.enable_tenant_rls('inventory.consignment_doc');
+CREATE INDEX IF NOT EXISTS consign_doc_agreement_idx ON inventory.consignment_doc (tenant_id, agreement_id, doc_date);
+
+CREATE TABLE IF NOT EXISTS inventory.consignment_doc_line (
+  tenant_id     uuid NOT NULL REFERENCES core.tenant(id),
+  id            uuid NOT NULL DEFAULT uuidv7(),
+  doc_id        uuid NOT NULL,
+  line_no       integer NOT NULL CHECK (line_no BETWEEN 1 AND 100000),
+  item_id       uuid NOT NULL,
+  variant_id    uuid NOT NULL,
+  uom_id        uuid NOT NULL,
+  qty           core.qty NOT NULL CHECK (qty > 0),
+  qty_base      core.qty NOT NULL CHECK (qty_base > 0),
+  direction     text NOT NULL CHECK (direction IN ('in','out')),     -- رسید in؛ برگشت و انتقال out؛ تعدیل هر دو
+  batch_id      uuid,
+  bundle_id     uuid,
+  reason_code   text CHECK (reason_code ~ '^[a-z][a-z0-9_]{1,40}$'),
+  description   text CHECK (description = core.fa_normalize_text(description)),
+  PRIMARY KEY (id),
+  UNIQUE (tenant_id, id),
+  UNIQUE (tenant_id, doc_id, line_no),
+  FOREIGN KEY (tenant_id, doc_id) REFERENCES inventory.consignment_doc(tenant_id, id) ON DELETE CASCADE,
+  FOREIGN KEY (tenant_id, item_id, variant_id) REFERENCES catalog.item_variant(tenant_id, item_id, id),
+  FOREIGN KEY (tenant_id, item_id, uom_id) REFERENCES catalog.item_uom(tenant_id, item_id, uom_id),
+  FOREIGN KEY (tenant_id, item_id, batch_id) REFERENCES inventory.batch(tenant_id, item_id, id),
+  FOREIGN KEY (tenant_id, bundle_id) REFERENCES inventory.tracking_bundle(tenant_id, id)
+);
+SELECT core.enable_tenant_rls('inventory.consignment_doc_line');
+
+-- ---------- ردیف تعهد به امانت‌گذار (فقط‌افزودنی): یکی برای هر حرکت امانی فروش، برگشت از فروش یا کسری به عهدهٔ نگه‌دارنده ----------
+-- مبالغ به ارز پایه و علامت‌دار (فروش مثبت، برگشت و برگشتِ ابطال منفی). liability_base = بدهی به امانت‌گذار پیش از مالیات صورتحساب
+-- او (مدل خرید-فروش: بهای توافقی × مقدار یا خالص فروش منهای حق‌العمل)؛ در مدل حق‌العملی سهم امانت‌گذار = خالص + مالیات − حق‌العمل.
+CREATE TABLE IF NOT EXISTS inventory.consignment_entry (
+  tenant_id             uuid NOT NULL REFERENCES core.tenant(id),
+  id                    uuid NOT NULL DEFAULT uuidv7(),
+  company_id            uuid NOT NULL,
+  agreement_id          uuid NOT NULL,
+  agreement_line_id     uuid NOT NULL,
+  party_id              uuid NOT NULL,
+  entry_kind            text NOT NULL CHECK (entry_kind IN ('sale','sale_return','shrinkage')),
+  move_id               uuid NOT NULL,
+  reversal_of_entry_id  uuid,
+  entry_date            date NOT NULL,
+  qty_base              core.qty NOT NULL CHECK (qty_base <> 0),
+  sale_net_base         core.amount NOT NULL DEFAULT 0,
+  sale_tax_base         core.amount NOT NULL DEFAULT 0,
+  commission_base       core.amount NOT NULL DEFAULT 0,
+  liability_base        core.amount NOT NULL,
+  source_module         text NOT NULL CHECK (source_module ~ '^[a-z][a-z0-9_]{1,30}$'),
+  source_doc_type       text NOT NULL CHECK (source_doc_type ~ '^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$'),
+  source_doc_id         uuid NOT NULL,
+  source_line_id        uuid,
+  created_at            timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (id),
+  UNIQUE (tenant_id, id),
+  UNIQUE (tenant_id, move_id),
+  FOREIGN KEY (tenant_id, company_id, agreement_id) REFERENCES inventory.consignment_agreement(tenant_id, company_id, id),
+  FOREIGN KEY (tenant_id, agreement_id, agreement_line_id) REFERENCES inventory.consignment_agreement_line(tenant_id, agreement_id, id),
+  FOREIGN KEY (tenant_id, party_id) REFERENCES parties.party(tenant_id, id),
+  FOREIGN KEY (tenant_id, company_id, move_id) REFERENCES inventory.stock_move(tenant_id, company_id, id),
+  FOREIGN KEY (tenant_id, reversal_of_entry_id) REFERENCES inventory.consignment_entry(tenant_id, id),
+  CONSTRAINT consign_entry_shrinkage CHECK (entry_kind <> 'shrinkage' OR (sale_net_base = 0 AND sale_tax_base = 0 AND commission_base = 0))
+);
+SELECT core.enable_tenant_rls('inventory.consignment_entry');
+SELECT core.make_append_only('inventory.consignment_entry');
+CREATE UNIQUE INDEX IF NOT EXISTS consign_entry_one_reversal ON inventory.consignment_entry (tenant_id, reversal_of_entry_id)
+  WHERE reversal_of_entry_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS consign_entry_doc_idx ON inventory.consignment_entry (tenant_id, source_doc_id);
+CREATE INDEX IF NOT EXISTS consign_entry_agreement_idx ON inventory.consignment_entry (tenant_id, agreement_id, entry_date);
+CREATE INDEX IF NOT EXISTS consign_entry_line_idx ON inventory.consignment_entry (tenant_id, source_line_id) WHERE source_line_id IS NOT NULL;
+
+-- ---------- توابع کمکی امانی ----------
+-- سطر مؤثر قرارداد برای یک variant در یک تاریخ (آخرین effective_from ≤ تاریخ؛ فعال یا غیرفعال: مبالغ همیشه از همان سطر)
+CREATE OR REPLACE FUNCTION inventory.consignment_line_on(p_agreement_id uuid, p_variant_id uuid, p_date date)
+RETURNS inventory.consignment_agreement_line
+LANGUAGE sql STABLE AS $$
+  SELECT l.* FROM inventory.consignment_agreement_line l
+   WHERE l.agreement_id = p_agreement_id AND l.variant_id = p_variant_id AND l.effective_from <= p_date
+   ORDER BY l.effective_from DESC LIMIT 1
+$$;
+
+-- ارزش انتظامی هر واحد (بهای توافقی؛ در مبنای کمیسیونی قیمت مرجع) و ارزش تسویهٔ هر واحد کسری (بهای توافقی؛ در مبنای
+-- کمیسیونی قیمت مرجع منهای حق‌العمل)
+CREATE OR REPLACE FUNCTION inventory.consignment_memo_unit(l inventory.consignment_agreement_line) RETURNS numeric
+LANGUAGE sql IMMUTABLE AS $$
+  SELECT coalesce(CASE l.pricing_basis WHEN 'agreed_cost' THEN l.agreed_unit_cost ELSE l.reference_price END, 0)
+$$;
+CREATE OR REPLACE FUNCTION inventory.consignment_settle_unit(l inventory.consignment_agreement_line) RETURNS numeric
+LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE l.pricing_basis WHEN 'agreed_cost' THEN l.agreed_unit_cost
+              ELSE round(coalesce(l.reference_price, 0) * (100 - l.commission_percent) / 100, 6) END
+$$;
+
+-- مبالغ GL امانی سند(ها) به تفکیک کلید (D4-3؛ INV-CSG-08): تعهد مدل خرید-فروش (بد بهای تمام‌شدهٔ کالای امانی / بس بدهی کالای امانی
+-- فروش‌رفته)، کسری به عهدهٔ نگه‌دارنده (بد کسری / بس همان بدهی) و ارزش انتظامی حرکت‌های قراردادهای دارای ردیابی انتظامی. مدل
+-- حق‌العملی در سند فروش است (sales.consignment_gl_part). p_reversals: فقط ردیف‌ها و حرکت‌های برگشت (ابطال).
+CREATE OR REPLACE FUNCTION inventory.consignment_gl_expected(p_doc_ids uuid[], p_reversals boolean) RETURNS jsonb
+LANGUAGE sql STABLE AS $$
+  WITH e AS (
+    SELECT x.entry_kind, x.liability_base, a.tax_model
+      FROM inventory.consignment_entry x
+      JOIN inventory.consignment_agreement a ON a.tenant_id = x.tenant_id AND a.id = x.agreement_id
+     WHERE x.source_doc_id = ANY (p_doc_ids) AND (x.reversal_of_entry_id IS NOT NULL) = p_reversals),
+  m AS (
+    SELECT sign(s.qty_base) * round(abs(s.qty_base) * inventory.consignment_memo_unit(
+             inventory.consignment_line_on(s.consignment_agreement_id, s.variant_id, s.move_date)), inventory.company_minor(s.company_id)) AS v
+      FROM inventory.stock_move s
+      JOIN inventory.consignment_agreement a ON a.tenant_id = s.tenant_id AND a.id = s.consignment_agreement_id AND a.memo_tracking
+     WHERE s.source_doc_id = ANY (p_doc_ids) AND (s.reversal_of_move_id IS NOT NULL) = p_reversals
+       AND s.move_kind NOT IN ('transfer_out','transfer_in'))
+  SELECT jsonb_build_object(
+    'inventory.consignment_cogs',      coalesce((SELECT sum(liability_base) FROM e WHERE entry_kind <> 'shrinkage' AND tax_model = 'principal'), 0),
+    'inventory.consignment_shrinkage', coalesce((SELECT sum(liability_base) FROM e WHERE entry_kind = 'shrinkage'), 0),
+    'inventory.consignment_accrued',  -coalesce((SELECT sum(liability_base) FROM e WHERE entry_kind = 'shrinkage' OR tax_model = 'principal'), 0),
+    'inventory.consigned_in_memo',        coalesce((SELECT sum(v) FROM m), 0),
+    'inventory.consigned_in_memo_contra', -coalesce((SELECT sum(v) FROM m), 0))
+$$;
+
+-- ابطال: هر ردیف تعهدِ سند برگشت خورده باشد (INV-CSG-07)
+CREATE OR REPLACE FUNCTION inventory.assert_consignment_reversals(p_doc_id uuid) RETURNS void
+LANGUAGE plpgsql STABLE AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM inventory.consignment_entry e
+              WHERE e.source_doc_id = p_doc_id AND e.reversal_of_entry_id IS NULL
+                AND NOT EXISTS (SELECT 1 FROM inventory.consignment_entry r WHERE r.tenant_id = e.tenant_id AND r.reversal_of_entry_id = e.id)) THEN
+    PERFORM core.raise_hk('HK_INV_CONSIGN_ENTRY_REVERSAL', 'every consignment liability entry of a cancelled document must be reversed');
+  END IF;
+END $$;
+
+-- ---------- نگهبان‌های قرارداد ----------
+-- draft → active ↔ suspended → closed؛ پس از پیش‌نویس شرایط مالی، طرف، جهت و انبار ثابت‌اند (نسخهٔ تازه = سطر یا قرارداد تازه)؛
+-- طرف نقش فعال امانت‌گذار/امانت‌گیر همان شرکت را دارد؛ انبار قرارداد خروجی انبار امانت‌گیر همان شخص است؛ بستن قرارداد ورودی
+-- فقط با موجودی امانی صفر (تسویهٔ ردیف‌ها را صورت‌حساب‌ها نشان می‌دهند).
+CREATE OR REPLACE FUNCTION inventory.consignment_agreement_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE v_changed text[];
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF OLD.status <> 'draft' THEN
+      PERFORM core.raise_hk('HK_INV_CONSIGN_AGREEMENT', 'only a draft consignment agreement can be deleted');
+    END IF;
+    RETURN OLD;
+  END IF;
+  IF TG_OP = 'INSERT' AND NEW.status <> 'draft' THEN
+    PERFORM core.raise_hk('HK_INV_CONSIGN_AGREEMENT', 'a consignment agreement starts as draft');
+  END IF;
+  IF TG_OP = 'UPDATE' THEN
+    IF NEW.status <> OLD.status AND NOT ((OLD.status, NEW.status) IN (('draft','active'),('active','suspended'),('suspended','active'),
+                                                                      ('active','closed'),('suspended','closed'),('draft','closed'))) THEN
+      PERFORM core.raise_hk('HK_INV_CONSIGN_AGREEMENT', format('%s → %s is not allowed', OLD.status, NEW.status));
+    END IF;
+    v_changed := inventory.changed_columns(to_jsonb(OLD), to_jsonb(NEW));
+    IF OLD.status <> 'draft' AND NOT (v_changed <@ ARRAY['status','valid_to','settlement_period','payment_days','return_policy','title','notes',
+                                                         'closed_at','updated_at','row_version']) THEN
+      PERFORM core.raise_hk('HK_INV_CONSIGN_AGREEMENT',
+        format('cannot change %s of a non-draft agreement (new terms = a new agreement line or agreement)', array_to_string(v_changed, ',')));
+    END IF;
+    IF NEW.status = 'closed' AND OLD.status <> 'closed'
+       AND EXISTS (SELECT 1 FROM inventory.stock_balance b WHERE b.tenant_id = NEW.tenant_id AND b.consignment_agreement_id = NEW.id AND b.qty <> 0) THEN
+      PERFORM core.raise_hk('HK_INV_CONSIGN_AGREEMENT_CLOSE', 'return or settle every consigned unit before closing the agreement');
+    END IF;
+  END IF;
+  IF (TG_OP = 'INSERT' OR NEW.party_id <> OLD.party_id OR NEW.status <> OLD.status)
+     AND NOT EXISTS (SELECT 1 FROM parties.party_role r
+                      WHERE r.tenant_id = NEW.tenant_id AND r.party_id = NEW.party_id AND r.is_active
+                        AND r.role = CASE NEW.direction WHEN 'in' THEN 'consignor' ELSE 'consignee' END
+                        AND (r.company_id IS NULL OR r.company_id = NEW.company_id)) THEN
+    PERFORM core.raise_hk('HK_INV_CONSIGN_PARTY_ROLE',
+      format('party needs an active %s role in this company', CASE NEW.direction WHEN 'in' THEN 'consignor' ELSE 'consignee' END));
+  END IF;
+  IF NEW.direction = 'out' AND NOT EXISTS (SELECT 1 FROM inventory.warehouse w WHERE w.tenant_id = NEW.tenant_id AND w.id = NEW.warehouse_id
+                                               AND w.kind = 'consignee' AND w.consignee_party_id = NEW.party_id) THEN
+    PERFORM core.raise_hk('HK_INV_CONSIGN_WAREHOUSE', 'an outbound agreement places goods in the consignee warehouse of the same party');
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS trg_consign_agreement_guard ON inventory.consignment_agreement;
+CREATE TRIGGER trg_consign_agreement_guard BEFORE INSERT OR UPDATE OR DELETE ON inventory.consignment_agreement
+  FOR EACH ROW EXECUTE FUNCTION inventory.consignment_agreement_guard();
+
+-- سطر: فقط در قرارداد بسته‌نشده؛ ورودی فقط برای variant واجد شرایط (catalog.item_variant.consignment_policy)؛ حق‌العملی فقط variant
+-- «فقط امانی» با یک قرارداد حق‌العملی زنده و فقط مبنای کمیسیونی؛ پس از درج فقط غیرفعال‌شدن؛ حذف فقط در پیش‌نویس.
+CREATE OR REPLACE FUNCTION inventory.consignment_line_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE a inventory.consignment_agreement; v_policy text;
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    SELECT * INTO a FROM inventory.consignment_agreement x WHERE x.tenant_id = OLD.tenant_id AND x.id = OLD.agreement_id;
+    IF FOUND AND a.status <> 'draft' THEN
+      PERFORM core.raise_hk('HK_INV_CONSIGN_LINE', 'lines of a non-draft agreement are deactivated, never deleted');
+    END IF;
+    RETURN OLD;
+  END IF;
+  IF TG_OP = 'UPDATE' THEN
+    IF inventory.changed_columns(to_jsonb(OLD), to_jsonb(NEW)) <> ARRAY['is_active'] OR NEW.is_active THEN
+      PERFORM core.raise_hk('HK_INV_CONSIGN_LINE', 'an agreement line is immutable; only deactivation is allowed (new terms = a new line)');
+    END IF;
+    RETURN NEW;
+  END IF;
+  SELECT * INTO a FROM inventory.consignment_agreement x WHERE x.tenant_id = NEW.tenant_id AND x.id = NEW.agreement_id;
+  SELECT v.consignment_policy INTO v_policy FROM catalog.item_variant v WHERE v.tenant_id = NEW.tenant_id AND v.id = NEW.variant_id;
+  IF a.status = 'closed'
+     OR (a.direction = 'in' AND v_policy NOT IN ('allowed','consigned_only'))
+     OR (a.tax_model = 'agency' AND (NEW.pricing_basis <> 'commission' OR (a.direction = 'in' AND (v_policy <> 'consigned_only'
+          OR EXISTS (SELECT 1 FROM inventory.consignment_agreement_line l
+                       JOIN inventory.consignment_agreement o ON o.tenant_id = l.tenant_id AND o.id = l.agreement_id
+                      WHERE l.tenant_id = NEW.tenant_id AND l.variant_id = NEW.variant_id AND l.is_active AND o.id <> a.id
+                        AND o.direction = 'in' AND o.tax_model = 'agency' AND o.status <> 'closed'))))) THEN
+    PERFORM core.raise_hk('HK_INV_CONSIGN_LINE',
+      'line needs an open agreement, a consignment-eligible variant, and for the agency model a commission basis on a consigned-only variant of one live agency agreement');
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS trg_consign_line_guard ON inventory.consignment_agreement_line;
+CREATE TRIGGER trg_consign_line_guard BEFORE INSERT OR UPDATE OR DELETE ON inventory.consignment_agreement_line
+  FOR EACH ROW EXECUTE FUNCTION inventory.consignment_line_guard();
+
+-- ---------- نگهبان ردیف تعهد ----------
+-- فیلدهای ساختاری از حرکت پر می‌شوند (شرکت، قرارداد، امانت‌گذار، تاریخ، مبدأ، مقدار = −مقدار حرکت)؛ نوع ردیف همان نوع حرکت است
+-- (sale_issue ← sale، sale_return ← sale_return، adjust_out با کسری به عهدهٔ نگه‌دارنده ← shrinkage)؛ ردیف حرکتِ برگشت (ابطال) قرینهٔ
+-- دقیق ردیف حرکت اصلی است. مبالغ را راستی‌آزمایی سند (sales.consignment_verify، inventory.consignment_doc_verify) می‌سنجد.
+CREATE OR REPLACE FUNCTION inventory.consignment_entry_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE m inventory.stock_move; o inventory.consignment_entry; a inventory.consignment_agreement;
+BEGIN
+  SELECT * INTO m FROM inventory.stock_move x WHERE x.tenant_id = NEW.tenant_id AND x.id = NEW.move_id;
+  SELECT * INTO a FROM inventory.consignment_agreement x WHERE x.tenant_id = NEW.tenant_id AND x.id = m.consignment_agreement_id;
+  IF m.reversal_of_move_id IS NOT NULL THEN
+    SELECT * INTO o FROM inventory.consignment_entry x WHERE x.tenant_id = NEW.tenant_id AND x.move_id = m.reversal_of_move_id;
+    IF o.id IS NULL OR NEW.reversal_of_entry_id IS DISTINCT FROM o.id OR NEW.entry_kind <> o.entry_kind
+       OR NEW.agreement_line_id IS DISTINCT FROM o.agreement_line_id OR NEW.sale_net_base <> -o.sale_net_base
+       OR NEW.sale_tax_base <> -o.sale_tax_base OR NEW.commission_base <> -o.commission_base OR NEW.liability_base <> -o.liability_base THEN
+      PERFORM core.raise_hk('HK_INV_CONSIGN_ENTRY', 'the entry of a reversal move mirrors the entry of the reversed move exactly');
+    END IF;
+  ELSIF a.id IS NULL OR NEW.reversal_of_entry_id IS NOT NULL
+        OR NEW.entry_kind IS DISTINCT FROM (CASE m.move_kind WHEN 'sale_issue' THEN 'sale' WHEN 'sale_return' THEN 'sale_return'
+                                                             WHEN 'adjust_out' THEN (CASE WHEN a.shrinkage_bearer = 'holder' THEN 'shrinkage' END) END) THEN
+    PERFORM core.raise_hk('HK_INV_CONSIGN_ENTRY', 'only consigned sales, sales returns and holder-borne shortages create a liability entry of that kind');
+  END IF;
+  NEW.company_id := m.company_id; NEW.agreement_id := m.consignment_agreement_id; NEW.party_id := a.party_id;
+  NEW.entry_date := m.move_date; NEW.qty_base := -m.qty_base;
+  NEW.source_module := m.source_module; NEW.source_doc_type := m.source_doc_type; NEW.source_doc_id := m.source_doc_id;
+  NEW.source_line_id := m.source_line_id; NEW.created_at := now();
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS trg_consign_entry_guard ON inventory.consignment_entry;
+CREATE TRIGGER trg_consign_entry_guard BEFORE INSERT ON inventory.consignment_entry
+  FOR EACH ROW EXECUTE FUNCTION inventory.consignment_entry_guard();
+
+-- ---------- سند امانی: نگهبان وضعیت (همان الگوی سند ثبت‌شده) و راستی‌آزمایی deferred ----------
+DROP TRIGGER IF EXISTS trg_doc_guard ON inventory.consignment_doc;
+CREATE TRIGGER trg_doc_guard BEFORE INSERT OR UPDATE OR DELETE ON inventory.consignment_doc
+  FOR EACH ROW EXECUTE FUNCTION inventory.posted_doc_guard('');
+DROP TRIGGER IF EXISTS trg_line_guard ON inventory.consignment_doc_line;
+CREATE TRIGGER trg_line_guard BEFORE INSERT OR UPDATE OR DELETE ON inventory.consignment_doc_line
+  FOR EACH ROW EXECUTE FUNCTION inventory.child_of_draft_guard('inventory.consignment_doc', 'doc_id');
+
+-- ثبت: شمارهٔ همین سند؛ دست‌کم یک سطر؛ قاعدهٔ برگشت قرارداد؛ هر سطر ↔ حرکت‌های امانی همان قرارداد، SKU، انبار و نوع؛ ردیف تعهد
+-- هر کسری به عهدهٔ نگه‌دارنده با ارزش تسویهٔ سطر مؤثر؛ سند GL انتظامی و کسری = مبالغ امانی. ابطال: هر حرکت و ردیف برگشت خورده و
+-- سند GL برگشت خورده باشد (INV-CSG-03، INV-CSG-07، INV-CSG-11).
+CREATE OR REPLACE FUNCTION inventory.consignment_doc_verify() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE a inventory.consignment_agreement; v_bad text; v_bm smallint := inventory.company_minor(NEW.company_id);
+BEGIN
+  IF NEW.status = 'cancelled' AND TG_OP = 'UPDATE' AND OLD.status = 'posted' THEN
+    IF EXISTS (SELECT 1 FROM inventory.stock_move m WHERE m.tenant_id = NEW.tenant_id AND m.source_doc_id = NEW.id
+                  AND m.reversal_of_move_id IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM inventory.stock_move r WHERE r.tenant_id = m.tenant_id AND r.reversal_of_move_id = m.id)) THEN
+      PERFORM core.raise_hk('HK_INV_CONSIGN_DOC_CANCEL', 'every stock move of a cancelled consignment document must be reversed');
+    END IF;
+    PERFORM inventory.assert_consignment_reversals(NEW.id);
+    PERFORM inventory.assert_gl_link(NEW.cancel_journal_id, 'inventory', NEW.id);
+    PERFORM inventory.assert_gl_link(NEW.gl_journal_id, 'inventory', NEW.id, true);
+    RETURN NULL;
+  END IF;
+  IF NEW.status <> 'posted' OR (TG_OP = 'UPDATE' AND OLD.status = 'posted') THEN RETURN NULL; END IF;
+  SELECT * INTO a FROM inventory.consignment_agreement x WHERE x.tenant_id = NEW.tenant_id AND x.id = NEW.agreement_id;
+  PERFORM inventory.assert_number_link(NEW.number_issued_id, 'inventory.consignment_' || NEW.doc_type, NEW.id);
+  IF NOT EXISTS (SELECT 1 FROM inventory.consignment_doc_line l WHERE l.tenant_id = NEW.tenant_id AND l.doc_id = NEW.id) THEN
+    PERFORM core.raise_hk('HK_INV_CONSIGN_DOC_EMPTY', 'a posted consignment document needs at least one line');
+  END IF;
+  IF NEW.doc_type = 'return' AND (a.return_policy = 'not_allowed'
+       OR (a.return_policy = 'period_end' AND a.status = 'active' AND NEW.doc_date < coalesce(a.valid_to, 'infinity'::date))) THEN
+    PERFORM core.raise_hk('HK_INV_CONSIGN_RETURN_POLICY', format('the agreement''s return policy (%s) does not allow returning goods on %s',
+                                                                  a.return_policy, NEW.doc_date));
+  END IF;
+  -- سطر ↔ حرکت (هر حرکت با قرارداد همین سند)
+  WITH l AS (SELECT * FROM inventory.consignment_doc_line x WHERE x.tenant_id = NEW.tenant_id AND x.doc_id = NEW.id),
+  e AS (
+    SELECT l.id AS line_id, l.variant_id, NEW.warehouse_id AS wh,
+           CASE NEW.doc_type WHEN 'receipt' THEN 'consign_receipt' WHEN 'return' THEN 'consign_return'
+                             ELSE CASE l.direction WHEN 'in' THEN 'adjust_in' ELSE 'adjust_out' END END AS kind, l.qty_base AS q, l.direction,
+           CASE NEW.doc_type WHEN 'receipt' THEN 'in' WHEN 'adjustment' THEN l.direction ELSE 'out' END AS dir_ok
+      FROM l WHERE NEW.doc_type <> 'transfer'
+    UNION ALL SELECT l.id, l.variant_id, NEW.warehouse_id, 'transfer_out', l.qty_base, l.direction, 'out' FROM l WHERE NEW.doc_type = 'transfer'
+    UNION ALL SELECT l.id, l.variant_id, NEW.to_warehouse_id, 'transfer_in', l.qty_base, l.direction, 'out' FROM l WHERE NEW.doc_type = 'transfer'),
+  m AS (SELECT s.* FROM inventory.stock_move s WHERE s.tenant_id = NEW.tenant_id AND s.source_doc_id = NEW.id AND s.reversal_of_move_id IS NULL)
+  SELECT string_agg(z, '; ') INTO v_bad FROM (
+    SELECT format('line %s %s@%s: moved %s of %s', e.line_id, e.kind, e.wh,
+                  coalesce((SELECT sum(abs(m.qty_base)) FROM m WHERE m.source_line_id = e.line_id AND m.variant_id = e.variant_id
+                              AND m.warehouse_id = e.wh AND m.move_kind = e.kind AND m.consignment_agreement_id = NEW.agreement_id), 0), e.q) AS z
+      FROM e
+     WHERE e.direction <> e.dir_ok
+        OR e.q <> coalesce((SELECT sum(abs(m.qty_base)) FROM m WHERE m.source_line_id = e.line_id AND m.variant_id = e.variant_id
+                              AND m.warehouse_id = e.wh AND m.move_kind = e.kind AND m.consignment_agreement_id = NEW.agreement_id), 0)
+    UNION ALL
+    SELECT format('move %s (%s) matches no line of the document', m.id, m.move_kind) FROM m
+     WHERE m.consignment_agreement_id IS DISTINCT FROM NEW.agreement_id
+        OR NOT EXISTS (SELECT 1 FROM e WHERE e.line_id = m.source_line_id AND e.variant_id = m.variant_id AND e.wh = m.warehouse_id
+                         AND m.move_kind = e.kind)) x;
+  IF v_bad IS NOT NULL THEN
+    PERFORM core.raise_hk('HK_INV_CONSIGN_DOC_LINK', 'consignment moves do not match the document lines: ' || v_bad);
+  END IF;
+  -- کسری به عهدهٔ نگه‌دارنده: ردیف تعهد هر خروج تعدیل به ارزش تسویهٔ سطر مؤثر قرارداد (INV-CSG-11)
+  SELECT string_agg(format('move %s: entry %s', m.id, coalesce(e.liability_base::text, 'missing')), '; ') INTO v_bad
+    FROM inventory.stock_move m
+    LEFT JOIN inventory.consignment_entry e ON e.tenant_id = m.tenant_id AND e.move_id = m.id
+   WHERE m.tenant_id = NEW.tenant_id AND m.source_doc_id = NEW.id AND m.reversal_of_move_id IS NULL AND m.move_kind = 'adjust_out'
+     AND a.shrinkage_bearer = 'holder'
+     AND (e.id IS NULL
+          OR e.agreement_line_id IS DISTINCT FROM (inventory.consignment_line_on(m.consignment_agreement_id, m.variant_id, m.move_date)).id
+          OR e.liability_base <> round(abs(m.qty_base) * inventory.consignment_settle_unit(
+                                   inventory.consignment_line_on(m.consignment_agreement_id, m.variant_id, m.move_date)), v_bm));
+  IF v_bad IS NOT NULL THEN
+    PERFORM core.raise_hk('HK_INV_CONSIGN_SHRINKAGE', 'a holder-borne shortage is owed to the consignor at the line''s settlement value: ' || v_bad);
+  END IF;
+  -- GL انتظامی و کسری
+  PERFORM inventory.assert_gl_link(NEW.gl_journal_id, 'inventory', NEW.id);
+  PERFORM inventory.assert_gl_amounts(NEW.gl_journal_id, inventory.consignment_gl_expected(ARRAY[NEW.id], false), 0);
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS trg_consign_doc_verify ON inventory.consignment_doc;
+CREATE CONSTRAINT TRIGGER trg_consign_doc_verify AFTER INSERT OR UPDATE ON inventory.consignment_doc
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION inventory.consignment_doc_verify();
+
+-- ---------- فروش و برگشت امانی (sales) ----------
+-- سطر مدل حق‌العملی: پول امانت‌گذار است، نه درآمد فروشگاه (sales.invoice_gl_expected آن را از درآمد، تخفیف و مالیات جدا می‌کند)
+CREATE OR REPLACE FUNCTION sales.is_agency_line(p_agreement_id uuid) RETURNS boolean
+LANGUAGE sql STABLE AS $$
+  SELECT coalesce((SELECT a.tax_model = 'agency' FROM inventory.consignment_agreement a WHERE a.id = p_agreement_id), false)
+$$;
+
+-- سهم GL سطرهای حق‌العملی یک فاکتور/برگشت (INV-CSG-09): بس واسط سهم امانت‌گذار = جمع سطرها (خالص + مالیات‌ها) منهای حق‌العمل؛
+-- بس درآمد حق‌العمل = حق‌العمل ردیف‌های تعهد همین سند (برگشت قرینه).
+CREATE OR REPLACE FUNCTION sales.consignment_gl_part(p_inv sales.invoice) RETURNS jsonb
+LANGUAGE sql STABLE AS $$
+  WITH t AS (
+    SELECT round(coalesce(sum(l.net_amount + l.vat_amount + l.other_tax_amount + l.other_levy_amount), 0) * p_inv.exchange_rate,
+                 inventory.company_minor(p_inv.company_id)) AS total
+      FROM sales.invoice_line l WHERE l.tenant_id = p_inv.tenant_id AND l.invoice_id = p_inv.id AND sales.is_agency_line(l.consignment_agreement_id)),
+  c AS (
+    SELECT coalesce(sum(e.commission_base), 0) AS com
+      FROM inventory.consignment_entry e JOIN inventory.consignment_agreement a ON a.tenant_id = e.tenant_id AND a.id = e.agreement_id
+     WHERE e.tenant_id = p_inv.tenant_id AND e.source_doc_id = p_inv.id AND e.reversal_of_entry_id IS NULL AND a.tax_model = 'agency')
+  SELECT jsonb_build_object(
+    'sales.consignment_agency_clearing', -(CASE WHEN p_inv.doc_kind = 'return' THEN -1 ELSE 1 END) * t.total + c.com,
+    'sales.consignment_commission_income', -c.com)
+    FROM t, c
+$$;
+
+-- راستی‌آزمایی امانی فاکتور/برگشت ثبت‌شده (از sales.invoice_verify؛ INV-CSG-06..10)
+CREATE OR REPLACE FUNCTION sales.consignment_verify(p_inv sales.invoice) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE v_bad text; v_bm smallint := inventory.company_minor(p_inv.company_id); r numeric := p_inv.exchange_rate; m record;
+        e inventory.consignment_entry; al inventory.consignment_agreement_line; v_line uuid; q numeric; sg int;
+        v_net numeric; v_tax numeric; v_com numeric; v_liab numeric;
+BEGIN
+  -- اصلاحی (ins=2): قیمت سطر امانی کمیسیونی یا حق‌العملی مبنای تعهد است؛ فقط برگشت و فروش دوباره (INV-CSG-10)
+  IF p_inv.doc_kind = 'correction' THEN
+    IF EXISTS (SELECT 1 FROM inventory.consignment_entry x
+                 JOIN inventory.consignment_agreement a ON a.tenant_id = x.tenant_id AND a.id = x.agreement_id
+                 JOIN inventory.consignment_agreement_line l ON l.tenant_id = x.tenant_id AND l.id = x.agreement_line_id
+                WHERE x.tenant_id = p_inv.tenant_id AND x.source_doc_id = p_inv.original_invoice_id
+                  AND (a.tax_model = 'agency' OR l.pricing_basis = 'commission')) THEN
+      PERFORM core.raise_hk('HK_SALES_CONSIGN_CORRECTION',
+        'an invoice with commission-based or agency consigned lines is corrected by a return and a new sale, not by a corrective invoice');
+    END IF;
+    RETURN;
+  END IF;
+  -- سطر ↔ مالکیت: سطر دارای قرارداد فقط از همان قرارداد ورودی همان شرکت مصرف می‌کند (فقط فروش مستقیم/صندوق)؛ هر حرکت قرارداد
+  -- حق‌العملی روی سطری با همان قرارداد است (تا مبالغ آن سطر به واسط امانت‌گذار برود) (INV-CSG-06)
+  SELECT string_agg(format('line %s', l.line_no), ', ' ORDER BY l.line_no) INTO v_bad
+    FROM sales.invoice_line l
+    LEFT JOIN inventory.consignment_agreement la ON la.tenant_id = l.tenant_id AND la.id = l.consignment_agreement_id
+   WHERE l.tenant_id = p_inv.tenant_id AND l.invoice_id = p_inv.id
+     AND ((l.consignment_agreement_id IS NOT NULL
+           AND (la.direction <> 'in' OR la.company_id <> p_inv.company_id OR p_inv.stock_mode <> 'immediate'
+                OR EXISTS (SELECT 1 FROM inventory.stock_move s WHERE s.tenant_id = l.tenant_id AND s.source_doc_id = p_inv.id
+                             AND s.source_line_id = l.id AND s.reversal_of_move_id IS NULL
+                             AND s.consignment_agreement_id IS DISTINCT FROM l.consignment_agreement_id)))
+          OR EXISTS (SELECT 1 FROM inventory.stock_move s
+                       JOIN inventory.consignment_agreement a ON a.tenant_id = s.tenant_id AND a.id = s.consignment_agreement_id
+                      WHERE s.tenant_id = l.tenant_id AND s.source_doc_id = p_inv.id AND s.source_line_id = l.id
+                        AND s.reversal_of_move_id IS NULL AND a.tax_model = 'agency' AND l.consignment_agreement_id IS DISTINCT FROM a.id));
+  IF v_bad IS NOT NULL THEN
+    PERFORM core.raise_hk('HK_SALES_CONSIGN_LINE', 'consigned line ownership does not match its stock moves: ' || v_bad);
+  END IF;
+  -- ردیف تعهد هر حرکت امانی (INV-CSG-07): سهم خالص و مالیات سطر به نسبت مقدار (ارز پایه)، حق‌العمل = سهم خالص × درصد سطر مؤثر،
+  -- بدهی = بهای توافقی × مقدار یا سهم خالص − حق‌العمل؛ برگشت با شرایط سطر قرارداد فروش اصلی و قرینه
+  FOR m IN SELECT s.id, s.move_kind, s.qty_base, s.variant_id, s.move_date, s.consignment_agreement_id, x.qty_base AS line_q,
+                  x.net_amount, x.vat_amount + x.other_tax_amount + x.other_levy_amount AS line_tax, x.original_line_id
+             FROM inventory.stock_move s JOIN sales.invoice_line x ON x.tenant_id = s.tenant_id AND x.id = s.source_line_id
+            WHERE s.tenant_id = p_inv.tenant_id AND s.source_doc_id = p_inv.id AND s.reversal_of_move_id IS NULL
+              AND s.consignment_agreement_id IS NOT NULL LOOP
+    SELECT * INTO e FROM inventory.consignment_entry x WHERE x.tenant_id = p_inv.tenant_id AND x.move_id = m.id;
+    q := abs(m.qty_base); sg := CASE WHEN m.move_kind = 'sale_return' THEN -1 ELSE 1 END;
+    IF m.move_kind = 'sale_return' THEN
+      SELECT o.agreement_line_id INTO v_line FROM inventory.consignment_entry o
+       WHERE o.tenant_id = p_inv.tenant_id AND o.source_line_id = m.original_line_id AND o.agreement_id = m.consignment_agreement_id
+         AND o.entry_kind = 'sale' AND o.reversal_of_entry_id IS NULL
+       ORDER BY o.entry_date, o.created_at LIMIT 1;
+    ELSE
+      v_line := (inventory.consignment_line_on(m.consignment_agreement_id, m.variant_id, m.move_date)).id;
+    END IF;
+    SELECT * INTO al FROM inventory.consignment_agreement_line x WHERE x.tenant_id = p_inv.tenant_id AND x.id = v_line;
+    v_net := sg * CASE WHEN q = m.line_q THEN round(m.net_amount * r, v_bm) ELSE round(m.net_amount * r * q / m.line_q, v_bm) END;
+    v_tax := sg * CASE WHEN q = m.line_q THEN round(m.line_tax * r, v_bm) ELSE round(m.line_tax * r * q / m.line_q, v_bm) END;
+    v_com := CASE WHEN al.pricing_basis = 'commission' THEN round(v_net * al.commission_percent / 100, v_bm) ELSE 0 END;
+    v_liab := CASE WHEN al.pricing_basis = 'commission' THEN v_net - v_com ELSE sg * round(al.agreed_unit_cost * q, v_bm) END;
+    IF e.id IS NULL OR v_line IS NULL OR e.agreement_line_id IS DISTINCT FROM v_line OR e.sale_net_base <> v_net OR e.sale_tax_base <> v_tax
+       OR e.commission_base <> v_com OR e.liability_base <> v_liab THEN
+      PERFORM core.raise_hk('HK_SALES_CONSIGN_ENTRY',
+        format('move %s needs a liability entry (line %s, net %s, tax %s, commission %s, liability %s); found %s', m.id, v_line, v_net, v_tax,
+               v_com, v_liab, CASE WHEN e.id IS NULL THEN 'none'
+                                   ELSE format('line %s, net %s, tax %s, commission %s, liability %s', e.agreement_line_id, e.sale_net_base,
+                                               e.sale_tax_base, e.commission_base, e.liability_base) END));
+    END IF;
+  END LOOP;
+  -- سقف برگشت امانی: برای هر (سطر فروش اصلی، قرارداد) برگشت زنده ≤ خروج زنده (INV-CSG-07)
+  IF p_inv.doc_kind = 'return' THEN
+    SELECT string_agg(format('line %s agreement %s: returned %s of %s', z.ol, z.ag, z.ret, z.iss), '; ') INTO v_bad FROM (
+      SELECT x.original_line_id AS ol, s.consignment_agreement_id AS ag,
+             (SELECT coalesce(sum(r2.qty_base), 0) FROM inventory.stock_move r2 JOIN sales.invoice_line x2 ON x2.tenant_id = r2.tenant_id AND x2.id = r2.source_line_id
+               WHERE r2.tenant_id = p_inv.tenant_id AND x2.original_line_id = x.original_line_id AND r2.move_kind = 'sale_return'
+                 AND r2.consignment_agreement_id = s.consignment_agreement_id AND r2.reversal_of_move_id IS NULL
+                 AND NOT EXISTS (SELECT 1 FROM inventory.stock_move v WHERE v.tenant_id = r2.tenant_id AND v.reversal_of_move_id = r2.id)) AS ret,
+             (SELECT coalesce(sum(-i2.qty_base), 0) FROM inventory.stock_move i2
+               WHERE i2.tenant_id = p_inv.tenant_id AND i2.source_line_id = x.original_line_id AND i2.move_kind = 'sale_issue'
+                 AND i2.consignment_agreement_id = s.consignment_agreement_id AND i2.reversal_of_move_id IS NULL
+                 AND NOT EXISTS (SELECT 1 FROM inventory.stock_move v WHERE v.tenant_id = i2.tenant_id AND v.reversal_of_move_id = i2.id)) AS iss
+        FROM inventory.stock_move s JOIN sales.invoice_line x ON x.tenant_id = s.tenant_id AND x.id = s.source_line_id
+       WHERE s.tenant_id = p_inv.tenant_id AND s.source_doc_id = p_inv.id AND s.reversal_of_move_id IS NULL
+         AND s.consignment_agreement_id IS NOT NULL
+       GROUP BY x.original_line_id, s.consignment_agreement_id) z
+     WHERE z.ret > z.iss;
+    IF v_bad IS NOT NULL THEN
+      PERFORM core.raise_hk('HK_SALES_CONSIGN_RETURN', 'consigned returns exceed what was sold from that agreement: ' || v_bad);
+    END IF;
+  END IF;
+END $$;
+
+-- ---------- صورت‌حساب تسویهٔ امانی (purchase) ----------
+-- ردیف‌های تعهد یک قرارداد ورودی تا period_to را (هر ردیف یک‌بار؛ تسویهٔ جزئی آزاد) به قلم پرداختنی امانت‌گذار تبدیل می‌کند:
+--   accrued_total = Σ بدهی ردیف‌های مدل خرید-فروش و کسری؛ agency_total = Σ (خالص + مالیات − حق‌العمل) ردیف‌های فروش حق‌العملی؛
+--   payable = accrued + agency + مالیات صورتحساب امانت‌گذار (خرید-فروش؛ اعتبار با رسیدن صورتحساب مؤدیان او) − مالیات حق‌العمل (حق‌العملی).
+-- سند GL (source_module='purchase'): بد بدهی امانی / بد واسط حق‌العملی / بد مالیات خرید / بس مالیات فروش حق‌العمل / بس پرداختنی [امانت‌گذار].
+CREATE TABLE IF NOT EXISTS purchase.consignment_settlement (
+  tenant_id              uuid NOT NULL REFERENCES core.tenant(id),
+  id                     uuid NOT NULL DEFAULT uuidv7(),
+  company_id             uuid NOT NULL,
+  branch_id              uuid NOT NULL,
+  agreement_id           uuid NOT NULL,
+  party_id               uuid NOT NULL,
+  tax_model              text NOT NULL CHECK (tax_model IN ('principal','agency')),
+  status                 text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','posted','cancelled')),
+  doc_date               date NOT NULL,
+  period_to              date NOT NULL,
+  due_date               date,
+  number_issued_id       uuid,
+  doc_no                 text CHECK (char_length(doc_no) BETWEEN 1 AND 100),
+  currency               char(3) NOT NULL REFERENCES ref.currency(code),
+  currency_minor         smallint NOT NULL CHECK (currency_minor BETWEEN 0 AND 4),
+  qty_total              core.qty NOT NULL DEFAULT 0,
+  sale_net_total         core.amount NOT NULL DEFAULT 0,
+  sale_tax_total         core.amount NOT NULL DEFAULT 0,
+  commission_total       core.amount NOT NULL DEFAULT 0,
+  accrued_total          core.amount NOT NULL DEFAULT 0,
+  agency_total           core.amount NOT NULL DEFAULT 0,
+  vat_input_amount       core.amount NOT NULL DEFAULT 0 CHECK (vat_input_amount >= 0),
+  commission_vat_rate    numeric(7,4) NOT NULL DEFAULT 0 CHECK (commission_vat_rate >= 0 AND commission_vat_rate <= 100),   -- از TaxCalculator؛ snapshot
+  commission_vat_amount  core.amount NOT NULL DEFAULT 0 CHECK (commission_vat_amount >= 0),
+  payable_amount         core.amount NOT NULL DEFAULT 0 CHECK (payable_amount >= 0),
+  consignor_invoice_no   text CHECK (consignor_invoice_no = core.fa_normalize_ident(consignor_invoice_no) AND char_length(consignor_invoice_no) BETWEEN 1 AND 60),
+  consignor_invoice_date date,
+  consignor_taxid        text CHECK (consignor_taxid ~ '^[A-Za-z0-9]{22}$'),
+  tax_snapshot           jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(tax_snapshot) = 'object'),
+  gl_journal_id          uuid,
+  cancel_journal_id      uuid,
+  notes                  text CHECK (notes = core.fa_normalize_text(notes)),
+  posted_by              uuid,
+  posted_at              timestamptz,
+  cancelled_by           uuid,
+  cancelled_at           timestamptz,
+  cancel_reason          text,
+  created_by             uuid,
+  created_at             timestamptz NOT NULL DEFAULT now(),
+  updated_at             timestamptz NOT NULL DEFAULT now(),
+  row_version            integer NOT NULL DEFAULT 1,
+  PRIMARY KEY (id),
+  UNIQUE (tenant_id, id),
+  UNIQUE (tenant_id, company_id, id),
+  UNIQUE (tenant_id, number_issued_id),
+  FOREIGN KEY (tenant_id, company_id, agreement_id) REFERENCES inventory.consignment_agreement(tenant_id, company_id, id),
+  FOREIGN KEY (tenant_id, company_id, branch_id) REFERENCES core.branch(tenant_id, company_id, id),
+  FOREIGN KEY (tenant_id, party_id) REFERENCES parties.party(tenant_id, id),
+  FOREIGN KEY (tenant_id, number_issued_id) REFERENCES core.number_issued(tenant_id, id),
+  FOREIGN KEY (tenant_id, company_id, gl_journal_id) REFERENCES ledger.journal(tenant_id, company_id, id),
+  FOREIGN KEY (tenant_id, company_id, cancel_journal_id) REFERENCES ledger.journal(tenant_id, company_id, id),
+  FOREIGN KEY (tenant_id, posted_by) REFERENCES core.tenant_membership(tenant_id, user_id),
+  FOREIGN KEY (tenant_id, cancelled_by) REFERENCES core.tenant_membership(tenant_id, user_id),
+  FOREIGN KEY (tenant_id, created_by) REFERENCES core.tenant_membership(tenant_id, user_id),
+  CONSTRAINT csettle_number CHECK ((status <> 'draft') = (number_issued_id IS NOT NULL AND doc_no IS NOT NULL AND posted_at IS NOT NULL
+                                                          AND gl_journal_id IS NOT NULL)),
+  CONSTRAINT csettle_cancel CHECK ((status = 'cancelled') = (cancelled_at IS NOT NULL AND cancel_reason IS NOT NULL)
+                                   AND (status <> 'cancelled' OR cancel_journal_id IS NOT NULL)),
+  CONSTRAINT csettle_dates CHECK (period_to <= doc_date AND (due_date IS NULL OR due_date >= doc_date)),
+  CONSTRAINT csettle_model CHECK (
+        (tax_model = 'principal' AND agency_total = 0 AND commission_vat_rate = 0 AND commission_vat_amount = 0)
+     OR (tax_model = 'agency' AND vat_input_amount = 0
+         AND commission_vat_amount = trunc(commission_total * commission_vat_rate / 100, currency_minor))),
+  CONSTRAINT csettle_payable CHECK (payable_amount = accrued_total + agency_total + vat_input_amount - commission_vat_amount)
+);
+SELECT core.enable_tenant_rls('purchase.consignment_settlement');
+CREATE INDEX IF NOT EXISTS csettle_agreement_idx ON purchase.consignment_settlement (tenant_id, agreement_id, period_to);
+
+CREATE TABLE IF NOT EXISTS purchase.consignment_settlement_line (
+  tenant_id      uuid NOT NULL REFERENCES core.tenant(id),
+  id             uuid NOT NULL DEFAULT uuidv7(),
+  settlement_id  uuid NOT NULL,
+  entry_id       uuid NOT NULL,
+  PRIMARY KEY (id),
+  UNIQUE (tenant_id, id),
+  UNIQUE (tenant_id, settlement_id, entry_id),
+  FOREIGN KEY (tenant_id, settlement_id) REFERENCES purchase.consignment_settlement(tenant_id, id) ON DELETE CASCADE,
+  FOREIGN KEY (tenant_id, entry_id) REFERENCES inventory.consignment_entry(tenant_id, id)
+);
+SELECT core.enable_tenant_rls('purchase.consignment_settlement_line');
+CREATE INDEX IF NOT EXISTS csettle_line_entry_idx ON purchase.consignment_settlement_line (tenant_id, entry_id);
+
+DROP TRIGGER IF EXISTS trg_doc_guard ON purchase.consignment_settlement;
+CREATE TRIGGER trg_doc_guard BEFORE INSERT OR UPDATE OR DELETE ON purchase.consignment_settlement
+  FOR EACH ROW EXECUTE FUNCTION inventory.posted_doc_guard('');
+DROP TRIGGER IF EXISTS trg_line_guard ON purchase.consignment_settlement_line;
+CREATE TRIGGER trg_line_guard BEFORE INSERT OR UPDATE OR DELETE ON purchase.consignment_settlement_line
+  FOR EACH ROW EXECUTE FUNCTION inventory.child_of_draft_guard('purchase.consignment_settlement', 'settlement_id');
+
+-- راستی‌آزمایی تسویه (deferred؛ INV-CSG-12..14): قرارداد ورودی همان امانت‌گذار و مدل؛ شماره؛ ردیف‌های همان قرارداد تا period_to؛
+-- هیچ ردیف در دو تسویهٔ ثبت‌شده (قفل مشورتی قرارداد)؛ جمع‌ها = Σ ردیف‌ها؛ سند GL به تفکیک کلید. ابطال: GL برگشت خورده.
+CREATE OR REPLACE FUNCTION purchase.consignment_settlement_verify() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE a inventory.consignment_agreement; t record;
+BEGIN
+  IF NEW.status = 'cancelled' AND TG_OP = 'UPDATE' AND OLD.status = 'posted' THEN
+    PERFORM inventory.assert_gl_link(NEW.cancel_journal_id, 'purchase', NEW.id);
+    PERFORM inventory.assert_gl_link(NEW.gl_journal_id, 'purchase', NEW.id, true);
+    RETURN NULL;
+  END IF;
+  IF NEW.status <> 'posted' OR (TG_OP = 'UPDATE' AND OLD.status = 'posted') THEN RETURN NULL; END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended('purchase.consignment_settlement:' || NEW.agreement_id::text, 0));
+  SELECT * INTO a FROM inventory.consignment_agreement x WHERE x.tenant_id = NEW.tenant_id AND x.id = NEW.agreement_id;
+  IF a.direction <> 'in' OR a.party_id <> NEW.party_id OR a.tax_model <> NEW.tax_model OR a.currency <> NEW.currency THEN
+    PERFORM core.raise_hk('HK_PUR_CONSIGN_SETTLEMENT_AGREEMENT',
+      'a settlement belongs to an inbound agreement of the same consignor, tax model and currency');
+  END IF;
+  PERFORM inventory.assert_number_link(NEW.number_issued_id, 'purchase.consignment_settlement', NEW.id);
+  SELECT count(*) AS n, coalesce(sum(e.qty_base), 0) AS q, coalesce(sum(e.sale_net_base), 0) AS net, coalesce(sum(e.sale_tax_base), 0) AS tax,
+         coalesce(sum(e.commission_base), 0) AS com,
+         coalesce(sum(e.liability_base) FILTER (WHERE e.entry_kind = 'shrinkage' OR a.tax_model = 'principal'), 0) AS accrued,
+         coalesce(sum(e.sale_net_base + e.sale_tax_base - e.commission_base) FILTER (WHERE e.entry_kind <> 'shrinkage' AND a.tax_model = 'agency'), 0) AS agency,
+         bool_or(e.agreement_id <> NEW.agreement_id OR e.entry_date > NEW.period_to) AS foreign_or_late
+    INTO t
+    FROM purchase.consignment_settlement_line l JOIN inventory.consignment_entry e ON e.tenant_id = l.tenant_id AND e.id = l.entry_id
+   WHERE l.tenant_id = NEW.tenant_id AND l.settlement_id = NEW.id;
+  IF t.n = 0 THEN
+    PERFORM core.raise_hk('HK_PUR_CONSIGN_SETTLEMENT_EMPTY', 'a posted consignment settlement needs at least one liability entry');
+  END IF;
+  IF t.foreign_or_late THEN
+    PERFORM core.raise_hk('HK_PUR_CONSIGN_SETTLEMENT_ENTRY', 'settled entries belong to this agreement and are dated on or before period_to');
+  END IF;
+  IF EXISTS (SELECT 1 FROM purchase.consignment_settlement_line l
+               JOIN purchase.consignment_settlement_line o ON o.tenant_id = l.tenant_id AND o.entry_id = l.entry_id AND o.settlement_id <> NEW.id
+               JOIN purchase.consignment_settlement s ON s.tenant_id = o.tenant_id AND s.id = o.settlement_id AND s.status = 'posted'
+              WHERE l.tenant_id = NEW.tenant_id AND l.settlement_id = NEW.id) THEN
+    PERFORM core.raise_hk('HK_PUR_CONSIGN_SETTLEMENT_DUPLICATE', 'a liability entry is settled at most once');
+  END IF;
+  IF (NEW.qty_total, NEW.sale_net_total, NEW.sale_tax_total, NEW.commission_total, NEW.accrued_total, NEW.agency_total)
+     IS DISTINCT FROM (t.q, t.net, t.tax, t.com, t.accrued, t.agency) THEN
+    PERFORM core.raise_hk('HK_PUR_CONSIGN_SETTLEMENT_TOTALS',
+      format('settlement totals must equal its entries (qty %s, net %s, tax %s, commission %s, accrued %s, agency %s)',
+             t.q, t.net, t.tax, t.com, t.accrued, t.agency));
+  END IF;
+  PERFORM inventory.assert_gl_link(NEW.gl_journal_id, 'purchase', NEW.id);
+  PERFORM inventory.assert_gl_amounts(NEW.gl_journal_id, jsonb_build_object(
+            'inventory.consignment_accrued', NEW.accrued_total, 'sales.consignment_agency_clearing', NEW.agency_total,
+            'tax.vat_receivable', NEW.vat_input_amount, 'tax.vat_payable', -NEW.commission_vat_amount,
+            'purchase.payable', -NEW.payable_amount), 0);
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS trg_csettle_verify ON purchase.consignment_settlement;
+CREATE CONSTRAINT TRIGGER trg_csettle_verify AFTER INSERT OR UPDATE ON purchase.consignment_settlement
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION purchase.consignment_settlement_verify();
+
+-- ---------- گزارش فروش امانت‌گیر (consignment-out؛ sales) ----------
+-- امانت‌گیر فروش دوره را گزارش می‌کند؛ گزارش یک فاکتور فروش به خود امانت‌گیر از انبار امانت‌گیر را پشتیبانی می‌کند (درآمد و
+-- بهای تمام‌شده همان‌جا)؛ قیمت فاکتور = قیمت توافقی (مبنای بهای توافقی) یا قیمت فروش گزارش‌شده (مبنای کمیسیونی، با هزینهٔ
+-- حق‌العمل امانت‌گیر و کاهش دریافتنی او در سند جدا).
+CREATE TABLE IF NOT EXISTS sales.consignee_report (
+  tenant_id              uuid NOT NULL REFERENCES core.tenant(id),
+  id                     uuid NOT NULL DEFAULT uuidv7(),
+  company_id             uuid NOT NULL,
+  branch_id              uuid NOT NULL,
+  agreement_id           uuid NOT NULL,
+  party_id               uuid NOT NULL,
+  status                 text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','posted','cancelled')),
+  doc_date               date NOT NULL,
+  period_from            date NOT NULL,
+  period_to              date NOT NULL,
+  number_issued_id       uuid,
+  doc_no                 text CHECK (char_length(doc_no) BETWEEN 1 AND 100),
+  consignee_ref          text CHECK (char_length(consignee_ref) BETWEEN 1 AND 100),
+  sales_invoice_id       uuid,
+  commission_total       core.amount NOT NULL DEFAULT 0 CHECK (commission_total >= 0),
+  commission_journal_id  uuid,
+  cancel_journal_id      uuid,
+  posted_by              uuid,
+  posted_at              timestamptz,
+  cancelled_by           uuid,
+  cancelled_at           timestamptz,
+  cancel_reason          text,
+  created_by             uuid,
+  created_at             timestamptz NOT NULL DEFAULT now(),
+  updated_at             timestamptz NOT NULL DEFAULT now(),
+  row_version            integer NOT NULL DEFAULT 1,
+  PRIMARY KEY (id),
+  UNIQUE (tenant_id, id),
+  UNIQUE (tenant_id, company_id, id),
+  UNIQUE (tenant_id, number_issued_id),
+  UNIQUE (tenant_id, sales_invoice_id),
+  FOREIGN KEY (tenant_id, company_id, agreement_id) REFERENCES inventory.consignment_agreement(tenant_id, company_id, id),
+  FOREIGN KEY (tenant_id, company_id, branch_id) REFERENCES core.branch(tenant_id, company_id, id),
+  FOREIGN KEY (tenant_id, party_id) REFERENCES parties.party(tenant_id, id),
+  FOREIGN KEY (tenant_id, number_issued_id) REFERENCES core.number_issued(tenant_id, id),
+  FOREIGN KEY (tenant_id, company_id, sales_invoice_id) REFERENCES sales.invoice(tenant_id, company_id, id),
+  FOREIGN KEY (tenant_id, company_id, commission_journal_id) REFERENCES ledger.journal(tenant_id, company_id, id),
+  FOREIGN KEY (tenant_id, company_id, cancel_journal_id) REFERENCES ledger.journal(tenant_id, company_id, id),
+  FOREIGN KEY (tenant_id, posted_by) REFERENCES core.tenant_membership(tenant_id, user_id),
+  FOREIGN KEY (tenant_id, cancelled_by) REFERENCES core.tenant_membership(tenant_id, user_id),
+  FOREIGN KEY (tenant_id, created_by) REFERENCES core.tenant_membership(tenant_id, user_id),
+  CONSTRAINT creport_number CHECK ((status <> 'draft') = (number_issued_id IS NOT NULL AND doc_no IS NOT NULL AND posted_at IS NOT NULL
+                                                          AND sales_invoice_id IS NOT NULL)),
+  CONSTRAINT creport_cancel CHECK ((status = 'cancelled') = (cancelled_at IS NOT NULL AND cancel_reason IS NOT NULL)
+                                   AND (status <> 'cancelled' OR commission_journal_id IS NULL OR cancel_journal_id IS NOT NULL)),
+  CONSTRAINT creport_period CHECK (period_to >= period_from AND period_to <= doc_date)
+);
+SELECT core.enable_tenant_rls('sales.consignee_report');
+
+CREATE TABLE IF NOT EXISTS sales.consignee_report_line (
+  tenant_id            uuid NOT NULL REFERENCES core.tenant(id),
+  id                   uuid NOT NULL DEFAULT uuidv7(),
+  report_id            uuid NOT NULL,
+  line_no              integer NOT NULL CHECK (line_no BETWEEN 1 AND 100000),
+  item_id              uuid NOT NULL,
+  variant_id           uuid NOT NULL,
+  qty_base             core.qty NOT NULL CHECK (qty_base > 0),
+  reported_unit_price  core.rate NOT NULL CHECK (reported_unit_price >= 0),   -- قیمت فروش امانت‌گیر به مشتری نهایی (گزارش او)
+  commission_amount    core.amount NOT NULL DEFAULT 0 CHECK (commission_amount >= 0),
+  invoice_line_id      uuid,
+  PRIMARY KEY (id),
+  UNIQUE (tenant_id, id),
+  UNIQUE (tenant_id, report_id, line_no),
+  UNIQUE (tenant_id, invoice_line_id),
+  FOREIGN KEY (tenant_id, report_id) REFERENCES sales.consignee_report(tenant_id, id) ON DELETE CASCADE,
+  FOREIGN KEY (tenant_id, item_id, variant_id) REFERENCES catalog.item_variant(tenant_id, item_id, id),
+  FOREIGN KEY (tenant_id, invoice_line_id) REFERENCES sales.invoice_line(tenant_id, id)
+);
+SELECT core.enable_tenant_rls('sales.consignee_report_line');
+
+DROP TRIGGER IF EXISTS trg_doc_guard ON sales.consignee_report;
+CREATE TRIGGER trg_doc_guard BEFORE INSERT OR UPDATE OR DELETE ON sales.consignee_report
+  FOR EACH ROW EXECUTE FUNCTION inventory.posted_doc_guard('');
+DROP TRIGGER IF EXISTS trg_line_guard ON sales.consignee_report_line;
+CREATE TRIGGER trg_line_guard BEFORE INSERT OR UPDATE OR DELETE ON sales.consignee_report_line
+  FOR EACH ROW EXECUTE FUNCTION inventory.child_of_draft_guard('sales.consignee_report', 'report_id');
+
+-- راستی‌آزمایی گزارش امانت‌گیر (deferred؛ INV-CSG-15، INV-CSG-16)
+CREATE OR REPLACE FUNCTION sales.consignee_report_verify() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE a inventory.consignment_agreement; i sales.invoice; v_bad text; v_bm smallint := inventory.company_minor(NEW.company_id);
+BEGIN
+  IF NEW.status = 'cancelled' AND TG_OP = 'UPDATE' AND OLD.status = 'posted' THEN
+    IF (SELECT x.status FROM sales.invoice x WHERE x.tenant_id = NEW.tenant_id AND x.id = NEW.sales_invoice_id) <> 'cancelled' THEN
+      PERFORM core.raise_hk('HK_SALES_CONSIGNEE_REPORT_INVOICE', 'cancel the consignee''s sales invoice together with its report');
+    END IF;
+    PERFORM inventory.assert_gl_link(NEW.cancel_journal_id, 'sales', NEW.id);
+    PERFORM inventory.assert_gl_link(NEW.commission_journal_id, 'sales', NEW.id, true);
+    RETURN NULL;
+  END IF;
+  IF NEW.status <> 'posted' OR (TG_OP = 'UPDATE' AND OLD.status = 'posted') THEN RETURN NULL; END IF;
+  SELECT * INTO a FROM inventory.consignment_agreement x WHERE x.tenant_id = NEW.tenant_id AND x.id = NEW.agreement_id;
+  IF a.direction <> 'out' OR a.party_id <> NEW.party_id OR a.status NOT IN ('active','suspended') THEN
+    PERFORM core.raise_hk('HK_SALES_CONSIGNEE_REPORT_AGREEMENT', 'a consignee report belongs to a live outbound agreement of the same consignee');
+  END IF;
+  PERFORM inventory.assert_number_link(NEW.number_issued_id, 'sales.consignee_report', NEW.id);
+  SELECT * INTO i FROM sales.invoice x WHERE x.tenant_id = NEW.tenant_id AND x.id = NEW.sales_invoice_id;
+  IF i.status <> 'posted' OR i.doc_kind <> 'invoice' OR i.customer_party_id <> NEW.party_id OR i.stock_mode <> 'immediate'
+     OR EXISTS (SELECT 1 FROM inventory.stock_move m WHERE m.tenant_id = i.tenant_id AND m.source_doc_id = i.id
+                  AND m.warehouse_id IS DISTINCT FROM a.warehouse_id) THEN
+    PERFORM core.raise_hk('HK_SALES_CONSIGNEE_REPORT_INVOICE',
+      'the report bills the consignee with a posted invoice issued from the agreement''s consignee warehouse');
+  END IF;
+  -- سطر گزارش ↔ سطر فاکتور: همان SKU و مقدار؛ قیمت فاکتور = قیمت توافقی یا قیمت گزارش‌شده؛ حق‌العمل = خالص سطر × درصد؛ همهٔ سطرها
+  SELECT string_agg(z, '; ') INTO v_bad FROM (
+    SELECT format('report line %s', r.line_no) AS z
+      FROM sales.consignee_report_line r
+      LEFT JOIN sales.invoice_line il ON il.tenant_id = r.tenant_id AND il.id = r.invoice_line_id AND il.invoice_id = i.id
+      LEFT JOIN LATERAL (SELECT (inventory.consignment_line_on(a.id, r.variant_id, NEW.doc_date)).*) al ON true
+     WHERE r.tenant_id = NEW.tenant_id AND r.report_id = NEW.id
+       AND (il.id IS NULL OR il.variant_id <> r.variant_id OR il.qty_base <> r.qty_base OR al.id IS NULL
+            OR il.unit_price <> CASE al.pricing_basis WHEN 'agreed_cost' THEN al.agreed_unit_cost ELSE r.reported_unit_price END
+            OR r.commission_amount <> CASE al.pricing_basis WHEN 'commission'
+                                           THEN round(il.net_amount * i.exchange_rate * al.commission_percent / 100, v_bm) ELSE 0 END)
+    UNION ALL
+    SELECT format('invoice line %s is not reported', il.line_no)
+      FROM sales.invoice_line il
+     WHERE il.tenant_id = NEW.tenant_id AND il.invoice_id = i.id
+       AND NOT EXISTS (SELECT 1 FROM sales.consignee_report_line r WHERE r.tenant_id = il.tenant_id AND r.report_id = NEW.id
+                         AND r.invoice_line_id = il.id)) x;
+  IF v_bad IS NOT NULL THEN
+    PERFORM core.raise_hk('HK_SALES_CONSIGNEE_REPORT_LINE', 'report lines and the consignee invoice lines differ: ' || v_bad);
+  END IF;
+  IF NEW.commission_total <> (SELECT coalesce(sum(r.commission_amount), 0) FROM sales.consignee_report_line r
+                               WHERE r.tenant_id = NEW.tenant_id AND r.report_id = NEW.id) THEN
+    PERFORM core.raise_hk('HK_SALES_CONSIGNEE_REPORT_COMMISSION', 'report commission must equal the sum of its lines');
+  END IF;
+  -- حق‌العمل امانت‌گیر: بد هزینهٔ حق‌العمل / بس دریافتنی [امانت‌گیر] (سند جدا؛ source_module='sales')
+  PERFORM inventory.assert_gl_link(NEW.commission_journal_id, 'sales', NEW.id);
+  PERFORM inventory.assert_gl_amounts(NEW.commission_journal_id, jsonb_build_object(
+            'sales.consignment_commission_expense', NEW.commission_total, 'sales.receivable', -NEW.commission_total), 0);
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS trg_creport_verify ON sales.consignee_report;
+CREATE CONSTRAINT TRIGGER trg_creport_verify AFTER INSERT OR UPDATE ON sales.consignee_report
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION sales.consignee_report_verify();
+
+-- ---------- ویوهای منتشرشده (گزارش‌ها؛ فقط‌خواندنی؛ دستیار هم فقط همین‌ها را می‌خواند) ----------
+-- موجودی امانی نزد ما: مقدار به تفکیک قرارداد/امانت‌گذار/انبار/SKU/بچ با ارزش انتظامی سطر مؤثر امروز (هرگز در ترازنامه)
+CREATE OR REPLACE VIEW inventory.v_consigned_stock WITH (security_invoker = true) AS
+SELECT b.tenant_id, b.company_id, b.warehouse_id, a.id AS agreement_id, a.code AS agreement_code, a.party_id AS consignor_party_id,
+       a.tax_model, a.status AS agreement_status, b.item_id, b.variant_id, b.batch_id, b.qty,
+       l.id AS agreement_line_id, l.pricing_basis, l.agreed_unit_cost, l.commission_percent, l.reference_price,
+       round(b.qty * coalesce(CASE l.pricing_basis WHEN 'agreed_cost' THEN l.agreed_unit_cost ELSE l.reference_price END, 0),
+             inventory.company_minor(b.company_id)) AS memo_value
+  FROM inventory.stock_balance b
+  JOIN inventory.consignment_agreement a ON a.tenant_id = b.tenant_id AND a.id = b.consignment_agreement_id
+  LEFT JOIN LATERAL (SELECT x.id, x.pricing_basis, x.agreed_unit_cost, x.commission_percent, x.reference_price
+                       FROM inventory.consignment_agreement_line x
+                      WHERE x.tenant_id = b.tenant_id AND x.agreement_id = a.id AND x.variant_id = b.variant_id AND x.effective_from <= current_date
+                      ORDER BY x.effective_from DESC LIMIT 1) l ON true;
+
+-- صورت‌حساب امانت‌گذار: هر ردیف تعهد با مبلغ تسویه و تسویهٔ ثبت‌شده‌اش (اگر هست)
+CREATE OR REPLACE VIEW purchase.v_consignment_statement WITH (security_invoker = true) AS
+SELECT e.tenant_id, e.company_id, e.agreement_id, a.code AS agreement_code, a.tax_model, e.party_id AS consignor_party_id,
+       e.id AS entry_id, e.entry_kind, e.entry_date, m.warehouse_id, m.item_id, m.variant_id, e.qty_base,
+       e.sale_net_base, e.sale_tax_base, e.commission_base, e.liability_base,
+       CASE WHEN e.entry_kind = 'shrinkage' OR a.tax_model = 'principal' THEN e.liability_base
+            ELSE e.sale_net_base + e.sale_tax_base - e.commission_base END AS settle_amount,
+       e.reversal_of_entry_id, e.source_doc_type, e.source_doc_id, e.source_line_id,
+       s.id AS settlement_id, s.doc_no AS settlement_no, s.doc_date AS settlement_date
+  FROM inventory.consignment_entry e
+  JOIN inventory.consignment_agreement a ON a.tenant_id = e.tenant_id AND a.id = e.agreement_id
+  JOIN inventory.stock_move m ON m.tenant_id = e.tenant_id AND m.id = e.move_id
+  LEFT JOIN LATERAL (SELECT x.id, x.doc_no, x.doc_date FROM purchase.consignment_settlement_line sl
+                       JOIN purchase.consignment_settlement x ON x.tenant_id = sl.tenant_id AND x.id = sl.settlement_id AND x.status = 'posted'
+                      WHERE sl.tenant_id = e.tenant_id AND sl.entry_id = e.id LIMIT 1) s ON true;
+
+-- سنی بدهی تسویه‌نشده به امانت‌گذاران (از تاریخ فروش؛ پرداخت پس از تسویه سنی اقلام باز treasury است)
+CREATE OR REPLACE VIEW purchase.v_consignment_aging WITH (security_invoker = true) AS
+SELECT v.tenant_id, v.company_id, v.agreement_id, v.agreement_code, v.consignor_party_id,
+       sum(v.settle_amount) AS unsettled_total,
+       sum(v.settle_amount) FILTER (WHERE current_date - v.entry_date <= 30) AS age_0_30,
+       sum(v.settle_amount) FILTER (WHERE current_date - v.entry_date BETWEEN 31 AND 60) AS age_31_60,
+       sum(v.settle_amount) FILTER (WHERE current_date - v.entry_date BETWEEN 61 AND 90) AS age_61_90,
+       sum(v.settle_amount) FILTER (WHERE current_date - v.entry_date > 90) AS age_over_90,
+       min(v.entry_date) AS oldest_entry_date
+  FROM purchase.v_consignment_statement v
+ WHERE v.settlement_id IS NULL
+ GROUP BY v.tenant_id, v.company_id, v.agreement_id, v.agreement_code, v.consignor_party_id;
+
+-- کالای ما نزد امانت‌گیران (consignment-out): مقدار و ارزش به بهای خودمان در انبار امانت‌گیر
+CREATE OR REPLACE VIEW sales.v_consignee_stock WITH (security_invoker = true) AS
+SELECT s.tenant_id, s.company_id, s.warehouse_id, w.consignee_party_id, s.item_id, s.variant_id, s.batch_id, s.qty, s.unit_cost, s.value
+  FROM inventory.v_stock_on_hand s
+  JOIN inventory.warehouse w ON w.tenant_id = s.tenant_id AND w.id = s.warehouse_id AND w.kind = 'consignee';
+
+-- ---------- دفاع لایهٔ دوم دستیار (C-AS-02): ثبت قطعی امانی در تراکنش دستیار رد می‌شود ----------
+DO $$
+DECLARE r record;
+BEGIN
+  PERFORM core.attach_actor_via_guard('inventory.consignment_entry'::regclass);
+  FOR r IN SELECT * FROM (VALUES ('inventory.consignment_doc'), ('purchase.consignment_settlement'), ('sales.consignee_report')) v(tbl) LOOP
+    EXECUTE format('DROP TRIGGER IF EXISTS "0_actor_via_guard" ON %s', r.tbl);
+    EXECUTE format('CREATE TRIGGER "0_actor_via_guard" BEFORE INSERT OR UPDATE ON %s FOR EACH ROW WHEN (NEW.status NOT IN (''draft'',''open'')) '
+                   'EXECUTE FUNCTION core.forbid_actor_via()', r.tbl);
+  END LOOP;
+  -- فعال‌سازی قرارداد هم تصمیم مالی است (فقط کاربر)
+  DROP TRIGGER IF EXISTS "0_actor_via_guard" ON inventory.consignment_agreement;
+  CREATE TRIGGER "0_actor_via_guard" BEFORE INSERT OR UPDATE ON inventory.consignment_agreement FOR EACH ROW WHEN (NEW.status <> 'draft')
+    EXECUTE FUNCTION core.forbid_actor_via();
+END $$;
+
+DO $$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['inventory.consignment_agreement','inventory.consignment_doc','purchase.consignment_settlement',
+                           'sales.consignee_report'] LOOP
+    EXECUTE format('DROP TRIGGER IF EXISTS trg_touch ON %s', t);
+    EXECUTE format('CREATE TRIGGER trg_touch BEFORE UPDATE ON %s FOR EACH ROW EXECUTE FUNCTION core.touch_row()', t);
+  END LOOP;
+END $$;
+
+-- ---------- دسترسی‌ها و کاتالوگ‌های امانی ----------
+GRANT SELECT, INSERT, UPDATE, DELETE ON inventory.consignment_agreement, inventory.consignment_agreement_line, inventory.consignment_doc,
+  inventory.consignment_doc_line, purchase.consignment_settlement, purchase.consignment_settlement_line, sales.consignee_report,
+  sales.consignee_report_line TO hk_app;
+GRANT SELECT, INSERT ON inventory.consignment_entry TO hk_app;
+GRANT SELECT ON inventory.v_consigned_stock, purchase.v_consignment_statement, purchase.v_consignment_aging, sales.v_consignee_stock TO hk_app;
+
+-- کلیدهای ثبت (تعریف هم‌سان با 20_ledger که نگاشت ir.general و افزونهٔ پوشاک را دارد؛ D3-7)
+INSERT INTO ledger.posting_key (key, owner_module, expected_account_types, is_required, name_fa, introduced_in) VALUES
+  ('inventory.consigned_out',              'inventory', '{asset}',     false, 'کالای امانی نزد دیگران', '1.0'),
+  ('inventory.consigned_in_memo',          'inventory', '{memo}',      false, 'کالای امانی نزد ما (انتظامی)', '1.0'),
+  ('inventory.consigned_in_memo_contra',   'inventory', '{memo}',      false, 'طرف کالای امانی نزد ما (انتظامی)', '1.0'),
+  ('inventory.consignment_cogs',           'inventory', '{expense}',   false, 'بهای تمام‌شدهٔ کالای امانی فروش‌رفته', '1.0'),
+  ('inventory.consignment_accrued',        'inventory', '{liability}', false, 'بدهی کالای امانی فروش‌رفتهٔ تسویه‌نشده', '1.0'),
+  ('inventory.consignment_shrinkage',      'inventory', '{expense}',   false, 'کسری کالای امانی به عهدهٔ فروشگاه', '1.0'),
+  ('sales.consignment_agency_clearing',    'sales',     '{liability}', false, 'سهم امانت‌گذار از فروش حق‌العملی', '1.0'),
+  ('sales.consignment_commission_income',  'sales',     '{income}',    false, 'درآمد حق‌العمل فروش امانی', '1.0'),
+  ('sales.consignment_commission_expense', 'sales',     '{expense}',   false, 'هزینهٔ حق‌العمل امانت‌گیران', '1.0')
+ON CONFLICT (key) DO NOTHING;
+
+INSERT INTO core.permission (code, module, scope_dimensions, risk, allow_service_account, allow_impersonation_write, description_key, introduced_in) VALUES
+  ('inventory.consignment.read',    'inventory', '{company,branch,warehouse}', 'normal',    true,  false, 'perm.inventory.consignment.read', '1.0'),
+  ('inventory.consignment.manage',  'inventory', '{company}',                  'sensitive', false, false, 'perm.inventory.consignment.manage', '1.0'),
+  ('inventory.consignment.post',    'inventory', '{company,branch,warehouse}', 'sensitive', true,  false, 'perm.inventory.consignment.post', '1.0'),
+  ('inventory.consignment.cancel',  'inventory', '{company,branch,warehouse}', 'sensitive', false, false, 'perm.inventory.consignment.cancel', '1.0'),
+  ('purchase.consignment.settle',   'purchase',  '{company}',                  'sensitive', true,  false, 'perm.purchase.consignment.settle', '1.0'),
+  ('purchase.consignment.cancel',   'purchase',  '{company}',                  'critical',  false, false, 'perm.purchase.consignment.cancel', '1.0'),
+  ('sales.consignee_report.post',   'sales',     '{company,branch}',           'sensitive', true,  false, 'perm.sales.consignee_report.post', '1.0')
+ON CONFLICT (code) DO NOTHING;
+INSERT INTO core.role_template_permission (template_code, permission_code)
+SELECT 'warehouse_keeper', code FROM core.permission WHERE code IN ('inventory.consignment.read','inventory.consignment.post')
+UNION ALL SELECT 'purchaser', code FROM core.permission WHERE code IN
+  ('inventory.consignment.read','inventory.consignment.manage','inventory.consignment.post','purchase.consignment.settle')
+UNION ALL SELECT 'sales_clerk', code FROM core.permission WHERE code IN ('inventory.consignment.read','sales.consignee_report.post')
+UNION ALL SELECT 'cashier', code FROM core.permission WHERE code IN ('inventory.consignment.read')
+UNION ALL SELECT 'auditor', code FROM core.permission WHERE code IN ('inventory.consignment.read')
+ON CONFLICT DO NOTHING;
+
+-- ترتیب مصرف وقتی variant هم موجودی خود فروشگاه و هم موجودی امانی دارد (تخصیص در سرور؛ قطعی): پیش‌فرض اول کالای خود فروشگاه،
+-- سپس امانی به ترتیب قدیمی‌ترین قرارداد فعال (FIFO قرارداد)؛ variant «فقط امانی» همیشه از قرارداد خودش (§۵-۱۸)
+INSERT INTO core.setting_def (key, module, value_type, enum_values, min_value, max_value, allowed_levels, default_value,
+                              read_permission, write_permission, description_key, introduced_in) VALUES
+  ('inventory.consignment.consume_order', 'inventory', 'enum', '{owned_first,consigned_first}', NULL, NULL, '{tenant,company,branch}',
+   '"owned_first"', NULL, 'inventory.consignment.manage', 'setting.inventory.consignment.consume_order', '1.0')
+ON CONFLICT (key) DO NOTHING;
+
+INSERT INTO core.export_table_registry (schema_name, table_name, module, mode, export_order, pii_columns, secret_columns, note) VALUES
+  ('inventory','consignment_agreement',      'inventory', 'rows', 535, '{}', '{}', NULL),
+  ('inventory','consignment_agreement_line', 'inventory', 'rows', 536, '{}', '{}', NULL),
+  ('inventory','consignment_doc',            'inventory', 'rows', 537, '{}', '{}', NULL),
+  ('inventory','consignment_doc_line',       'inventory', 'rows', 538, '{}', '{}', NULL),
+  ('inventory','consignment_entry',          'inventory', 'rows', 539, '{}', '{}', 'verbatim after stock_move; liability ledger of consigned sales'),
+  ('sales','consignee_report',               'sales',     'rows', 634, '{}', '{}', NULL),
+  ('sales','consignee_report_line',          'sales',     'rows', 636, '{}', '{}', NULL),
+  ('purchase','consignment_settlement',      'purchase',  'rows', 726, '{}', '{}', NULL),
+  ('purchase','consignment_settlement_line', 'purchase',  'rows', 728, '{}', '{}', NULL)
+ON CONFLICT DO NOTHING;
 
 -- =====================================================================
 -- ۲۳. دسترسی‌ها (grant)
@@ -5151,7 +6368,8 @@ UNION ALL SELECT 'purchaser', code FROM core.permission WHERE code IN
   ('inventory.stock.read','purchase.order.create','purchase.receipt.post','purchase.invoice.read','purchase.invoice.create',
    'purchase.invoice.post','purchase.return.post','purchase.inbox.import','purchase.inbox.match')
 UNION ALL SELECT 'accountant', code FROM core.permission WHERE module IN ('inventory','sales','purchase')
-   AND code NOT IN ('inventory.policy.manage','sales.credit.override','sales.invoice.cancel','purchase.invoice.cancel')
+   AND code NOT IN ('inventory.policy.manage','sales.credit.override','sales.invoice.cancel','purchase.invoice.cancel',
+                    'purchase.consignment.cancel')
 UNION ALL SELECT 'auditor', code FROM core.permission WHERE code IN
   ('inventory.warehouse.read','inventory.stock.read','inventory.cost.read','sales.pricing.read','sales.invoice.read','sales.report.read',
    'sales.commission.read','purchase.invoice.read','packs.pack.read')

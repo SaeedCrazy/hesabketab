@@ -1,0 +1,177 @@
+# حساب‌کتاب — Compose توسعهٔ محلی (۰۱ §۵-۲۰ محیط dev؛ راهنما: docs/runbooks/dev-setup.md)
+#
+#   docker compose -f deploy/compose/dev.yml up -d --build          # postgres، pgbouncer، valkey، migrate، api
+#   docker compose -f deploy/compose/dev.yml --profile control up -d # + صفحهٔ کنترل (platform-api)
+#
+# فقط توسعه: رمزها «شناخته‌شده» و هم‌خوان با docs/design/sql/dev_roles.sql هستند (رمز هر نقش = نام نقش) و هرگز در
+# استقرار به کار نمی‌روند؛ در استقرار، رازها فقط SecretRef (openbao:// یا file://) هستند. ایمیج‌ها با digest پین‌اند
+# (deploy/versions.lock.toml). مسیرها نسبت به همین پوشه‌اند.
+
+name: hesabketab-dev
+
+x-backend: &backend
+  build:
+    context: ../..
+    dockerfile: backend/Dockerfile
+  image: hk-backend:dev
+  environment: &backend-env
+    HK_DEPLOYMENT: dev
+    HK_LOG_FORMAT: console
+    HK_CONFIG_FILE: /nonexistent/hesabketab.toml
+    # DSNها از متغیر env خوانده می‌شوند (SecretRef env:// فقط در dev و test مجاز است؛ D-18)
+    HK_DEV_APP_DSN: postgresql://hk_app:hk_app@pgbouncer:6432/hk_dev
+    HK_DEV_APP_DIRECT_DSN: postgresql://hk_app:hk_app@postgres:5432/hk_dev
+    HK_DEV_BOOTSTRAP_DSN: postgresql://postgres:postgres@postgres:5432/hk_dev
+    HK_DEV_PLATFORM_DSN: postgresql://hk_platform_app:hk_platform_app@pgbouncer:6432/hk_platform_dev
+    HK_DEV_PLATFORM_BOOTSTRAP_DSN: postgresql://postgres:postgres@postgres:5432/hk_platform_dev
+    HK_DEV_VALKEY_URL: redis://valkey:6379/0
+
+services:
+  postgres:
+    image: docker.io/library/postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale-provider=libc --lc-collate=C --lc-ctype=C.UTF-8 --data-checksums"
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - max_connections=200
+      - -c
+      - log_min_duration_statement=500ms
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./postgres/10-databases.sql:/docker-entrypoint-initdb.d/10-databases.sql:ro
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d hk_dev"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  pgbouncer:
+    build:
+      context: ../docker/pgbouncer
+    image: hk-pgbouncer:1.26.1-dev
+    volumes:
+      - ../postgres/pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro
+      - ./pgbouncer/userlist.txt:/etc/pgbouncer/userlist.txt:ro
+    ports:
+      - "127.0.0.1:6432:6432"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  valkey:
+    # فقط کش (D-07: هرگز صف یا منبع حقیقت)؛ بی پایداری روی دیسک
+    image: docker.io/valkey/valkey:8.1.7-trixie@sha256:9917e842cfc3220e4ac3e819eb98a975cc171eff5e532c79cb75558030eb9078
+    command: ["valkey-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    # اجرای نخست baseline به نقش bootstrap (ابرکاربر) نیاز دارد: 00_foundation نقش‌ها و افزونه‌ها را می‌سازد (ADR 0003)
+    <<: *backend
+    command: ["migrate", "--plane", "data"]
+    environment:
+      <<: *backend-env
+      HK_ROLE: migrate
+      HK_DB__URL_PRIMARY: env://HK_DEV_BOOTSTRAP_DSN
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  dev-roles:
+    # فقط توسعه: ورود نقش‌های زمان اجرا با رمز = نام نقش (docs/design/sql/dev_roles.sql با -v hk_dev_ok=1)
+    image: docker.io/library/postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    command: ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-v", "hk_dev_ok=1", "-h", "postgres", "-U", "postgres", "-d", "hk_dev", "-f", "/sql/dev_roles.sql"]
+    environment:
+      PGPASSWORD: postgres
+    volumes:
+      - ../../docs/design/sql:/sql:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+
+  api:
+    <<: *backend
+    command: ["serve", "--role", "api", "--plane", "data", "--port", "8000"]
+    environment:
+      <<: *backend-env
+      HK_ROLE: api
+      HK_DB__URL_PRIMARY: env://HK_DEV_APP_DSN
+      HK_DB__URL_DIRECT: env://HK_DEV_APP_DIRECT_DSN
+      HK_DB__VIA_PGBOUNCER: "true"
+      HK_VALKEY_URL: env://HK_DEV_VALKEY_URL
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      dev-roles:
+        condition: service_completed_successfully
+      pgbouncer:
+        condition: service_started
+      valkey:
+        condition: service_healthy
+
+  migrate-control:
+    profiles: ["control"]
+    <<: *backend
+    command: ["migrate", "--plane", "control"]
+    environment:
+      <<: *backend-env
+      HK_ROLE: migrate
+      HK_PLANE: control
+      HK_PLATFORM_DB__URL_PRIMARY: env://HK_DEV_PLATFORM_BOOTSTRAP_DSN
+    depends_on:
+      dev-roles:
+        condition: service_completed_successfully
+    restart: "no"
+
+  dev-roles-control:
+    # نقش‌های صفحهٔ کنترل را 70_platform.sql می‌سازد؛ پس ورود توسعه‌ای آن‌ها پس از migrate-control
+    profiles: ["control"]
+    image: docker.io/library/postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    command: ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-v", "hk_dev_ok=1", "-h", "postgres", "-U", "postgres", "-d", "hk_platform_dev", "-f", "/sql/dev_roles.sql"]
+    environment:
+      PGPASSWORD: postgres
+    volumes:
+      - ../../docs/design/sql:/sql:ro
+    depends_on:
+      migrate-control:
+        condition: service_completed_successfully
+    restart: "no"
+
+  platform-api:
+    profiles: ["control"]
+    <<: *backend
+    command: ["serve", "--role", "platform-api", "--plane", "control", "--port", "8100"]
+    environment:
+      <<: *backend-env
+      HK_ROLE: platform-api
+      HK_PLANE: control
+      HK_PLATFORM_DB__URL_PRIMARY: env://HK_DEV_PLATFORM_DSN
+      HK_PLATFORM_DB__VIA_PGBOUNCER: "true"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys, urllib.request; sys.exit(urllib.request.urlopen('http://127.0.0.1:8100/healthz', timeout=2).status != 200)"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+    ports:
+      - "127.0.0.1:8100:8100"
+    depends_on:
+      dev-roles-control:
+        condition: service_completed_successfully
+      pgbouncer:
+        condition: service_started
+
+volumes:
+  pgdata:

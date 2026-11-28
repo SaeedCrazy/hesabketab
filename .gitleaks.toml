@@ -1,0 +1,54 @@
+# حساب‌کتاب — پیکربندی gitleaks (job «secrets» در ۰۱ §۵-۱۶؛ نسخه در deploy/versions.lock.toml)
+# اجرا: gitleaks detect --config .gitleaks.toml --source . --redact
+# قاعده: هیچ راز واقعی در مخزن نیست. رازها در استقرار فقط SecretRef هستند (openbao://، file://، dpapi://؛ env:// فقط dev و test؛ ۰۱ §۵-۲۰).
+# تنها استثنا رمزهای شناخته‌شدهٔ «فقط توسعه» است: رمز هر نقش = نام همان نقش (docs/design/sql/dev_roles.sql) و
+# رمز postgres خوشهٔ توسعه. هر استثنای تازه بازبینی دونفره می‌خواهد.
+
+title = "hesabketab"
+
+[extend]
+useDefault = true
+
+# کلید API شخص ثالث حساب‌کتاب: hk_<env>_<base32> (۰۱ D-21). نمونه در سند با «x» پر می‌شود.
+[[rules]]
+id = "hesabketab-api-key"
+description = "Hesabketab third-party API key (hk_<env>_<base32>)"
+regex = '''\bhk_(?:live|test|dev|prod|staging)_[A-Z2-7a-z]{26,}\b'''
+keywords = ["hk_live_", "hk_test_", "hk_dev_", "hk_prod_", "hk_staging_"]
+entropy = 3.0
+
+# DSN پایگاه داده با رمز درون‌خطی. در استقرار DSN فقط از SecretRef خوانده می‌شود.
+[[rules]]
+id = "postgres-dsn-with-password"
+description = "PostgreSQL DSN with an inline password"
+regex = '''\bpostgres(?:ql)?(?:\+[a-z0-9]+)?://[^:@/\s'"]+:([^@\s'"]+)@'''
+secretGroup = 1
+keywords = ["postgres://", "postgresql://", "postgresql+"]
+
+# کلید خصوصی Ed25519 به شکل خام (keyring، امضای HKSB، کلید دستگاه)؛ PEMها را قاعدهٔ پیش‌فرض private-key می‌گیرد.
+[[rules]]
+id = "hesabketab-ed25519-seed"
+description = "Raw Ed25519 private seed assigned to a key-like variable"
+regex = '''(?i)\b(?:ed25519|signing|root|online)_?(?:private_?)?(?:key|seed)\b\s*[:=]\s*['"]?([A-Za-z0-9+/]{43}=|[0-9a-f]{64})['"]?'''
+secretGroup = 1
+keywords = ["ed25519", "signing", "seed"]
+
+# --- استثناهای مستند (فقط رمزهای شناخته‌شدهٔ توسعه) ---
+[[allowlists]]
+description = "Well-known dev-only role passwords (password = role name; dev_roles.sql) and dev cluster superuser"
+regexTarget = "match"
+regexes = [
+  # رمز = نام نقش، فقط برای نقش‌های hk_* و فقط در توسعه و آزمون (RE2 بازارجاع ندارد؛ فهرست صریح)
+  '''postgres(?:ql)?(?:\+[a-z0-9]+)?://(?:hk_migrator:hk_migrator|hk_app:hk_app|hk_readonly:hk_readonly|hk_reports:hk_reports|hk_dispatcher:hk_dispatcher|hk_platform_app:hk_platform_app|hk_platform_ingest:hk_platform_ingest|hk_partner_app:hk_partner_app|hk_platform_readonly:hk_platform_readonly)@''',
+  # کاربر ابرکاربر خوشهٔ توسعهٔ محلی (پورت ۵۴۳۳) و Compose توسعه
+  '''postgres(?:ql)?(?:\+[a-z0-9]+)?://postgres:postgres@''',
+  # الگوهای جای‌خالی در سند و نمونه
+  '''postgres(?:ql)?(?:\+[a-z0-9]+)?://[^:@/\s]+:(?:\$\{[A-Z_]+\}|<[a-z_-]+>|\*+|x+|REDACTED)@''',
+]
+
+[[allowlists]]
+description = "Design and research documents quote example identifiers and test vectors, never live secrets"
+paths = [
+  '''^docs/research/''',
+  '''^docs/design/sql/tests/.*\.json$''',
+]
