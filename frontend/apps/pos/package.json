@@ -1,0 +1,47 @@
+{
+  "name": "@hk/pos",
+  "version": "2026.11.0",
+  "private": true,
+  "description": "برنامهٔ صندوق (POS)، ردهٔ مرورگر B: build سازگار Chromium/WebView ≥ ۸۸ (۰۱ §۵-۲۳-۷، D-27، ADR 0005)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build --mode compat && vite build --mode modern && node scripts/compat/scan.ts dist",
+    "preview": "vite preview --strictPort",
+    "lint": "eslint . && prettier --check --ignore-path ../../.prettierignore --ignore-path ../../.gitignore .",
+    "typecheck": "vue-tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@hk/i18n": "workspace:*",
+    "@hk/money": "workspace:*",
+    "@hk/text": "workspace:*",
+    "@hk/ui": "workspace:*",
+    "@lucide/vue": "catalog:",
+    "pinia": "catalog:",
+    "vue": "catalog:",
+    "vue-i18n": "catalog:",
+    "vue-router": "catalog:"
+  },
+  "devDependencies": {
+    "@csstools/postcss-cascade-layers": "catalog:",
+    "@tailwindcss/vite": "catalog:",
+    "@types/node": "catalog:",
+    "@vitejs/plugin-legacy": "catalog:",
+    "@vitejs/plugin-vue": "catalog:",
+    "@vue/test-utils": "catalog:",
+    "acorn": "catalog:",
+    "acorn-walk": "catalog:",
+    "eslint": "catalog:",
+    "happy-dom": "catalog:",
+    "lightningcss": "catalog:",
+    "postcss": "catalog:",
+    "prettier": "catalog:",
+    "tailwindcss": "catalog:",
+    "terser": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:",
+    "vue-tsc": "catalog:"
+  }
+}

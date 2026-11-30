@@ -66,6 +66,18 @@ import-linter = "2.11"
 [python.build]
 uv_build = "0.11.17"
 
+# ابزار زنجیرهٔ تأمین و CI (deploy/ci/pyproject.toml و uv.lock؛ هرگز تحویلی نیست؛ ADR 0008)
+[python.ci]
+cyclonedx-bom = "7.3.0"
+cyclonedx-python-lib = "11.7.0"
+pyyaml = "6.0.3"
+
+[python.ci-dev]
+pytest = "9.0.3"
+ruff = "0.15.15"
+mypy = "2.1.0"
+types-pyyaml = "6.0.12.20260518"
+
 # بسته‌های طراحی‌شده که هنوز در هیچ فاز ساخته‌شده‌ای وارد نشده‌اند (۰۱ §۳-ب)؛ با ورودشان به pyproject منتقل می‌شوند
 [python.planned]
 valkey = "6.1.1"
@@ -93,30 +105,59 @@ coverage = "7.14.1"
 locust = "2.44.0"
 cython = "3.2.5"
 pyinstaller = "6.20.0"
-cyclonedx-bom = "7.3.0"
-pip-licenses = "5.5.5"
+pip-licenses = "5.5.5"                 # جایگزین: مجوز از SBOM خوانده می‌شود (ADR 0008 §۴)؛ برای ممیزی دستی
 scancode-toolkit = "32.5.0"
 
-# ---------------------------------------------------------------- Frontend (منبع اجرایی: frontend/pnpm-lock.yaml)
+# ---------------------------------------------------------------- Frontend (منبع اجرایی: catalog در frontend/pnpm-workspace.yaml و pnpm-lock.yaml)
+# آینهٔ دقیق catalog؛ deploy/ci/lock_check.py برابری را می‌سنجد (job lock-check). وصله‌های C-06: ADR 0007 §۲.
 [npm]
-vue = "3.5.35"
-vue-router = "4.6.4"        # pinned_older (هم‌خوان با ONE CAFE)
+vue = "3.5.42"                              # C-06 (ADR 0007 §۲)
+vue-router = "4.6.4"                        # pinned_older (هم‌خوان با ONE CAFE)
 pinia = "3.0.4"
-vite = "8.0.14"
+vue-i18n = "11.4.14"                        # C-06
+"@lucide/vue" = "1.17.0"
+vazirmatn = "33.0.3"
+vite = "8.1.6"                              # C-06
 "@vitejs/plugin-vue" = "6.0.7"
 "@vitejs/plugin-legacy" = "8.0.2"
+terser = "5.48.0"
 tailwindcss = "4.3.0"
 "@tailwindcss/vite" = "4.3.0"
-typescript = "5.9.3"        # pinned_older
+lightningcss = "1.32.0"
+postcss = "8.5.23"                          # C-06
+"@csstools/postcss-cascade-layers" = "6.0.0"
+typescript = "5.9.3"                        # pinned_older
 vue-tsc = "3.3.3"
-vue-i18n = "11.4.4"
-"decimal.js" = "10.6.0"
-"@tanstack/vue-query" = "5.100.14"
+"@types/node" = "24.12.4"
+eslint = "10.4.1"
+"@eslint/js" = "10.0.1"
+eslint-plugin-vue = "10.9.1"
+vue-eslint-parser = "10.4.0"
+typescript-eslint = "8.60.0"
+"@intlify/eslint-plugin-vue-i18n" = "4.5.0"
+jsonc-eslint-parser = "3.1.0"
+yaml-eslint-parser = "2.0.0"
+eslint-config-prettier = "10.1.8"
+globals = "17.6.0"
+jiti = "2.7.0"
+prettier = "3.8.3"
+vitest = "4.1.12"                           # C-06
+"@vitest/coverage-v8" = "4.1.12"            # C-06
+"@vue/test-utils" = "2.4.10"
+happy-dom = "21.0.4"                        # C-06 (فقط آزمون)
+fast-check = "4.8.0"
 "@playwright/test" = "1.60.0"
 "@axe-core/playwright" = "4.11.3"
-vitest = "4.1.7"
+acorn = "8.16.0"
+acorn-walk = "8.3.5"
 size-limit = "12.1.0"
+"@size-limit/file" = "12.1.0"
+
+# بسته‌های طراحی‌شده (۰۱ §۳-ب) که هنوز در catalog نیستند؛ با ورودشان به catalog منتقل می‌شوند (ADR 0007 §۳)
+[npm.planned]
+"@tanstack/vue-query" = "5.100.14"
 "@lhci/cli" = "0.15.1"
+"decimal.js" = "10.6.0"                    # برنامه‌ریزی‌نشده: @hk/money روی BigInt است (ADR 0007 §۳-۱)
 
 # ---------------------------------------------------------------- Native (منبع اجرایی: Cargo.lock، verification-metadata.xml)
 [native]
@@ -132,7 +173,15 @@ jdk = "temurin-21"
 # ---------------------------------------------------------------- ابزار CI و زنجیرهٔ تأمین («خزانهٔ ابزار»؛ sha256 هر artifact)
 [tools.gitleaks]
 version = "8.30.1"
-sha256 = "TODO-pin"
+asset = "gitleaks_8.30.1_linux_x64.tar.gz"          # linux-amd64؛ خزانه: <HK_TOOL_VAULT_URL>/gitleaks/8.30.1/<asset>
+sha256 = "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+upstream = "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/"
+
+[tools.actionlint]          # اعتبارسنجی نحو workflowها (job ci-self؛ ADR 0008)
+version = "1.7.12"
+asset = "actionlint_1.7.12_linux_amd64.tar.gz"
+sha256 = "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+upstream = "https://github.com/rhysd/actionlint/releases/download/v1.7.12/"
 
 [tools.trivy]
 version = "0.70.0"
@@ -144,11 +193,15 @@ sha256 = "TODO-pin"
 
 [tools.cosign]
 version = "2.6.3"
-sha256 = "TODO-pin"
+asset = "cosign-linux-amd64"          # linux-amd64؛ خزانه: <HK_TOOL_VAULT_URL>/cosign/2.6.3/<asset>
+sha256 = "7c78a7f2efc00088bd788a758db6e0928e79f3e0eb83eb5d3c499ed98da4c4f4"
+upstream = "https://github.com/sigstore/cosign/releases/download/v2.6.3/"
 
 [tools.osv-scanner]
 version = "2.3.8"
-sha256 = "TODO-pin"
+asset = "osv-scanner_linux_amd64"          # linux-amd64؛ خزانه: <HK_TOOL_VAULT_URL>/osv-scanner/2.3.8/<asset>
+sha256 = "bc98e15319ed0d515e3f9235287ba53cdc5535d576d24fd573978ecfe9ab92dc"
+upstream = "https://github.com/google/osv-scanner/releases/download/v2.3.8/"
 
 [tools.oasdiff]
 version = "1.18.1"
@@ -183,7 +236,10 @@ sha256 = "TODO-pin"
 [images.postgres]
 ref = "docker.io/library/postgres:18.7-trixie"
 digest = "sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328"
-used_by = ["deploy/compose/dev.yml", "deploy/docker/pgbouncer/Dockerfile"]
+used_by = [
+  "deploy/compose/dev.yml", "deploy/docker/pgbouncer/Dockerfile",
+  ".github/workflows/ci.yml", ".forgejo/workflows/ci.yml", ".forgejo/workflows/nightly.yml",  # service container CI
+]
 
 [images.python]
 ref = "docker.io/library/python:3.13.13-slim-trixie"

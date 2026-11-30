@@ -49,6 +49,10 @@ SecretScheme = Literal["openbao", "file", "dpapi", "env"]
 DEFAULT_CONFIG_FILE = Path("/etc/hesabketab/hesabketab.toml")
 _DEV_DEPLOYMENTS: frozenset[str] = frozenset({"dev", "test"})
 _ENV_VAR_RE = re.compile(r"^[A-Z_][A-Z0-9_]*$")
+# openbao://<mount>/<path>#<field>: mount، هر بخش مسیر و field ناخالی‌اند (بی بخش تهی مثل «a//b»، «/a» یا «a/»)
+# و فاصله، «#»، «?» یا نویسهٔ کنترلی ندارند. مسیر دست‌کم یک بخش دارد.
+_OPENBAO_SEGMENT = r"[^/\s#?\x00-\x1f\x7f]+"
+_OPENBAO_RE = re.compile(rf"{_OPENBAO_SEGMENT}(?:/{_OPENBAO_SEGMENT})+#{_OPENBAO_SEGMENT}")
 _HOST_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$")
 
 
@@ -100,8 +104,7 @@ class SecretRef:
                 "secret reference must be openbao://, file://, dpapi:// or env:// (never a literal secret)"
             )
         if scheme == "openbao":
-            path, hash_sign, field = rest.partition("#")
-            if not hash_sign or not field or "/" not in path.strip("/"):
+            if not _OPENBAO_RE.fullmatch(rest):
                 raise ValueError("openbao reference must look like openbao://<mount>/<path>#<field>")
             return cls("openbao", rest)
         if scheme == "file":

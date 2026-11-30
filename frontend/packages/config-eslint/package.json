@@ -1,0 +1,37 @@
+{
+  "name": "@hk/config-eslint",
+  "version": "2026.11.0",
+  "private": true,
+  "description": "پیکربندی مشترک ESLint و قاعده‌های اختصاصی hk/* (۰۱ §۵-۱۶ lint-fe، §۵-۲۳-۶، D-29)",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "lint": "eslint . && prettier --check --ignore-path ../../.prettierignore --ignore-path ../../.gitignore .",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@eslint/js": "catalog:",
+    "@intlify/eslint-plugin-vue-i18n": "catalog:",
+    "eslint-config-prettier": "catalog:",
+    "eslint-plugin-vue": "catalog:",
+    "globals": "catalog:",
+    "jsonc-eslint-parser": "catalog:",
+    "typescript-eslint": "catalog:",
+    "vue-eslint-parser": "catalog:",
+    "yaml-eslint-parser": "catalog:"
+  },
+  "peerDependencies": {
+    "eslint": "10.4.1",
+    "typescript": "5.9.3"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "eslint": "catalog:",
+    "prettier": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

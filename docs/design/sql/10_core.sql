@@ -922,6 +922,14 @@ CREATE TABLE IF NOT EXISTS core.setting_def (
   CHECK ((value_type = 'enum') = (enum_values IS NOT NULL)),
   CHECK (value_type = 'json' OR json_schema IS NULL)
 );
+-- سقف پلتفرم (تصمیم مالک D4-4؛ ۰۹ platform_setting): تنظیمی که platform_cap_key دارد، سقف و پیش‌فرض خود را از حق استفادهٔ همان
+-- کلید در حالت مطلوب می‌گیرد (core.tenant_entitlement؛ فقط core.apply_desired_state آن را می‌نویسد). مستأجر فقط مقدار سخت‌گیرانه‌تر
+-- (کمتر) می‌گذارد (setting_value_guard)؛ مقدار مؤثر کمینهٔ انتخاب مستأجر و سقف است و بی انتخاب مستأجر همان سقف (setting_effective).
+-- بی ردیف حق استفاده (پیش از نخستین حالت مطلوب، یا On-prem بی لایسنس تازه) پیش‌فرض و بازهٔ خود تعریف می‌ماند.
+ALTER TABLE core.setting_def ADD COLUMN IF NOT EXISTS platform_cap_key text
+  CHECK (platform_cap_key ~ '^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$');
+ALTER TABLE core.setting_def DROP CONSTRAINT IF EXISTS setting_def_platform_cap_int;
+ALTER TABLE core.setting_def ADD CONSTRAINT setting_def_platform_cap_int CHECK (platform_cap_key IS NULL OR value_type = 'int');
 
 CREATE TABLE IF NOT EXISTS core.setting_value (
   tenant_id     uuid NOT NULL REFERENCES core.tenant(id),
@@ -2510,11 +2518,22 @@ CREATE TRIGGER trg_cascade AFTER UPDATE ON core.support_access_grant
 
 CREATE OR REPLACE FUNCTION core.impersonation_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
-DECLARE g core.support_access_grant;
+DECLARE g core.support_access_grant; v_status text;
 BEGIN
   IF TG_OP = 'INSERT' THEN
     IF NEW.started_at > now() + interval '1 minute' OR NEW.started_at < now() - interval '5 minutes' THEN
       PERFORM core.raise_hk('HK_IMP_CLOCK', 'impersonation session must start now');
+    END IF;
+    -- تصمیم مالک D4-2: ورود پشتیبانی به مستأجر read_only/suspended مجاز است ولی «فقط کمک»: نشست فقط‌خواندنی؛ هرگز برای مستأجر
+    -- در حال خروج (exporting) یا بایگانی‌شده. لایهٔ دوم پشت حصار نوشتن (route core.impersonation.start هرگز exporting را نمی‌پوشاند).
+    SELECT t.status INTO v_status FROM core.tenant t WHERE t.id = NEW.tenant_id;
+    IF v_status IS NULL OR v_status NOT IN ('active','read_only','suspended') THEN
+      PERFORM core.raise_hk('HK_IMP_TENANT_STATUS',
+        format('no impersonation for a %s tenant (only active, read_only or suspended; never exporting; D4-2)', coalesce(v_status, 'unknown')));
+    END IF;
+    IF v_status <> 'active' AND NEW.mode <> 'read_only' THEN
+      PERFORM core.raise_hk('HK_IMP_TENANT_STATUS',
+        format('support helps a %s tenant read-only only (D4-2): a read_write session needs an active tenant', v_status));
     END IF;
     SELECT * INTO g FROM core.support_access_grant WHERE tenant_id = NEW.tenant_id AND id = NEW.grant_id;
     IF NOT FOUND OR g.revoked_at IS NOT NULL OR NEW.started_at < g.starts_at OR NEW.started_at >= g.expires_at
@@ -2547,6 +2566,49 @@ END $$;
 DROP TRIGGER IF EXISTS trg_guard ON core.impersonation_session;
 CREATE TRIGGER trg_guard BEFORE INSERT OR UPDATE ON core.impersonation_session
   FOR EACH ROW EXECUTE FUNCTION core.impersonation_guard();
+
+-- تصمیم مالک D4-2 «ثبت کامل در ممیزی و نمایش به مشتری» در خود پایگاه داده، هم‌تراکنش با نشست: ردیف ممیزی
+-- core.impersonation.started (کنشگر platform_staff با act_staff_id و impersonation_session_id) و اعلان درون‌برنامهٔ
+-- core.impersonation_start برای هر مالک فعال مستأجر (dedupe_key یکتا؛ مشترک core.notification.impersonation_notice همان کلید را
+-- می‌سازد و تکرار نمی‌کند). چون مستقل از تحویل outbox است، در مستأجر read_only/suspended هم که آن مشترک مکث می‌کند، مشتری
+-- اعلان و ردیف ممیزی را همان لحظه می‌بیند (دستورهای تریگری از حصار نوشتن می‌گذرند: pg_trigger_depth() > 1). پایان نشست هم
+-- ردیف ممیزی core.impersonation.ended دارد.
+CREATE OR REPLACE FUNCTION core.impersonation_effects() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    INSERT INTO core.audit_log (tenant_id, actor_kind, act_staff_id, impersonation_session_id, action, resource_type, resource_id,
+                                reason, details)
+    VALUES (NEW.tenant_id, 'platform_staff', NEW.staff_id, NEW.id, 'core.impersonation.started', 'core.impersonation_session', NEW.id,
+            NEW.reason,
+            jsonb_build_object('grant_id', NEW.grant_id, 'grantee_kind', NEW.grantee_kind, 'staff_display_name', NEW.staff_display_name,
+                               'mode', NEW.mode, 'ticket_ref', NEW.ticket_ref, 'target_user_id', NEW.target_user_id,
+                               'expires_at', NEW.expires_at, 'tenant_status', (SELECT t.status FROM core.tenant t WHERE t.id = NEW.tenant_id),
+                               'export_allowed', false)::text);
+    INSERT INTO core.notification (tenant_id, category, template_code, channel, locale, recipient_user_id, params, dedupe_key,
+                                   resource_type, resource_id)
+    SELECT NEW.tenant_id, 'core.support', 'core.impersonation_start', 'in_app', 'fa-IR', m.user_id,
+           jsonb_build_object('staff', NEW.staff_display_name, 'reason', NEW.reason, 'until', NEW.expires_at),
+           'core.impersonation_start:' || NEW.id::text || ':' || m.user_id::text, 'core.impersonation_session', NEW.id
+      FROM core.tenant_membership m
+     WHERE m.tenant_id = NEW.tenant_id AND m.is_owner AND m.status = 'active'
+    ON CONFLICT (tenant_id, dedupe_key) DO NOTHING;
+  ELSIF OLD.ended_at IS NULL AND NEW.ended_at IS NOT NULL THEN
+    INSERT INTO core.audit_log (tenant_id, actor_kind, actor_user_id, action, resource_type, resource_id, reason, details)
+    VALUES (NEW.tenant_id, CASE WHEN core.current_user_id() IS NULL THEN 'system' ELSE 'user' END, core.current_user_id(),
+            'core.impersonation.ended', 'core.impersonation_session', NEW.id, NEW.end_reason,
+            jsonb_build_object('staff_id', NEW.staff_id, 'staff_display_name', NEW.staff_display_name, 'mode', NEW.mode,
+                               'started_at', NEW.started_at, 'ended_at', NEW.ended_at)::text);
+  END IF;
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS trg_effects ON core.impersonation_session;
+CREATE TRIGGER trg_effects AFTER INSERT OR UPDATE ON core.impersonation_session
+  FOR EACH ROW EXECUTE FUNCTION core.impersonation_effects();
+
+-- نشست ورود به‌جای کاربرِ این تراکنش (GUC app.impersonation_session_id که UnitOfWork تنظیم می‌کند؛ R-GUC، 10:C-AS-03)
+CREATE OR REPLACE FUNCTION core.current_impersonation_session_id() RETURNS uuid
+LANGUAGE sql STABLE PARALLEL SAFE AS $$ SELECT NULLIF(current_setting('app.impersonation_session_id', true), '')::uuid $$;
 
 -- UnitOfWork در آغاز هر تراکنش تحت ورود به‌جای کاربر صدا می‌زند؛ حالت را برمی‌گرداند یا خطا می‌دهد.
 CREATE OR REPLACE FUNCTION core.impersonation_check(p_session_id uuid) RETURNS text
@@ -3055,6 +3117,12 @@ BEGIN
   IF NOT core.setting_value_valid(d, NEW.value) THEN
     PERFORM core.raise_hk('HK_SETTING_TYPE', format('invalid value for %s (%s)', NEW.setting_key, d.value_type));
   END IF;
+  -- سقف پلتفرم (D4-4): مستأجر فقط سخت‌گیرانه‌تر؛ بی ردیف حق استفاده مقایسه NULL است و فقط بازهٔ تعریف می‌ماند
+  IF d.platform_cap_key IS NOT NULL AND (NEW.value #>> '{}')::numeric > core.setting_platform_cap(d.platform_cap_key) THEN
+    PERFORM core.raise_hk('HK_SETTING_ABOVE_PLATFORM_CAP',
+      format('%s = %s is above the platform cap %s; a tenant may only set a stricter (lower) value (D4-4)',
+             NEW.setting_key, NEW.value #>> '{}', core.setting_platform_cap(d.platform_cap_key)));
+  END IF;
   IF TG_OP = 'UPDATE' AND (NEW.setting_key, NEW.level, NEW.company_id, NEW.branch_id, NEW.user_id)
                           IS DISTINCT FROM (OLD.setting_key, OLD.level, OLD.company_id, OLD.branch_id, OLD.user_id) THEN
     PERFORM core.raise_hk('HK_CORE_IMMUTABLE_FIELD', 'setting scope is immutable');
@@ -3084,21 +3152,38 @@ DROP TRIGGER IF EXISTS trg_history ON core.setting_value;
 CREATE TRIGGER trg_history AFTER INSERT OR UPDATE OR DELETE ON core.setting_value
   FOR EACH ROW EXECUTE FUNCTION core.setting_value_history();
 
--- مقدار مؤثر: user > branch > company > tenant > پیش‌فرض تعریف
+-- سقف پلتفرم مستأجر جاری برای یک کلید حق استفاده (D4-4): limit_value ردیف روشن core.tenant_entitlement؛ NULL = بی سقف پلتفرم.
+-- plpgsql چون جدول حق استفاده پایین‌تر در همین فایل (۱۹-ب) ساخته می‌شود.
+CREATE OR REPLACE FUNCTION core.setting_platform_cap(p_cap_key text) RETURNS numeric
+LANGUAGE plpgsql STABLE AS $$
+BEGIN
+  RETURN (SELECT e.limit_value::numeric FROM core.tenant_entitlement e
+           WHERE e.tenant_id = core.current_tenant_id() AND e.feature_key = p_cap_key AND e.enabled AND e.limit_value IS NOT NULL);
+END $$;
+
+-- مقدار مؤثر: user > branch > company > tenant > پیش‌فرض تعریف. تنظیم دارای سقف پلتفرم (D4-4): کمینهٔ انتخاب مستأجر و سقف؛
+-- بی انتخاب مستأجر خود سقف (عدد صاحب پلتفرم پیش‌فرض همه است)؛ سقفِ پایین‌آمده مقدار بالاتر قبلی را هنگام خواندن می‌بُرد.
 CREATE OR REPLACE FUNCTION core.setting_effective(p_key text, p_company_id uuid DEFAULT NULL, p_branch_id uuid DEFAULT NULL,
                                                   p_user_id uuid DEFAULT NULL)
 RETURNS jsonb
 LANGUAGE sql STABLE AS $$
-  SELECT COALESCE(
-    (SELECT v.value FROM core.setting_value v
+  WITH chosen AS (
+    SELECT v.value FROM core.setting_value v
       WHERE v.setting_key = p_key
         AND (   (v.level = 'user'    AND v.user_id = p_user_id)
              OR (v.level = 'branch'  AND v.branch_id = p_branch_id)
              OR (v.level = 'company' AND v.company_id = p_company_id)
              OR  v.level = 'tenant')
       ORDER BY CASE v.level WHEN 'user' THEN 1 WHEN 'branch' THEN 2 WHEN 'company' THEN 3 ELSE 4 END
-      LIMIT 1),
-    (SELECT d.default_value FROM core.setting_def d WHERE d.key = p_key))
+      LIMIT 1
+  ), cap AS (
+    SELECT core.setting_platform_cap(d.platform_cap_key) AS v FROM core.setting_def d WHERE d.key = p_key AND d.platform_cap_key IS NOT NULL
+  )
+  SELECT CASE
+    WHEN (SELECT v FROM cap) IS NULL THEN
+      COALESCE((SELECT value FROM chosen), (SELECT d.default_value FROM core.setting_def d WHERE d.key = p_key))
+    ELSE to_jsonb(least(coalesce((SELECT (value #>> '{}')::numeric FROM chosen), (SELECT v FROM cap)), (SELECT v FROM cap))::bigint)
+  END
 $$;
 
 -- ---------- فیلد سفارشی ----------
@@ -3308,6 +3393,10 @@ BEGIN
   IF TG_OP = 'INSERT' THEN
     IF NEW.status <> 'queued' OR NEW.attempts <> 0 OR NEW.lock_token IS NOT NULL THEN
       PERFORM core.raise_hk('HK_JOB_STATE', 'new job must be queued with attempts = 0');
+    END IF;
+    -- D4-2: هیچ کار خروجی داده (core.export.*، reports.*.export، ledger.eledger_export، …) از درون نشست ورود به‌جای کاربر صف نمی‌شود
+    IF core.current_impersonation_session_id() IS NOT NULL AND NEW.kind ~ 'export' THEN
+      PERFORM core.raise_hk('HK_IMP_EXPORT_FORBIDDEN', format('job %s exports data; not allowed inside an impersonation session (D4-2)', NEW.kind));
     END IF;
     RETURN NEW;
   END IF;
@@ -3895,6 +3984,10 @@ CREATE TRIGGER trg_secret_guard BEFORE INSERT OR UPDATE ON core.notification
 CREATE OR REPLACE FUNCTION core.tenant_export_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
+  -- تصمیم مالک D4-2: پشتیبانِ واردشده به‌جای کاربر فقط کمک می‌کند و هرگز داده خروجی نمی‌گیرد (لایهٔ دوم AuthzService.allows)
+  IF core.current_impersonation_session_id() IS NOT NULL THEN
+    PERFORM core.raise_hk('HK_IMP_EXPORT_FORBIDDEN', 'no data export inside an impersonation session (support helps only; D4-2)');
+  END IF;
   IF EXISTS (SELECT 1 FROM core.export_blocker b WHERE b.tenant_id = NEW.tenant_id AND b.released_at IS NULL) THEN
     PERFORM core.raise_hk('HK_EXPORT_BLOCKED', 'an export blocker is active (e.g. a migration is committing)');
   END IF;
@@ -4026,6 +4119,7 @@ RETURNS text
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE v_tenant uuid := core.current_tenant_id(); d jsonb; v_version bigint; v_status text; v_old text;
         cur core.tenant_desired_state; e jsonb; v_scope text := coalesce(current_setting('hk.tenant_write_scope', true), '');
+        v_ent_old jsonb; v_ent_new jsonb; v_ent_changes jsonb;
 BEGIN
   IF v_tenant IS NULL THEN PERFORM core.raise_hk('HK_TENANT_CONTEXT_MISSING', 'apply_desired_state needs app.tenant_id'); END IF;
   IF core.current_user_id() IS NOT NULL THEN
@@ -4058,7 +4152,11 @@ BEGIN
     END IF;
     UPDATE core.tenant SET status = v_status WHERE id = v_tenant;
   END IF;
-  -- حق استفاده: جایگزینی کامل با فهرست سند
+  -- حق استفاده: جایگزینی کامل با فهرست سند. تصویر پیش و پس در ممیزی (D4-4: هر تغییر سقف پلتفرم، مثلاً pos.offline.max_hours، با
+  -- مقدار قبلی و تازه در ممیزی مستأجر دیده می‌شود؛ چه کسی در صفحهٔ کنترل تغییر داد در ممیزی پلتفرم است)
+  SELECT coalesce(jsonb_object_agg(x.feature_key, jsonb_build_object('enabled', x.enabled, 'limit', x.limit_value, 'enforcement', x.enforcement)),
+                  '{}'::jsonb)
+    INTO v_ent_old FROM core.tenant_entitlement x WHERE x.tenant_id = v_tenant;
   DELETE FROM core.tenant_entitlement x
    WHERE x.tenant_id = v_tenant
      AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(d->'entitlements', '[]'::jsonb)) j WHERE j->>'key' = x.feature_key);
@@ -4070,11 +4168,19 @@ BEGIN
       SET enabled = EXCLUDED.enabled, limit_value = EXCLUDED.limit_value, enforcement = EXCLUDED.enforcement,
           source_version = EXCLUDED.source_version, updated_at = now();
   END LOOP;
+  SELECT coalesce(jsonb_object_agg(x.feature_key, jsonb_build_object('enabled', x.enabled, 'limit', x.limit_value, 'enforcement', x.enforcement)),
+                  '{}'::jsonb)
+    INTO v_ent_new FROM core.tenant_entitlement x WHERE x.tenant_id = v_tenant;
+  SELECT coalesce(jsonb_agg(jsonb_build_object('key', k, 'old', v_ent_old -> k, 'new', v_ent_new -> k) ORDER BY k), '[]'::jsonb)
+    INTO v_ent_changes
+    FROM (SELECT jsonb_object_keys(v_ent_old) AS k UNION SELECT jsonb_object_keys(v_ent_new)) q
+   WHERE (v_ent_old -> k) IS DISTINCT FROM (v_ent_new -> k);
   PERFORM set_config('hk.tenant_write_scope', 'desired_state', true);
   INSERT INTO core.audit_log (tenant_id, actor_kind, action, resource_type, resource_id, details)
   VALUES (v_tenant, 'system', 'core.tenant.desired_state_applied', 'core.tenant', v_tenant,
           jsonb_build_object('version', v_version, 'status', coalesce(v_status, v_old), 'kid', p_kid,
-                             'sha256', encode(sha256(convert_to(p_document, 'UTF8')), 'hex'))::text);
+                             'sha256', encode(sha256(convert_to(p_document, 'UTF8')), 'hex'),
+                             'entitlement_changes', v_ent_changes)::text);
   PERFORM set_config('hk.tenant_write_scope', v_scope, true);
   RETURN 'applied';
 END $$;
@@ -5182,10 +5288,11 @@ INSERT INTO core.tenant_write_allowlist (executor_kind, name_pattern, mode, stat
   ('subscriber', 'core.authz.cache_invalidate',   'write', '{read_only,suspended}',           'deliver authorization changes committed before the suspension'),
   ('route',      'core.export.request',           'write', '{read_only,suspended}',           'a tenant may always request its data export'),
   ('route',      'core.billing.portal_claim',     'write', '{read_only,suspended}',           'sign-in to the subscription payment portal to pay and reactivate'),
-  -- آشتی نهایی (۰۲ §۱۱، تصمیم ۰۱ §۵-۶): پشتیبانی باید بتواند با رضایت فعال مالک به مستأجر بدهکار یا معلق کمک کند (پرداخت، صدور،
-  -- عیب‌یابی). تراکنش همین مسیر فقط نشست ورود به‌جای کاربر، ممیزی و رویداد را می‌نویسد؛ درخواست‌های بعدی نشست مسیرهای عادی‌اند
-  -- و حصار نوشتنشان را رد می‌کند. هرگز در exporting (جابه‌جایی) یا archived.
-  ('route',      'core.impersonation.start',      'write', '{read_only,suspended}',           'support may start a consented impersonation session to help a tenant in dunning or suspension; this transaction writes only the session, audit and event rows, later requests stay fenced'),
+  -- آشتی نهایی (۰۲ §۱۱، تصمیم ۰۱ §۵-۶) و تصمیم مالک D4-2: پشتیبانی با رضایت فعال مالک به مستأجر بدهکار یا معلق «فقط کمک» می‌کند
+  -- (راهنمایی پرداخت و عیب‌یابی؛ هرگز خروجی داده: HK_IMP_EXPORT_FORBIDDEN). تراکنش همین مسیر فقط نشست ورود به‌جای کاربر، ممیزی،
+  -- اعلان درون‌برنامهٔ مالکان و رویداد را می‌نویسد (core.impersonation_effects)؛ نشست فقط‌خواندنی است (HK_IMP_TENANT_STATUS) و
+  -- درخواست‌های بعدی نشست مسیرهای عادی‌اند و حصار نوشتنشان را رد می‌کند. هرگز در exporting (جابه‌جایی/خروج) یا archived.
+  ('route',      'core.impersonation.start',      'write', '{read_only,suspended}',           'support may start a consented read-only impersonation session to help a tenant in dunning or suspension (help only, never a data export; D4-2); this transaction writes only the session, audit, owner notice and event rows, later requests stay fenced'),
   ('job',        'reports.%.export',              'read',  '{read_only,suspended}',           'reports and Excel/PDF exports; a tenant in dunning can still see its data'),
   ('job',        'ledger.report.%',               'read',  '{read_only,suspended}',           'ledger reports; a tenant in dunning can still see its data')
 ON CONFLICT (executor_kind, name_pattern) DO UPDATE

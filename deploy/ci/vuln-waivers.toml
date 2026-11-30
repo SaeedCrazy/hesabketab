@@ -1,0 +1,69 @@
+# حساب‌کتاب — waiverهای آسیب‌پذیری (۰۱ §۵-۱۵-۳؛ job «vuln-scan» در §۵-۱۶؛ ADR 0008 §۶)
+#
+# قاعده: یافتهٔ Critical یا High که نسخهٔ اصلاح‌شده دارد CI را می‌شکند، مگر waiver همین‌جا. ارزیاب:
+# deploy/ci/vuln_gate.py روی خروجی JSON از osv-scanner (پایگاه OSV آفلاین در CI؛ ۰۱ §۵-۱۵-۱).
+# هر waiver: شناسه (GHSA، CVE یا PYSEC؛ هر نام مستعار OSV پذیرفته است)، بسته و اکوسیستم، دلیل، تاریخ صدور، تاریخ
+# انقضا (حداکثر ۳۰ روز پس از صدور) و نقش تأییدکننده (نه نام شخص). waiver منقضی خودش شکست است تا تمدید آگاهانه باشد.
+# وصلهٔ امنیتی همیشه مقدم است (C-06): waiver فقط فاصلهٔ تا ارتقا را می‌پوشاند.
+
+format = "hk-vuln-waivers/1"
+max_days = 30
+
+# ---------------------------------------------------------------- یافته‌های osv-scanner روی قفل‌های commit‌شده (2026-11-28)
+# همه در backend/uv.lock؛ اصلاح = ارتقای وابستگی گذرا با exclude-newer-package در backend/pyproject.toml (ADR 0004،
+# C-06) به‌اضافهٔ آزمون کامل backend. مالک: backend. این تغییر بیرون از دامنهٔ کار CI بود؛ تا انقضا باید انجام شود.
+
+[[waiver]]
+id = "GHSA-82r6-8w77-94w6"
+package = "anyio"
+ecosystem = "PyPI"
+versions = ["4.13.0"]
+severity = "CRITICAL"
+reason = "TLSStream با کدگذاری IDNA 2003؛ backend فاز ۰ هیچ اتصال TLS خروجی با anyio ندارد. اصلاح: anyio 4.14.2"
+granted = 2026-11-28
+expires = 2026-12-28
+approved_by = "ci-maintainers"
+
+[[waiver]]
+id = "GHSA-82w8-qh3p-5jfq"
+package = "starlette"
+ecosystem = "PyPI"
+versions = ["1.2.1"]
+severity = "HIGH"
+reason = "محدودیت request.form() برای x-www-form-urlencoded؛ API فاز ۰ فقط healthz و readyz دارد و فرم نمی‌پذیرد. اصلاح: starlette 1.3.1 (fastapi 0.136.3 فقط >=0.46.0 می‌خواهد)"
+granted = 2026-11-28
+expires = 2026-12-28
+approved_by = "ci-maintainers"
+
+[[waiver]]
+id = "GHSA-6q48-6c7w-9gw2"
+package = "certifi"
+ecosystem = "PyPI"
+versions = ["2026.5.20"]
+severity = "CRITICAL"
+reason = "ریشه‌های emSign؛ فقط از راه httpx2 در گروه dev (آزمون)، در ایمیج تحویلی نیست. اصلاح: certifi 2026.10.18"
+granted = 2026-11-28
+expires = 2026-12-28
+approved_by = "ci-maintainers"
+
+[[waiver]]
+id = "GHSA-7mj9-2mp8-4m2p"
+package = "httpcore2"
+ecosystem = "PyPI"
+versions = ["2.2.0"]
+severity = "HIGH"
+reason = "WebSocket امن از راه پروکسی SOCKS؛ فقط کلاینت TestClient در گروه dev. اصلاح: httpcore2 2.10.0"
+granted = 2026-11-28
+expires = 2026-12-28
+approved_by = "ci-maintainers"
+
+[[waiver]]
+id = "GHSA-8xx6-hgc6-gc2m"
+package = "httpx2"
+ecosystem = "PyPI"
+versions = ["2.2.0"]
+severity = "HIGH"
+reason = "حافظهٔ بی‌کران در decompression پاسخ؛ فقط TestClient در گروه dev. اصلاح: httpx2 2.12.0 (پین مستقیم در pyproject و versions.lock)"
+granted = 2026-11-28
+expires = 2026-12-28
+approved_by = "ci-maintainers"

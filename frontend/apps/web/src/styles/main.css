@@ -1,0 +1,5 @@
+/* برنامهٔ مستأجر: بستهٔ UI و همهٔ کامپوننت‌هایش (۰۱ §۵-۲۳-۱۱) */
+@import '@hk/ui/styles.css';
+
+@source '../../../../packages/ui/src/components';
+@source '../';

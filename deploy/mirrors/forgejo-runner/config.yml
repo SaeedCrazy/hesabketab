@@ -1,0 +1,33 @@
+# حساب‌کتاب — پیکربندی forgejo-runner روی میزبان CI بی‌اینترنت (۰۱ §۵-۱۶؛ docs/runbooks/ci.md)
+# ثبت: forgejo-runner register --instance https://forge.<ops> --token <از OpenBao> --labels hk-linux:docker://...
+log:
+  level: info
+runner:
+  file: .runner
+  capacity: 4                       # هر job پایگاه PostgreSQL خودش را به‌صورت service دارد
+  timeout: 3h
+  fetch_timeout: 10s
+  fetch_interval: 2s
+  labels:
+    # ایمیج runner (Dockerfile همین پوشه) با digest پس از امضای cosign در Harbor پروژهٔ hk
+    - "hk-linux:docker://harbor.ops.example.ir/hk/ci-runner@sha256:TODO-pin"
+  envs:
+    UV_CACHE_DIR: /cache/uv
+    npm_config_store_dir: /cache/pnpm-store
+    HK_CI_TOOLS_DIR: /opt/hk-ci-tools
+cache:
+  enabled: true
+  dir: /srv/forgejo-runner/cache
+container:
+  network: ""                       # شبکهٔ جدا برای هر job؛ service «postgres» با همین نام در دسترس است
+  privileged: false
+  options: >-
+    --volume hk-uv-cache:/cache/uv --volume hk-pnpm-store:/cache/pnpm-store
+    --volume /var/lib/hk-osv-db:/var/lib/hk-osv-db:ro
+  valid_volumes:
+    - hk-uv-cache
+    - hk-pnpm-store
+    - /var/lib/hk-osv-db
+  force_pull: false
+host:
+  workdir_parent: /srv/forgejo-runner/work

@@ -94,6 +94,11 @@
   لبه فقط سوکت محلی یا نام سرویس داخلی Docker.
 - `SecretRef` در فاز ۰ فقط `env://` و `file://` را resolve می‌کند؛ `openbao://` و `dpapi://` با `KeyManager` فاز ۱.
   عمداً dataclass نیست، چون pydantic-settings مقدار env فیلد dataclass را JSON می‌پندارد.
+- **دستور `openbao://<mount>/<path>#<field>` سخت‌گیرانه است:** mount، هر بخش مسیر (دست‌کم یکی) و field ناخالی‌اند و
+  فاصله، `#`، `?` یا نویسهٔ کنترلی ندارند؛ field `/` ندارد. نسخهٔ نخست فقط «وجود `/` در مسیر» را می‌سنجید و
+  `openbao://kv//cells#dsn` یا `openbao:///kv/cells#dsn` را می‌پذیرفت ولی `openbao://a//#_` را نه (Hypothesis این
+  ناهمخوانی را یافت). آزمون‌ها: `test_openbao_ref_rejects_empty_segments_and_junk` و
+  `test_property_malformed_openbao_ref_rejected`.
 
 ### ۶. لاگ
 

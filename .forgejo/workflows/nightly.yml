@@ -1,0 +1,113 @@
+# حساب‌کتاب — اجرای شبانه (۰۱ §۵-۱۶ ردیف «nightly»؛ ADR 0008)
+#
+# فاز ۰: پروفایل Hypothesis «nightly» (۱۰ برابر مثال)، جهش نگهبان همهٔ بخش‌های SQL (core و treasury_pos دروازه‌اند؛
+# بقیه گزارشی تا بازمانده‌هایشان تعیین تکلیف شود)، اثبات build کاملاً آفلاین از cache گرم، و زنجیرهٔ تأمین با پایگاه
+# OSV تازهٔ همان روز (گزارش CVE). تمرین بازیابی، Locust، عامل ویندوزی و migration روی دادهٔ بزرگ با فاز خودشان می‌آیند.
+name: nightly
+
+on:
+  schedule:
+    - cron: "17 21 * * *" # ۰۰:۴۷ تهران؛ پیش از تمرین پشتیبان
+  workflow_dispatch:
+
+env:
+  HK_CI_DB_PREFIX: hkng_
+  HK_CI_OUT: ${{ github.workspace }}/out/ci
+  UV_DEFAULT_INDEX: ${{ vars.HK_DEVPI_URL }}
+  HK_UV_MIRROR: "1"
+  UV_PYTHON_DOWNLOADS: never
+  npm_config_registry: ${{ vars.HK_VERDACCIO_URL }}
+  COREPACK_NPM_REGISTRY: ${{ vars.HK_VERDACCIO_URL }}
+  PLAYWRIGHT_DOWNLOAD_HOST: ${{ vars.HK_TOOL_VAULT }}/playwright
+  HK_TOOL_VAULT_URL: ${{ vars.HK_TOOL_VAULT }}
+  HK_OSV_DB_DIR: ${{ vars.HK_OSV_DB_DIR }}
+  PGHOST: postgres
+  PGPORT: "5432"
+  PGUSER: postgres
+  PGPASSWORD: postgres
+
+jobs:
+  properties:
+    runs-on: hk-linux
+    timeout-minutes: 90
+    env:
+      HYPOTHESIS_PROFILE: nightly
+    services:
+      postgres:
+        image: ${{ vars.HK_HARBOR }}/upstream/library/postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        env:
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - run: pnpm --dir frontend install --frozen-lockfile
+      - run: tools/ci/run-local.sh --ci test-py unit-fe
+
+  mutation:
+    runs-on: hk-linux
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { section: core, gate: true }
+          - { section: treasury_pos, gate: true }
+          - { section: ledger, gate: false }
+          - { section: masterdata, gate: false }
+          - { section: commerce, gate: false }
+          - { section: compliance, gate: false }
+          - { section: migration, gate: false }
+          - { section: assistant, gate: false }
+    continue-on-error: ${{ !matrix.gate }}
+    services:
+      postgres:
+        image: ${{ vars.HK_HARBOR }}/upstream/library/postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        env:
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      MUTATION_JOBS: "6"
+      HK_MUTATION_SECTIONS: mutation:${{ matrix.section }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - run: tools/ci/run-local.sh --ci sql-mutation
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mutation-${{ matrix.section }}
+          path: out/ci/harness
+
+  offline-build:
+    # معیار خروج فاز ۰: build کاملاً آفلاین از cache گرم (store pnpm و cache uv روی volume runner)
+    runs-on: hk-linux
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # lock-check محیط‌ها را از میرور می‌سازد (cache گرم)؛ offline-build با شبکهٔ بسته از همان cache و store می‌سازد
+      - run: tools/ci/run-local.sh --ci lock-check offline-build build-fe
+
+  supply-chain:
+    runs-on: hk-linux
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - run: pnpm --dir frontend install --frozen-lockfile
+      - run: tools/ci/run-local.sh --ci secrets license vuln-scan
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: nightly-supply-chain
+          path: |
+            out/ci/sbom/*.cdx.json
+            out/ci/license-report.json
+            out/ci/osv.json
+            out/ci/vuln-summary.md
+          retention-days: 90

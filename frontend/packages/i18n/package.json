@@ -1,0 +1,36 @@
+{
+  "name": "@hk/i18n",
+  "version": "2026.11.0",
+  "private": true,
+  "description": "راه‌اندازی vue-i18n، پیام‌های fa (پیش‌فرض، RTL) و en، جهت و زبان سند (D-30، ۰۱ §۵-۲۳-۶)",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./locales/fa.json": "./src/locales/fa.json",
+    "./locales/en.json": "./src/locales/en.json"
+  },
+  "scripts": {
+    "lint": "eslint . && prettier --check --ignore-path ../../.prettierignore --ignore-path ../../.gitignore .",
+    "typecheck": "vue-tsc -p tsconfig.json",
+    "test": "vitest run --coverage"
+  },
+  "dependencies": {
+    "vue-i18n": "catalog:"
+  },
+  "peerDependencies": {
+    "vue": "3.5.35"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@vitest/coverage-v8": "catalog:",
+    "eslint": "catalog:",
+    "happy-dom": "catalog:",
+    "prettier": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:",
+    "vue": "catalog:",
+    "vue-tsc": "catalog:"
+  }
+}

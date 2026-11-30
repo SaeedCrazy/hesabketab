@@ -1934,7 +1934,12 @@ INSERT INTO assistant.tool (code, version, kind, module, service_ref, data_class
   ('treasury.propose_payment_reminder', 1, 'proposal', 'treasury', 'hesabketab.treasury.api.services:PartyReminderService.preview',
      '{financial_aggregate,party_name}', '{}', 'payment_reminder_sms', 8192, 0, 'v1', '1.0'),
   ('parties.propose_party',      1, 'proposal', 'parties', 'hesabketab.parties.api.services:PartyService.validate',
-     '{party_name}', '{}', 'party_form_prefill', 8192, 0, 'v1', '1.0')
+     '{party_name}', '{}', 'party_form_prefill', 8192, 0, 'v1', '1.0'),
+  -- فروش امانی (D4-3؛ FLOW-10؛ ۰۵ §۵-۱۸ ک): فقط خواندن از ویوهای منتشرشده؛ بی هیچ قدرت نوشتن (INV-CSG-18)
+  ('inventory.consigned_stock',  1, 'query', 'inventory', 'hesabketab.inventory.api.queries:ConsignmentQuery.stock',
+     '{item_name}', '{party_name,cost_margin}', NULL, 16384, 30, 'v1', '1.0'),
+  ('purchase.consignment_payable', 1, 'query', 'purchase', 'hesabketab.purchase.api.queries:ConsignmentQuery.aging',
+     '{financial_aggregate}', '{party_name}', NULL, 16384, 30, 'v1', '1.0')
 ON CONFLICT (code) DO NOTHING;
 
 INSERT INTO assistant.tool_permission (tool_code, permission_code, requirement) VALUES
@@ -1958,6 +1963,12 @@ INSERT INTO assistant.tool_permission (tool_code, permission_code, requirement) 
   ('catalog.item_search',               'catalog.item.read',        'read'),
   ('catalog.item_search',               'inventory.stock.read',     'read_optional'),
   ('parties.party_search',              'parties.party.read',       'read'),
+  ('inventory.consigned_stock',         'inventory.consignment.read', 'read'),
+  ('inventory.consigned_stock',         'parties.party.read',       'read_optional'),
+  ('inventory.consigned_stock',         'inventory.cost.read',      'read_optional'),
+  ('purchase.consignment_payable',      'inventory.consignment.read', 'read'),
+  ('purchase.consignment_payable',      'inventory.cost.read',      'read'),
+  ('purchase.consignment_payable',      'parties.party.read',       'read_optional'),
   ('ledger.propose_journal',            'ledger.account.read',      'read'),
   ('ledger.propose_journal',            'ledger.journal.create',    'materialize'),
   ('purchase.propose_order',            'catalog.item.read',        'read'),

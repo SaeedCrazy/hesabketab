@@ -666,7 +666,8 @@ CREATE TABLE IF NOT EXISTS migration.staged_record (
                        'bank_account','cash_box','petty_cash','card_terminal',
                        'opening_balance_line','open_document','cheque','bank_unreconciled_item','stock_opening','fixed_asset',
                        'voucher','voucher_line','invoice_history','invoice_line_history','receipt_payment',
-                       'employee','payroll_ytd','tax_continuity','serial_history')),
+                       'employee','payroll_ytd','tax_continuity','serial_history','consigned_stock_opening',
+                       'consignment_agreement','consignment_agreement_line')),   -- امانی: D4-3 (قرارداد و سطر از شیت T04b؛ FLOW-08)
   source_system      text NOT NULL,
   source_db          text NOT NULL,
   source_table       text NOT NULL,
@@ -726,6 +727,22 @@ CREATE TABLE IF NOT EXISTS migration.staged_record (
   CHECK ((target_kind IS NULL) = (target_id IS NULL))
 );
 SELECT core.enable_tenant_rls('migration.staged_record');
+-- موجودی امانی افتتاحیه (D4-3؛ ۰۸ §۵ «امانی»): ردیف T12 دارای قرارداد امانی ← موجودیت consigned_stock_opening (بی بها؛ مقصد سند امانی
+-- رسید با origin='migration'). ارتقای پایگاه نسخهٔ پیشین: قید هم‌نام با فهرست تازه بازساخته می‌شود (idempotent).
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'migration.staged_record'::regclass AND conname = 'staged_record_entity_check'
+                    AND pg_get_constraintdef(oid) LIKE '%consignment_agreement_line%') THEN
+    ALTER TABLE migration.staged_record DROP CONSTRAINT IF EXISTS staged_record_entity_check;
+    ALTER TABLE migration.staged_record ADD CONSTRAINT staged_record_entity_check CHECK (entity IN (
+      'fiscal_year','currency','account','dimension_type','dimension_value','party','party_group',
+      'item','item_variant','item_category','uom','warehouse','price','bom','bom_line',
+      'bank_account','cash_box','petty_cash','card_terminal',
+      'opening_balance_line','open_document','cheque','bank_unreconciled_item','stock_opening','fixed_asset',
+      'voucher','voucher_line','invoice_history','invoice_line_history','receipt_payment',
+      'employee','payroll_ytd','tax_continuity','serial_history','consigned_stock_opening','consignment_agreement','consignment_agreement_line'));
+  END IF;
+END $$;
 CREATE INDEX IF NOT EXISTS staged_job_entity_idx ON migration.staged_record (tenant_id, job_id, entity, status);
 CREATE INDEX IF NOT EXISTS staged_parent_idx ON migration.staged_record (tenant_id, job_id, parent_id) WHERE parent_id IS NOT NULL;
 
@@ -1892,7 +1909,8 @@ BEGIN
   -- پیوند والد/فرزند
   IF NEW.parent_id IS NOT NULL THEN
     SELECT entity, status INTO v_parent FROM migration.staged_record p WHERE p.tenant_id = NEW.tenant_id AND p.id = NEW.parent_id;
-    IF (NEW.entity, v_parent.entity) NOT IN (('voucher_line','voucher'), ('invoice_line_history','invoice_history'), ('bom_line','bom')) THEN
+    IF (NEW.entity, v_parent.entity) NOT IN (('voucher_line','voucher'), ('invoice_line_history','invoice_history'), ('bom_line','bom'),
+                                             ('consignment_agreement_line','consignment_agreement')) THEN
       PERFORM migration.raise_error('HK_MIG_PARENT_KIND', format('%s cannot belong to %s', NEW.entity, v_parent.entity));
     END IF;
   END IF;
@@ -2959,7 +2977,16 @@ INSERT INTO migration.issue_code (code, category, default_severity, overridable,
   ('MIG_GL_SOURCE_CONFLICT',       'partition',      'error',   false, NULL, 'mig.issue.gl_source_conflict', '1.0'),
   ('MIG_MIDQUARTER_CUTOVER',       'business',       'warning', false, NULL, 'mig.issue.midquarter_cutover', '1.0'),
   ('MIG_DELETED_IN_SOURCE',        'structural',     'info',    false, NULL, 'mig.issue.deleted_in_source', '1.0'),
-  ('MIG_NORMALIZED',               'structural',     'info',    false, NULL, 'mig.issue.normalized', '1.0')
+  ('MIG_NORMALIZED',               'structural',     'info',    false, NULL, 'mig.issue.normalized', '1.0'),
+  -- موجودی امانی افتتاحیه (D4-3): قرارداد فعال ورودی همان شرکت با سطر مؤثر برای SKU؛ بها/ارزش مبدأ هرگز ارزش موجودی نمی‌شود
+  ('MIG_CONSIGN_AGREEMENT_MISSING','referential',    'error',   false, NULL, 'mig.issue.consign_agreement_missing', '1.0'),
+  ('MIG_CONSIGN_NOT_ELIGIBLE',     'referential',    'error',   false, NULL, 'mig.issue.consign_not_eligible', '1.0'),
+  ('MIG_CONSIGN_VALUE_IGNORED',    'business',       'warning', false, NULL, 'mig.issue.consign_value_ignored', '1.0'),
+  -- CSG-AT-14: کنترل موجودی T08 = Σ ردیف‌های خود فروشگاه T12؛ ارزش کالای امانی فروش‌نرفتهٔ مبدأ در حساب موجودی (و بدهی امانت‌گذار در T09) با
+  -- بازطبقه‌بندی گام نگاشت بیرون می‌رود؛ اختلاف باقی‌مانده = ارزش امانی در دفتر کل → خطای غیرقابل‌چشم‌پوشی
+  ('MIG_CONSIGN_VALUE_IN_GL',      'reconciliation', 'error',   false, NULL, 'mig.issue.consign_value_in_gl', '1.0'),
+  -- FLOW-08: قرارداد و سطر مرحله‌ای T04b با قاعده‌های همان نگهبان قرارداد (inventory.consignment_line_problem) پیش از commit سنجیده می‌شود
+  ('MIG_CONSIGN_AGREEMENT_INVALID','business',       'error',   false, NULL, 'mig.issue.consign_agreement_invalid', '1.0')
 ON CONFLICT (code) DO NOTHING;
 
 INSERT INTO core.setting_def (key, module, value_type, enum_values, min_value, max_value, allowed_levels, default_value,
@@ -3080,6 +3107,25 @@ INSERT INTO migration.template_column (template_version, sheet_code, sheet_entit
   (1,'T04','item','warranty_days',21,false,'int',NULL,'mig.t04.warranty_days'),
   (1,'T04','item','warranty_basis',22,false,'enum','{sale_date,activation}','mig.t04.warranty_basis'),
   (1,'T04','item','warranty_provider',23,false,'code',NULL,'mig.t04.warranty_provider'),
+  -- پذیرش امانی variant (D4-3؛ FLOW-08): بی این ستون هر کالای منتقل‌شده none می‌شد و سطر قرارداد امانی رد می‌شد
+  (1,'T04','item','consignment_policy',24,false,'enum','{none,allowed,consigned_only}','mig.t04.consignment_policy'),
+  -- T04b قراردادهای امانی (FLOW-08): هر ردیف یک سطر قرارداد (کالا) با سرآیند قرارداد تکرارشده؛ مرحله‌ای consignment_agreement + _line
+  (1,'T04b','consignment_agreement_line','agreement_code',1,true,'code',NULL,'mig.t04b.agreement_code'),
+  (1,'T04b','consignment_agreement_line','party_code',2,true,'code',NULL,'mig.t04b.party_code'),
+  (1,'T04b','consignment_agreement_line','direction',3,false,'enum','{in,out}','mig.t04b.direction'),
+  (1,'T04b','consignment_agreement_line','tax_model',4,false,'enum','{principal,agency}','mig.t04b.tax_model'),
+  (1,'T04b','consignment_agreement_line','valid_from',5,true,'date',NULL,'mig.t04b.valid_from'),
+  (1,'T04b','consignment_agreement_line','settlement_period',6,false,'enum','{weekly,biweekly,monthly,quarterly,on_demand}','mig.t04b.settlement_period'),
+  (1,'T04b','consignment_agreement_line','return_policy',7,false,'enum','{any_time,period_end,not_allowed}','mig.t04b.return_policy'),
+  (1,'T04b','consignment_agreement_line','shrinkage_bearer',8,false,'enum','{holder,owner}','mig.t04b.shrinkage_bearer'),
+  (1,'T04b','consignment_agreement_line','memo_tracking',9,false,'bool',NULL,'mig.t04b.memo_tracking'),
+  (1,'T04b','consignment_agreement_line','consignee_warehouse_code',10,false,'code',NULL,'mig.t04b.consignee_warehouse_code'),
+  (1,'T04b','consignment_agreement_line','moadian_contract_uid',11,false,'code',NULL,'mig.t04b.moadian_contract_uid'),
+  (1,'T04b','consignment_agreement_line','item_code',12,true,'code',NULL,'mig.t04b.item_code'),
+  (1,'T04b','consignment_agreement_line','pricing_basis',13,true,'enum','{agreed_cost,commission}','mig.t04b.pricing_basis'),
+  (1,'T04b','consignment_agreement_line','agreed_unit_cost',14,false,'rate',NULL,'mig.t04b.agreed_unit_cost'),
+  (1,'T04b','consignment_agreement_line','commission_percent',15,false,'decimal',NULL,'mig.t04b.commission_percent'),
+  (1,'T04b','consignment_agreement_line','reference_price',16,false,'rate',NULL,'mig.t04b.reference_price'),
   (1,'T05','warehouse','code',1,true,'code',NULL,'mig.t05.code'),
   (1,'T05','warehouse','name',2,true,'text',NULL,'mig.t05.name'),
   (1,'T05','warehouse','branch',3,false,'code',NULL,'mig.t05.branch'),
@@ -3155,6 +3201,8 @@ INSERT INTO migration.template_column (template_version, sheet_code, sheet_entit
   (1,'T12','stock_opening','batch_no',8,false,'code',NULL,'mig.t12.batch_no'),
   (1,'T12','stock_opening','expiry_date',9,false,'date',NULL,'mig.t12.expiry_date'),
   (1,'T12','stock_opening','serial_no',10,false,'code',NULL,'mig.t12.serial_no'),
+  -- امانی (D4-3): ردیف دارای قرارداد = موجودی امانی نزد ما (بی بها؛ unit_cost/total_value نادیده و MIG_CONSIGN_VALUE_IGNORED)
+  (1,'T12','stock_opening','consignment_agreement_code',11,false,'code',NULL,'mig.t12.consignment_agreement_code'),
   (1,'T12b','serial_history','item_code',1,true,'code',NULL,'mig.t12b.item_code'),
   (1,'T12b','serial_history','serial_no',2,true,'code',NULL,'mig.t12b.serial_no'),
   (1,'T12b','serial_history','sale_date',3,true,'date',NULL,'mig.t12b.sale_date'),

@@ -1,0 +1,15 @@
+# حساب‌کتاب — Verdaccio موقت ایستگاه واردات (فقط روی ایستگاهی که خروجی اینترنت دارد؛ هرگز در شبکهٔ داخلی)
+storage: ./storage
+auth:
+  htpasswd: { file: ./htpasswd, max_users: -1 }
+uplinks:
+  npmjs:
+    url: https://registry.npmjs.org/
+    cache: true
+    timeout: 60s
+packages:
+  '**':
+    access: $all
+    proxy: npmjs
+listen: 127.0.0.1:4874
+log: { type: stdout, format: pretty, level: warn }

@@ -1,0 +1,4 @@
+# حساب‌کتاب — پیکربندی actionlint (job ci-self؛ ADR 0008). برچسب runner خودمیزبان Forgejo.
+self-hosted-runner:
+  labels:
+    - hk-linux

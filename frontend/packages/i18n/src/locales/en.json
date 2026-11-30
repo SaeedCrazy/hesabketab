@@ -1,0 +1,192 @@
+{
+  "common": {
+    "appName": "HesabKetab",
+    "actions": {
+      "save": "Save",
+      "cancel": "Cancel",
+      "close": "Close",
+      "confirm": "Confirm",
+      "retry": "Retry",
+      "add": "Add",
+      "remove": "Remove",
+      "search": "Search",
+      "increase": "Increase",
+      "decrease": "Decrease"
+    },
+    "units": {
+      "IRR": "rial",
+      "IRT": "toman"
+    },
+    "loading": "Loading…",
+    "required": "This field is required.",
+    "phase0Notice": "Phase 0 preview: sample data, nothing is sent to a server."
+  },
+  "ui": {
+    "modal": {
+      "close": "Close dialog"
+    },
+    "toast": {
+      "region": "Notifications",
+      "dismiss": "Dismiss notification"
+    },
+    "shell": {
+      "skipToContent": "Skip to main content",
+      "openMenu": "Open menu",
+      "closeMenu": "Close menu",
+      "mainNav": "Main menu",
+      "themeToggle": "Toggle light and dark theme",
+      "assistant": "Assistant"
+    },
+    "date": {
+      "placeholder": "1405/08/26",
+      "invalid": "Invalid date; for example 1405/08/26.",
+      "openCalendar": "Open calendar",
+      "calendar": "Calendar",
+      "prevMonth": "Previous month",
+      "nextMonth": "Next month",
+      "today": "Today"
+    },
+    "amount": {
+      "invalid": "Invalid amount.",
+      "precision": "This amount has more decimals than allowed; it is not rounded."
+    },
+    "password": {
+      "show": "Show password",
+      "hide": "Hide password"
+    },
+    "segmented": {
+      "label": "Options"
+    }
+  },
+  "shell": {
+    "nav": {
+      "sections": {
+        "daily": "Every day",
+        "accounting": "Accounting"
+      },
+      "home": "Dashboard",
+      "journal": "Journal"
+    },
+    "user": {
+      "role": "Finance manager",
+      "logout": "Sign out"
+    },
+    "company": "Sample company",
+    "fiscalYear": "Fiscal year {year}"
+  },
+  "home": {
+    "dashboard": {
+      "title": "Dashboard",
+      "welcome": "Welcome",
+      "cash": "Cash and bank",
+      "receivable": "Receivables",
+      "payable": "Payables",
+      "openJournal": "Open the journal"
+    }
+  },
+  "auth": {
+    "login": {
+      "title": "Sign in to HesabKetab",
+      "subtitle": "Enter your username and password.",
+      "username": "Username",
+      "password": "Password",
+      "submit": "Sign in",
+      "submitting": "Signing in…",
+      "capsLock": "Caps Lock is on.",
+      "failed": "Wrong username or password."
+    }
+  },
+  "ledger": {
+    "journal": {
+      "title": "Journal",
+      "subtitle": "Vouchers of the current period",
+      "caption": "Voucher lines with debit, credit and balance",
+      "columns": {
+        "number": "Voucher no.",
+        "date": "Date",
+        "account": "Account",
+        "description": "Description",
+        "debit": "Debit",
+        "credit": "Credit",
+        "balance": "Balance"
+      },
+      "total": "Total",
+      "filter": "Search description and account",
+      "unit": "Display unit",
+      "empty": "No line matches this search.",
+      "emptyHint": "Try another phrase.",
+      "loading": "Loading vouchers…",
+      "newVoucher": "New voucher",
+      "voucher": {
+        "title": "New voucher",
+        "date": "Voucher date",
+        "account": "Account",
+        "amount": "Amount",
+        "description": "Description",
+        "descriptionHint": "At most 100 characters",
+        "saved": "Voucher saved as a local draft.",
+        "invalid": "The form has errors; fix the marked fields."
+      },
+      "accounts": {
+        "cash": "Cash",
+        "bank": "Bank Mellat",
+        "sales": "Sales",
+        "vat": "VAT",
+        "rent": "Rent expense",
+        "receivable": "Accounts receivable"
+      }
+    }
+  },
+  "errors": {
+    "notFound": {
+      "title": "Page not found",
+      "text": "The address you opened does not exist or has moved.",
+      "home": "Back to dashboard"
+    }
+  },
+  "pos": {
+    "register": {
+      "title": "Sales register",
+      "products": "Products",
+      "cart": "Cart",
+      "emptyCart": "The cart is empty",
+      "emptyCartHint": "Tap a product to add it.",
+      "subtotal": "Items total",
+      "tax": "VAT",
+      "total": "Amount due",
+      "pay": "Pay",
+      "clear": "Clear cart",
+      "quantity": "Quantity",
+      "shift": "Shift open",
+      "device": "Register 1",
+      "online": "Online",
+      "offline": "Offline",
+      "search": "Search product or barcode",
+      "categories": {
+        "all": "All",
+        "coffee": "Coffee",
+        "cold": "Cold drinks",
+        "bakery": "Bakery"
+      },
+      "payment": {
+        "title": "Payment",
+        "received": "Amount received",
+        "change": "Change to return",
+        "short": "Received amount is less than the amount due.",
+        "confirm": "Record sale",
+        "done": "Sale recorded (preview; not saved)."
+      },
+      "lineTotal": "Line total"
+    },
+    "products": {
+      "espresso": "Espresso",
+      "latte": "Latte",
+      "cappuccino": "Cappuccino",
+      "americano": "Americano",
+      "icedLatte": "Iced latte",
+      "lemonade": "Lemonade",
+      "croissant": "Croissant",
+      "cheesecake": "Cheesecake"
+    }
+  }
+}

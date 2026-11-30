@@ -1,0 +1,171 @@
+# حساب‌کتاب — خط لولهٔ PR روی Forgejo Actions با runnerهای خودمیزبان بی‌اینترنت (۰۱ §۵-۱۶؛ ADR 0008)
+#
+# runner: برچسب «hk-linux» = ایمیج hk/ci-runner از Harbor (uv، Python 3.13، Node 24، pnpm، psql 18، gitleaks،
+# actionlint، osv-scanner، cosign؛ همه از خزانهٔ ابزار با sha256 قفل). شبکه فقط به میرورها باز است (NetworkPolicy)؛
+# نشانی میرورها از متغیرهای سازمان در Forgejo می‌آید (docs/runbooks/supply-chain-mirrors.md):
+#   HK_HARBOR        harbor.<ops-domain>              (ایمیج‌ها؛ پروژهٔ upstream فقط‌خواندنی، پرشده از ایستگاه واردات با همان digest)
+#   HK_DEVPI_URL     https://devpi.<ops-domain>/hk/prod/+simple/  (UV_DEFAULT_INDEX؛ نام قدیمی UV_INDEX_URL)
+#   HK_VERDACCIO_URL https://npm.<ops-domain>/
+#   HK_TOOL_VAULT    https://vault.<ops-domain>/tools  (خزانهٔ ابزار؛ مرورگرهای Playwright و python-build-standalone)
+#   HK_OSV_DB_DIR    مسیر نسخهٔ روزانهٔ پایگاه OSV روی runner (volume فقط‌خواندنی)
+# actionها از mirror همان Forgejo خوانده می‌شوند (DEFAULT_ACTIONS_URL = self) و با SHA کامل commit پین‌اند.
+# هر job فقط `tools/ci/run-local.sh --ci <job>` است؛ منطق در همان اسکریپت است و محلی هم همان را اجرا می‌کند.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HK_CI_DB_PREFIX: hkci_
+  HK_CI_OUT: ${{ github.workspace }}/out/ci
+  HYPOTHESIS_PROFILE: ci
+  # uv.lock نشانی files.pythonhosted.org را پین می‌کند؛ HK_UV_MIRROR=1 نصب را از خروجی قفل با --require-hashes و از
+  # همین ایندکس می‌کند (tools/ci/run-local.sh، ensure_py؛ ADR 0008 §۳)
+  UV_DEFAULT_INDEX: ${{ vars.HK_DEVPI_URL }}
+  HK_UV_MIRROR: "1"
+  UV_PYTHON_DOWNLOADS: never
+  npm_config_registry: ${{ vars.HK_VERDACCIO_URL }}
+  COREPACK_NPM_REGISTRY: ${{ vars.HK_VERDACCIO_URL }}
+  PLAYWRIGHT_DOWNLOAD_HOST: ${{ vars.HK_TOOL_VAULT }}/playwright
+  HK_TOOL_VAULT_URL: ${{ vars.HK_TOOL_VAULT }}
+  HK_OSV_DB_DIR: ${{ vars.HK_OSV_DB_DIR }}
+  # service container «postgres» در همان شبکهٔ job؛ رمز فقط برای همین پایگاه موقت
+  PGHOST: postgres
+  PGPORT: "5432"
+  PGUSER: postgres
+  PGPASSWORD: postgres
+
+jobs:
+  lock-check:
+    runs-on: hk-linux
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - run: tools/ci/run-local.sh --ci lock-check offline-build
+
+  secrets:
+    runs-on: hk-linux
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - run: tools/ci/run-local.sh --ci secrets
+
+  ci-self:
+    runs-on: hk-linux
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - run: tools/ci/run-local.sh --ci ci-self
+
+  sql-harness:
+    runs-on: hk-linux
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: ${{ vars.HK_HARBOR }}/upstream/library/postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        env:
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - run: tools/ci/run-local.sh --ci sql-harness
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sql-harness-logs
+          path: out/ci/harness
+
+  sql-mutation:
+    runs-on: hk-linux
+    timeout-minutes: 90
+    services:
+      postgres:
+        image: ${{ vars.HK_HARBOR }}/upstream/library/postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        env:
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      MUTATION_JOBS: "6"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - run: tools/ci/run-local.sh --ci sql-mutation
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sql-mutation-logs
+          path: out/ci/harness
+
+  backend:
+    runs-on: hk-linux
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: ${{ vars.HK_HARBOR }}/upstream/library/postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        env:
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - run: tools/ci/run-local.sh --ci backend
+
+  frontend:
+    runs-on: hk-linux
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: ${{ vars.HK_HARBOR }}/upstream/library/postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        env:
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - run: pnpm --dir frontend install --frozen-lockfile
+      - run: pnpm --dir frontend --filter @hk/e2e exec playwright install chromium
+      - run: tools/ci/run-local.sh --ci frontend
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: e2e-results
+          path: frontend/e2e/test-results
+
+  license:
+    runs-on: hk-linux
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - run: pnpm --dir frontend install --frozen-lockfile
+      - run: tools/ci/run-local.sh --ci license
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sbom
+          path: |
+            out/ci/sbom/*.cdx.json
+            out/ci/license-report.json
+
+  vuln-scan:
+    runs-on: hk-linux
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - run: tools/ci/run-local.sh --ci vuln-scan # پایگاه OSV آفلاین از HK_OSV_DB_DIR

@@ -1,0 +1,7 @@
+# حساب‌کتاب — نادیده‌های فضای کاری فرانت (افزون بر .gitignore ریشه)
+coverage/
+dist-*/
+test-results/
+playwright-report/
+blob-report/
+*.local

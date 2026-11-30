@@ -1,0 +1,43 @@
+{
+  "font": "Vazirmatn",
+  "package": "vazirmatn@33.0.3",
+  "license": "OFL-1.1 (no Reserved Font Name)",
+  "tool": "fonttools 4.60.1 + brotli 1.2.1 + uharfbuzz 0.51.1 (repacker)",
+  "unicodes": "U+0020-007E,U+00A0,U+00AB,U+00BB,U+00D7,U+00F7,U+0600-06FF,U+200C-200F,U+2010-2014,U+2018-201D,U+2022,U+2026,U+2066-2069,U+2212,U+FDFC",
+  "layoutFeatures": "*",
+  "files": [
+    {
+      "weight": 400,
+      "file": "Vazirmatn-Regular.subset.woff2",
+      "source": "vazirmatn/fonts/webfonts/Vazirmatn-Regular.woff2",
+      "sourceSha256": "e382101336c6eb32cfb31381c027d02d2e0354bad08f6a395d4088beb3db3d91",
+      "sha256": "0cea7665427df3d8b079d7c6c84ae0c0191a3672c45453d1f5e2f5f395ffce8b",
+      "bytes": 28732
+    },
+    {
+      "weight": 500,
+      "file": "Vazirmatn-Medium.subset.woff2",
+      "source": "vazirmatn/fonts/webfonts/Vazirmatn-Medium.woff2",
+      "sourceSha256": "3333e31188a2b628db8780ca22fd5aad85bc083ccee9beb8d4d52db18cb98d48",
+      "sha256": "4c95ee8a708fed84e80a8b35377dbc9e65808f0ff3df22653364d97ac7bc0c3f",
+      "bytes": 29180
+    },
+    {
+      "weight": 700,
+      "file": "Vazirmatn-Bold.subset.woff2",
+      "source": "vazirmatn/fonts/webfonts/Vazirmatn-Bold.woff2",
+      "sourceSha256": "836fae7d42d83faa249bc00e0099592be98a1fa260d22d82f269b6091e585627",
+      "sha256": "66be4a129d30e1acc7eadf2d012aa9b75ee9313075d319a613d22677d0fcbd9a",
+      "bytes": 29148
+    },
+    {
+      "weight": 800,
+      "file": "Vazirmatn-ExtraBold.subset.woff2",
+      "source": "vazirmatn/fonts/webfonts/Vazirmatn-ExtraBold.woff2",
+      "sourceSha256": "cd67558bbca0ad319b89e3b2edb8a914f87f864951d7a9d24e1404cbf3b45b02",
+      "sha256": "9830341995cdfe49215f2829b2d059e5035310ffbdcc2d8bd821528197cbfe49",
+      "bytes": 29184
+    }
+  ],
+  "totalBytes": 116244
+}

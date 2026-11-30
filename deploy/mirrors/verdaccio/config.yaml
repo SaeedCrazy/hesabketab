@@ -1,0 +1,28 @@
+# حساب‌کتاب — Verdaccio 6.7.2 داخلی (میرور npm؛ ۰۱ §۵-۱۵-۱). **بی uplink**: هیچ درخواستی به registry.npmjs.org نمی‌رود.
+# پرشدن: ایستگاه واردات با import/npm.sh یک Verdaccio موقت با uplink می‌سازد، `pnpm install --frozen-lockfile` را از آن
+# اجرا می‌کند و پوشهٔ storage را (tarball + metadata) به این‌جا منتقل می‌کند. درستی هر tarball را integrity درون
+# pnpm-lock.yaml می‌سنجد، پس اعتماد به میرور لازم نیست.
+storage: /verdaccio/storage
+plugins: /verdaccio/plugins
+web:
+  enable: true
+  title: hesabketab npm mirror
+auth:
+  htpasswd:
+    file: /verdaccio/conf/htpasswd
+    max_users: -1          # ثبت‌نام بسته است؛ کاربر import-station را مدیر می‌سازد
+uplinks: {}                # عمداً خالی
+packages:
+  '@hk/*':
+    access: $authenticated
+    publish: ci-release    # بسته‌های داخلی (فعلاً هیچ؛ فضای کاری pnpm منتشر نمی‌شود)
+    unpublish: false
+  '**':
+    access: $all           # فقط از شبکهٔ داخلی (NetworkPolicy/فایروال)
+    publish: import-station
+    unpublish: false
+server:
+  keepAliveTimeout: 60
+max_body_size: 200mb
+listen: 127.0.0.1:4873     # پشت Caddy با TLS داخلی (npm.<ops>)
+log: { type: stdout, format: json, level: http }

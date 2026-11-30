@@ -1,0 +1,39 @@
+{
+  "_comment": "حساب‌کتاب — پروژه‌های Harbor (harbor/bootstrap.sh همین را با API می‌سازد؛ ۰۱ §۵-۱۵-۱ و §۵-۱۵-۳)",
+  "projects": [
+    {
+      "project_name": "upstream",
+      "public": false,
+      "metadata": {
+        "auto_scan": "true",
+        "prevent_vul": "false",
+        "reuse_sys_cve_allowlist": "true"
+      },
+      "immutable_tags": ["**"],
+      "robots": {
+        "import-station": ["push", "pull"],
+        "ci-runner": ["pull"],
+        "cluster": ["pull"]
+      },
+      "_note": "فقط‌خواندنی برای مصرف‌کننده‌ها؛ فقط ایستگاه واردات با همان digest بالادست می‌نویسد (crane copy). docker.io/<x> → upstream/<x>؛ رجیستری دیگر R/<x> → upstream/R/<x>"
+    },
+    {
+      "project_name": "hk",
+      "public": false,
+      "metadata": {
+        "auto_scan": "true",
+        "prevent_vul": "true",
+        "severity": "high",
+        "enable_content_trust_cosign": "true",
+        "reuse_sys_cve_allowlist": "false"
+      },
+      "immutable_tags": ["v*", "20*"],
+      "robots": {
+        "ci-release": ["push", "pull"],
+        "ci-runner": ["pull"],
+        "cluster": ["pull"]
+      },
+      "_note": "ساخته‌های خودمان؛ enable_content_trust_cosign یعنی Harbor فقط ایمیج امضاشده با cosign را تحویل می‌دهد (۰۱ §۵-۱۵-۳)"
+    }
+  ]
+}

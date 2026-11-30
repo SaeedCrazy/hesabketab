@@ -1,0 +1,72 @@
+# حساب‌کتاب — آماده‌سازی ابزار روی runner میزبانی‌شدهٔ GitHub (ADR 0008 §۲).
+# همهٔ نسخه‌ها از deploy/versions.lock.toml و frontend/.node-version خوانده می‌شوند؛ ابزار باینری با sha256 همان قفل.
+# در Forgejo این گام نیست: ایمیج runner (hk/ci-runner) همین ابزارها را از خزانهٔ ابزار دارد (docs/runbooks/ci.md).
+name: hk-toolchain
+description: Install the pinned uv, Python, Node, pnpm, PostgreSQL client and CI binaries
+inputs:
+  node:
+    description: Install Node and pnpm
+    default: "true"
+  postgres-client:
+    description: Install postgresql-client-18 from apt.postgresql.org
+    default: "false"
+  tools:
+    description: Space-separated CI binaries for tools/ci/install-tools.sh (empty = none)
+    default: ""
+  playwright:
+    description: Install the Playwright Chromium build with system dependencies
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - name: Read pinned versions
+      id: v
+      shell: bash
+      run: |
+        python3 - >> "$GITHUB_OUTPUT" <<'PY'
+        import tomllib
+        lock = tomllib.load(open("deploy/versions.lock.toml", "rb"))
+        print(f"uv={lock['runtime']['uv']}")
+        print(f"python={lock['runtime']['python']}")
+        print(f"pnpm={lock['runtime']['pnpm']}")
+        PY
+    - name: uv and Python
+      shell: bash
+      run: |
+        pipx install "uv==${{ steps.v.outputs.uv }}"
+        uv python install "${{ steps.v.outputs.python }}"
+        echo "UV_PYTHON=${{ steps.v.outputs.python }}" >> "$GITHUB_ENV"
+    - if: inputs.node == 'true'
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      with:
+        node-version-file: frontend/.node-version
+    - if: inputs.node == 'true'
+      name: pnpm
+      shell: bash
+      run: npm install -g "pnpm@${{ steps.v.outputs.pnpm }}"
+    - if: inputs.postgres-client == 'true'
+      name: PostgreSQL 18 client
+      shell: bash
+      run: |
+        sudo install -d /usr/share/postgresql-common/pgdg
+        sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+        echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
+          | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq postgresql-client-18 pgbouncer
+        echo "/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
+    - if: inputs.tools != ''
+      name: CI binaries (sha256 from versions.lock.toml)
+      shell: bash
+      env:
+        HK_TOOL_ALLOW_UPSTREAM: "1"
+        HK_CI_TOOLS_DIR: ${{ runner.temp }}/hk-ci-tools
+      run: |
+        tools/ci/install-tools.sh ${{ inputs.tools }}
+        echo "HK_CI_TOOLS_DIR=$HK_CI_TOOLS_DIR" >> "$GITHUB_ENV"
+    - if: inputs.playwright == 'true'
+      name: Playwright Chromium
+      shell: bash
+      run: |
+        pnpm --dir frontend install --frozen-lockfile
+        pnpm --dir frontend --filter @hk/e2e exec playwright install --with-deps chromium

@@ -1,0 +1,60 @@
+# حساب‌کتاب — ابزار Python زنجیرهٔ تأمین و CI (۰۱ §۵-۱۵، §۵-۱۶؛ ADR 0008).
+# این پروژه هرگز در هیچ artifact تحویلی نیست (scope «ci-tools» در license-policy.toml): تولید SBOM، دروازهٔ مجوز،
+# اعتبارسنجی waiver آسیب‌پذیری و هم‌خوانی versions.lock.toml. همان قاعدهٔ پین backend (ADR 0004): نسخهٔ دقیق،
+# uv.lock با hash، و exclude-newer برای وابستگی گذرا.
+
+[project]
+name = "hk-ci"
+version = "2026.11.0"
+description = "Hesabketab supply-chain and CI tooling (SBOM, license gate, lock checks) — never shipped"
+requires-python = ">=3.13,<3.14"
+classifiers = ["Private :: Do Not Upload"]
+dependencies = [
+  "cyclonedx-bom==7.3.0",
+  "cyclonedx-python-lib[json-validation]==11.7.0",
+  "pyyaml==6.0.3",
+]
+
+[dependency-groups]
+dev = [
+  "pytest==9.0.3",
+  "ruff==0.15.15",
+  "mypy==2.1.0",
+  "types-pyyaml==6.0.12.20260518",
+]
+
+[tool.uv]
+required-version = ">=0.11.17,<0.12"
+package = false
+exclude-newer = "2026-06-01T00:00:00Z"
+
+[tool.pytest.ini_options]
+minversion = "9.0"
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = ["--import-mode=importlib", "--strict-markers", "--strict-config", "-ra"]
+filterwarnings = ["error"]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "N", "S", "SIM", "C4", "PIE", "RET", "RUF", "PT", "DTZ", "BLE", "PL"]
+ignore = [
+  "RUF001", "RUF002", "RUF003",  # متن فارسی (همان backend/ruff.toml)
+  "PLR0911", "PLR0912", "PLR0913", "PLR0915",  # اعتبارسنج‌های سیاست و SBOM عمداً شاخه‌دارند
+  "PLR2004",
+  "S603", "S607",  # subprocess با فرمان ثابت در آزمون gitleaks
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+files = ["license_gate.py", "sbom_pnpm.py", "sbom_meta.py", "lock_check.py", "vuln_gate.py", "tests"]
+mypy_path = "."
+warn_unreachable = true
+enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool", "possibly-undefined"]

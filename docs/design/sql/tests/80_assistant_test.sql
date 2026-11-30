@@ -2050,4 +2050,20 @@ BEGIN
 END $T$;
 ROLLBACK;
 
+-- T25 (D4-3؛ FLOW-10): دستیار به پرسش‌های امانی فقط با دو ابزار خواندنی پاسخ می‌دهد؛ هیچ ابزار پیشنهاد/نوشتن امانی نیست
+DO $T$
+BEGIN
+  PERFORM public.as_assert((SELECT count(*) FROM assistant.tool WHERE code IN ('inventory.consigned_stock','purchase.consignment_payable')
+                              AND kind = 'query' AND proposal_kind IS NULL AND phase = 'v1') = 2
+                           AND NOT EXISTS (SELECT 1 FROM assistant.tool WHERE code LIKE '%consign%' AND kind <> 'query'),
+                           'T25 FLOW-10 consignment answers come from two read-only query tools');
+  PERFORM public.as_assert((SELECT array_agg(permission_code || ':' || requirement ORDER BY permission_code) FROM assistant.tool_permission
+                             WHERE tool_code = 'purchase.consignment_payable')
+                           = ARRAY['inventory.consignment.read:read','inventory.cost.read:read','parties.party.read:read_optional'],
+                           'T25 FLOW-10/FLOW-12 the consignor payable tool needs the consignment and cost read permissions');
+  PERFORM public.as_assert(NOT EXISTS (SELECT 1 FROM assistant.tool_permission WHERE tool_code LIKE '%consign%' AND requirement = 'materialize')
+                           AND NOT EXISTS (SELECT 1 FROM assistant.catalog_lint() WHERE object LIKE '%consign%' AND problem <> 'permission_not_in_core_catalog'),
+                           'T25 FLOW-10 the consignment tools pass the catalog lint (no write power)');
+END $T$;
+
 \echo 'ALL 80_assistant TESTS PASSED'

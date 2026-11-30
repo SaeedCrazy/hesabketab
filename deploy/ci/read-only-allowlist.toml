@@ -108,7 +108,7 @@ kind = "route"
 name_pattern = "core.impersonation.start"
 mode = "write"
 statuses = ["read_only", "suspended"]
-reason = "support may start a consented impersonation session to help a tenant in dunning or suspension; this transaction writes only the session, audit and event rows, later requests stay fenced"
+reason = "support may start a consented read-only impersonation session to help a tenant in dunning or suspension (help only, never a data export; D4-2); this transaction writes only the session, audit, owner notice and event rows, later requests stay fenced"
 
 [[executor]]
 kind = "job"

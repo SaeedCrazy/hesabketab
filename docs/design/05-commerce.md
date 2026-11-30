@@ -1,6 +1,6 @@
 # 05 — بازرگانی: انبار و ارزیابی، فروش، خرید، قیمت و تخفیف، بسته‌های صنفی
 
-> **وضعیت:** طراحی مرحلهٔ ۲؛ ۲۶ آبان ۱۴۰۵ (2026-11-17)؛ دور آشتی درخواست‌های بخش‌ها و تصمیم‌های دور سوم مالک: ۳۰ آبان ۱۴۰۵ (2026-11-21؛ §۱۳-۱).
+> **وضعیت:** طراحی مرحلهٔ ۲؛ ۲۶ آبان ۱۴۰۵ (2026-11-17)؛ دور آشتی درخواست‌های بخش‌ها و تصمیم‌های دور سوم مالک: ۳۰ آبان ۱۴۰۵ (2026-11-21؛ §۱۳-۱)؛ فروش امانی در v1 طبق تصمیم مالک D4-3: ۷ آذر ۱۴۰۵ (2026-11-28؛ §۵-۱۸، §۱۳-۲).
 > **SQL:** [`sql/30_commerce.sql`](sql/30_commerce.sql) — آزمون: [`sql/tests/30_commerce_test.sql`](sql/tests/30_commerce_test.sql).
 > **پیش‌نیاز SQL:** `00_foundation` → `10_core` → `20_ledger` → `25_masterdata` → این فایل. روی پایگاه یکپارچه با `40_treasury_pos.sql` (بخش ۰۶) هم آزموده شد.
 > **اسکیماهای مالک:** `inventory`، `sales`، `purchase`. سازوکار بستهٔ صنفی (Industry Pack) هم در این سند طراحی شده است؛ جدول‌های ذخیرهٔ بسته در اسکیمای `rules` پیشنهاد شده‌اند (§۱۳، CR-C01).
@@ -23,9 +23,10 @@
 - **موتور قیمت و تخفیف قطعی:** قاعده‌های قیمت با تقدم ثابت (اولویت ← اختصاص ← قدمت)، گروه انباشت، پلکان، زمان‌دار، کالای هدیه؛ ردپای هر ریال تخفیف در `sales.invoice_line_discount`؛ همان موتور در TypeScript برای صندوق آفلاین با بردار مشترک.
 - **اقلام باز و تسویه مال treasury است** (`treasury.open_item`/`allocation`، بخش ۰۶). فروش و خرید هنگام ثبت قلم خود را در همان تراکنش ثبت می‌کنند؛ جدول تسویهٔ موازی ساخته نشد.
 - **خرید:** درخواست، سفارش، رسید (GRN با حساب GRNI)، فاکتور (مستقیم یا بر اساس رسید) با هزینهٔ جانبی سرمایه‌ای و تسهیم، برگشت از خرید، و صندوق ورودی صورتحساب‌های خرید از Excel کارپوشهٔ مؤدیان با تطبیق. ورود دوبارهٔ فاکتور تأمین‌کننده (شماره یا taxid) ساختاری ناممکن است.
+- **فروش امانی در v1 (D4-3، D-C33، §۵-۱۸):** کالای امانی نزد ما با **بُعد مالکیت** در دفتر موجودی (`consignment_agreement_id`) ردیابی می‌شود و هرگز به ارزیابی، بهای تمام‌شدهٔ میانگین/FIFO یا ترازنامه نمی‌رسد؛ تعهد به امانت‌گذار در **لحظهٔ فروش** (ردیف فقط‌افزودنی `inventory.consignment_entry`) و پرداختنی با **صورت‌حساب تسویه**؛ مدل مالیاتی هر قرارداد «خرید-فروش» (پیش‌فرض) یا «حق‌العمل‌کاری»؛ فروش با فاکتور و صندوق آفلاین با تخصیص قطعی مالکیت در سرور؛ و جهت دوم، کالای ما نزد امانت‌گیر روی حساب ۱۴۰۳ تا گزارش فروش او.
 - **بستهٔ صنفی فقط داده است:** مانیفست `hkpack/1` درون HKSB، نصب/ارتقا/حذف با «ردپای مصنوع» و hash محتوا، اعمال‌کنندهٔ هر ماژول، و چهار بستهٔ v1 (`general`، `cafe`، `retail_apparel`، `retail_electrical`) به‌طور مشخص.
 
-**اندازه (شمارش روی پایگاه تازه):** ۵۵ جدول مستأجری (inventory ۲۶، sales ۱۷، purchase ۱۲)، ۹ ویو `security_invoker`، ۷۸ تابع، ۱۹۷ تریگر، ۱۰ تابع definer (هیچ definer تازه‌ای در این دور)، ۲ مدل چاپ؛ ناورداهای شماره‌دار INV-INV ۴۲، INV-SAL ۴۶، INV-PUR ۱۵، INV-PCK ۸، INV-COM ۹؛ آزمون پایگاه داده‌ای T01…T95 (با T62–T67 دور پیشین و T95 آشتی نهایی: بردار مشترک فرمول برگشت `pricing_returns_v1.json` و خواندن GL از ویوی منتشرشده) با بیش از ۵۰۰ ادعای `c_ok`/`c_err`، سبز روی PostgreSQL 18.7.
+**اندازه (شمارش روی پایگاه تازه، پس از بازبینی امانی ۷ آذر ۱۴۰۵):** ۶۶ جدول مستأجری (inventory ۳۲، sales ۲۰، purchase ۱۴)، ۱۵ ویو `security_invoker`، ۱۰۹ تابع، ۲۳۵ تریگر، ۱۰ تابع definer (هیچ definer تازه‌ای برای امانی)، ۲ مدل چاپ؛ ناورداهای شماره‌دار INV-INV ۴۲، INV-SAL ۴۶، INV-PUR ۱۵، INV-PCK ۸، INV-COM ۹، INV-CSG ۲۱؛ آزمون پایگاه داده‌ای T01…T116 (T96–T107 امانی، T108–T115 یافته‌های بازبینی امانی، از جمله دو نشست هم‌زمان dblink، و T116 به‌همراه کاوش‌های تازه در T12، T13، T15، T30، T42، T46 و T51 برای بازمانده‌های جهش) با بیش از ۷۵۰ ادعای `c_ok`/`c_err`، سبز روی PostgreSQL 18.7.
 
 **دور آشتی (بیست درخواست بخش‌ها و دور سوم تصمیم‌ها):** درخواست تأیید فقط مال همین سند و approved در قطعی‌شدن (D-C31)؛ شمارهٔ رسید صندوق = شمارهٔ فاکتور (D3-6، D-C27)؛ سرفصل کامل و توقف پیشاپیش (D3-7)؛ مواجههٔ چک در کنترل اعتبار (D-C18)؛ گارانتی از `v_sku` با فعال‌سازی و تاریخچهٔ سریال مهاجرت (D-C08)؛ مدل‌های چاپ (D-C32)؛ جابه‌جایی کنترل‌شدهٔ پیوند سند مؤدیان (RV-X3-09)؛ جزئیات در §۱۳-۱.
 
@@ -43,6 +44,7 @@
 | **خرید** | درخواست، سفارش، رسید کالا، فاکتور خرید (مستقیم/بر اساس رسید)، هزینهٔ جانبی و تسهیم، سند هزینهٔ جانبی مستقل (مدل v2)، برگشت از خرید، صندوق ورودی صورتحساب‌های خرید کارپوشه |
 | **ادغام GL** | کلیدهای نگاشت تازه، ویژگی‌های شرط نگاشت، قالب هر `PostingRequest`، ثبت حساب موجودی روی حرکت، قرارداد زیردفتر `inventory` |
 | **بستهٔ صنفی** | قالب مانیفست، چرخهٔ نصب/ارتقا/حذف، ماژول هماهنگ‌کنندهٔ `packs`، اعمال‌کنندهٔ هر ماژول، محتوای چهار بستهٔ v1 |
+| **امانی (D4-3)** | قرارداد امانی ورودی و خروجی، رسید/برگشت/کسری کالای امانی، بُعد مالکیت در دفتر موجودی، فروش امانی با فاکتور و صندوق، ردیف تعهد، صورت‌حساب تسویه، فاکتور حق‌العمل، انبار امانت‌گیر و گزارش فروش او، گزارش‌های امانی (§۵-۱۸) |
 
 ### ۲-۲. بیرون از دامنه (و مالک)
 
@@ -252,6 +254,14 @@
 ### D-C32 — مدل‌های چاپ نوع‌دار این بخش (RV-X3-05)
 - **تصمیم:** `ModuleSpec.print_models` این بخش دو مدل را در `core.print_model` منتشر می‌کند: `sales.invoice` (کاغذ A4/A5؛ مجوز `sales.invoice.read`) و `inventory.warranty_card` (کارت/A5/A4؛ مجوز `inventory.stock.read`)، هر کدام با JSON Schema دادهٔ چاپ که `SalesPrintService`/`SerialService` از سرسند، سطرها، `core.company` و `core.letterhead` می‌سازد (تصاویر QR و بارکد به‌صورت data URI؛ موتور `html_v1` بی‌منبع بیرونی). قالب‌های سامانه‌ای: `sales.invoice.official_a4` با `is_official` و `rules_param_key='tax.moadian.instruction_version'` (چیدمان رسمی صورتحساب الکترونیکی پیوست ۸؛ ⚠ تاریخ‌دار، نسخه با پارامتر قواعد؛ مستأجر نسخه نمی‌زند، `HK_PRINT_OFFICIAL`)، `sales.invoice.store_a5` (فاکتور فروشگاهی) و `inventory.warranty_card.basic`. بسته‌های صنفی قالب‌های خود را با `source='pack'` روی همین مدل‌ها نصب می‌کنند (T66).
 
+### D-C33 — فروش امانی در هر دو جهت: مالکیت بُعدی از دفتر موجودی است، نه انبار یا کالای جدا (تصمیم مالک D4-3)
+
+- **مسئله:** تصمیم مالک D4-3 فروش امانی را به نسخهٔ ۱ آورد (پیش‌تر Q-C10 و RV-X3-11 آن را به v2 برده بودند): کالا مال تأمین‌کننده (امانت‌گذار) است و فروشگاه پس از فروش سهم او را می‌پردازد؛ کالای امانی جزو دارایی و بهای موجودی فروشگاه نیست. چون محصول برای همهٔ صنف‌هاست، جهت دوم (کالای ما نزد امانت‌گیر) هم لازم است.
+- **انتخاب:** مالکیت یک **بُعد** دفتر موجودی است: `inventory.stock_move.consignment_agreement_id` (NULL = مال فروشگاه) و کلید `stock_balance` (انبار، SKU، بچ، مالکیت). حرکت امانی قاعدهٔ ارزیابی `none` دارد و هرگز استخر بها، لایهٔ ارزش، حساب موجودی یا بهای میانگین/FIFO نمی‌گیرد (CHECK در پایگاه داده). تعهد به امانت‌گذار «در لحظهٔ فروش» با ردیف فقط‌افزودنی `inventory.consignment_entry` برای هر حرکت امانی ساخته می‌شود و صورت‌حساب تسویه آن را به قلم پرداختنی عادی تبدیل می‌کند. کالای ما نزد امانت‌گیر موجودی خود ماست در «انبار امانت‌گیر» (`warehouse.kind='consignee'`) روی حساب جدای `inventory.consigned_out` (۱۴۰۳).
+- **مدل مالیاتی برای هر قرارداد:** «خرید-فروش» (پیش‌فرض؛ فروشگاه به نام خود می‌فروشد و امانت‌گذار برای مقدار فروش‌رفته به فروشگاه صورتحساب می‌دهد) یا «حق‌العمل‌کاری» (پول فروش مال امانت‌گذار است و فروشگاه فقط حق‌العمل می‌گیرد). مبنای قیمت برای هر قرارداد و هر سطر: «بهای توافقی» هر variant یا «درصد حق‌العمل از خالص فروش» (§۵-۱۸).
+- **رد شده:** (۱) انبار جدای «امانی» بدون بُعد مالکیت: کالای یکسان در دو انبار مجازی قفسه و شمارش را خراب می‌کند و صندوق باید انبار را بداند؛ (۲) ثبت کالای امانی در موجودی با «بدهی امانی» برابر: ترازنامه و بهای تمام‌شدهٔ فروشگاه را با کالای دیگران باد می‌کند (خلاف D4-3)؛ (۳) تعهد هنگام تسویه به‌جای فروش: بدهی دوره را پنهان و برگشت از فروش را بی‌پایه می‌کند.
+- **پیامد:** همهٔ موتور ارزیابی، بازارزیابی و زیردفتر موجودی دست‌نخورده می‌مانند (حرکت امانی از مسیر ارزیابی بیرون است)؛ هر سند فروش، صندوق، برگشت و شمارش همان مسیر قبلی را با یک بُعد اضافه می‌رود؛ ناورداها INV-CSG-01..21 (§۷-۶).
+
 ## ۴. مدل داده
 
 همهٔ اشیا در [`sql/30_commerce.sql`](sql/30_commerce.sql) هستند. قواعد مشترک همهٔ جدول‌های مستأجری: `id uuid DEFAULT uuidv7()`، `tenant_id NOT NULL`، `UNIQUE (tenant_id, id)` (و برای جدول‌های شرکتی `UNIQUE (tenant_id, company_id, id)`)، کلید خارجی ترکیبی با `tenant_id`، `core.enable_tenant_rls` (ENABLE + FORCE)، و برای جدول‌های قابل‌ویرایش `created_at/updated_at/row_version` با `core.touch_row`. مبلغ‌ها `core.amount`، مقدارها `core.qty`، نرخ‌ها و بهای واحد `core.rate`. ارز سند با `currency_minor` (snapshot از `ref.currency.minor_unit`) و همهٔ مبلغ‌های سند و سطر بر آن دقت. ستون‌های `source_pack/source_pack_version` روی جدول‌هایی که بستهٔ صنفی می‌سازد (انبار، سیاست، قاعدهٔ قیمت، طرح پورسانت) فقط اطلاعاتی‌اند؛ مالکیت مصنوع در `rules.pack_artifact` است.
@@ -428,7 +438,8 @@ erDiagram
 - **`core.setting_def`:** `inventory.expired_batch_sale`، `inventory.fefo.enforce`، `inventory.repost.inline_limit`، `sales.discount.max_manual_percent`، `sales.credit.check_on`، `sales.cash_rounding.increment`، `sales.below_cost`، `sales.invoice.max_backdate_days`، `sales.return.window_days`، `purchase.receipt.over_receipt_percent`، `purchase.invoice.price_tolerance_percent`.
 - **`core.event_subscriber`:** `inventory.party_merge`، `sales.party_merge`، `purchase.party_merge` (مشترک `parties.party.merged`) ، `inventory.year_close` (مشترک `ledger.fiscal_year.closed` و `ledger.fiscal_year.reopened`؛ نام منتشرشدهٔ ۰۳، RV-LEDGER-10) و `inventory.pos_waste` (مشترک `pos.order.line_wasted` بخش ۰۶؛ RV-TP-14).
 - **`core.custom_field_entity`:** `sales.invoice`، `sales.order`.
-- **`core.export_table_registry`:** همهٔ جدول‌ها به ترتیب FK (inventory ۵۰۰–۵۴۲، sales ۶۰۰–۶۳۲، purchase ۷۰۰–۷۲۴). `fifo_layer`، `pool_checkpoint` و `stock_balance` صادر نمی‌شوند و قلاب درون‌ریزی با `rebuild_derived` بازشان می‌سازد (D-C26).
+- **امانی (D4-3):** ۹ کلید ثبت، ۷ مجوز، تنظیم `inventory.consignment.consume_order` و ۱۰ ردیف رجیستری صدور (جزئیات §۴-۱۰).
+- **`core.export_table_registry`:** همهٔ جدول‌ها به ترتیب FK (inventory ۵۰۰–۵۴۲، sales ۶۰۰–۶۳۷، purchase ۷۰۰–۷۲۸). `fifo_layer`، `pool_checkpoint` و `stock_balance` صادر نمی‌شوند و قلاب درون‌ریزی با `rebuild_derived` بازشان می‌سازد (D-C26).
 
 ### ۴-۹. نقش‌ها و grantها
 
@@ -437,6 +448,33 @@ erDiagram
 | `hk_app` | پیکربندی و اسناد: `SELECT, INSERT, UPDATE, DELETE` (نگهبان‌ها حالت را کنترل می‌کنند). دفترها: `stock_move`، `serial_move`، `count_entry`، `credit_check`، `commission_entry` فقط `SELECT, INSERT`. `serial`: درج، `UPDATE(notes, warranty_provider_party_id, warranty_start, warranty_end)` و `DELETE` (همه زیر `serial_guard`). مشتق‌ها (`valuation_layer`، `cost_pool`، `fifo_layer`، `pool_checkpoint`، `stock_balance`) فقط `SELECT`؛ `stock_exception` فقط `SELECT` و `UPDATE` ستون‌های وضعیت. `USAGE` روی `posting_seq`. اجرای توابع سطح موتور منتشرشده؛ توابع داخلی (`valuate`، `fifo_take`، `pool_acquire`) `REVOKE` از `PUBLIC` |
 | `hk_readonly` | `SELECT` روی همه |
 | `hk_inventory_definer` | `NOLOGIN NOBYPASSRLS`؛ فقط `00_foundation.sql` آن را می‌سازد و `30_commerce.sql` فقط وجود و ویژگی‌هایش را assert می‌کند (R-ROLE، RV-IT-15)؛ مالک ۱۰ تابع definer؛ `SELECT` روی inventory و `core.company`، `ref.currency`، `catalog.item`، `catalog.item_variant`، `catalog.item_category`، `catalog.v_sku` (گارانتی از v_sku؛ CR-C08)، و نوشتن فقط روی مشتق‌ها، `serial`، `stock_exception` و `repost_run` |
+
+### ۴-۱۰. امانی (D-C33؛ §۵-۱۸)
+
+| جدول/ستون | اسکیما | نقش | نکته‌های کلیدی |
+|---|---|---|---|
+| `consignment_agreement` | inventory | قرارداد امانی با امانت‌گذار (`direction='in'`) یا امانت‌گیر (`'out'`) | `status` (draft/active/suspended/closed)، `valid_from/to`، `tax_model` (principal/agency)، `pricing_basis` و `commission_percent` پیش‌فرض، `settlement_period`، `payment_days`، `return_policy` (any_time/period_end/not_allowed)، `shrinkage_bearer` (holder/owner)، `memo_tracking`، `warehouse_id` (out: انبار امانت‌گیر)، `moadian_contract_uid` (⚠ شناسهٔ قرارداد حق‌العمل‌کاری در کارپوشه)؛ `UNIQUE (tenant_id, company_id, code)`؛ CHECK شکل مدل و فعال‌سازی |
+| `consignment_agreement_line` | inventory | شرایط هر variant از تاریخ مؤثر | `pricing_basis`، `agreed_unit_cost` یا `commission_percent`، `reference_price` (ارزش انتظامی و کسری کمیسیونی)؛ تغییرناپذیر جز غیرفعال‌شدن؛ نسخهٔ تازه = سطر تازه با تاریخ بعدی |
+| `consignment_doc` + `_line` | inventory | رسید از امانت‌گذار، برگشت به امانت‌گذار، تعدیل/کسری و اضافی، انتقال بین انبارهای خودمان، **reclass** (جابه‌جایی مالکیت بی جابه‌جایی کالا: مصرف امانی `in` و خرید کالای امانی `out`؛ فقط خرید-فروش) | شمارهٔ `inventory.consignment_<type>`؛ `origin` (online/migration)، `consignor_ref`، `count_session_id` (سهم امانی شمارش)؛ سند GL انتظامی، کسری، بازیافت و reclass؛ وضعیت draft/posted/cancelled |
+| `consignment_entry` | inventory | ردیف تعهد فقط‌افزودنی: یکی برای هر حرکت امانی فروش، برگشت از فروش، کسری به عهدهٔ نگه‌دارنده و بازیافت آن، و حرکت امانی reclass | `entry_kind` (sale/sale_return/shrinkage/consumed/buyout؛ shrinkage منفی = بازیافت)، `move_id` (یکتا)، `agreement_line_id`، `sale_net_base`، `sale_tax_base`، `commission_base`، `liability_base` (ارز پایه، علامت‌دار)، `reversal_of_entry_id`؛ فیلدهای ساختاری را نگهبان از حرکت پر می‌کند |
+| `count_line_owner` | inventory | بُعد مالکیت انبارگردانی (D-C10): تصویر هر مالکیت در پایان روز شمارش و سهمش از اختلاف | یکتای `(line, agreement)` با `NULLS NOT DISTINCT` (NULL = خود فروشگاه)؛ فقط در بازبینی نوشتنی؛ راستی‌آزمایی ثبت شمارش (`count_session_verify`) |
+| `moadian_inbox_invoice.matched_settlement_id` | purchase | تطبیق صورتحساب مؤدیان امانت‌گذار با صورت‌حساب تسویه (نه فاکتور خرید تازه) | CHECK `inbox_match_shape` دقیقاً یک سند؛ فقط تسویهٔ ثبت‌شدهٔ خرید-فروش همان امانت‌گذار |
+| `stock_move.consignment_agreement_id`، `stock_balance.consignment_agreement_id` | inventory | بُعد مالکیت | FK سه‌ستونی هم‌شرکت به قرارداد؛ `valuation_rule='none'` و `pool_id` NULL برای امانی؛ کلید یکتای موجودی `NULLS NOT DISTINCT` با مالکیت؛ نوع حرکت `consign_receipt`/`consign_return` |
+| `warehouse.kind='consignee'`، `consignee_party_id` | inventory | انبار امانت‌گیر (کالای ما نزد او) | همیشه `block`؛ شخص امانت‌گیر؛ حساب حرکت‌ها = نگاشت `inventory.consigned_out` |
+| `invoice_line.consignment_agreement_id`، `line_kind='consignment_fee'` | sales | مالکیت اعلام‌شدهٔ سطر (variant «فقط امانی»؛ اجباری برای حق‌العملی)؛ سطر خدمت فاکتور حق‌العمل | سطر fee فقط در فاکتور اصلی و زیر قرارداد حق‌العملی؛ درآمدش کلید `sales.consignment_commission_income` |
+| `consignment_fee_entry` | sales | پیوند سطر فاکتور حق‌العمل ↔ ردیف‌های تعهد حق‌العملی که مطالبه می‌کند | هر ردیف در یک فاکتور حق‌العمل ثبت‌شده؛ فرزند پیش‌نویس فاکتور |
+| `consignee_report` + `_line` | sales | گزارش فروش امانت‌گیر (out) با فاکتور فروش به خود او؛ سطر `line_kind` = `sale` یا `shortage` (کسری نزد امانت‌گیری که کسری با اوست) | قیمت فاکتور = خالص دریافتی ما (بهای توافقی، یا قیمت گزارش‌شده × (۱ − درصد))؛ حق‌العمل امانت‌گیر فقط ثبت گزارش (بی سند هزینه)؛ ابطال گزارش و فاکتورش فقط با هم |
+| `consignment_settlement` + `_line` | purchase | صورت‌حساب تسویهٔ امانی: ردیف‌های تعهد یک قرارداد تا `period_to` ← پرداختنی | `accrued_total`، `agency_total`، `vat_input_amount` (صورتحساب امانت‌گذار)، `payable_amount` (CHECK = جمع؛ **علامت‌دار**: منفی = یادداشت بدهکار امانت‌گذار)، `consignor_invoice_no/date/taxid` (یکتا جز ابطال‌شده)؛ تسویهٔ جزئی آزاد |
+| `catalog.item_variant.consignment_policy` | catalog (۰۴) | پذیرش امانی variant | `none` (پیش‌فرض) / `allowed` / `consigned_only`؛ گذار به/از `consigned_only` پس از قفل کاربرد کالا بسته؛ گذار به `none` با موجودی امانی یا سطر زنده و `consigned_only` (گذار یا درج variant تازه) برای جزء BOM بسته (تریگر 30 `variant_consignment_guard`) |
+| `parties.party_role.role` ∋ `consignor`، `consignee` | parties (۰۴) | نقش‌های امانی | قرارداد ورودی نقش فعال `consignor` و خروجی `consignee` همان شرکت را می‌خواهد |
+| `pos.ticket_line.consignment_agreement_id` | pos (۰۶) | مالکیت اعلام‌شدهٔ سطر رسید آفلاین (فقط variant «فقط امانی» حق‌العملی) | FK در 99؛ هم‌خوانی با سطر فاکتور صندوق در `ticket_link_check` |
+| `tax.invoice_issue_line.agency_contract_uid` | tax (۰۷) | شناسهٔ قرارداد حق‌العمل‌کاری روی سطر صورتحساب صادرشده | ⚠ نام فیلد JSON با مشخصات جاری سامانه |
+
+**ویوها (`security_invoker`، فقط‌خواندنی؛ گزارش و دستیار):** `inventory.v_consigned_stock` (مقدار امانی نزد ما به تفکیک قرارداد/امانت‌گذار/انبار/SKU/بچ با شرایط سطر مؤثر و ارزش انتظامی به سطر مرجع ثابت)، `inventory.v_count_ownership` (شمارش به تفکیک مالکیت؛ بستن ادواری بر مبنای شمارش فقط `own`)، `sales.v_invoice_line_margin` (حاشیهٔ سطر با بهای امانی خرید-فروش و درآمد حق‌العمل سطر حق‌العملی؛ ستون `ownership`)، `inventory.v_kardex` (کارت هر مالکیت جدا)، `purchase.v_consignment_statement` (صورت‌حساب امانت‌گذار: هر ردیف تعهد با مبلغ تسویه و تسویهٔ ثبت‌شده)، `purchase.v_consignment_aging` (سنی بدهی تسویه‌نشده از تاریخ فروش)، `sales.v_consignee_stock` (کالای ما نزد امانت‌گیران به بها)، `sales.v_consignment_fee_status` (حق‌العمل مطالبه‌شده/نشده)؛ `inventory.v_stock_on_hand` ستون‌های `consignment_agreement_id` و `ownership` (own/consigned_in/consigned_out) گرفت و ردیف امانی نزد ما `value` ندارد.
+
+**توابع:** `inventory.consignment_allocate` و `inventory.consignment_return_allocate` (تخصیص قطعی مالکیت، §۵-۱۸ ح؛ برگشت سریالی با `p_serial_ids`)، `inventory.consignment_line_on`، `consignment_memo_line` (سطر مرجع انتظامی)، `consignment_memo_unit`، `consignment_settle_unit`، `consignment_shrinkage_outstanding`/`_line` (بازیافت کسری)، `consignment_line_problem` (قاعده‌های ایستای سطر)، `count_owner_snapshot`/`count_variance_allocate` (شمارش با مالکیت)، `consignment_verify_all` (قلاب درون‌ریزی)، `consignment_gl_expected`، `consignment_posting_flows`/`consignment_setup_tasks`/`consignment_agreement_flows` (D3-7)، `sales.is_agency_line`، `sales.consignment_gl_part`، `sales.consignment_verify`؛ نگهبان‌ها و راستی‌آزمایی‌های deferred اسناد. هیچ تابع definer تازه‌ای افزوده نشد (حرکت امانی از مسیر `stock_move_after` موجود می‌گذرد).
+
+**کاتالوگ‌ها:** ۹ کلید ثبت (`inventory.consigned_out`، `inventory.consigned_in_memo`/`_contra`، `inventory.consignment_cogs`، `inventory.consignment_accrued`، `inventory.consignment_shrinkage`، `sales.consignment_agency_clearing`، `sales.consignment_commission_income`، `sales.consignment_commission_expense`) با نگاشت `ir.general` در 20 (§۵-۱۸ و)؛ ۷ مجوز (`inventory.consignment.read/manage/post/cancel`، `purchase.consignment.settle/cancel`، `sales.consignee_report.post`)؛ تنظیم `inventory.consignment.consume_order`؛ ۱۰ ردیف رجیستری صدور (inventory ۵۱۷–۵۲۹، sales ۶۳۴–۶۳۷، purchase ۷۲۶–۷۲۸)؛ تریگر `"0_actor_via_guard"` روی قرارداد (فعال‌سازی)، سند امانی، صورت‌حساب تسویه، گزارش امانت‌گیر و ردیف تعهد.
 
 ## ۵. منطق دامنه و سرویس‌ها
 
@@ -1090,6 +1128,10 @@ uninstall:  feature flags و تنظیمات بسته خاموش؛ هر مصنو�
 | `purchase.receipt.posted`، `purchase.invoice.posted` | شناسه‌ها و جمع | reports |
 | `purchase.inbox.imported` | `batch_id`، `rows`، `unmatched` | core اعلان |
 | `packs.pack.installed` / `.upgraded` / `.uninstalled` | `tenant_pack_id`، `pack`، `version`، شمارش‌ها | platform (telemetry بدون داده) |
+| `inventory.consignment_agreement.activated` / `.suspended` / `.closed` / `.line_changed` (D4-3) | `agreement_id`، `direction`، `party_id`، `tax_model`، `moadian_contract_uid` (حق‌العملی) | `pos.sync_streams` (قرارداد حق‌العملی برای دستگاه)، reports |
+| `inventory.consignment_doc.posted` / `.cancelled` | `doc_id`، `doc_type`، `agreement_id`، شمارش‌ها | reports، اعلان امانت‌گذار (v1.1) |
+| `purchase.consignment_settlement.posted` / `.cancelled` | `settlement_id`، `agreement_id`، `party_id`، `payable_amount`، `due_date` | reports، اعلان سررسید |
+| `sales.consignee_report.posted` | `report_id`، `agreement_id`، `sales_invoice_id` | reports |
 
 مشترک‌ها: `parties.party.merged` ← سه مشترک inventory/sales/purchase ارجاع شخص بازنده را در **اسناد پیش‌نویس** به برنده منتقل می‌کنند (اسناد ثبت‌شده تغییر نمی‌کنند؛ گزارش‌ها شخص مؤثر را از `parties.v_party_canonical` و کد و نام دفتری را از `parties.v_party_ledger_identity` می‌خوانند؛ RV-X1-23). `ledger.fiscal_year.closed`/`.reopened` ← `inventory.year_close` (حذف چهار صفر: لایهٔ `redenomination`، v2؛ بند پایین).
 
@@ -1135,6 +1177,28 @@ uninstall:  feature flags و تنظیمات بسته خاموش؛ هر مصنو�
 | `HK_INV_SERIAL_IMMUTABLE` در حذف | `inventory.serial.history_locked` (فقط ردیف تاریخچهٔ مهاجرتِ بی‌حرکت حذف می‌شود؛ CR-MG26) | 409 |
 | `ledger.mapping_gaps` ناخالی پیش از شروع عملیات (D3-7) | `ledger.mapping.setup_required` با `SetupTask` (کلید، حساب پیشنهادی قالب، پیوند صفحهٔ نگاشت)؛ هرگز `HK_LEDGER_MAPPING_MISSING` هنگام ثبت | 409 |
 
+| `HK_INV_CONSIGN_MOVE_KIND`، `HK_INV_CONSIGNEE_KIND`، `HK_INV_CONSIGNEE_ACCOUNT` | `inventory.internal.consignment_move` (باگ سرویس: مسیر یا حساب حرکت امانی/انبار امانت‌گیر) | 500 |
+| `HK_INV_CONSIGN_AGREEMENT_STATE`، `HK_INV_CONSIGN_AGREEMENT`، `HK_INV_CONSIGN_AGREEMENT_CLOSE` | `inventory.consignment.agreement_state` (با وضعیت و بازهٔ اعتبار) | 409 |
+| `HK_INV_CONSIGN_NOT_ELIGIBLE`، `HK_INV_CONSIGN_ONLY_VARIANT`، `HK_CATALOG_CONSIGNMENT_POLICY` | `inventory.consignment.not_eligible`، `catalog.variant.consignment_policy_locked` | 422 / 409 |
+| `HK_INV_CONSIGN_NEGATIVE` | `inventory.consignment.negative` (برخط؛ صندوق آفلاین هرگز) | 409 |
+| `HK_INV_CONSIGN_PARTY_ROLE`، `HK_INV_CONSIGN_WAREHOUSE`، `HK_INV_CONSIGN_LINE` | `inventory.consignment.party_role`، `.warehouse`، `.line` | 422 |
+| `HK_INV_CONSIGN_SETUP` | `inventory.consignment.setup_required` با `SetupTask` (جریان، کلید، مشکل؛ D3-7) | 409 |
+| `HK_INV_CONSIGN_RETURN_POLICY` | `inventory.consignment.return_not_allowed` | 409 |
+| `HK_INV_CONSIGN_SERIAL_OWNER` | `inventory.consignment.serial_owner` | 409 |
+| `HK_INV_CONSIGN_ALLOCATE` | `inventory.consignment.allocation` | 422 |
+| `HK_INV_CONSIGN_CURRENCY` | `inventory.consignment.currency` (قرارداد v1 به ارز پایهٔ شرکت) | 422 |
+| `HK_INV_CONSIGN_LINE_DATE` | `inventory.consignment.line_backdated` (نسخهٔ تازه پس از آخرین نسخه و آخرین حرکت امانی) | 422 |
+| `HK_INV_CONSIGN_POLICY`، `HK_INV_CONSIGN_BOM` | `catalog.variant.consignment_policy_in_use`، `catalog.bom.consigned_component` | 409 / 422 |
+| `HK_INV_CONSIGN_RECLASS` | `inventory.consignment.reclass` (فقط خرید-فروش؛ باگ سرویس در کلید/ارزش ← ۵۰۰) | 422 / 500 |
+| `HK_INV_CONSIGNEE_SHORTAGE` | `inventory.consignee.shortage_billable` (کسری نزد امانت‌گیر holder با سطر کسری گزارش) | 409 |
+| `HK_INV_COUNT_OWNERSHIP` | `inventory.internal.count_ownership` (باگ سرویس: پخش اختلاف شمارش) | 500 |
+| `HK_INV_CONSIGN_DOC_EMPTY`، `_DOC_LINK`، `_DOC_CANCEL`، `_SHRINKAGE`، `HK_INV_CONSIGN_ENTRY`، `_ENTRY_REVERSAL` | `inventory.internal.consignment_link` (باگ سرویس) | 500 |
+| `HK_SALES_CONSIGN_LINE`، `_ENTRY`، `_RETURN`، `_FEE`، `_FEE_LINE` | `sales.consignment.line`، `.return_exceeds`، `.fee`؛ ورودی نادرست ۴۲۲، ردیف ناجور باگ سرویس `sales.internal.consignment` | 422 / 500 |
+| `HK_SALES_CONSIGN_CORRECTION` | `sales.correction.consignment` (برگشت و فروش دوباره) | 422 |
+| `HK_PUR_CONSIGN_SETTLEMENT_AGREEMENT`، `_ENTRY`، `_DUPLICATE`، `_EMPTY`، `_TOTALS` | `purchase.consignment_settlement.*` (`duplicate` ← ۴۰۹) | 422 / 409 |
+| `HK_SALES_CONSIGNEE_REPORT_AGREEMENT`، `_INVOICE`، `_LINE`، `_COMMISSION` | `sales.consignee_report.*` | 422 |
+| `HK_POS_TICKET_CONSIGN_LINK` (۰۶) | `pos.internal.consignment_link` (باگ post_from_pos) | 500 |
+
 ### ۵-۱۵. مهاجرت، درون‌ریزی و صدور
 
 - **ورودی مهاجرت** (Q-G؛ آداپترهای هلو، سپیدار، حسابفا، Excel): `InventoryImportService.opening(company, as_of, rows, amount_unit)` (سند `opening`؛ ریال از حساب موجودی مبدأ، مقدار از جدول موجودی ابتدا؛ کنترل: Σ ارزش = ماندهٔ حساب موجودی مبدأ ± ۰، وگرنه گزارش مغایرت)، `SalesImportService.history(...)` و `PurchaseImportService.history(...)` (فاکتورهای تاریخی با `channel='migration'`، `price_source='migration'`، `origin='migration'`، `gl_mode='none'` اگر GL تاریخی از ledger می‌آید، و `stock_mode='none'` اگر کاردکس تاریخی وارد نمی‌شود). همه idempotent با lineage در `migration.id_map` (اصطلاح `job_id` بخش ۰۸؛ بند پایین).
@@ -1153,6 +1217,125 @@ uninstall:  feature flags و تنظیمات بسته خاموش؛ هر مصنو�
 ### ۵-۱۷. سطح دستیار هوشمند (Q-F)
 
 دستیار فقط از پرس‌وجوهای مجوزدار §۵-۳ می‌خواند (`StockQuery`، `KardexQuery`، `SalesQuery`، `MarginQuery`، `GrniQuery`) و ستون‌های بها برایش هم با `field_guard` پنهان‌اند. در v1 تنها پیش‌نویسی که از دستیار به این بخش می‌رسد **پیش‌نویس سفارش خرید** است (`purchase_order_draft`؛ `purchase."order".origin='assistant'`، C-AS-12؛ پیشنهاد از `inventory.stock.below_min`) که کاربر انسانی با کلیک تحقق می‌دهد. پیش‌فاکتور، سند انبار پیش‌نویس و قاعدهٔ قیمت `draft` **در v1 نیستند** و فقط وقتی می‌آیند که بخش ۱۰ ردیف `proposal_kind` متناظر را منتشر کند (C-AS-22، RV-X1-21). هر `post`، `cancel`، `receive`، `override`، `install` بسته و ثبت انبارگردانی برای principal با `is_ai_assistant` پاسخ ۴۰۳ می‌گیرد (`assistant.principal.write_forbidden`؛ R-ERR، RV-X1-16)، مانند ledger؛ لایهٔ دوم پایگاه داده‌ای تریگر `"0_actor_via_guard"` روی جدول‌های ثبت قطعی است (C-AS-02؛ T39، T55).
+
+### ۵-۱۸. فروش امانی: کالای امانی نزد ما و کالای ما نزد دیگران (تصمیم مالک D4-3؛ D-C33)
+
+**سخن مالک (D4-3، دور چهارم):** فروش امانی در نسخهٔ ۱ است؛ کالا مال تأمین‌کننده (امانت‌گذار) است و فروشگاه پس از فروش سهم او را تسویه می‌کند؛ کالای امانی جزو دارایی و بهای موجودی فروشگاه نیست. این زیربخش پرسش Q-C10 و یافتهٔ RV-X3-11 را می‌بندد. واژه‌ها: **امانت‌گذار** (consignor، آمر در مدل حق‌العمل‌کاری)، **امانت‌گیر** (consignee؛ فروشگاهی که کالای ما را می‌فروشد)، **قرارداد امانی** (`inventory.consignment_agreement`)، **مالکیت** (بُعد `consignment_agreement_id` دفتر موجودی؛ NULL = مال خود فروشگاه).
+
+#### الف. دو جهت
+
+| جهت | چه کسی مالک است | کجا | در ترازنامهٔ ما | لحظهٔ شناسایی |
+|---|---|---|---|---|
+| **ورودی** (`direction='in'`؛ اصلی، کامل) — کالای امانی نزد ما | امانت‌گذار | انبار عادی خودمان، با بُعد مالکیت | هرگز (اختیاری: حساب‌های انتظامی ۸۱۰۳/۸۲۰۳) | تعهد به امانت‌گذار در لحظهٔ فروش؛ پرداختنی با صورت‌حساب تسویه |
+| **خروجی** (`direction='out'`) — کالای ما نزد امانت‌گیر | ما | «انبار امانت‌گیر» (`warehouse.kind='consignee'`) | بله، به بها، روی ۱۴۰۳ «کالای امانی نزد دیگران» | درآمد و بهای تمام‌شده وقتی امانت‌گیر فروش را گزارش می‌کند |
+
+#### ب. مدل مالیاتی و حسابداری: دو مدل، تنظیم هر قرارداد (پژوهش و انتخاب)
+
+**پژوهش (منابع در پایان همین زیربخش؛ همهٔ نکته‌های حقوقی ⚠ و در فهرست مشاور مالیاتی ۰۷ §۱۱، Q-CMP-22..25):**
+- **قانون تجارت، ماده ۳۵۷:** حق‌العمل‌کار کسی است که به اسم خود ولی به حساب آمر معامله می‌کند و حق‌العمل می‌گیرد. پس «کالای امانی» در عمل یا (۱) خرید مشروط است (فروشگاه به نام و حساب خود می‌فروشد و پس از فروش از امانت‌گذار می‌خرد) یا (۲) حق‌العمل‌کاری.
+- **سامانهٔ مؤدیان (حق‌العمل‌کاری):** قرارداد حق‌العمل‌کاری در کارپوشه ثبت و با تأیید طرف مقابل «شناسهٔ یکتای قرارداد» می‌گیرد؛ حق‌العمل‌کار صورتحساب فروش را صادر می‌کند و با درج شناسهٔ قرارداد در اقلام، صورتحساب به کارپوشهٔ آمر می‌رود (گزینهٔ «عملیات حق‌العمل‌کاری»)؛ آمر تأیید یا رد می‌کند و طبق یک پرسش‌وپاسخ حرفه‌ای با ارجاع به دستورالعمل ۱۴۰۴، بی‌پاسخ پس از ۳۰ روز «تأیید سیستمی» می‌شود ⚠؛ حق‌العمل‌کار برای حق‌العمل خود به‌طور دوره‌ای صورتحساب فروش خدمت به آمر صادر می‌کند. فقط حق‌العمل‌کار ملزم به صدور صورتحساب الکترونیکی است. منابع ثانویه در اینکه صورتحساب فروش «به نام خریدار و به طرفیت آمر» است یا «به نام آمر» ناهمسان‌اند ⚠.
+- **حسابداری (رویهٔ رایج ایرانی و IFRS 15، اصیل/عامل):** نزد حق‌العمل‌کار، کالای امانی هنگام رسید ثبت مالی ندارد؛ درآمد عامل فقط حق‌العمل است؛ نزد آمر، کالا تا گزارش فروش موجودی خود اوست (در حساب «موجودی کالای امانی نزد دیگران»).
+
+**انتخاب (هر قرارداد `tax_model` دارد؛ پیش‌فرض تنظیم `tax.consignment.default_model` در موتور قواعد، با مقدار پیش‌فرض طراحی `principal`):**
+
+| | **خرید-فروش** (`principal`، پیش‌فرض) | **حق‌العمل‌کاری** (`agency`) |
+|---|---|---|
+| فروش به مشتری | صورتحساب فروش عادی فروشگاه، حافظهٔ مالیاتی خود فروشگاه، درآمد و مالیات فروش مال فروشگاه | صورتحساب فروشگاه با شناسهٔ قرارداد ثبت‌شده روی سطر (`tax.invoice_issue_line.agency_contract_uid` ⚠)؛ پول فروش (خالص + مالیات) مال امانت‌گذار است: بستانکار واسط ۳۱۰۶ [امانت‌گذار] منهای حق‌العمل فروشگاه؛ نه درآمد کالا و نه مالیات فروش فروشگاه (مالیات این سطرها از خروجی اظهارنامهٔ فروشگاه بیرون است؛ ۰۷ §۵-۹، `tax.vat_output_split`) |
+| بدهی به امانت‌گذار | در لحظهٔ فروش: بهای توافقی × مقدار، یا خالص فروش − حق‌العمل (مبنای کمیسیونی)؛ بد بهای تمام‌شدهٔ امانی ۷۱۰۹ / بس بدهی امانی فروش‌رفته ۳۱۰۵ [امانت‌گذار] | در لحظهٔ فروش: تمام پول فروش (همان واسط ۳۱۰۶) |
+| حق‌العمل فروشگاه | حاشیهٔ فروش است (درآمد − بهای تمام‌شدهٔ امانی) | **در لحظهٔ فروش** درآمد است (تعهدی؛ درآمد عامل در استاندارد درآمد/IFRS 15؛ CSG-AT-07): بد ۳۱۰۶ / بس درآمد حق‌العمل ۶۱۰۷ = Σ حق‌العمل ردیف‌ها؛ **فاکتور حق‌العمل** (فاکتور فروش عادی خدمت به امانت‌گذار، سطر `consignment_fee`، مالیات خدمت را `TaxCalculator` می‌دهد ⚠) درآمد تازه نمی‌سازد: بد دریافتنی [امانت‌گذار] / بس ۳۱۰۶ + مالیات خدمت (زمان مشمول مالیات خدمت ⚠ Q-CMP-25) |
+| تسویه | صورتحساب مؤدیان امانت‌گذار برای مقدار فروش‌رفته ← صورت‌حساب تسویه: بد ۳۱۰۵ / بد مالیات خرید / بس پرداختنی ۳۱۰۱؛ اعتبار مالیات خرید با رسیدن و تأیید صورتحساب او (دفتر خرید مالیاتی ۰۷) | صورت‌حساب تسویه: بد ۳۱۰۶ / بس پرداختنی ۳۱۰۱؛ treasury دریافتنی فاکتور حق‌العمل را با آن تهاتر می‌کند |
+| شرط‌های پایگاه داده | فقط سند reclass (مصرف امانی/خرید کالای امانی) | فقط جهت ورودی و مبنای کمیسیونی (CHECK)؛ variant «فقط امانی» زیر قرارداد حق‌العملی زنده **فقط** مال همان یک قرارداد است: هیچ قرارداد زندهٔ دیگری، حق‌العملی یا خرید-فروش، سطر فعال آن را نمی‌گیرد، در هر دو ترتیب درج و زیر قفل مشورتی variant (تا دستگاه آفلاین شناسهٔ قرارداد را قطعاً بداند؛ CSG-AT-08، FLOW-06، D4R-DB-04)؛ فعال‌سازی بی `moadian_contract_uid` رد (CHECK؛ تنظیم `tax.consignment.agency_contract_uid_required`)؛ اصلاحی `ins=2` ممنوع (برگشت و فروش دوباره)؛ امانت‌گیرِ حق‌العمل‌کارِ ما (out + agency) در v1 نیست؛ reclass ممنوع (`HK_INV_CONSIGN_RECLASS`) |
+
+**چرا پیش‌فرض خرید-فروش:** متن مالک («پس از فروش سهم او را تسویه می‌کند») با خرید مشروط می‌خواند؛ صنف پوشاک و کفش در عمل به نام خود می‌فروشد و تولیدکننده فاکتور فروش به فروشگاه می‌دهد؛ صندوق آفلاین بی‌نیاز از شناسهٔ قرارداد می‌ماند؛ و ریسک حقوقی حق‌العمل‌کاری (ثبت قرارداد در کارپوشه، تأیید آمر، صورتحساب حق‌العمل) فقط برای مستأجری است که آگاهانه آن را انتخاب کند.
+
+**مبنای قیمت (هر قرارداد پیش‌فرض و هر سطر جدا):** `agreed_cost` = بهای توافقی ثابت هر variant (تاریخ‌دار؛ نسخهٔ تازه = سطر تازه)؛ `commission` = درصد حق‌العمل از خالص فروش. سطر کمیسیونی **همیشه** `reference_price` (قیمت فروش پیشنهادی امانت‌گذار) دارد که ارزش انتظامی، ارزش تسویهٔ کسری و بازیافت، ارزش خرید کالای امانی و قیمت کسری امانت‌گیر را می‌دهد (بی آن کسری به عهدهٔ فروشگاه صفر می‌شد؛ CSG-AT-11). **ارز:** قرارداد v1 به ارز پایهٔ شرکت است (`HK_INV_CONSIGN_CURRENCY`؛ CSG-AT-01، D4R-DB-07)، چون بهای توافقی، بدهی، انتظامی و تسویه مبالغ پایه‌اند و حساب‌های ۳۱۰۵/۳۱۰۶ `base_only`؛ فاکتور فروش ارزی کالای امانی آزاد است (سهم خالص با نرخ سند به پایه می‌رود). قرارداد ارزی (تبدیل با نرخ سند یا جدول نرخ دفتر کل، `liability_txn` روی ردیف تعهد و ارزیابی مجدد D3-4) در v1.1. سایر شرایط: `settlement_period` (هفتگی، دوهفتگی، ماهانه، فصلی، درخواستی)، `payment_days` (سررسید پرداختنی)، `return_policy` (هر زمان، پایان دوره، ممنوع)، `shrinkage_bearer` (کسری با نگه‌دارنده یا مالک)، `memo_tracking`.
+
+#### ج. ماشین‌های حالت
+
+- **قرارداد:** `draft → active ↔ suspended → closed`؛ `draft → closed`؛ حذف فقط پیش‌نویس. فعال‌سازی: نقش فعال `consignor`/`consignee` شخص در همان شرکت، انبار امانت‌گیر همان شخص (out)، شناسهٔ مؤدیان (agency)، و **بی‌کار راه‌اندازی** (`inventory.consignment_setup_tasks` برای جریان‌های همین قرارداد؛ D3-7 — نگاشت غایب فعال‌سازی را پیشاپیش با `HK_INV_CONSIGN_SETUP` متوقف می‌کند). پس از پیش‌نویس، شرایط مالی، طرف، جهت و انبار ثابت‌اند؛ فقط `valid_to`، دورهٔ تسویه، روز پرداخت، قاعدهٔ برگشت، عنوان و یادداشت عوض می‌شوند؛ جهت و مدل مالیاتی از نخستین سطر حتی در پیش‌نویس ثابت‌اند و فعال‌سازی همهٔ سطرها را با شرایط نهایی دوباره می‌سنجد (D4R-DB-04). `suspended`: رسید تازه نه، فروش، برگشت و تسویهٔ موجودی مانده آری. **بستن** فقط با موجودی امانی صفر **و** بی ردیف تعهد تسویه‌نشده (و در حق‌العملی بی حق‌العمل مطالبه‌نشده) (FLOW-04)؛ پیش‌نویسِ هرگز فعال‌نشده هم بسته می‌شود (`draft → closed`؛ قید `consign_agreement_activation` اصلاح شد). **قرارداد بسته** فروش برخط و رسید ندارد، ولی برگشت مشتری، برگشت به امانت‌گذار، تعدیل/شمارش، انتقال و reclass را می‌پذیرد (CSG-AT-04، FLOW-03)؛ فروش صندوق آفلاین روی آن هم هرگز رد نمی‌شود (INV-INV-16). **قفل:** هر حرکت امانی ردیف قرارداد را `FOR SHARE` می‌گیرد و بستن/تعلیق (UPDATE) و درج/غیرفعال‌کردن سطر (`FOR NO KEY UPDATE`) با آن سریال می‌شوند؛ پس بستن و رسید هم‌زمان هرگز قرارداد بستهٔ دارای موجودی نمی‌سازند (D4R-DB-01؛ T115).
+- **سطر قرارداد:** درج فقط در قرارداد بسته‌نشده و برای variant واجد شرایط؛ نسخهٔ تازه پس از آخرین نسخه و، در قرارداد غیرپیش‌نویس، پس از آخرین حرکت امانی (یا گزارش امانت‌گیر) همان variant تاریخ می‌خورد، پس شرایط تاریخچهٔ ثبت‌شده هرگز بازنویسی نمی‌شود (`HK_INV_CONSIGN_LINE_DATE`؛ D4R-DB-05)؛ پس از درج فقط غیرفعال: **فقط رسید تازه** را می‌بندد و موجودی مانده فروختنی، برگشتنی به امانت‌گذار، شمردنی و منتقل‌شدنی می‌ماند و تخصیص فروش آن را مصرف می‌کند (D4R-DB-03، FLOW-07)؛ مبالغ ردیف‌ها از سطر مؤثر (فعال یا غیرفعال). درج، غیرفعال‌سازی و حذف سطر در تراکنش دستیار رد می‌شود (D4R-DB-09). گذار `consignment_policy` به `none` با موجودی امانی یا سطر زنده بسته است (`HK_INV_CONSIGN_POLICY`).
+- **سند امانی** (`receipt`/`return`/`adjustment`/`transfer`) و **صورت‌حساب تسویه** و **گزارش امانت‌گیر:** `draft → posted → cancelled` با نگهبان مشترک `posted_doc_guard`؛ ابطال = برگشت همهٔ حرکت‌ها، ردیف‌های تعهد قرینه و برگشت سند GL (گزارش امانت‌گیر فقط همراه ابطال فاکتورش).
+- **ردیف تعهد:** فقط‌افزودنی؛ ابطال با ردیف قرینه (`reversal_of_entry_id`) برای حرکت برگشت.
+
+#### د. توالی‌ها
+
+1. **رسید امانی:** `ConsignmentDocService.post(receipt)` ← شمارهٔ `inventory.consignment_receipt` ← حرکت `consign_receipt` برای هر سطر (بی ارزش، بی حساب، با مالکیت قرارداد؛ سریال و بچ مثل هر رسید) ← اگر `memo_tracking`: سند انتظامی بد ۸۱۰۳ / بس ۸۲۰۳ [امانت‌گذار] به ارزش مرجع سطر مؤثر ← `posted`. ورود از مهاجرت همین سند است با `origin='migration'` (§ی).
+2. **فروش با فاکتور:** `SalesInvoiceService.post` ← برای هر سطر کالای واجد شرایط: مالکیت اعلام‌شدهٔ سطر (variant «فقط امانی» حق‌العملی) یا `inventory.consignment_allocate` (§ح) ← یک حرکت برای هر سهم مالکیت ← ردیف تعهد برای هر حرکت امانی (سهم خالص و مالیات سطر به نسبت مقدار، حق‌العمل = سهم خالص × درصد سطر مؤثر، بدهی طبق مدل) ← سند فروش (سطرهای حق‌العملی به واسط ۳۱۰۶) ← سند موجودی جدا: بهای کالای خود فروشگاه + بد ۷۱۰۹ / بس ۳۱۰۵ برای مدل خرید-فروش + انتظامی ← قلم باز ← سند مؤدیان ← `posted`. راستی‌آزمایی deferred همه را می‌سنجد (`sales.consignment_verify`، `inventory.consignment_gl_expected`).
+3. **فروش صندوق (آفلاین):** دستگاه مالکیت variant مختلط را نمی‌داند و نمی‌نویسد؛ فقط برای variant «فقط امانی» زیر قرارداد حق‌العملی قرارداد و شناسهٔ مؤدیانش را از جریان همگام‌سازی کاتالوگ دارد و روی `pos.ticket_line.consignment_agreement_id` و صورتحساب دستگاه می‌نشاند. سرور در `post_from_pos` تخصیص را انجام می‌دهد (همان تابع) و حرکت آفلاین با مالکیت روی سطر فاکتور صندوق (`pos_ticket_line_id`) می‌نشیند؛ `pos.ticket_link_check` برابری مالکیت اعلام‌شدهٔ سطر رسید با سطر فاکتور را می‌سنجد. **فروش آفلاین هرگز رد نمی‌شود (INV-INV-16):** مازاد بر موجودی variant مختلط به کالای خود فروشگاه می‌رود (استثنای منفی عادی) و مازاد variant «فقط امانی» روی قرارداد خودش منفی و استثنای `negative_stock` با شناسهٔ قرارداد می‌سازد — کالا فروخته شده، پس رسید امانی دیررس است و تعهد همان لحظه برپاست؛ برخط همین مازاد `HK_INV_CONSIGN_NEGATIVE` است. رسید آفلاین روی سطر غیرفعال، قرارداد بسته، یا variant «فقط امانی» بی قرارداد هم پذیرفته می‌شود (معافیت `offline_device`؛ آخری با استثنای منفی کالای خود فروشگاه). اگر بعداً معلوم شود مازاد variant مختلط که به کالای خود فروشگاه خورد کالای امانت‌گذار بود (کالای خود فروشگاه منفی، امانی مثبت، شمارش بی‌اختلاف)، **سند reclass `in`** (د-۱۰) آن را مصرف امانی می‌کند و استثنای منفی را می‌بندد (CSG-AT-13). **مرجوعی و تعویض دو-رسیدی (D-C27):** رسید مرجوعی و رسید فروش جدا ثبت می‌شوند؛ مرجوعی با `consignment_return_allocate` به همان مالکیت‌های سطر فروش اصلی برمی‌گردد (کالای سریالی: مالکیت هر سریال از حرکت فروش همان سریال، `p_serial_ids`؛ D4R-DB-02) و فروش تعویض تخصیص تازه می‌گیرد.
+4. **برگشت از فروش:** مالکیت = عکس ترتیب مصرف سطر اصلی (`consignment_return_allocate`؛ کالای سریالی از خود سریال)؛ حرکت `sale_return` امانی بی بها به همان قرارداد، **حتی اگر قرارداد بسته یا سطرش غیرفعال شده باشد** (FLOW-03)؛ ردیف تعهد قرینه با شرایط سطر قرارداد فروش اصلی (نه سطر امروز)؛ سقف برگشت امانی هر (سطر اصلی، قرارداد) ≤ خروج زنده. اگر فروش پیش‌تر تسویه شده، ردیف منفی در تسویهٔ بعدی یادداشت بدهکار امانت‌گذار می‌شود (د-۷)؛ واحد برگشتی یا به امانت‌گذار برمی‌گردد (د-۵) یا فروشگاه آن را می‌خرد (reclass `out`، د-۱۰).
+5. **برگشت به امانت‌گذار:** سند `return` (طبق `return_policy`؛ `period_end` تا پایان قرارداد فعال بسته است؛ قرارداد معلق یا بسته آزاد) با حرکت `consign_return`؛ تعهدی نمی‌سازد.
+6. **شمارش، کسری و اضافی (CSG-AT-03، FLOW-01، FLOW-02؛ INV-CSG-19):** شمارش فیزیکی است: یک سطر شمارش برای هر (انبار، SKU، بچ) و `system_qty_base` = جمع همهٔ مالکیت‌ها. هنگام بازبینی تصویر هر مالکیت در پایان روز شمارش (`inventory.count_owner_snapshot`) در `inventory.count_line_owner` می‌نشیند و هنگام ثبت اختلاف با قاعدهٔ قطعی `inventory.count_variance_allocate` پخش می‌شود: **کسری** به همان ترتیب مصرف فروش (تنظیم `consume_order`: پیش‌فرض اول کالای خود فروشگاه، سپس قراردادها به FIFO)؛ **اضافی** اول کسری بازیافت‌نشدهٔ به عهدهٔ نگه‌دارندهٔ قراردادهای زنده را برمی‌گرداند (FIFO قرارداد) و بقیه مال فروشگاه است (variant «فقط امانی»: قدیمی‌ترین قرارداد). سهم خود فروشگاه سند تعدیل عادی `stock_doc` (D-C10، ارزیابی عادی) و سهم هر قرارداد سند امانی `adjustment` با همان `count_session_id` است؛ `count_session_verify` (deferred) تصویر، پخش و حرکت‌های هر مالکیت را می‌سنجد (`HK_INV_COUNT_OWNERSHIP`)، پس هیچ اختلاف امانی به ارزیابی فروشگاه نمی‌رسد. سهم امانی: کسری (`out`) اگر `shrinkage_bearer='holder'` ردیف تعهد `shrinkage` به **ارزش تسویهٔ** سطر مؤثر (بهای توافقی، یا قیمت مرجع × (۱ − درصد حق‌العمل)) و سند بد کسری کالای امانی (۷۱۰۲) / بس ۳۱۰۵ [امانت‌گذار]؛ اگر `owner`: فقط کاهش مقدار. اضافی (`in`) روی قرارداد holder با کسری بازیافت‌نشده تا همان مقدار ردیف `shrinkage` **منفی** (بازیافت) به سطر و ارزش آخرین کسری می‌سازد (بد ۳۱۰۵ / بس ۷۱۰۲)، وگرنه فقط مقدار است — بی این بازیافت، واحدِ پیداشده دوبار به امانت‌گذار پرداخت می‌شد (کسری + فروش بعدی؛ FLOW-02). بستن ادواری بر مبنای شمارش فقط ردیف‌های `own` ویوی `inventory.v_count_ownership` را ارزش‌گذاری می‌کند. انتقال بین انبارهای خودمان سند `transfer` با مالکیت ثابت است.
+7. **صورت‌حساب تسویه:** `ConsignmentSettlementService.create(agreement, period_to, entry_ids?)` ردیف‌های تسویه‌نشدهٔ قرارداد تا `period_to` را جمع می‌کند (تسویهٔ جزئی = زیرمجموعهٔ ردیف‌ها؛ هر ردیف یک بار، قفل مشورتی قرارداد) ← جمع‌ها (CHECK: پرداختنی = تعهد + واسط حق‌العملی + مالیات صورتحساب امانت‌گذار) ← سند GL (`source_module='purchase'`) ← قلم باز (`party_role='supplier'`) ← در مدل خرید-فروش ثبت دفتر خرید مالیاتی ۰۷ (`tax.purchase_entry`، `source_doc_type='purchase.consignment_settlement'`، اعتبار «در انتظار» تا تطبیق صورتحساب مؤدیان امانت‌گذار از صندوق ورودی کارپوشه D-C22 با **همین صورت‌حساب تسویه** (`moadian_inbox_invoice.matched_settlement_id`؛ نه فاکتور خرید تازه که پرداختنی دوبار می‌ساخت؛ FLOW-05)). **تسویهٔ اعتباری (CSG-AT-05، FLOW-04، D4R-DB-08):** مبالغ علامت‌دارند؛ دوره‌ای که برگشت‌ها بر فروش می‌چربد پرداختنی منفی دارد: بد پرداختنی / بس ۳۱۰۵ و قلم باز `direction='debit'` (یادداشت بدهکار امانت‌گذار که با پرداخت بعدی تهاتر می‌شود)؛ مالیات خرید منفی = صورتحساب برگشتی/اصلاحی مؤدیان امانت‌گذار (`tax.purchase_entry` با `entry_kind='return'` و `reverses_entry_id`، علامت −۱). صورتحساب مؤدیان امانت‌گذار (taxid و شماره) فقط یک تسویهٔ زنده دارد (`csettle_taxid_uq`، `csettle_consignor_no_uq`). **فاکتور حق‌العمل (FLOW-13):** purchase و sales هم‌لایه‌اند، پس ثبت تسویه فاکتور فروش نمی‌سازد؛ `ConsignmentFeeService.bill(agreement, entry_ids)` در sales (`POST /api/v1/sales/consignment-fee-invoices`، مجوز `sales.invoice.post`) فاکتور حق‌العمل همان ردیف‌ها را می‌سازد (`sales.consignment_fee_entry`)، با درخواست کاربر یا مشترک رویداد `purchase.consignment_settlement.posted`.
+8. **پرداخت:** پرداخت عادی تأمین‌کننده در treasury روی قلم باز صورت‌حساب (هیچ مسیر پرداخت امانی جدا نیست)؛ تهاتر حق‌العمل و یادداشت بدهکار با تخصیص `offset`.
+9. **کالای ما نزد امانت‌گیر:** قرارداد خروجی با انبار امانت‌گیر همان شخص ← انتقال از انبار خودمان (۱۴۰۱) به انبار امانت‌گیر (۱۴۰۳؛ نگهبان `HK_INV_CONSIGNEE_ACCOUNT`) به همان بها ← گزارش فروش امانت‌گیر (`sales.consignee_report`) با فاکتور فروش به خود امانت‌گیر از انبار او در **همان تراکنش**: انبار امانت‌گیر جز به خود امانت‌گیر و جز با گزارش ثبت‌شده نمی‌فروشد (`HK_SALES_CONSIGNEE_REPORT_INVOICE`؛ CSG-AT-15، D4R-DB-10) و فاکتور و گزارش فقط با هم باطل می‌شوند (D4R-DB-11). امانت‌گیر خریدار ماست، پس قیمت فاکتور = **خالص دریافتی ما**: بهای توافقی سطر، یا قیمت فروش گزارش‌شده × (۱ − درصد حق‌العمل)؛ حق‌العمل امانت‌گیر فقط در گزارش ثبت می‌شود و سند هزینهٔ جدا ندارد (مالیات خروجی بر قیمتی که او واقعاً می‌پردازد؛ CSG-AT-12، FLOW-11؛ ⚠ Q-CMP-26) ← درآمد و بهای تمام‌شده همان‌جا. **کسری نزد امانت‌گیر:** با `shrinkage_bearer='holder'` (کسری با امانت‌گیر) خروج تعدیل ما رد می‌شود (`HK_INV_CONSIGNEE_SHORTAGE`) و سطر `shortage` گزارش آن را به بهای توافقی (یا قیمت مرجع × (۱ − درصد)) به او می‌فروشد؛ با `owner` کسری خروج عادی موجودی ماست (CSG-AT-16). کالای فروش‌نرفته با انتقال به انبار خودمان برمی‌گردد؛ مرجوعی مشتری امانت‌گیر برگشت از فروش همان فاکتور است. صورت‌حساب امانت‌گیر = `sales.v_consignee_stock` + گزارش‌ها + اقلام باز treasury.
+10. **سند reclass (جابه‌جایی مالکیت بی جابه‌جایی کالا؛ CSG-AT-13، FLOW-03؛ INV-CSG-20؛ فقط خرید-فروش):** `in` = مصرف امانی: فروش آفلاین مازاد variant مختلط به کالای خود فروشگاه خورد ولی واحد مال امانت‌گذار بود ← خروج امانی `adjust_out` با ردیف `consumed` به ارزش تسویه (بد ۷۱۰۹ / بس ۳۱۰۵) + ورود کالای خود فروشگاه `adjust_in` به بهای استخر با کلید طرف `inventory.cogs` (بهای برآوردی فروش مازاد برمی‌گردد و استثنای منفی بسته می‌شود). `out` = خرید کالای امانی به‌دست فروشگاه (مثلاً برگشت مشتری پس از بستن قرارداد با `return_policy='not_allowed'`، یا پایان فصل): خروج امانی با ردیف `buyout` + ورود کالای خود فروشگاه به ارزش تسویه با کلید طرف `inventory.consignment_accrued` (بد ۱۴۰۱ / بس ۳۱۰۵). هر دو در تسویهٔ بعدی پرداختنی امانت‌گذار می‌شوند (`HK_INV_CONSIGN_RECLASS`).
+
+#### هـ. جدول ثبت GL (کلید ← حساب پیش‌فرض `ir.general`؛ همه بی‌تنظیم، D3-7)
+
+| رویداد | سند (مبدأ) | بدهکار | بستانکار | مبلغ |
+|---|---|---|---|---|
+| رسید امانی با ردیابی انتظامی | inventory / `inventory.consignment_receipt` | `inventory.consigned_in_memo` ۸۱۰۳ [امانت‌گذار] | `inventory.consigned_in_memo_contra` ۸۲۰۳ | مقدار × ارزش مرجع (اختیاری) |
+| فروش امانی، خرید-فروش | sales / `sales.invoice` (سند موجودی) | `inventory.consignment_cogs` ۷۱۰۹ (افزونهٔ پوشاک: ۷۱۱۳ کفش، ۷۱۱۴ پوشاک) | `inventory.consignment_accrued` ۳۱۰۵ [امانت‌گذار] | Σ بدهی ردیف‌ها |
+| فروش امانی، حق‌العملی | sales / `sales.invoice` (سند فروش) | `sales.receivable` | `sales.consignment_agency_clearing` ۳۱۰۶ [امانت‌گذار]؛ `sales.consignment_commission_income` ۶۱۰۷ | خالص + مالیات سطرهای حق‌العملی منهای حق‌العمل؛ Σ حق‌العمل ردیف‌ها (تعهدی، CSG-AT-07) |
+| برگشت از فروش امانی | sales / `sales.return` | قرینهٔ دو ردیف بالا | | |
+| کسری به عهدهٔ نگه‌دارنده | inventory / `inventory.consignment_adjustment` | `inventory.consignment_shrinkage` ۷۱۰۲ | ۳۱۰۵ [امانت‌گذار] | مقدار × ارزش تسویه |
+| بازیافت کسری (اضافیِ بعدی) | inventory / `inventory.consignment_adjustment` | ۳۱۰۵ [امانت‌گذار] | ۷۱۰۲ | مقدار بازیافت × ارزش تسویهٔ آخرین کسری (FLOW-02) |
+| مصرف امانی (reclass `in`) | inventory / `inventory.consignment_reclass` | ۷۱۰۹؛ `inventory.asset` ۱۴۰۱ | ۳۱۰۵ [امانت‌گذار]؛ `inventory.cogs` | ارزش تسویه؛ بهای استخر ورود کالای خود فروشگاه |
+| خرید کالای امانی (reclass `out`) | inventory / `inventory.consignment_reclass` | `inventory.asset` ۱۴۰۱ | ۳۱۰۵ [امانت‌گذار] | ارزش تسویه |
+| فاکتور حق‌العمل | sales / `sales.invoice` | `sales.receivable` [امانت‌گذار] | ۳۱۰۶ [امانت‌گذار] (حق‌العمل شناسایی‌شده در فروش)؛ `tax.vat_payable` | Σ حق‌العمل ردیف‌ها + مالیات خدمت |
+| صورت‌حساب تسویه | purchase / `purchase.consignment_settlement` | ۳۱۰۵ و/یا ۳۱۰۶ [امانت‌گذار]؛ `tax.vat_receivable` (خرید-فروش) | `purchase.payable` ۳۱۰۱ [امانت‌گذار] | جمع‌های صورت‌حساب؛ تسویهٔ اعتباری قرینه (پرداختنی منفی = یادداشت بدهکار) |
+| انتقال به امانت‌گیر | inventory / انتقال | `inventory.consigned_out` ۱۴۰۳ | `inventory.asset` ۱۴۰۱ | بهای حرکت |
+| فروش گزارش‌شدهٔ امانت‌گیر (و کسری با امانت‌گیر) | sales / `sales.invoice` + سند موجودی | `sales.receivable` [امانت‌گیر]؛ `inventory.cogs` | `sales.revenue`، `tax.vat_payable`؛ ۱۴۰۳ | قیمت فاکتور = خالص دریافتی ما (کمیسیونی: قیمت گزارش‌شده × (۱ − درصد))؛ بها |
+| حق‌العمل امانت‌گیر | — | — | — | در قیمت فاکتور است، بی سند جدا (CSG-AT-12)؛ کلید `sales.consignment_commission_expense` ۷۲۱۲ برای صورتحساب خدمت حق‌العمل امانت‌گیر در v1.1 ثبت مانده است |
+
+جریان‌های ثبت در `inventory.consignment_posting_flows()` فهرست‌اند (`consignment.in.memo`، `.in.principal`، `.in.agency`، `.in.shrinkage`، `.in.reclass`، `consignment.out`) و هر عملیات پیش از شروع `consignment_setup_tasks` را می‌پرسد (مانند `treasury.flow_setup_tasks`).
+
+#### و. حساب‌ها و افزونهٔ صنفی (مالک ۰۳)
+
+`ir.general`: ۱۴۰۳ کالای امانی نزد دیگران (زیردفتر inventory، فقط inventory و migration)، ۳۱۰۵ بدهی کالای امانی فروش‌رفته (تسویه‌نشده)، ۳۱۰۶ سهم امانت‌گذار از فروش حق‌العملی، ۶۱۰۷ درآمد حق‌العمل فروش امانی، ۷۱۰۹ بهای تمام‌شدهٔ کالای امانی فروش‌رفته، ۷۲۱۲ هزینهٔ حق‌العمل امانت‌گیران، ۸۱۰۳/۸۲۰۳ کالای امانی نزد ما و طرف آن (انتظامی)؛ کسری به ۷۱۰۲ موجود. افزونهٔ `ir.apparel`: ۷۱۱۳/۷۱۱۴ بهای تمام‌شدهٔ کفش/پوشاک امانی با شرط `attr:item_posting_group` (T30 بخش ۰۳).
+
+#### ز. مالیات و مؤدیان (مالک ۰۷؛ همه ⚠)
+
+- خرید-فروش: صورتحساب فروش فروشگاه همان مسیر §۵-۷؛ صورتحساب امانت‌گذار برای فروش‌رفته‌ها از صندوق ورودی کارپوشه با صورت‌حساب تسویه تطبیق و اعتبار خرید با قاعدهٔ `tax.vat.input_credit_rule` (نوع ۱، تأییدشده یا تأیید سیستمی). ماده ۱۶۹ و دفاتر الکترونیکی بی‌تغییر (فروش و خرید عادی‌اند).
+- حق‌العملی: سطر صورتحساب فروش با `agency_contract_uid` (از `moadian_contract_uid` قرارداد)؛ مالیات این سطرها خروجی اظهارنامهٔ فروشگاه نیست (`tax.vat_output_split`، ستون `output_vat_agency`، دستهٔ تطبیق `agency_sales`؛ CSG-AT-02، FLOW-09) و گردش سقف آن با `tax.consignment.agency_threshold_basis` ⚠؛ واکنش آمر (`tax.consignment.agency_reaction_days`، گزارش‌شده ۳۰ روز)؛ دورهٔ فاکتور حق‌العمل (`tax.consignment.agency_fee_invoice_period`)؛ مالیات خدمت حق‌العمل از `TaxCalculator`. هیچ رقم قانونی hardcode نیست؛ کلیدهای `tax.consignment.*` بی‌مقدار در SQL و مقدار فقط از بستهٔ امضاشدهٔ `ir.tax` با تأیید مشاور (G14 بخش ۰۷).
+
+#### ح. ترتیب مصرف (قاعدهٔ قطعی و قابل تنظیم)
+
+`inventory.consignment_allocate(company, warehouse, variant, batch, qty, date, declared_agreement, order)`: (۱) مالکیت اعلام‌شدهٔ سطر همهٔ مقدار را می‌برد؛ (۲) variant `none` همیشه مال فروشگاه؛ (۳) ترتیب از تنظیم `inventory.consignment.consume_order` (سطح مستأجر، شرکت، شعبه): `owned_first` (پیش‌فرض: کالای خود فروشگاه سپس امانی) یا `consigned_first`؛ قراردادها به ترتیب FIFO قرارداد (`activated_at`، سپس `code`)، ورودی فعال/معلق با سطر فعال مؤثر **یا** با موجودی (سطر غیرفعال فقط رسید را می‌بندد؛ FLOW-07)؛ (۴) مازاد: «فقط امانی» ← قدیمی‌ترین قرارداد دارای سطر فعال (وگرنه قدیمی‌ترین دارای موجودی)، بقیه ← کالای خود فروشگاه (اصلاح بعدی با reclass `in`). اجزای کیت، دستور پخت و تولید (`backflush`) همیشه از کالای خود فروشگاه مصرف می‌شوند: variant «فقط امانی» جزء BOM نمی‌شود و جزء BOM «فقط امانی» نمی‌شود، چه با گذار پذیرش و چه با درج variant تازه برای سطر BOM در سطح کالا (`HK_INV_CONSIGN_BOM`؛ CSG-AT-06)؛ کمبود جزء «هم خود هم امانی» استثنای منفی عادی کالای خود فروشگاه است. `consignment_return_allocate(original_line, qty)`: عکس ترتیب مصرف سطر اصلی با کسر برگشت‌های زندهٔ هر مالکیت؛ مازاد خطا. هر دو تابع خواندنی‌اند و موجودی جاری همان انبار و بچ را می‌خوانند؛ سریال امانی ملک خود را دارد (سریال فقط با حرکت همان مالکیت خارج می‌شود و مرجوعی سریال فقط به مالکیتی که با آن فروخته شد برمی‌گردد، `HK_INV_CONSIGN_SERIAL_OWNER`).
+
+#### ط. گزارش‌ها (مالک داشبورد: بخش ۱۱)
+
+موجودی امانی نزد ما (`inventory.v_consigned_stock`، با ارزش انتظامی)، صورت‌حساب امانت‌گذار (`purchase.v_consignment_statement`: فروش، برگشت، کسری، تسویه)، سنی بدهی تسویه‌نشده (`purchase.v_consignment_aging`؛ پس از تسویه، سنی پرداختنی از اقلام باز treasury)، حق‌العمل مطالبه‌نشده (`sales.v_consignment_fee_status`)، کالای ما نزد امانت‌گیران (`sales.v_consignee_stock`)، و موجودی کل با ستون مالکیت (`inventory.v_stock_on_hand.ownership`). منحنی سایز پوشاک مالکیت را فیلتر می‌کند. **حاشیهٔ سود** (`sales.v_invoice_line_margin`): بهای سهم امانی خرید-فروش = بدهی ردیف‌های تعهد همان سطر و درآمد سطر حق‌العملی = فقط حق‌العمل (ستون `ownership`: own/consigned/mixed/agency؛ CSG-AT-09)؛ **کاردکس** (`inventory.v_kardex`) هر مالکیت را کارت جدا می‌کند تا ماندهٔ مقدار کالای خود فروشگاه با ماندهٔ ریالی همان مالکیت هم‌دوره باشد (CSG-AT-10). **انتظامی:** هر ورود و خروج امانی به ارزش ثابت **سطر مرجع انتظامی** (نخستین سطر قرارداد برای variant) سنجیده می‌شود، پس ۸۱۰۳/۸۲۰۳ با موجودی صفر صفر می‌شود و همیشه = Σ `memo_value` (CSG-AT-17، D4R-DB-06). ستون‌های بهای توافقی، ارزش انتظامی، بدهی و مبالغ تسویه بی مجوز `inventory.cost.read` پوشانده می‌شوند (`core.field_guard`؛ FLOW-12).
+
+#### ی. مهاجرت (مالک ۰۸)
+
+شیت T12 (افتتاحیهٔ انبار) ستون اختیاری `consignment_agreement_code` گرفت: ردیف دارای قرارداد موجودیت مرحله‌ای `consigned_stock_opening` می‌شود و با `ConsignmentDocService.post(receipt, origin='migration')` (بی بها؛ هر بها یا ارزش مبدأ نادیده با هشدار `MIG_CONSIGN_VALUE_IGNORED`) وارد می‌شود؛ قرارداد فعال و سطر مؤثر لازم است (`MIG_CONSIGN_AGREEMENT_MISSING`، `MIG_CONSIGN_NOT_ELIGIBLE`). هلو، سپیدار و حسابفا کالای امانی را معمولاً یا در «انبار امانی» جدا یا اصلاً نگه نمی‌دارند ⚠ (به نمونهٔ واقعی Q-G2 بسته است): در گام نگاشت، کاربر انبار مبدأ «امانی» را به قرارداد نگاشت می‌کند؛ بدهی تسویه‌نشدهٔ فروش‌های پیش از برش افتتاحیهٔ عادی پرداختنی امانت‌گذار است. **همان کار (FLOW-08):** شیت T04 ستون `consignment_policy` و شیت تازهٔ T04b «قراردادهای امانی» (هر ردیف یک سطر قرارداد با سرآیند تکرارشده) موجودیت‌های مرحله‌ای `consignment_agreement`/`_line` را می‌سازند؛ ترتیب commit: شخص ← کالا (با پذیرش امانی) ← قرارداد (فعال‌سازی با `consignment_setup_tasks` و قاعده‌های سطر؛ `MIG_CONSIGN_AGREEMENT_INVALID`) ← موجودی امانی افتتاحیه؛ کد قرارداد T12 در اعتبارسنجی با قراردادهای مرحله‌ای همان کار هم حل می‌شود. **کنترل موجودی (CSG-AT-14):** کنترل T08 فقط Σ ردیف‌های خود فروشگاه T12 است؛ اگر مبدأ کالای امانی فروش‌نرفته را در حساب موجودی آورده (رایج در «انبار امانی» هلو با فاکتور خرید)، گام نگاشت آن ارزش را از موجودی (T08) در برابر پرداختنی امانت‌گذار (T09) یا جفت انتظامی مبدأ بازطبقه‌بندی می‌کند و اختلاف باقی‌مانده `MIG_CONSIGN_VALUE_IN_GL` است (خطا، غیرقابل‌چشم‌پوشی)؛ با `memo_tracking` افتتاحیهٔ انتظامی ۸۱۰۳/۸۲۰۳ از همان سند رسید مهاجرت می‌آید.
+
+#### ک. دستیار هوشمند (مالک ۱۰)
+
+فقط خواندن از ویوهای منتشرشدهٔ §ط با دو ابزار پرس‌وجوی کاتالوگ ۱۰ §۴ (FLOW-10): `inventory.consigned_stock` (`ConsignmentQuery.stock`، مجوز `inventory.consignment.read`؛ «موجودی امانی کفش‌های تولیدی X چقدر است؟») و `purchase.consignment_payable` (`ConsignmentQuery.aging`، مجوز `inventory.consignment.read` و `inventory.cost.read`؛ «چقدر به امانت‌گذاران بدهکاریم؟»)؛ هیچ قدرت نوشتن تازه‌ای نیست: فعال‌سازی قرارداد، درج/غیرفعال‌سازی سطر قرارداد، ثبت سند امانی، صورت‌حساب تسویه، گزارش امانت‌گیر و ردیف تعهد تریگر `"0_actor_via_guard"` دارند (INV-CSG-18).
+
+#### م. بازبینی امانی (۷ آذر ۱۴۰۵؛ CSG-AT-01..17، D4R-DB-01..14، FLOW-01..14)
+
+سه بازبینی مستقل (حسابداری/مالیات، یکپارچگی و امنیت پایگاه داده، کامل‌بودن جریان‌ها) ۴۸ یافته داشتند؛ همه بازتولید و ریشه‌ای رفع شدند (آزمون T108–T115 و T96/T100/T104/T107 به‌روز). قاعده‌های تازه علاوه بر متن بالا:
+
+| موضوع | قاعده | پیاده‌سازی |
+|---|---|---|
+| همروندی بستن/تعلیق ↔ رسید و درج سطر | قفل ردیف قرارداد: حرکت امانی `FOR SHARE`، نگهبان سطر `FOR NO KEY UPDATE`، بستن/تعلیق UPDATE | `stock_move_before`، `consignment_line_guard`؛ T115 (dblink) |
+| یکتایی حق‌العملی variant «فقط امانی» | قفل مشورتی variant (`inventory.consignment_variant:<id>`) پیش از بررسی؛ دوباره هنگام فعال‌سازی | `consignment_line_problem`؛ T96، T115 |
+| بازیافت کسری | اضافی پس از کسری به عهدهٔ نگه‌دارنده ردیف `shrinkage` منفی | `consignment_doc_verify`، `consignment_shrinkage_outstanding`/`_line`؛ T111 |
+| شمارش با مالکیت | `count_line_owner` + `count_variance_allocate` + `count_session_verify` | T111 |
+| قرارداد ارزی | v1 فقط ارز پایه | `HK_INV_CONSIGN_CURRENCY`؛ T96 |
+| تسویهٔ اعتباری و تطبیق صندوق ورودی | پرداختنی/مالیات علامت‌دار؛ `matched_settlement_id`؛ یکتایی صورتحساب امانت‌گذار | T108، T113 |
+| بچ منقضی امانی | استثنای `expired_batch` در مسیر امانی هم | `stock_move_after`؛ T112 |
+| درون‌ریزی `.hkx` | قلاب inventory پس از `rebuild_derived` و پیش از `core.import_verify` تابع `inventory.consignment_verify_all(company)` را می‌خواند؛ هر ردیف خروجی (ردیف تعهد ناهم‌خوان با حرکت، ردیف در دو تسویه یا دو فاکتور حق‌العمل، ماندهٔ امانی منفی بی استثنای آفلاین، حرکت امانی با ارزش، variant حق‌العملی مشترک) درون‌ریزی را رد می‌کند؛ جدول ۱:۱ ساختاری «تسویه‌شده» لازم نشد چون تنها راه دور زدن راستی‌آزمایی deferred همین درون‌ریزی است (D4R-DB-13) | T113 |
+| قیدها | هر CHECK و یکتای امانی آزمون منفی نام‌دار دارد | T114 (D4R-DB-12) |
+
+#### ل. رویدادها و مجوزها
+
+رویدادهای §۵-۱۳ (`inventory.consignment_agreement.*`، `inventory.consignment_doc.*`، `purchase.consignment_settlement.*`، `sales.consignee_report.posted`)؛ `pos.sync_streams` مشترک `inventory.consignment_agreement.*` است (قرارداد حق‌العملی و شناسهٔ مؤدیان برای دستگاه). مجوزها: `inventory.consignment.read` (انباردار، خریدار، فروشنده، صندوقدار، حسابرس)، `.manage` (قرارداد؛ خریدار)، `.post`/`.cancel` (سند امانی)، `purchase.consignment.settle`/`.cancel` (حسابدار؛ ابطال «بحرانی» و بیرون از نقش حسابدار)، `sales.consignee_report.post`.
+
+**منابع پژوهش (دسترسی آذر ۱۴۰۵؛ ثانویه، نه متن رسمی سازمان امور مالیاتی ⚠):** [سپیدار — ثبت قرارداد حق‌العمل‌کاری در سامانهٔ مؤدیان](https://www.sepidarsystem.com/blog/registration-of-a-commission-agency-contract-in-the-taxpayers-system/)؛ [محاسبان — ثبت قرارداد حق‌العمل‌کاری در سامانهٔ مؤدیان](https://mohaseban.org/%D8%AB%D8%A8%D8%AA-%D9%82%D8%B1%D8%A7%D8%B1%D8%AF%D8%A7%D8%AF-%D8%AD%D9%82-%D8%A7%D9%84%D8%B9%D9%85%D9%84-%DA%A9%D8%A7%D8%B1%DB%8C-%D8%AF%D8%B1-%D8%B3%D8%A7%D9%85%D8%A7%D9%86%D9%87-%D9%85%D9%88%D8%AF/)؛ [رهبر حساب — پرسش و پاسخ حق‌العمل‌کاری در سامانهٔ مؤدیان](https://rahbarhesab.com/questions/faq-commission-agency-in-the-taxpayers-system/)؛ [سینا پردازش — قرارداد حق‌العمل‌کاری در سامانهٔ مؤدیان](https://sinapardazesh.ir/%D9%87%D9%85%D9%87-%DA%86%DB%8C%D8%B2-%D8%AF%D8%B1%D8%A8%D8%A7%D8%B1%D9%87-%D9%82%D8%B1%D8%A7%D8%B1%D8%AF%D8%A7%D8%AF-%D8%AD%D9%82-%D8%A7%D9%84%D8%B9%D9%85%D9%84-%DA%A9%D8%A7%D8%B1%DB%8C-%D8%AF%D8%B1)؛ [سپیدار — حسابداری کالای امانی](https://www.sepidarsystem.com/blog/accounting-of-trust-goods/)؛ قانون تجارت، ماده ۳۵۷ (تعریف حق‌العمل‌کار)؛ قانون پایانه‌های فروشگاهی و سامانهٔ مؤدیان (مرجع نهایی صورتحساب الکترونیکی). متن این منابع هنگام پژوهش مستقیم در دسترس نبود و خلاصهٔ موتور جست‌وجو مبنا شد؛ پس هر گزاره‌ای که از آن‌ها آمده ⚠ است.
 
 ## ۶. API
 
@@ -1272,6 +1455,28 @@ uninstall:  feature flags و تنظیمات بسته خاموش؛ هر مصنو�
 | POST | `/installed/{id}/upgrade`، `/uninstall`، `/repair` | ارتقا؛ حذف؛ ادامهٔ نصب ناتمام | `packs.pack.manage` | اجباری |
 | GET | `/installed/{id}/artifacts` | مصنوع‌ها با وضعیت (`managed`، `modified`، `detached`) | `packs.pack.read` | — |
 | GET | `/installed/{id}/events` | تاریخچهٔ نصب و ارتقا | `packs.pack.read` | — |
+
+### ۶-۵. امانی (`/api/v1/inventory/consignment`، `/api/v1/purchase/consignment`، `/api/v1/sales/consignee-reports`؛ §۵-۱۸)
+
+| روش | مسیر | کار | مجوز | Idempotency |
+|---|---|---|---|---|
+| GET | `/inventory/consignment/agreements` | فهرست قرارداد (فیلتر جهت، طرف، وضعیت) | `inventory.consignment.read` | — |
+| POST | `/inventory/consignment/agreements` | قرارداد پیش‌نویس با سطرها | `inventory.consignment.manage` | اختیاری |
+| PATCH | `/inventory/consignment/agreements/{id}` | ویرایش پیش‌نویس یا شرایط عملیاتی قرارداد فعال (`If-Match`) | `inventory.consignment.manage` | — |
+| POST | `/inventory/consignment/agreements/{id}/activate`، `/suspend`، `/resume`، `/close` | گذار حالت (فعال‌سازی با کار راه‌اندازی D3-7) | `inventory.consignment.manage` | اجباری |
+| POST | `/inventory/consignment/agreements/{id}/lines`، `/lines/{line}/deactivate` | سطر تازه (شرایط تازه از تاریخ مؤثر)؛ غیرفعال‌سازی | `inventory.consignment.manage` | اجباری |
+| POST | `/inventory/consignment/docs` | سند پیش‌نویس رسید/برگشت/تعدیل/انتقال/reclass (`direction` = `in` مصرف امانی یا `out` خرید کالای امانی) | `inventory.consignment.post` (reclass `out` + `purchase.consignment.settle`) | اختیاری |
+| POST | `/inventory/consignment/docs/{id}/post`، `/cancel` | ثبت؛ ابطال با برگشت حرکت‌ها، ردیف‌ها و GL | `.post` / `.cancel` | اجباری |
+| GET | `/inventory/consignment/stock` | موجودی امانی نزد ما (`v_consigned_stock`) | `inventory.consignment.read` | — |
+| GET | `/inventory/consignment/allocation-preview` | پیش‌نمایش تخصیص مالکیت (`consignment_allocate`) برای سطر فروش | `inventory.consignment.read` | — |
+| GET | `/purchase/consignment/agreements/{id}/statement`، `/aging` | صورت‌حساب و سنی بدهی امانت‌گذار (ستون‌های مبلغ با `inventory.cost.read`؛ FLOW-12) | `inventory.consignment.read` | — |
+| POST | `/purchase/consignment/settlements` | صورت‌حساب تسویهٔ پیش‌نویس (`agreement_id`، `period_to`، `entry_ids?`، صورتحساب امانت‌گذار) | `purchase.consignment.settle` | اختیاری |
+| POST | `/purchase/consignment/settlements/{id}/post`، `/cancel` | ثبت (پرداختنی یا یادداشت بدهکار + دفتر خرید مالیاتی)؛ ابطال | `.settle` / `purchase.consignment.cancel` | اجباری |
+| POST | `/sales/consignment-fee-invoices` | فاکتور حق‌العمل قرارداد حق‌العملی (`agreement_id`، `entry_ids`) با `ConsignmentFeeService` در sales (FLOW-13؛ purchase فاکتور فروش نمی‌سازد) | `sales.invoice.post` | اجباری |
+| PATCH | `/purchase/moadian-inbox/{id}/match` | تطبیق ردیف صندوق ورودی با فاکتور خرید **یا** صورت‌حساب تسویهٔ خرید-فروش (`matched_settlement_id`؛ FLOW-05) | `purchase.invoice.post` | — |
+| POST | `/sales/consignee-reports`، `/{id}/post`، `/{id}/cancel` | گزارش فروش امانت‌گیر با فاکتور به او | `sales.consignee_report.post` (+ `sales.invoice.post`) | پیش‌نویس اختیاری؛ ثبت و ابطال اجباری |
+
+فروش و برگشت امانی از همان مسیرهای `/api/v1/sales/invoices` می‌روند (`consignment_agreement_id` سطر)؛ فاکتور حق‌العمل فقط از مسیر بالا (سطر `line_kind='consignment_fee'` با پیوند ردیف‌ها). انبارگردانی با بُعد مالکیت همان مسیرهای شمارش D-C10 است (سرویس سهم‌ها را می‌سازد؛ §۵-۱۸ د-۶). Idempotency طبق R-IDEM: کلید نبود ← `428 core.idempotency.key_required`، بدشکل ← `400 core.idempotency.key_invalid`، همان کلید با بدنهٔ دیگر ← `422 core.idempotency.key_reused`، درخواست هم‌زمان ← `409 core.idempotency.in_progress`. همهٔ مسیرهای ثبت برای principal دستیار ۴۰۳ (`assistant.principal.write_forbidden`).
 
 ## ۷. ناوردایی‌ها
 
@@ -1422,6 +1627,32 @@ uninstall:  feature flags و تنظیمات بسته خاموش؛ هر مصنو�
 | INV-COM-08 | سرفصل پیش‌فرض همهٔ کلیدهای جریان‌های این بخش را نگاشت می‌کند؛ شکاف پیش از عملیات «کار راه‌اندازی» است، نه خطای ثبت (D3-7) | `ledger.mapping_gaps` + `mapping_required_verify` (۰۳) | T66 «default chart maps every posting key of the commerce flows»؛ 99 C0 «D3-7 …» |
 | INV-COM-09 | ثبت قطعی این بخش (حرکت، سریال، پورسانت، override اعتبار و هر گذار سند به غیرپیش‌نویس) در تراکنش دستیار رد می‌شود (C-AS-02) | `core.attach_actor_via_guard` و `"0_actor_via_guard"` روی سرسندها | T39 «assistant cannot record a credit check»، T55 |
 
+### ۷-۶. امانی (فضای نام `CSG` بخش ۰۵ طبق R-INV؛ D4-3، D-C33)
+
+| شناسه | گزاره | اجرا | آزمون |
+|---|---|---|---|
+| INV-CSG-01 | کالای امانی نزد ما هرگز در ارزیابی، استخر بها، لایهٔ ارزش، حساب موجودی، بهای تمام‌شدهٔ میانگین/FIFO یا ترازنامه نیست؛ موجودی جاری بُعد مالکیت دارد و ویوی موجودی برای ردیف امانی ارزش ندارد | CHECK `stock_move_consignment_rule`/`_no_value`، `stock_move_before` (`pool_id` NULL)، `stock_move_after` (مسیر مقدار)، کلید `stock_balance_key`، `v_stock_on_hand` | T97 «consigned stock never enters a cost pool…»، «…not in the inventory subledger»، «balances carry the ownership dimension»؛ T98 «a consigned move carries no value»؛ 99 C9 «never enter valuation» |
+| INV-CSG-02 | ماندهٔ امانی هر (انبار، SKU، بچ، قرارداد) در هیچ نقطه‌ای منفی نمی‌شود، جز فروش صندوق آفلاین که با استثنای `negative_stock` پذیرفته می‌شود؛ قرارداد فقط با موجودی امانی صفر و بی ردیف تسویه‌نشده (و حق‌العمل مطالبه‌نشده) بسته می‌شود، زیر قفل ردیف قرارداد که رسید هم‌زمان را سریال می‌کند؛ پس از بستن فقط برگشت مشتری (و ابطال) موجودی می‌آورد و آن موجودی با برگشت به امانت‌گذار، reclass یا تعدیل خارج می‌شود | `stock_move_after` (`HK_INV_CONSIGN_NEGATIVE`)، `consignment_agreement_guard` (`HK_INV_CONSIGN_AGREEMENT_CLOSE`)، `FOR SHARE` در `stock_move_before` | T98؛ T105؛ T107؛ T108 «unsettled entries»، «customer return after the agreement closed»؛ T115 (dblink) |
+| INV-CSG-03 | حرکت امانی فقط از نوع‌های مجاز، فقط از سند امانی یا فاکتور/برگشت فروش، فقط در انبار عادی و زیر قرارداد ورودی همان شرکت؛ رسید فقط در قرارداد فعال و بازهٔ اعتبار؛ فروش برخط فقط در فعال/معلق؛ برگشت، برگشت به امانت‌گذار، تعدیل و انتقال در هر قرارداد غیرپیش‌نویس؛ `consign_*` بی قرارداد ناممکن | `stock_move_before` (`HK_INV_CONSIGN_MOVE_KIND`، `_AGREEMENT_STATE`)، CHECK | T98؛ T105؛ T108 |
+| INV-CSG-04 | فقط variant واجد شرایط (`consignment_policy` ≠ none) با سطر فعال مؤثر رسید امانی می‌گیرد؛ بقیهٔ حرکت‌ها فقط سطر مؤثر (فعال یا غیرفعال) می‌خواهند و صندوق آفلاین معاف است؛ variant «فقط امانی» حرکت برخط کالای خود فروشگاه ندارد و جزء BOM نیست؛ گذار به/از «فقط امانی» پس از قفل کاربرد و به `none` با موجودی یا سطر زنده بسته است | `stock_move_before` (`HK_INV_CONSIGN_NOT_ELIGIBLE`، `_ONLY_VARIANT`)، `consignment_line_guard`، `catalog.variant_guard`، `inventory.variant_consignment_guard`/`bom_consignment_guard` (`HK_INV_CONSIGN_POLICY`، `_BOM`) | T96؛ T98؛ T105؛ T108؛ T112؛ 25 T13c |
+| INV-CSG-05 | سریال امانی فقط با حرکت همان قرارداد و سریال خود فروشگاه فقط با حرکت بی‌قرارداد خارج می‌شود (مالکیت سریال = مالکیت آخرین ورودش)؛ مرجوعی سریال فقط به مالکیت حرکت فروش همان سریال برمی‌گردد | `serial_move_before` (`HK_INV_CONSIGN_SERIAL_OWNER`)، `consignment_return_allocate(p_serial_ids)` | T98؛ T109 |
+| INV-CSG-06 | مالکیت سطر فروش: قرارداد اعلام‌شده = مالکیت همهٔ حرکت‌های سطر؛ هر حرکت حق‌العملی روی سطری با همان قرارداد؛ فقط قرارداد ورودی همان شرکت و فروش مستقیم؛ تخصیص بقیه قطعی (ترتیب `inventory.consignment.consume_order`، FIFO قرارداد) و برگشت عکس ترتیب مصرف؛ سطر رسید صندوق با مالکیت اعلام‌شده همان را روی سطر فاکتور صندوق دارد | `sales.consignment_verify` (`HK_SALES_CONSIGN_LINE`)، `inventory.consignment_allocate`/`_return_allocate` (`HK_INV_CONSIGN_ALLOCATE`)، `pos.ticket_link_check` (`HK_POS_TICKET_CONSIGN_LINK`) | T99 «declared line ownership matches its moves»؛ T100 «declares its agreement»؛ T107؛ 40 T39b؛ 99 C9 |
+| INV-CSG-07 | هر حرکت امانی فروش/برگشت دقیقاً یک ردیف تعهد با مبالغ فرمول دارد (سهم خالص/مالیات به نسبت مقدار، حق‌العمل از سطر مؤثر، بدهی طبق مدل)؛ برگشت با سطر قرارداد فروش اصلی؛ برگشت امانی ≤ فروش امانی هر (سطر، قرارداد)؛ ابطال قرینهٔ دقیق هر ردیف؛ ردیف‌ها فقط‌افزودنی | `sales.consignment_verify` (`HK_SALES_CONSIGN_ENTRY`، `_RETURN`)، `consignment_entry_guard` (`HK_INV_CONSIGN_ENTRY`)، `assert_consignment_reversals`، `make_append_only` | T99؛ T101 |
+| INV-CSG-08 | مدل خرید-فروش: سند موجودی فاکتور/برگشت/دسته Σ بدهی ردیف‌ها را بد بهای تمام‌شدهٔ امانی / بس بدهی امانی و ارزش انتظامی را دقیقاً دارد | `invoice_verify`/`gl_batch_verify` + `inventory.consignment_gl_expected` | T99 «stock journal…»، «principal-model accrual»، «accrual amount is exact»؛ 99 C9 |
+| INV-CSG-09 | مدل حق‌العملی: سطر حق‌العملی هرگز درآمد کالا، تخفیف یا مالیات فروش فروشگاه نیست و مبلغش منهای حق‌العمل به واسط امانت‌گذار می‌رود؛ حق‌العمل (Σ `commission_base` ردیف‌ها) در لحظهٔ فروش درآمد است؛ فاکتور حق‌العمل (سطر `consignment_fee` فاکتور اصلی زیر قرارداد حق‌العملی همان امانت‌گذار، برابر Σ حق‌العمل ردیف‌های پیوند، هر ردیف در یک فاکتور حق‌العمل ثبت‌شده) حق‌العمل را از واسط به دریافتنی امانت‌گذار می‌برد؛ مالیات سطر حق‌العملی در خروجی اظهارنامهٔ فروشگاه نیست (۰۷) | `invoice_gl_expected`/`consignment_gl_part`، `sales.invoice_line_guard` (`HK_SALES_CONSIGN_FEE_LINE`)، `sales.consignment_verify` (`HK_SALES_CONSIGN_FEE`) | T100 |
+| INV-CSG-10 | فاکتور دارای سطر امانی کمیسیونی یا حق‌العملی با اصلاحی (`ins=2`) اصلاح نمی‌شود؛ برگشت و فروش دوباره | `sales.consignment_verify` (`HK_SALES_CONSIGN_CORRECTION`) | T101 «corrected by return and resale» |
+| INV-CSG-11 | سند امانی ثبت‌شده: شمارهٔ خودش، دست‌کم یک سطر، قاعدهٔ برگشت قرارداد، هر سطر ↔ حرکت‌های همان قرارداد/SKU/انبار/نوع/جهت، کسری به عهدهٔ نگه‌دارنده با ردیف تعهد به ارزش تسویه و اضافیِ بعدی تا کسری بازیافت‌نشده با ردیف منفی (یک واحد پیداشده دوبار پرداخت نمی‌شود)، سند GL = انتظامی + کسری + بازیافت؛ ابطال = برگشت حرکت‌ها، ردیف‌ها و GL | `consignment_doc_verify` (`HK_INV_CONSIGN_DOC_EMPTY`، `_DOC_LINK`، `_RETURN_POLICY`، `_SHRINKAGE`، `_DOC_CANCEL`) | T97؛ T102؛ T111 |
+| INV-CSG-12 | صورت‌حساب تسویه مال قرارداد ورودی همان امانت‌گذار، مدل و ارز است؛ فقط ردیف‌های همان قرارداد تا `period_to`؛ هر ردیف حداکثر یک بار (قفل مشورتی قرارداد) | `consignment_settlement_verify` (`HK_PUR_CONSIGN_SETTLEMENT_AGREEMENT`، `_ENTRY`، `_DUPLICATE`، `_EMPTY`) | T103 |
+| INV-CSG-13 | جمع‌های صورت‌حساب = Σ ردیف‌ها؛ پرداختنی = تعهد + واسط حق‌العملی + مالیات صورتحساب امانت‌گذار (علامت‌دار: منفی = یادداشت بدهکار امانت‌گذار)؛ خرید-فروش بی واسط، حق‌العملی بی مالیات صورتحساب امانت‌گذار؛ صورتحساب مؤدیان امانت‌گذار در یک تسویهٔ زنده و تطبیق صندوق ورودی با همان تسویه | CHECK `csettle_payable`/`csettle_model`، `HK_PUR_CONSIGN_SETTLEMENT_TOTALS`، `csettle_taxid_uq`، `inbox_guard`/`inbox_match_shape` | T103؛ T108 «credit»؛ T113 |
+| INV-CSG-14 | سند GL تسویه به تفکیک کلید برابر مبالغ صورت‌حساب است؛ ابطال فقط با برگشت سند | `assert_gl_amounts`، `assert_gl_link(..., true)` | T103 «journal equals its amounts»، «reverses its journal»؛ 99 C9 |
+| INV-CSG-15 | کالای ما نزد امانت‌گیر موجودی ماست به بها در انبار امانت‌گیر (`kind='consignee'`، `block`، شخص امانت‌گیر) روی حساب نگاشت‌شدهٔ `inventory.consigned_out`؛ آن انبار فقط انتقال، فروش/برگشت **گزارش‌شده به خود امانت‌گیر** (فاکتور یک گزارش ثبت‌شده) و شمارش می‌پذیرد (نه صندوق، نه کالای امانی دیگران، نه کسری اگر کسری با امانت‌گیر است)؛ انبار قرارداد خروجی انبار امانت‌گیر همان شخص است | CHECK `warehouse_consignee_shape`، `stock_move_before` (`HK_INV_CONSIGNEE_KIND`، `_ACCOUNT`، `_SHORTAGE`)، `invoice_verify` (`HK_SALES_CONSIGNEE_REPORT_INVOICE`)، `consignment_agreement_guard` (`HK_INV_CONSIGN_WAREHOUSE`) | T96؛ T98؛ T104؛ 99 C9 |
+| INV-CSG-16 | گزارش امانت‌گیر با فاکتور ثبت‌شدهٔ همان امانت‌گیر به ارز قرارداد از انبار او، سطر به سطر (SKU، مقدار، قیمت = خالص دریافتی ما)؛ حق‌العمل = قیمت گزارش‌شده × مقدار × درصد فقط ثبت گزارش (بی سند هزینه)؛ سطر کسری به بهای توافقی/مرجع؛ گزارش و فاکتورش فقط با هم باطل می‌شوند | `consignee_report_verify` (`HK_SALES_CONSIGNEE_REPORT_*`)، شاخهٔ ابطال `invoice_verify` | T104 |
+| INV-CSG-17 | قرارداد از پیش‌نویس شروع می‌شود؛ گذارها فقط `draft→active↔suspended→closed` و `draft→closed`؛ پس از پیش‌نویس شرایط مالی ثابت و جهت/مدل از نخستین سطر؛ ارز = ارز پایه؛ نقش فعال امانت‌گذار/امانت‌گیر همان شرکت لازم؛ حق‌العملی فقط ورودی، کمیسیونی، با شناسهٔ مؤدیان؛ variant «فقط امانی» زیر قرارداد حق‌العملی زنده مال همان یک قرارداد (هیچ قرارداد زندهٔ دیگری سطر فعالش را نمی‌گیرد)؛ سطر کمیسیونی قیمت مرجع دارد؛ فعال‌سازی سطرها را دوباره می‌سنجد و با نگاشت غایب پیشاپیش رد می‌شود (D3-7)؛ سطر تغییرناپذیر جز غیرفعال‌شدن و هرگز تاریخ‌گذشته | `consignment_agreement_guard` (`HK_INV_CONSIGN_AGREEMENT`، `_PARTY_ROLE`، `_SETUP`، `_CURRENCY`)، `consignment_line_guard`/`consignment_line_problem` (`HK_INV_CONSIGN_LINE`، `_LINE_DATE`)، CHECKها | T96؛ T105؛ T106؛ T112؛ T114؛ T115 |
+| INV-CSG-18 | فعال‌سازی قرارداد، درج/غیرفعال‌سازی سطر قرارداد و ثبت سند امانی، صورت‌حساب، گزارش امانت‌گیر و ردیف تعهد در تراکنش دستیار رد می‌شود؛ دستیار فقط دو ابزار پرس‌وجوی امانی دارد (۱۰ §۴)؛ جدول‌های امانی مستأجری‌اند (RLS، FK ترکیبی) و در رجیستری صدور؛ ستون‌های بها و بدهی امانی بی `inventory.cost.read` پوشانده | `"0_actor_via_guard"`، `core.enable_tenant_rls`، `export_table_registry`، `core.field_guard` | T106؛ T112؛ 80 T25؛ 99 B2.1–B2.8 |
+| INV-CSG-19 | انبارگردانی: تصویر هر مالکیت در پایان روز شمارش = موجودی همان مالکیت (بی حرکت‌های همین شمارش)، Σ تصویرها = تصویر سطر، سهم هر مالکیت = پخش قطعی اختلاف (کسری به ترتیب مصرف؛ اضافی اول بازیافت کسری قراردادهای زنده) و حرکت‌های سند تعدیل خود فروشگاه و سند امانی هر قرارداد همان شمارش = همان سهم؛ هیچ اختلاف امانی به ارزیابی فروشگاه یا موجودی پایان دورهٔ ادواری نمی‌رسد | `count_session_verify` (`HK_INV_COUNT_OWNERSHIP`)، `count_line_owner_guard`، `v_count_ownership` | T111 |
+| INV-CSG-20 | سند reclass فقط در خرید-فروش؛ هر خروج امانی آن ردیف `consumed` (`in`) یا `buyout` (`out`) به ارزش تسویهٔ سطر مؤثر دارد و ورود کالای خود فروشگاه با کلید طرف `inventory.cogs` (مصرف) یا `inventory.consignment_accrued` و ارزش = بدهی (خرید)؛ سند GL = ارزش‌ها و مبالغ امانی | `consignment_doc_verify` (`HK_INV_CONSIGN_RECLASS`)، `consignment_entry_guard` | T110 |
+| INV-CSG-21 | گزارش‌ها هم‌خوان با دفتر: ۸۱۰۳/۸۲۰۳ = Σ ارزش انتظامی موجودی (سطر مرجع ثابت)؛ کاردکس هر مالکیت جدا؛ حاشیهٔ سطر بهای امانی و حق‌العمل را دارد؛ مالیات حق‌العملی بیرون از خروجی اظهارنامه؛ قلاب درون‌ریزی `consignment_verify_all` هیچ ردیفی نمی‌دهد | `consignment_memo_line`، `v_kardex`، `v_invoice_line_margin`، `tax.vat_output_split` (۰۷)، `consignment_verify_all` | T112؛ T113؛ 50 G15 |
+
 ## ۸. سناریوهای مرزی و خطا
 
 | سناریو | رفتار |
@@ -1473,12 +1704,36 @@ uninstall:  feature flags و تنظیمات بسته خاموش؛ هر مصنو�
 | حسابدار نگاشت کلید فروش را حذف یا حساب مقصد را غیرفعال کرده است | ledger آن تغییر را رد می‌کند (`mapping_required_verify`)؛ اگر شکافی هم باشد (کلید تازهٔ ماژول) فرم فاکتور پیش از شروع با `ledger.mapping.setup_required` و کار راه‌اندازی متوقف می‌شود، نه هنگام ثبت (D3-7) |
 | رسید مرجوعی صندوق که خالص سطرش با فرمول برگشت این بخش نمی‌خواند | `post_from_pos` مقدار رسید را دست نمی‌زند؛ `invoice_verify` با `HK_SALES_RETURN_DISCOUNT` رد می‌کند و رسید در `review` می‌ماند (درخواست به ۰۶ در §۱۳: دستگاه همان فرمول D-C16 را اجرا کند) |
 
+| کفش هم کالای خود فروشگاه و هم امانی دارد و ۳ عدد فروخته می‌شود | `consignment_allocate` با ترتیب `inventory.consignment.consume_order` (پیش‌فرض اول خود فروشگاه)؛ یک حرکت برای هر سهم؛ تعهد فقط برای سهم امانی؛ تغییر ترتیب برای هر شعبه با تنظیم (T99، T107) |
+| صندوق آفلاین کت «فقط امانی» را بیش از موجودی امانی می‌فروشد | پذیرفته؛ حرکت روی همان قرارداد منفی و استثنای `negative_stock` با شناسهٔ قرارداد؛ تعهد همان لحظه؛ رسید امانی دیرآمده ماندهٔ منفی را صاف می‌کند؛ برخط همین ← `HK_INV_CONSIGN_NEGATIVE` (T107) |
+| مشتری کفش امانی را برمی‌گرداند پس از اینکه قرارداد معلق شده | برگشت به همان قرارداد (معلق فروش و برگشت را می‌پذیرد، رسید تازه نه)؛ تعهد قرینه با شرایط سطر قرارداد فروش اصلی (T101) |
+| امانت‌گذار قیمت توافقی را از اول ماه بعد عوض می‌کند | سطر تازه با `effective_from` تازه (سطر قبلی تغییرناپذیر)؛ فروش‌های پیش از آن تاریخ با شرایط قبلی تعهد دارند؛ برگشت همیشه با شرایط فروش اصلی (T96) |
+| انبارگردانی ۲ جفت کمتر از موجودی امانی می‌شمارد | سند `adjustment` خروجی: کسری با فروشگاه ← ردیف تعهد به ارزش تسویه و هزینهٔ کسری؛ کسری با مالک ← فقط مقدار (T102) |
+| یک قفسه کفش هم مال فروشگاه (۲) و هم امانی (۱) است و شمارش ۰ است | سطر شمارش فیزیکی یکی است؛ تصویر مالکیت‌ها در `count_line_owner`؛ کسری ۳ به ترتیب مصرف: خود −۲ (سند تعدیل عادی)، AGP −۱ (سند امانی با ردیف کسری)؛ پخش دیگر یا تصویر ناقص `HK_INV_COUNT_OWNERSHIP` (T111) |
+| جفتی که کسری‌اش به امانت‌گذار پرداخت شده بعداً پیدا و فروخته می‌شود | اضافیِ پیداشده ردیف بازیافت منفی به همان ارزش می‌سازد (بد ۳۱۰۵ / بس ۷۱۰۲)؛ فروش بعدی تعهد عادی؛ جمعاً یک بار پرداخت (FLOW-02؛ T111) |
+| سطر قرارداد غیرفعال شده و ۳ جفت مانده است | فروش، برگشت مشتری، برگشت به امانت‌گذار، شمارش و انتقال آزاد؛ فقط رسید تازه رد (T108) |
+| پس از بستن و تسویهٔ قرارداد، مشتری جفتی را برمی‌گرداند | برگشت به همان قرارداد بسته با ردیف منفی (برخط و رسید مرجوعی آفلاین)؛ تسویهٔ اعتباری (یادداشت بدهکار امانت‌گذار) و سپس برگشت جفت به امانت‌گذار یا خرید آن با reclass `out` (T108، T110) |
+| فروش آفلاین کفش مختلط بیش از موجودی خود فروشگاه به کالای خود فروشگاه خورد ولی کالای امانی روی قفسه بود | سند reclass `in`: مصرف امانی به بهای توافقی و برگشت بهای برآوردی کالای خود فروشگاه (T110) |
+| مشتری گوشی سریالی مال فروشگاه را از سطری که یک گوشی امانی هم داشت برمی‌گرداند | مالکیت از حرکت فروش همان سریال (خود فروشگاه)؛ برگشت سریال خود فروشگاه به قرارداد `HK_INV_CONSIGN_SERIAL_OWNER` (T109) |
+| بستن قرارداد هم‌زمان با رسید امانی | قفل ردیف قرارداد: یکی منتظر دیگری؛ یا رسید رد (قرارداد بسته) یا بستن رد (موجودی ناصفر) (T115) |
+| قرارداد امانی ارزی | v1 رد (`HK_INV_CONSIGN_CURRENCY`)؛ v1.1 (T96) |
+| فروشگاه می‌خواهد کالای فروش‌نرفته را میانهٔ دوره برگرداند ولی قرارداد «پایان دوره» است | `HK_INV_CONSIGN_RETURN_POLICY` تا پایان قرارداد؛ `any_time` آزاد (T102) |
+| صورت‌حساب تسویه دو بار یک فروش را می‌آورد | `HK_PUR_CONSIGN_SETTLEMENT_DUPLICATE` با قفل مشورتی قرارداد؛ تسویهٔ جزئی (زیرمجموعهٔ ردیف‌ها) آزاد (T103) |
+| صورتحساب مؤدیان امانت‌گذار هنوز نرسیده | صورت‌حساب تسویه ثبت و پرداختنی شناسایی می‌شود؛ اعتبار مالیات خرید در `tax.purchase_entry` «در انتظار» تا تطبیق صندوق ورودی (99 C9) ⚠ |
+| فاکتور فروش حق‌العملی با شناسهٔ قرارداد مؤدیان، و آمر آن را در کارپوشه رد می‌کند ⚠ | فاکتور ثبت‌شده عوض نمی‌شود؛ ابطال (برگشت حرکت و ردیف) و صدور دوباره پس از رفع اختلاف؛ اصلاحی `ins=2` ممنوع (T101) |
+| حسابدار نگاشت `inventory.consignment_accrued` شرکت تازه را ندارد | فعال‌سازی قرارداد پیشاپیش با `HK_INV_CONSIGN_SETUP` و کار راه‌اندازی (`consignment_setup_tasks`) متوقف می‌شود؛ هرگز `HK_LEDGER_MAPPING_MISSING` هنگام فروش (T106) |
+| امانت‌گیر بیش از کالای نزد خودش فروش گزارش می‌کند | فاکتور از انبار امانت‌گیر `block` است ← `HK_INV_NEGATIVE_STOCK`؛ اختلاف با شمارش و انتقال برگشتی حل می‌شود (T104) |
+| کاربر از انبار امانت‌گیر به مشتری دیگری یا بی گزارش فاکتور می‌زند | `HK_SALES_CONSIGNEE_REPORT_INVOICE` (T104) |
+| امانت‌گیرِ کمیسیونی ۱۰٪ کالای ۳۰۰٬۰۰۰ را می‌فروشد | فاکتور به او ۲۷۰٬۰۰۰ (خالص دریافتی ما)؛ حق‌العمل ۳۰٬۰۰۰ فقط در گزارش (T104) |
+| کالای امانی دیگران به انبار امانت‌گیر یا کالای ما از انبار امانت‌گیر با صندوق | `HK_INV_CONSIGNEE_KIND` (T98) |
+
 ## ۹. برنامهٔ آزمون
 
 - **پایگاه داده (موجود، سبز):** [`tests/30_commerce_test.sql`](sql/tests/30_commerce_test.sql) روی پایگاه تازه پس از `00 → 10 → 20 → 25 → 30`: fixture با نقش postgres (دو مستأجر، چهار شرکت با میانگین/FIFO/ادواری، هفت انبار، هفت کالا با سریال، بچ، دستور پخت و تولید، کدینگ `ir.general` و سال ۱۴۰۵، سری شماره‌ها)، سپس همهٔ ادعاها با `SET ROLE hk_app` در بلوک‌های DO: T01–T23 انبار، T30–T43 فروش، T50–T56 خرید، T90 جداسازی، T91 کاتالوگ و lint، T92 فقط‌خواندنی، T93 کشف دست‌کاری (با ROLLBACK). روی پایگاه یکپارچه با `40_treasury_pos.sql` و FKهای §۱۲ هم سبز است. در CI: `tests/db/test_sql_suites.py::test_30_commerce_suite`.
 - **بازبینی یکپارچه (آزمون‌های رگرسیون این دور):** fixture اکنون اسناد GL **واقعی** از کلیدهای ثبت می‌سازد (`c_jr`، `c_sales_jr`، `c_stock_jr`، `c_rev_jr`؛ سند فروش و سند موجودی جدا) نه سند ۱ ریالی؛ بُعد شخص، دستگاه صندوق و سری شمارهٔ رسید دستگاه دارد. آزمون‌های تازه: T10b (گارانتی سریال)، T24 (تفاضلی ترتیب درج: سناریوی بازبین + ۸ بذر × میانگین/FIFO با برگشت و انتقال؛ بدون رفع شکست می‌خورد)، T25 (مبدأ بهای تجمعی)، T26 (افتتاحیهٔ دوباره)، T27 (حساب GL روی حرکت)، T28 (فروش آفلاین)، T29 (قفل کالا)، T44 (شخص ادغام‌شده)، T45 (تاریخچهٔ مهاجرت)، T46 (شمارهٔ صندوق، حق سرویس، آفلاین/SKU)، T47 (اقساط)، T60 (کدهای بی‌آزمون پیشین)، T61 (INV-PCK روی `rules`)، T94 (همروندی دستهٔ GL با دو نشست dblink؛ بدون `FOR SHARE` شکست می‌خورد). ادعاهای منفی هر کدام **فقط یک کد** را می‌پذیرند و ورودی طوری ساخته شده که فقط نگهبان هدف بتواند رد کند (RV-COM-10).
 - **دور آشتی درخواست‌ها و تصمیم‌های دور سوم (آزمون‌های رگرسیون تازه):** T39 (بازنویسی: مواجههٔ چک RV-TP-22؛ override با درخواست تأیید همین سند RV-CORE-26؛ override در تراکنش دستیار C-AS-02)، T62 (FK چهارستونی و `approval_assert_approved` در فاکتور فروش و درخواست خرید؛ ستون تولیدی)، T63 (جابه‌جایی پیوند سند مؤدیان RV-X3-09؛ در پایگاه یکپارچه با NOTICE «SKIP» چون FK 99 و C7 همان را می‌سنجند)، T64 (D3-6: فاکتور صندوق بی‌شمارهٔ سرور، `doc_no` = شمارهٔ صادرشده)، T65 (گارانتی از `v_sku`، فعال‌سازی، تاریخچهٔ سریال مهاجرت CR-MG26)، T66 (مدل‌ها و قالب‌های چاپ RV-X3-05، مجوزهای `packs.*` RV-ARCH-11، تعریف `sales.service_charge` RV-IT2-03، نگاشت کامل D3-7)، T67 (شکستن سطر درآمد به تفکیک ویژگی کالا RV-MD-10). fixture کالای «AC» (سریال، گارانتی ۵۴۰ روزه از فعال‌سازی، ضامن S1) و کمک‌تابع `c_approval` دارد؛ T47 شمارهٔ چاپی واقعی می‌گیرد تا فقط نگهبان مبلغ GL را بیازماید.
-- **آزمون جهش (برنامه):** مانند ledger، هر `core.raise_hk(...)` در `30_commerce.sql` یکی‌یکی بی‌اثر می‌شود؛ هر جهش بازمانده یا آزمون تازه می‌خواهد یا حذف کد مرده. هدف (دروازهٔ CI؛ RV-COM-10): ۱۰۰٪ کشته‌شدن کدهای `HK_INV_*`، `HK_SALES_*`، `HK_PUR_*`.
+- **فروش امانی (D4-3؛ آزمون‌های رگرسیون این دور):** T96 (قرارداد، نقش، سطر، واجد شرایط بودن، فعال‌سازی، حق‌العملی)، T97 (رسید فقط مقدار؛ ویوها؛ سند انتظامی)، T98 (نگهبان‌های موتور، سریال)، T99 (فروش مختلط و تعهد در لحظهٔ فروش)، T100 (حق‌العملی و فاکتور حق‌العمل)، T101 (برگشت، سقف، ابطال، اصلاحی)، T102 (برگشت به امانت‌گذار، کسری و اضافی، انتقال، ابطال سند)، T103 (صورت‌حساب تسویه)، T104 (کالای ما نزد امانت‌گیر و گزارش او)، T105 (بستن و تعلیق قرارداد)، T106 (کاتالوگ‌ها، کار راه‌اندازی D3-7، جداسازی مستأجر، فقط‌خواندنی)، T107 (تخصیص قطعی مالکیت فروش و برگشت، فروش آفلاین بیش از موجودی امانی)؛ بازبینی امانی: T108 (سطر غیرفعال، بستن با ردیف تسویه‌نشده، برگشت پس از بستن، تسویهٔ اعتباری)، T109 (مرجوعی سریالی)، T110 (reclass)، T111 (بازیافت کسری، شمارش با مالکیت)، T112 (حاشیه، کاردکس، سطر تاریخ‌گذشته، دستیار، انتظامی، BOM، بچ منقضی، field_guard)، T113 (صندوق ورودی ↔ تسویه، `consignment_verify_all`)، T114 (هر قید CHECK/یکتای امانی)، T115 (همروندی با dblink: بستن/تعلیق ↔ رسید، درج هم‌زمان سطر حق‌العملی)؛ T116 (پیوند سند مؤدیان با جدول خُرد `tax.invoice` و هویت سریال با نقش ممتاز؛ بازماندهٔ جهش)؛ در بخش‌های دیگر: 20 T30 (کدینگ و افزونهٔ پوشاک)، 25 T07b/T13c (نقش‌ها و پذیرش variant)، 40 T39b (مالکیت سطر رسید صندوق)، 50 G14 (کلیدهای قواعد و شناسهٔ قرارداد سطر صورتحساب)، 60 T08b/T08c (افتتاحیهٔ امانی؛ قرارداد و پذیرش امانی در همان کار)، 50 G15 (مالیات حق‌العملی بیرون از خروجی اظهارنامه)، 80 T25 (ابزارهای خواندنی دستیار)، 99 C9 (جریان سرتاسری: قرارداد ← رسید ← فاکتور و رسید صندوق ← برگشت ← برگشت به امانت‌گذار ← تسویه ← پرداخت؛ GL و اقلام باز؛ امانت‌گیر) و B2.8 (کاوش بین‌مستأجری صریح؛ B2.1..B2.4 همهٔ جدول‌های امانی را پویا می‌پوشانند). جهش `mutation:commerce`: همهٔ محل‌های تازهٔ امانی کشته‌اند (§۱۳-۲).
+- **آزمون جهش (برنامه):** مانند ledger، هر `core.raise_hk(...)` در `30_commerce.sql` یکی‌یکی بی‌اثر می‌شود؛ هر جهش بازمانده یا آزمون تازه می‌خواهد یا حذف کد مرده. هدف (دروازهٔ CI؛ RV-COM-10): ۱۰۰٪ کشته‌شدن کدهای `HK_INV_*`، `HK_SALES_*`، `HK_PUR_*`. **اجرای دور چهارم (`run_all.sh mutation:commerce`):** ۲۳۹ محل، ۲۲۳ کشته، ۱۶ بازمانده؛ هر ۴۷ محل تازهٔ فروش امانی (`HK_INV_CONSIGN*`، `HK_SALES_CONSIGN*`، `HK_PUR_CONSIGN*` و نگهبان‌های هم‌خانواده) کشته شدند. ۱۶ بازمانده همان بازمانده‌های پیش از این دور‌اند (اجرای همان گام روی نسخهٔ پیشین: ۱۹۲ محل، ۱۷۶ کشته، همان ۱۶ کلید): `HK_INV_SERIAL_IMMUTABLE#2`، `HK_INV_BUNDLE_LOCKED#1`، `HK_INV_DOC_EMPTY#1`، `HK_INV_DOC_GL#1`، `HK_INV_PERIODIC_STATE#5`، `HK_COMMERCE_GL_AMOUNT#2`، `HK_SALES_RULE_USED#4`، `HK_SALES_TAX_DOC_RELINK#1`/`#3`، `HK_COMMERCE_NUMBER_LINK#2`، `HK_SALES_CANCEL_HAS_DEPENDENTS#2`، `HK_SALES_ORIGINAL_INVOICE#2`، `HK_SALES_STOCK_LINK#1`، `HK_PUR_RECEIPT_LINK#2`، `HK_PUR_RECEIPT_GL#1`، `HK_PUR_STOCK_LINK#1`. این گام هنوز در اجرای پیش‌فرض هارنس نیست (`MUT_SECTIONS=(core treasury_pos)`) و بستن آن ۱۶ مورد کار جدای مالک این بخش است، نه بخشی از D4-3.
 - **تفاضلی موتور (Hypothesis):** `property/test_costing.py` دنباله‌های تصادفی (ورود، خروج، برگشت، پس‌تاریخ، تعدیل ثابت، انتقال بین دو استخر، تولید) را روی پایگاه و `domain/costing_ref.py` اجرا و مقایسه می‌کند: ارزش هر حرکت، وضعیت استخر و صف؛ و پس از هر دنباله `verify_pool_replay = 0` و `verify_derived = ∅`. حالت‌ها: میانگین/FIFO × دامنهٔ شرکت/انبار × دقت ریال/ارز دودهی.
 - **قیمت و تخفیف:** بردارهای `testdata/pricing` (دست‌کم ۲۰۰ بردار: تقدم، انباشت، انحصار، پلکان، هدیه، زمان‌دار، تسهیم با تساوی، گرد کردن نقدی، ارز) در پایتون و TypeScript؛ property: جایگشت سطرها خروجی را عوض نمی‌کند (جز `line_no`)، Σ تسهیم دقیق است.
 - **ریاضی مؤدیان:** بردارهای طلایی RC_TICS (T32) و مجموعهٔ مشترک با ماژول مالیات (`testdata/moadian/*.json`)؛ هر فاکتور ثبت‌شده در آزمون‌های یکپارچه از `TaxDocumentService` بدون خطای 0204501 عبور می‌کند.
@@ -1520,7 +1775,8 @@ uninstall:  feature flags و تنظیمات بسته خاموش؛ هر مصنو�
 | فروش اقساطی پایه: جدول اقساط از شرایط پرداخت یا طرح دستی، قلم باز هر قسط، اضافه‌بهای اقساط با درآمد تحقق‌نیافته و شناسایی در سررسید، چک هر قسط، گزارش و یادآوری قسط معوق (D-C29؛ نیاز صنف برق، تصمیم Q-A) | v1 |
 | حق سرویس رستوران (D-C28)، شمارهٔ رسید دستگاه برای فاکتور صندوق و تعویض دو-رسیدی (D-C27)، قیمت شامل مالیات و تخفیف `rounding` (D-C30) | v1 |
 | گزارش food cost نظری در برابر واقعی (کافه) و منحنی سایز/sell-through (پوشاک) | v1 |
-| کالای امانی ورودی و خروجی (پوشاک؛ RV-X3-11: ماتریس صنف پژوهش ۰۶ آن را برای پوشاک مهم می‌داند، ولی همان پژوهش آن را در نقشهٔ راه V2-03 و ستون فاز «v2» گذاشته است؛ تا پاسخ Q-C10 در v2 می‌ماند و طراحی زیر بی‌مهاجرت شکننده افزودنی است): انبارهای «امانی» با `ownership` و `owner_party_id`، استخرهای بیرون از ارزش شرکت و زیردفتر، سند تسویهٔ امانی که مصرف‌شده را به فاکتور خرید تبدیل می‌کند؛ قلاب: حرکت‌ها و استخرها کلید انبار دارند، پس افزودن ستون مالکیت به `inventory.warehouse` مهاجرت داده نمی‌خواهد | v2 |
+| فروش امانی ورودی و خروجی: قرارداد، بُعد مالکیت، رسید/برگشت/کسری، فروش با فاکتور و صندوق، تعهد در لحظهٔ فروش، صورت‌حساب تسویه، دو مدل مالیاتی (خرید-فروش پیش‌فرض، حق‌العمل‌کاری)، فاکتور حق‌العمل، انبار امانت‌گیر و گزارش فروش او، گزارش‌ها و افتتاحیهٔ مهاجرت (تصمیم مالک D4-3؛ D-C33؛ RV-X3-11 بسته شد) | v1 (فاز ۳ نقشهٔ راه: موتور، اسناد، تسویه و گزارش؛ فاز ۴: صندوق و INV-POS-22؛ فاز ۷: افتتاحیهٔ امانی مهاجرت؛ پایلوت کفش و پوشاک فاز ۱۲) |
+| امانت‌گیرِ حق‌العمل‌کارِ ما (کالای ما نزد امانت‌گیر با صورتحساب او به نام ما در کارپوشه؛ صورتحساب خدمت حق‌العمل امانت‌گیر با کلید ۷۲۱۲)؛ اعلان خودکار صورت‌حساب به امانت‌گذار؛ قرارداد امانی ارزی (تبدیل با نرخ سند، ارزیابی مجدد D3-4) | v1.1 |
 | بدنهٔ ریالی فاکتور مؤدیان ارزی (صادرات، الگوی ۷) | v2 |
 | شمارهٔ رسید صندوق = شمارهٔ فاکتور در دفاتر و مؤدیان، سری بی‌فاصلهٔ پیشونددار هر دستگاه (تصمیم مالک D3-6؛ D-C27) | v1 |
 | سرفصل کامل: همهٔ جریان‌های این بخش بی‌تنظیم ثبت می‌شوند و شکاف نگاشت پیش از عملیات متوقف می‌شود (D3-7؛ D-C13) | v1 |
@@ -1552,7 +1808,7 @@ uninstall:  feature flags و تنظیمات بسته خاموش؛ هر مصنو�
 
 | پرسش | پاسخ صاحب محصول | اثر در این بخش |
 |---|---|---|
-| Q-A صنف‌های کامل v1 | کافه و رستوران، کفش و پوشاک، کالای برق، کسب‌وکار عمومی کوچک و متوسط؛ صنف‌های دیگر بعداً به‌شکل «بستهٔ صنفی» | چهار بستهٔ v1 (§۵-۱۱)؛ نیازهای صنفی v1: ضایعات آشپزخانه و food cost (کافه)، منحنی سایز (پوشاک)، سریال/گارانتی و **فروش اقساطی پایه** (برق؛ D-C29)؛ امانی در v2 |
+| Q-A صنف‌های کامل v1 | کافه و رستوران، کفش و پوشاک، کالای برق، کسب‌وکار عمومی کوچک و متوسط؛ صنف‌های دیگر بعداً به‌شکل «بستهٔ صنفی» | چهار بستهٔ v1 (§۵-۱۱)؛ نیازهای صنفی v1: ضایعات آشپزخانه و food cost (کافه)، منحنی سایز (پوشاک)، سریال/گارانتی و **فروش اقساطی پایه** (برق؛ D-C29)؛ فروش امانی در v1 (تصمیم مالک D4-3؛ §۵-۱۸) |
 | Q-B سرور نسخهٔ نصبی | فقط لینوکس (Docker) در v1 | اثر مستقیم ندارد |
 | Q-C کلید امضای مؤدیان | انتخاب مشتری (پیش‌فرض روی سرور ما) | اثر مستقیم ندارد (ماژول مالیات) |
 | Q-D حقوق و دستمزد v1 | قانون کار + ساعتی/پاره‌وقت | پورسانت فروشنده: مدل داده v1، پرداخت v2 (D-C23) |
@@ -1571,6 +1827,13 @@ uninstall:  feature flags و تنظیمات بسته خاموش؛ هر مصنو�
 | D3-3 شرکت آزمایشی انتقال داده | اثر مستقیم ندارد: فاکتورهای آن هرگز به مؤدیان نمی‌روند (تصمیم در `TaxDocumentService`، ۰۷) و قیدهای این بخش برایش یکسان است |
 | D3-1، D3-2، D3-5 | اثر مستقیم ندارند (مهاجرت، به‌روزرسانی قوانین نصبی، پیامک) |
 
+**دور چهارم (۶ آذر ۱۴۰۵؛ بر متن پیشین مقدم):**
+
+| تصمیم | اثر در این بخش |
+|---|---|
+| D4-3 فروش امانی در نسخهٔ ۱ (کالا مال امانت‌گذار؛ تسویه پس از فروش؛ بیرون از دارایی و بهای موجودی) | §۵-۱۸، D-C33، §۴-۱۰، §۶-۵، INV-CSG-01..21، T96–T115؛ Q-C10 و RV-X3-11 بسته شدند |
+| D4-1، D4-2، D4-4 | اثر مستقیم ندارند (تأیید طراحی، ورود پشتیبانی، سقف کار آفلاین صندوق مال ۰۶/۰۹) |
+
 ### ۱۱-۳. تصمیم‌های باز (پرسش‌ها به زبان ساده)
 
 | شناسه | پرسش ساده | پیشنهاد این بخش | چه کسی |
@@ -1583,9 +1846,10 @@ uninstall:  feature flags و تنظیمات بسته خاموش؛ هر مصنو�
 | Q-C07 | برای کالای برق، هزینهٔ گارانتی از الان ذخیره شود؟ | در v2؛ فعلاً فقط ردیابی سریال و گارانتی | صاحب محصول |
 | Q-C08 | پورسانت فروشنده بر چه پایه‌ای حساب شود: فروش، سود، یا پول وصول‌شده؟ | v2؛ مدل داده هر سه را دارد | صاحب محصول |
 | Q-C09 | اضافه‌بهای فروش اقساطی پیش‌فرض چند درصد باشد و مالیات بر ارزش افزوده بگیرد یا نه؟ | درصد قابل تنظیم برای هر شرکت (پیش‌فرض ۰)؛ مالیات طبق پارامتر قواعد مالیات (۰۷) | صاحب محصول + حسابدار |
-| Q-C10 | فروشگاه کفش و پوشاک کالایی را که مال تولیدکننده است و فقط بعد از فروش پولش را می‌دهد (کالای امانی)، از روز اول نیاز دارد یا می‌تواند تا نسخهٔ ۲ صبر کند؟ | نسخهٔ ۲ (طبق نقشهٔ راه پژوهش ۰۶). تا آن زمان فروشنده کالای امانیِ فروخته‌شده را با یک فاکتور خرید عادی از تولیدکننده ثبت می‌کند | صاحب محصول |
 
 **پاسخ‌داده‌شده در این دور:** Q-C04 (گرد کردن نقدی صندوق) ← تخفیف `rounding` در فاکتور و مازاد در `treasury.cash_over_short` (D-C30).
+
+**پاسخ‌داده‌شده در دور چهارم:** Q-C10 (کالای امانی کفش و پوشاک از روز اول؟) ← **بله، در نسخهٔ ۱** (تصمیم مالک D4-3؛ §۵-۱۸). پرسش‌های حقوقی باقی‌مانده مال مشاور مالیاتی‌اند و پیش‌فرض طراحی تا پاسخ اجرا می‌شود (۰۷ §۱۱، Q-CMP-22..25): مدل پیش‌فرض قرارداد تازه «خرید-فروش»؛ حق‌العملی فقط با شناسهٔ قرارداد ثبت‌شده در کارپوشه.
 
 ## ۱۲. کلیدهای خارجی بین‌ماژولی (برای `99_cross_fk.sql`)
 
@@ -1610,7 +1874,13 @@ ALTER TABLE pos.terminal
   ADD CONSTRAINT fk_terminal__inventory_warehouse FOREIGN KEY (tenant_id, warehouse_id) REFERENCES inventory.warehouse (tenant_id, id);
 ALTER TABLE pos.ticket
   ADD CONSTRAINT fk_ticket__sales_invoice FOREIGN KEY (tenant_id, company_id, sales_doc_id) REFERENCES sales.invoice (tenant_id, company_id, id);
+-- فروش امانی (D4-3؛ 99 بند ۵-د): مالکیت اعلام‌شدهٔ سطر رسید صندوق؛ سطر رسید company_id ندارد ⇒ دوستونی (R-XFK-1)
+ALTER TABLE pos.ticket_line
+  ADD CONSTRAINT fk_ticket_line__inventory_consignment_agreement FOREIGN KEY (tenant_id, consignment_agreement_id)
+  REFERENCES inventory.consignment_agreement (tenant_id, id);
 ```
+
+**امانی درون فایل‌های وابستگی (R-XFK-6):** همهٔ FKهای جدول‌های امانی (`inventory.consignment_*`، `sales.consignee_report*`، `sales.consignment_fee_entry`، `purchase.consignment_settlement*`) به inventory، parties، catalog، ledger و core در خود `30_commerce.sql` ساخته می‌شوند؛ `purchase` و `sales` هم‌لایه‌اند و یکدیگر را نمی‌شناسند، پس پیوند فاکتور حق‌العمل (sales) و صورت‌حساب تسویه (purchase) فقط از راه ردیف‌های تعهد inventory است و تهاتر را treasury انجام می‌دهد. `tax.invoice_issue_line.agency_contract_uid` و `tax.purchase_entry` (منبع `purchase.consignment_settlement`) ارجاع مقداری‌اند (tax به inventory و purchase وابسته نیست).
 
 **ارجاع نرم (عمداً بدون FK):**
 - `treasury.open_item.(source_module, source_doc_type, source_doc_id)` ← فاکتور فروش/خرید: چندریختی؛ یکپارچگی با سرویس در همان UoW و آزمون INV-SAL-25.
@@ -1811,3 +2081,59 @@ GRANT SELECT, INSERT, UPDATE ON rules.tenant_pack, rules.pack_artifact TO hk_app
 GRANT SELECT, INSERT ON rules.tenant_pack_event TO hk_app;
 GRANT SELECT ON rules.tenant_pack, rules.tenant_pack_event, rules.pack_artifact TO hk_readonly;
 ```
+
+### ۱۳-۲. دور چهارم: تصمیم مالک D4-3 (فروش امانی در نسخهٔ ۱)
+
+**اثر بر این بخش:** D-C33، §۴-۸ و §۴-۱۰ (جدول‌ها و نماهای امانی)، §۵-۱۸ (طراحی کامل با پژوهش و منبع)، §۶-۵ (API)، INV-CSG-01..18 (پیشوند تازهٔ `CSG` در R-INV)، آزمون‌های T96 تا T107، ردیف‌های §۱۰ (v1 و v1.1)، §۱۱-۲ و §۱۱-۳. **Q-C10** و یافتهٔ **RV-X3-11** بسته شدند؛ هر متن پیشین «امانی در v2» (§۱۰، §۱۱ ردیف Q-A، README، نقشهٔ راه) با این تصمیم جایگزین شد.
+
+**بازبینی تلاش نیمه‌کارهٔ پیشین (پیش از این دور):** بخش درست نگه داشته شد (قرارداد، بُعد مالکیت روی `inventory.stock_move`، دفتر تعهد append-only، صورت‌حساب تسویه، نقش‌ها و سیاست variant در ۰۴). این موارد اصلاح شد:
+
+| مورد | مشکل | اصلاح |
+|---|---|---|
+| مالیات حق‌العمل روی صورت‌حساب تسویه (`commission_vat_rate/amount`) | فاکتور حق‌العمل سند فروش ماست، نه بند خرید؛ ارزش افزودهٔ آن در دفتر خرید می‌نشست | ستون‌ها حذف شد؛ فاکتور حق‌العمل = `sales.invoice` با سطر `line_kind='consignment_fee'` و پیوند ردیف‌های تعهد در `sales.consignment_fee_entry` (INV-CSG-09) |
+| ارجاع `purchase` → `sales` برای فاکتور حق‌العمل | نقض DAG (دو ماژول هم‌لایهٔ L5) | ستون `fee_invoice_id` از تسویه حذف شد؛ پیوند در جدول مالک sales به `inventory.consignment_entry` |
+| بدهی مدل حق‌العمل‌کاری | فقط خالص بدون مالیات؛ تهاتر کمیسیون پیش از فاکتور حق‌العمل | بدهی = خالص + مالیات سطر روی `sales.consignment_agency_clearing`؛ کمیسیون فقط با فاکتور حق‌العمل شناسایی می‌شود (INV-CSG-07، INV-CSG-09) |
+| حساب `6113` درآمد حق‌العمل پوشاک | تکرار حساب عمومی `6107` | حذف از `ir.apparel` (۰۳ T30) |
+| موجودی منفی کالای امانی | بی‌قاعده | آنلاین رد (`HK_INV_CONSIGN_NEGATIVE`)؛ آفلاین استثنای `negative_stock` با شناسهٔ قرارداد (INV-CSG-02) |
+| تخصیص فروش بین موجودی خودی و امانی | نبود | `inventory.consignment_allocate` و `consignment_return_allocate` (INV-CSG-06، T107) |
+| فعال‌سازی قرارداد بی نگاشت حساب | ثبت نخستین سند شکست می‌خورد | وظیفهٔ تنظیم و توقف پیشاپیش (`HK_INV_CONSIGN_SETUP`، الگوی D3-7؛ INV-CSG-17) |
+
+**درخواست‌های این دور به بخش‌های دیگر (همه انجام‌شده؛ جدول D4-3 در `change-requests.md`):** CR-C28 (۰۳: کلیدها و حساب‌های امانی)، CR-C29 (۰۴: نقش‌ها و `consignment_policy`)، CR-C30 (۰۶: مالکیت سطر رسید صندوق؛ INV-POS-22)، CR-C31 (۰۷: `agency_contract_uid` و کلیدهای `tax.consignment.*`؛ Q-CMP-22..25)، CR-C32 (۰۸: افتتاحیهٔ موجودی امانی)، CR-C33 (یکپارچه‌ساز: FK `pos.ticket_line → inventory.consignment_agreement`، جریان C9 و کاوش B2.8).
+
+**باز برای مشاور (⚠):** تفسیر مالیاتی دو مدل و لحظهٔ صدور صورتحساب امانت‌گذار (۰۷ Q-CMP-22..25). پیش‌فرض اجرا: مدل «خرید-فروش».
+
+### ۱۳-۳. بازبینی امانی (۷ آذر ۱۴۰۵): سه بازبین مستقل، ۴۸ یافته
+
+هر یافته پیش از رفع بازتولید شد (آزمون رگرسیون در ستون آخر). تکراری‌ها یک‌جا رفع شدند. ردیف «بدهی مدل حق‌العمل‌کاری» جدول §۱۳-۲ با CSG-AT-07 جایگزین شد: حق‌العمل در لحظهٔ فروش درآمد است و فاکتور حق‌العمل فقط مطالبه.
+
+| یافته‌ها | رفع | آزمون |
+|---|---|---|
+| CSG-AT-01، D4R-DB-07 (قرارداد ارزی) | v1: ارز قرارداد = ارز پایه؛ ارز فاکتور گزارش امانت‌گیر = ارز قرارداد؛ قرارداد ارزی v1.1 | T96، T104 |
+| CSG-AT-02، FLOW-09 (مالیات حق‌العملی در اظهارنامه) | `tax.vat_output_split`، `output_vat_agency`، دستهٔ `agency_sales`، کلید `tax.consignment.agency_threshold_basis` ⚠ (۰۷) | 50 G15 |
+| CSG-AT-03، FLOW-01 (شمارش بی مالکیت) | `count_line_owner`، `count_variance_allocate`، `count_session_verify`، `v_count_ownership` | T111 |
+| CSG-AT-04، D4R-DB-03، FLOW-03، FLOW-07 (سطر غیرفعال، قرارداد بسته) | سطر فعال و policy فقط برای رسید؛ برگشت/تعدیل/انتقال در قرارداد بسته؛ معافیت آفلاین؛ تخصیص موجودی سطر غیرفعال؛ گذار policy به none بسته | T107، T108 |
+| CSG-AT-05، D4R-DB-08، FLOW-04 (تسویهٔ اعتباری) | مبالغ علامت‌دار؛ بستن با ردیف تسویه‌نشده رد | T108 |
+| CSG-AT-06 (کیت با جزء امانی) | جزء «فقط امانی» در BOM ممنوع (درج/ویرایش سطر BOM، گذار policy و درج variant تازه)؛ backflush همیشه کالای خود فروشگاه | T112 |
+| CSG-AT-07 (حق‌العمل تعهدی) | حق‌العمل در فروش درآمد؛ فاکتور حق‌العمل واسط → دریافتنی | T100 |
+| CSG-AT-08، FLOW-06، D4R-DB-04 (حق‌العملی و خرید-فروش هم‌زمان؛ تغییر مدل؛ write skew) | قاعدهٔ متقارن، قفل مشورتی variant، ثبات جهت/مدل از نخستین سطر، سنجش دوبارهٔ سطرها در فعال‌سازی | T96، T115 |
+| CSG-AT-09 (حاشیه) | بهای امانی و درآمد حق‌العمل در `v_invoice_line_margin` | T112 |
+| CSG-AT-10 (کاردکس) | پارتیشن مالکیت در `v_kardex` | T112 |
+| CSG-AT-11 (قیمت مرجع) | قیمت مرجع برای هر سطر کمیسیونی | T96 |
+| CSG-AT-12، CSG-AT-16، FLOW-11 (جهت خروجی) | فاکتور به خالص دریافتی، بی سند حق‌العمل؛ سطر کسری گزارش و رد خروج تعدیل holder؛ Q-CMP-26 ⚠ | T104 |
+| CSG-AT-13 (مازاد آفلاین مختلط) | سند reclass `in`/`out` | T110 |
+| CSG-AT-14، FLOW-08 (مهاجرت) | T04b و `consignment_policy` در T04، ترتیب commit، کنترل موجودی فقط خود فروشگاه، `MIG_CONSIGN_VALUE_IN_GL`، `MIG_CONSIGN_AGREEMENT_INVALID` (۰۸) | 60 T08c |
+| CSG-AT-15، D4R-DB-10، D4R-DB-11 (انبار امانت‌گیر) | فروش فقط با گزارش ثبت‌شده به خود امانت‌گیر؛ ابطال دوطرفه | T104 |
+| CSG-AT-17، D4R-DB-06 (انتظامی) | سطر مرجع انتظامی ثابت | T112 |
+| D4R-DB-01 (مسابقهٔ بستن/رسید) | `FOR SHARE` حرکت و `FOR NO KEY UPDATE` سطر | T115 |
+| D4R-DB-02 (مرجوعی سریالی) | مالکیت از سریال؛ `p_serial_ids` | T109 |
+| D4R-DB-05 (سطر تاریخ‌گذشته) | نسخهٔ تازه پس از آخرین نسخه و آخرین حرکت | T96، T112 |
+| D4R-DB-09 (دستیار و سطر قرارداد) | `"0_actor_via_guard"` درج/تغییر/حذف سطر | T112 |
+| D4R-DB-12 (قیدهای بی آزمون) | آزمون منفی نام‌دار برای هر قید؛ رفع قید فعال‌سازی که `draft → closed` را ناممکن می‌کرد | T114 |
+| D4R-DB-13 (درون‌ریزی) | `consignment_verify_all` در قلاب درون‌ریزی (جدول ۱:۱ پیشنهادی لازم نشد؛ §۵-۱۸ م) | T113 |
+| D4R-DB-14 (بچ منقضی) | استثنا در مسیر امانی | T112 |
+| FLOW-02 (کسری پیداشده) | ردیف بازیافت | T111 |
+| FLOW-05 (صندوق ورودی) | `matched_settlement_id` و یکتایی صورتحساب امانت‌گذار | T113 |
+| FLOW-10 (دستیار) | دو ابزار خواندنی (۱۰ §۴) | 80 T25 |
+| FLOW-12 (پوشاندن بها) | ردیف‌های `core.field_guard` | T112 |
+| FLOW-13 (فاکتور حق‌العمل) | `ConsignmentFeeService` در sales و مسیر جدا | سند (§۵-۱۸ د-۷، §۶-۵) |
+| FLOW-14 (ناهمخوانی نقشهٔ راه) | §۱۰، شمارش §۱، نقشهٔ راه ۱۱، README و پژوهش | سند |

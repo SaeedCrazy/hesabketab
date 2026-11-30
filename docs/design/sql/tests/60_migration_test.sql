@@ -350,7 +350,8 @@ BEGIN
   PERFORM public.mg_ctx('60a00000-0000-7000-8000-000000000001', '60a00000-0000-7000-8000-0000000000a2');
   PERFORM public.mg_assert((SELECT count(*) FROM migration.source_system) >= 16, 'T01 source systems readable');
   PERFORM public.mg_assert((SELECT count(*) FROM migration.template_column WHERE template_version = 1) >= 150, 'T01 template v1 seeded');
-  PERFORM public.mg_assert((SELECT count(DISTINCT sheet_code) FROM migration.template_column WHERE template_version = 1) = 21, 'T01 sheets T00..T17 + T11b, T12b, T15b');
+  PERFORM public.mg_assert((SELECT count(DISTINCT sheet_code) FROM migration.template_column WHERE template_version = 1) = 22,
+                           'T01 sheets T00..T17 + T04b (consignment agreements, D4-3), T11b, T12b, T15b');
   -- RV-MG-20: سرآیند و سطر فاکتور تاریخی همهٔ فیلدهای لازم صورتحساب مؤدیان را دارند؛ sstid سطر با taxid سرآیند اجباری می‌شود
   PERFORM public.mg_assert((SELECT count(*) FROM migration.template_column WHERE template_version = 1 AND sheet_code = 'T15'
                               AND column_key IN ('moadian_inno','inv_type','inv_pattern','inv_subject','settlement_method','ref_taxid',
@@ -826,6 +827,66 @@ BEGIN
   INSERT INTO migration.staged_record (tenant_id, job_id, entity, source_system, source_db, source_table, source_key, qty, unit_cost, cost_status, amount_unit)
   VALUES (t, j, 'stock_opening', 'holoo', 'Holoo1', 'ARTICLE', 'A2:W1', 2, 0, 'user_provided', 'IRR');
   PERFORM set_config('test.v900', v::text, false);
+END $$;
+
+-- T08b (D4-3، ۰۸ §۵ «امانی»): موجودی امانی افتتاحیه — ستون قرارداد در T12، موجودیت مرحله‌ای جدا، کدهای مشکل
+DO $$
+DECLARE j uuid := current_setting('test.j1')::uuid; t uuid := '60a00000-0000-7000-8000-000000000001';
+BEGIN
+  PERFORM public.mg_ctx(t, '60a00000-0000-7000-8000-0000000000a2');
+  PERFORM public.mg_assert((SELECT count(*) FROM migration.template_column WHERE template_version = 1 AND sheet_code = 'T12'
+                              AND column_key = 'consignment_agreement_code' AND NOT is_required AND data_type = 'code') = 1,
+                           'T08b D4-3 the stock opening sheet names an optional consignment agreement per row');
+  PERFORM public.mg_assert((SELECT count(*) FROM migration.issue_code WHERE code IN ('MIG_CONSIGN_AGREEMENT_MISSING','MIG_CONSIGN_NOT_ELIGIBLE')
+                              AND default_severity = 'error' AND NOT overridable) = 2
+                           AND (SELECT default_severity = 'warning' FROM migration.issue_code WHERE code = 'MIG_CONSIGN_VALUE_IGNORED'),
+                           'T08b D4-3 consignment issue codes: a missing/ineligible agreement blocks, a source value is ignored with a warning');
+  BEGIN
+    INSERT INTO migration.staged_record (tenant_id, job_id, entity, source_system, source_db, source_table, source_key, qty, normalized)
+    VALUES (t, j, 'consigned_stock_opening', 'holoo', 'Holoo1', 'KALA_AMANAT', 'K1:W9', 5,
+            '{"item_code":"K1","warehouse_code":"W9","consignment_agreement_code":"AG-01"}');
+    PERFORM public.mg_assert((SELECT count(*) FROM migration.staged_record WHERE job_id = j AND entity = 'consigned_stock_opening'
+                                AND cost_status IS NULL AND total_value IS NULL) = 1,
+                             'T08b D4-3 a consigned opening row is staged without any cost');
+    RAISE EXCEPTION 'T08B_PROBE_ROLLBACK';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 'T08B_PROBE_ROLLBACK' THEN RAISE; END IF;
+  END;
+  PERFORM public.mg_expect_error('T08b staged entities are a closed set',
+    format($q$INSERT INTO migration.staged_record (tenant_id, job_id, entity, source_system, source_db, source_table, source_key)
+              VALUES (%L, %L, 'consigned_stock_x', 'holoo', 'Holoo1', 'KALA_AMANAT', 'K2')$q$, t, j), '23514');
+END $$;
+
+-- T08c (D4-3؛ FLOW-08، CSG-AT-14): انتقال قرارداد امانی و پذیرش امانی کالا در همان کار؛ کنترل موجودی بی ارزش امانی
+DO $$
+DECLARE j uuid := current_setting('test.j1')::uuid; t uuid := '60a00000-0000-7000-8000-000000000001'; h uuid := uuidv7();
+BEGIN
+  PERFORM public.mg_ctx(t, '60a00000-0000-7000-8000-0000000000a2');
+  PERFORM public.mg_assert((SELECT enum_values = '{none,allowed,consigned_only}' FROM migration.template_column
+                             WHERE template_version = 1 AND sheet_code = 'T04' AND column_key = 'consignment_policy' AND NOT is_required),
+                           'T08c FLOW-08 the item sheet carries the variant''s consignment policy');
+  PERFORM public.mg_assert((SELECT count(*) FROM migration.template_column WHERE template_version = 1 AND sheet_code = 'T04b'
+                              AND sheet_entity = 'consignment_agreement_line') = 16
+                           AND (SELECT bool_and(is_required) FROM migration.template_column WHERE template_version = 1 AND sheet_code = 'T04b'
+                                  AND column_key IN ('agreement_code','party_code','valid_from','item_code','pricing_basis')),
+                           'T08c FLOW-08 sheet T04b stages consignment agreements and their lines');
+  PERFORM public.mg_assert((SELECT count(*) FROM migration.issue_code WHERE code IN ('MIG_CONSIGN_VALUE_IN_GL','MIG_CONSIGN_AGREEMENT_INVALID')
+                              AND default_severity = 'error' AND NOT overridable) = 2
+                           AND (SELECT category = 'reconciliation' FROM migration.issue_code WHERE code = 'MIG_CONSIGN_VALUE_IN_GL'),
+                           'T08c CSG-AT-14 consigned value left in the source inventory account blocks the opening; invalid agreement terms block');
+  BEGIN
+    INSERT INTO migration.staged_record (tenant_id, id, job_id, entity, source_system, source_db, source_table, source_key, legacy_code, normalized)
+    VALUES (t, h, j, 'consignment_agreement', 'excel', 'T04b', 'T04b', 'AG-01', 'AG-01',
+            '{"agreement_code":"AG-01","party_code":"P-KAFSH","direction":"in","tax_model":"principal","valid_from":"2026-03-21"}');
+    INSERT INTO migration.staged_record (tenant_id, job_id, parent_id, entity, source_system, source_db, source_table, source_key, normalized)
+    VALUES (t, j, h, 'consignment_agreement_line', 'excel', 'T04b', 'T04b', 'AG-01:K1',
+            '{"item_code":"K1","pricing_basis":"agreed_cost","agreed_unit_cost":600000}');
+    PERFORM public.mg_assert((SELECT count(*) FROM migration.staged_record WHERE job_id = j AND entity IN ('consignment_agreement','consignment_agreement_line')) = 2,
+                             'T08c FLOW-08 an agreement and its line are staged in the same job as the consigned opening rows');
+    RAISE EXCEPTION 'T08C_PROBE_ROLLBACK';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 'T08C_PROBE_ROLLBACK' THEN RAISE; END IF;
+  END;
 END $$;
 
 -- T09: پارتیشن انحصاری و سیاست کلاس (INV-MIG-08)

@@ -1,0 +1,8 @@
+/*
+ * صندوق (ردهٔ B): فقط کامپوننت‌هایی از بستهٔ UI که صندوق به کار می‌برد اسکن می‌شوند تا CSS خروجی کوچک بماند و
+ * utilityهای مخصوص پوستهٔ وب (مثل variantهای rtl: با :dir()) وارد build سازگار Chromium 88 نشوند (ADR 0005).
+ */
+@import '@hk/ui/styles.css';
+
+@source '../../../../packages/ui/src/components/{HkButton,HkModal,HkMoney,HkAmountInput,HkFormField,HkBadge,HkEmptyState,HkSegmented,HkToastHost}.vue';
+@source '../';

@@ -1,0 +1,108 @@
+# اجرای CI: محلی، Forgejo و GitHub
+
+> **مخاطب:** هر توسعه‌دهنده و بازبین. **وضعیت:** فاز ۰ نقشهٔ راه. **تصمیم‌ها:** [ADR 0008](../adr/0008-ci-and-supply-chain.md)
+> (CI و زنجیرهٔ تأمین) و [ADR 0009](../adr/0009-signing-openbao.md) (امضا). **مرجع طراحی:**
+> [۰۱ §۵-۱۶](../design/01-architecture.md).
+
+## ۱. یک فرمان
+
+```bash
+bash tools/ci/run-local.sh            # همهٔ jobها جز جهش؛ SQL روی snapshot از HEAD
+```
+
+خروجی: برای هر job یک خط PASS/FAIL/SKIP با زمان و مسیر لاگ، و جدول پایانی (هم در `out/ci/summary.txt`). هر FAIL یعنی کد
+خروج ۱ و ۲۵ سطر آخر لاگ همان‌جا چاپ می‌شود. همین اسکریپت در Forgejo و GitHub با `--ci` اجرا می‌شود.
+
+| گزینه | معنا |
+|---|---|
+| `<job> …` یا `<group>` | فقط این‌ها؛ گروه‌ها: `backend`، `frontend`، `sql`، `supply-chain` (`--list` همه را نشان می‌دهد) |
+| `--mutation` | job `sql-mutation` (جهش نگهبان core و treasury_pos؛ چند ده دقیقه) را هم اجرا کن |
+| `--sql-ref <commit>` / `--sql-in-place` | snapshot فایل‌های SQL طراحی از commit دیگر / درخت کاری بی snapshot |
+| `--db-prefix p_` | پیشوند پایگاه‌های آزمون (پیش‌فرض `hkci_`؛ پایگاه‌های jobهای همین اجرا در پایان حذف می‌شوند: `<p>sql_`، `<p>mut_`، `<p>py_`، `<p>fe_`)؛ `--keep-dbs` برای اشکال‌زدایی |
+| `--offline` | بی هیچ شبکه (`UV_OFFLINE=1`، `pnpm --offline`) از cache گرم |
+| `--fail-fast`، `--ci` | توقف با اولین شکست؛ حالت CI (نبود ابزار = شکست، خلاصه در `GITHUB_STEP_SUMMARY`) |
+
+| متغیر | پیش‌فرض | معنا |
+|---|---|---|
+| `PGHOST` `PGPORT` `PGUSER` `PGPASSWORD` | `localhost` `5433` `postgres` | خوشهٔ PostgreSQL 18 آزمون (`pg_ctlcluster 18 hk start`) |
+| `HK_CI_OUT` | `out/ci` | لاگ، SBOM، گزارش‌ها (commit نمی‌شود) |
+| `HK_CI_TOOLS_DIR` | `~/.cache/hk-ci-tools` | ابزار باینری (`bin/` به PATH افزوده می‌شود) |
+| `HK_UV_MIRROR` | — | `1` روی شبکهٔ میرور (devpi): نصب Python از خروجی قفل با `--require-hashes` |
+| `HK_OSV_DB_DIR` | — | پایگاه آفلاین OSV؛ بی آن osv-scanner آنلاین است (فقط ماشین توسعه) |
+| `HK_CI_PYTEST_DB_WORKERS` | `0` (ترتیبی) | موازی‌سازی آزمون‌های پایگاه‌دار فقط روی خوشهٔ اختصاصی |
+| `MUTATION_JOBS`، `HK_MUTATION_SECTIONS` | `4`، `mutation` | موازی‌سازی و بخش‌های جهش (مثلاً `mutation:commerce`) |
+
+## ۲. آماده‌سازی ماشین
+
+```bash
+pg_ctlcluster 18 hk start                         # یا هر PostgreSQL 18 با متغیرهای PG*
+HK_TOOL_ALLOW_UPSTREAM=1 tools/ci/install-tools.sh # gitleaks، actionlint، cosign، osv-scanner با sha256 قفل
+apt-get install -y shellcheck pgbouncer           # shellcheck برای ci-self؛ pgbouncer برای آزمون‌های R-07
+```
+
+uv 0.11.x، Node ≥ 22.12 و pnpm 10 لازم‌اند (نسخه‌ها: `deploy/versions.lock.toml`). روی شبکهٔ داخلی به‌جای
+`HK_TOOL_ALLOW_UPSTREAM` متغیر `HK_TOOL_VAULT_URL` (خزانهٔ ابزار) را بدهید. Chromium برای E2E: `HK_E2E_CHROMIUM` یا
+مرورگر Playwright ([frontend-dev.md](frontend-dev.md)).
+
+## ۳. jobها
+
+| job | چه می‌کند | معمولاً چرا قرمز می‌شود |
+|---|---|---|
+| `lock-check` | `uv lock --check --offline` دو پروژه، نصب محیط‌ها، `pnpm install --frozen-lockfile`، `deploy/ci/lock_check.py` | قفل کهنه؛ نسخهٔ catalog بی ردیف `[npm]`؛ action پین‌نشده با SHA |
+| `offline-build` | venv تازه و کپی تازهٔ فضای کاری pnpm با شبکهٔ بسته؛ آزمون واحد backend، build وب و آزمون `@hk/money` | cache گرم نیست (اول `lock-check`) |
+| `secrets` | gitleaks روی تاریخچه و درخت کاری (فقط فایل‌های ردیابی‌شده یا نادیده‌گرفته‌نشده) | راز واقعی؛ نمونهٔ آزمون بی استثنای مستند (ADR 0008 §۷) |
+| `ci-self` | آزمون و lint ابزار `deploy/ci`، actionlint، shellcheck | — |
+| `sql-harness` | `run_all.sh` (۷۸ گام) روی snapshot | لاگ‌ها در `out/ci/harness/<prefix>/` |
+| `sql-mutation` | جهش نگهبان (`MUT_ALLOW` در `run_all.sh`) | بازماندهٔ تازه: آزمون SQL همان محل را بیافزایید |
+| `lint-py` `type-py` `arch-py` | ruff، mypy --strict، `lint-imports` و `hk lint arch` | تغییر DAG بی ADR و بی `gen_importlinter.py --write` |
+| `test-py` | pytest بی‌پایگاه (موازی) و پایگاه‌دار (ترتیبی، با PgBouncer محلی اگر نصب باشد) | — |
+| `lint-fe` `type-fe` `unit-fe` | eslint و prettier، vue-tsc، vitest با پوشش و برابری SQL | — |
+| `build-fe` | build سه خروجی و `size-limit` (بودجهٔ ۰۱ §۵-۲۳-۹) | بودجه |
+| `e2e` | Playwright با axe | تخلف جدی axe، درخواست بیرونی، نقض CSP |
+| `license` | SBOM و دروازهٔ مجوز (`out/ci/license-summary.md`) | مجوز ناشناخته یا ممنوع (بند ۴) |
+| `vuln-scan` | osv-scanner و `vuln-waivers.toml` (`out/ci/vuln-summary.md`) | High/Critical دارای اصلاح؛ waiver منقضی |
+
+## ۴. وقتی دروازهٔ مجوز قرمز است
+
+1. `out/ci/license-summary.md` بسته، scope و مجوز را می‌گوید.
+2. مجوز مبهم در فراداده (مثلاً classifier «BSD License»): فایل LICENSE **همان نسخه** را بخوانید و `[[clarifications]]`
+   با نسخهٔ دقیق و شاهد بنویسید.
+3. مجوز review یا ناشناخته که لازم است: `[[exceptions]]` با بسته، مجوز، scopeهای کمینه و دلیل؛ هرگز GPL، AGPL یا SSPL در
+   scope تحویلی. هر تغییر `license-policy.toml` دو بازبین می‌خواهد.
+4. بستهٔ dev که خروجی‌اش در dist می‌نشیند: `[shipped_extra].npm`.
+
+## ۵. وقتی آسیب‌پذیری قرمز است
+
+اول ارتقا (C-06؛ نسخهٔ وصله‌شده با دست‌کم دو هفته عمر؛ backend با `exclude-newer-package`، فرانت با catalog یا
+`overrides`؛ ADR 0004 و 0007). اگر ممکن نیست: `[[waiver]]` در `deploy/ci/vuln-waivers.toml` با شناسه، بسته، نسخه،
+دلیل و تحلیل مواجهه، `granted` امروز و `expires` حداکثر ۳۰ روز بعد، و نقش تأییدکننده (نه نام شخص).
+
+## ۶. Forgejo و GitHub
+
+- **GitHub** (`.github/workflows/ci.yml`): برای هر job `actions/checkout`، action مرکب `.github/actions/toolchain` و
+  `tools/ci/run-local.sh --ci <job>`؛ PostgreSQL 18.7 به‌صورت service با digest قفل. SBOMها artifact نود روزه‌اند.
+- **Forgejo** (`.forgejo/workflows/ci.yml` و `nightly.yml`): runner «hk-linux» و میرورها
+  ([supply-chain-mirrors.md](supply-chain-mirrors.md) §۵). متغیرهای سازمان: `HK_HARBOR`، `HK_DEVPI_URL`،
+  `HK_VERDACCIO_URL`، `HK_TOOL_VAULT`، `HK_OSV_DB_DIR`.
+- **افزودن job:** تابع `job_<name>` و ردیف `DESC` در `run-local.sh`، سپس یک job در هر سه workflow که همان را صدا بزند؛
+  `actionlint` و `lock_check.py` در `ci-self` و `lock-check` بقیه را می‌سنجند.
+
+## ۷. اثبات‌ها (ثبت‌شده در ADR 0008 و 0009)
+
+- **build آفلاین از cache گرم:** پس از یک نصب آنلاین، `uv sync --frozen --offline` (venv تازه، ۵۳ و ۴۵ بسته) و
+  `pnpm install --frozen-lockfile --offline` (کپی تازه بی `node_modules`، ۴۳۸ بسته) با پروکسی و registry مرده سبز؛ آزمون
+  واحد و build وب هم. job `offline-build` همین را هر بار تکرار می‌کند.
+- **build از میرور:** ایندکس PEP 503 ایستا به‌جای devpi، cache خالی و اینترنت بسته: `lock-check` تا `arch-py` سبز.
+- **امضا:** `tools/spikes/r08_signing.sh` ← ۲۰ بررسی سبز (ADR 0009).
+
+## ۸. عیب‌یابی
+
+| نشانه | علت و راه |
+|---|---|
+| `cannot connect to PostgreSQL at localhost:5433` | `pg_ctlcluster 18 hk start` یا متغیرهای `PG*` |
+| `MISSING: gitleaks` و SKIP | `tools/ci/install-tools.sh`؛ در `--ci` همین شکست است |
+| `out of shared memory` در test-py | `HK_CI_PYTEST_DB_WORKERS` را روی خوشهٔ مشترک صفر نگه دارید |
+| `uv.lock is stale` | `uv lock` در همان پوشه و هم‌گام‌سازی `deploy/versions.lock.toml` |
+| `[npm] x = … but catalog has …` | ردیف `[npm]` را با catalog هم‌خوان کنید (هر دو در یک commit) |
+| SBOM: `… is in the lockfile but not installed` | `pnpm install --frozen-lockfile` در `frontend/` |
+| PgBouncer: `Cannot open logfile` | با root، پوشهٔ موقت باید برای کاربر `postgres` قابل دسترسی باشد (اسکریپت از `/tmp` استفاده می‌کند) |

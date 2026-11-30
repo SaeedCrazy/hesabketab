@@ -2035,15 +2035,15 @@ BEGIN
                       = t_acc(CAB, '7104')
                       AND (SELECT account_id FROM ledger.resolve_account(CAB, 'inventory.cogs', '2026-05-01', '{}')) = t_acc(CAB, '7101'),
                       'T30 RV-LEDGER-28 the cafe pack maps inventory.cogs of MENU items to 7104');
-  -- پوشاک: ۴ حساب + ۴ قاعده، به‌اضافهٔ کالای امانی (D4-3) ۳ حساب (۷۱۱۳، ۷۱۱۴، ۶۱۱۳) + ۴ قاعده
-  PERFORM assert_true(ledger.apply_coa_extension(CAB, 'ir.apparel', 1) = 15 AND ledger.apply_coa_extension(CAB, 'ir.electrical', 1) = 2,
+  -- پوشاک: ۴ حساب + ۴ قاعده، به‌اضافهٔ بهای تمام‌شدهٔ کالای امانی (D4-3) ۲ حساب (۷۱۱۳، ۷۱۱۴) + ۲ قاعده
+  PERFORM assert_true(ledger.apply_coa_extension(CAB, 'ir.apparel', 1) = 12 AND ledger.apply_coa_extension(CAB, 'ir.electrical', 1) = 2,
                       'T30 Q-A apparel and electrical extensions apply on the same company');
   PERFORM assert_true((SELECT account_id FROM ledger.resolve_account(CAB, 'inventory.consignment_cogs', '2026-05-01', '{"attr:item_posting_group":"SHOES"}'))
                       = t_acc(CAB, '7113')
                       AND (SELECT account_id FROM ledger.resolve_account(CAB, 'inventory.consignment_cogs', '2026-05-01', '{}')) = t_acc(CAB, '7109')
                       AND (SELECT account_id FROM ledger.resolve_account(CAB, 'sales.consignment_commission_income', '2026-05-01',
-                                                                         '{"attr:item_posting_group":"APPAREL"}')) = t_acc(CAB, '6113'),
-                      'T30 D4-3 the apparel pack splits consigned COGS and commission income by item group');
+                                                                         '{"attr:item_posting_group":"APPAREL"}')) = t_acc(CAB, '6107'),
+                      'T30 D4-3 the apparel pack splits consigned COGS by item group; commission income stays on 6107');
   PERFORM assert_true((SELECT account_type FROM ledger.account WHERE id = t_acc(CAB, '8103')) = 'memo'
                       AND (SELECT account_type FROM ledger.account WHERE id = t_acc(CAB, '8203')) = 'memo'
                       AND (SELECT subledger_kind FROM ledger.account WHERE id = t_acc(CAB, '1403')) = 'inventory'

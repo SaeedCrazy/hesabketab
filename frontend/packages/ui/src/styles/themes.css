@@ -1,0 +1,65 @@
+/*
+ * تم روشن (پس‌زمینهٔ bone و متن ink-900) و پرکنتراست (D-23 بند ۳). هر تم همهٔ توکن‌های معنایی را صریح تعریف
+ * می‌کند؛ test/contrast.spec.ts کامل بودن و کنتراست هر جفت را می‌سنجد.
+ */
+:root[data-theme='light'] {
+  color-scheme: light;
+  --color-surface-base: #f5f2ec;
+  --color-surface-sunken: #ece8e0;
+  --color-surface-raised: #ffffff;
+  --color-surface-overlay: #ffffff;
+  --color-surface-hover: #e7e2d8;
+  --color-text-strong: #0a0a0b;
+  --color-text-default: #17171a;
+  --color-text-secondary: #3a3a41;
+  --color-text-muted: #5c5c66;
+  --color-text-brand: #a8361b;
+  --color-text-on-brand: #ffffff;
+  --color-text-on-danger: #ffffff;
+  --color-success: #166534;
+  --color-danger: #9f1239;
+  --color-warning: #854d0e;
+  --color-brand-solid: #d63a0c;
+  --color-brand-solid-hover: #b3300a;
+  --color-danger-solid: #be123c;
+  --color-success-soft: #dcfce7;
+  --color-danger-soft: #ffe4e6;
+  --color-warning-soft: #fef3c7;
+  --color-brand-soft: #ffedd5;
+  --color-neutral-soft: #e7e2d8;
+  --color-border-subtle: #ddd7cc;
+  --color-border-field: #7a7a83;
+  --color-focus-ring: #b3300a;
+  --color-scrim: rgb(23 23 26 / 0.5);
+}
+
+:root[data-theme='hc'] {
+  color-scheme: dark;
+  --color-surface-base: #000000;
+  --color-surface-sunken: #000000;
+  --color-surface-raised: #000000;
+  --color-surface-overlay: #000000;
+  --color-surface-hover: #1a1a1a;
+  --color-text-strong: #ffffff;
+  --color-text-default: #ffffff;
+  --color-text-secondary: #f0f0f0;
+  --color-text-muted: #e0e0e0;
+  --color-text-brand: #ffb08f;
+  --color-text-on-brand: #000000;
+  --color-text-on-danger: #000000;
+  --color-success: #7cffa0;
+  --color-danger: #ff9db0;
+  --color-warning: #ffe066;
+  --color-brand-solid: #ffd400;
+  --color-brand-solid-hover: #ffe766;
+  --color-danger-solid: #ff9db0;
+  --color-success-soft: #000000;
+  --color-danger-soft: #000000;
+  --color-warning-soft: #000000;
+  --color-brand-soft: #000000;
+  --color-neutral-soft: #000000;
+  --color-border-subtle: #ffffff;
+  --color-border-field: #ffffff;
+  --color-focus-ring: #ffd400;
+  --color-scrim: rgb(0 0 0 / 0.85);
+}

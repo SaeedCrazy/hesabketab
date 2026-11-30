@@ -1,0 +1,22 @@
+# حساب‌کتاب — panamax (میرور crates.io و rustup؛ ۰۱ §۵-۱۵-۱). روی ایستگاه واردات `panamax sync /srv/panamax` اجرا و
+# پوشه به سرور داخلی منتقل می‌شود؛ سرو با `panamax serve` پشت Caddy (crates.<ops>). نسخهٔ Rust از versions.lock.toml.
+[mirror]
+retries = 5
+
+[rustup]
+sync = true
+download_threads = 8
+source = "https://static.rust-lang.org"
+keep_latest_stables = 2
+keep_latest_betas = 0
+keep_latest_nightlies = 0
+pinned_rust_versions = ["1.96.0"]
+platforms_unix = ["x86_64-unknown-linux-gnu", "aarch64-linux-android", "armv7-linux-androideabi", "x86_64-linux-android"]
+platforms_windows = ["x86_64-pc-windows-msvc"]
+
+[crates]
+sync = true
+download_threads = 32
+source = "https://crates.io/api/v1/crates"
+source_index = "https://github.com/rust-lang/crates.io-index"
+base_url = "https://crates.ops.example.ir/crates"

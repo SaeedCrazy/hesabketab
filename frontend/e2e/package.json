@@ -1,0 +1,20 @@
+{
+  "name": "@hk/e2e",
+  "version": "2026.11.0",
+  "private": true,
+  "description": "E2E با Playwright: locale fa-IR، منطقهٔ زمانی تهران، axe، RTL و ارقام فارسی (۰۱ §۹-۶)",
+  "type": "module",
+  "scripts": {
+    "e2e": "playwright test",
+    "lint": "eslint . && prettier --check --ignore-path ../.prettierignore --ignore-path ../.gitignore .",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "catalog:",
+    "@playwright/test": "catalog:",
+    "@types/node": "catalog:",
+    "eslint": "catalog:",
+    "prettier": "catalog:",
+    "typescript": "catalog:"
+  }
+}

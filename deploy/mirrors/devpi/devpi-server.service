@@ -1,0 +1,19 @@
+# حساب‌کتاب — واحد systemd برای devpi-server 6.20.1 (میرور PyPI داخلی؛ ۰۱ §۵-۱۵-۱)
+# --offline-mode: devpi هرگز به PyPI وصل نمی‌شود؛ فقط بسته‌هایی که ایستگاه واردات بارگذاری کرده سرو می‌شوند.
+# ایندکس مصرفی: hk/prod (PEP 503 در /hk/prod/+simple/) — devpi/devpi-init.sh آن را می‌سازد.
+[Unit]
+Description=devpi-server (hesabketab PyPI mirror, offline)
+After=network-online.target
+
+[Service]
+User=devpi
+Group=devpi
+ExecStart=/opt/devpi/bin/devpi-server --serverdir /srv/devpi --host 127.0.0.1 --port 3141 \
+  --offline-mode --restrict-modify root,import-station --outside-url https://devpi.${OPS_DOMAIN}
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/srv/devpi
+
+[Install]
+WantedBy=multi-user.target

@@ -2406,10 +2406,19 @@ CREATE OR REPLACE FUNCTION platform.override_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
   v_fkind text;
+  v_setting boolean := false;
+  v_min numeric;
+  v_max numeric;
 BEGIN
   IF TG_OP = 'DELETE' THEN
     PERFORM platform.fail('HK_PLT_IMMUTABLE', 'overrides are revoked, never deleted');
   END IF;
+  -- جایگزین مستأجرِ یک «تنظیم پلتفرم» (D3-3، D4-4؛ مثلاً pos.offline.max_hours): فقط set با مقدار درون بازهٔ امن همان تنظیم
+  -- (همان CHECK platform_setting_bounds) و فقط با مجوز platform.settings.manage، هم برای اعطا و هم برای لغو
+  -- (plpgsql پویا: جدول platform_setting پایین‌تر در §۲۲ ساخته می‌شود)
+  EXECUTE 'SELECT true, min_value, max_value FROM platform.platform_setting WHERE feature_key = $1'
+     INTO v_setting, v_min, v_max USING NEW.feature_key;
+  v_setting := coalesce(v_setting, false);
   IF TG_OP = 'INSERT' THEN
     SELECT kind INTO v_fkind FROM platform.feature WHERE key = NEW.feature_key;
     IF (v_fkind = 'flag') <> (NEW.enabled IS NOT NULL) OR (v_fkind = 'flag' AND NEW.limit_value IS NOT NULL) THEN
@@ -2421,10 +2430,23 @@ BEGIN
     IF NEW.revoked_at IS NOT NULL THEN
       PERFORM platform.fail('HK_PLT_INVALID_TRANSITION', 'override cannot be created revoked');
     END IF;
+    IF v_setting THEN
+      IF NOT platform.staff_has_permission(NEW.granted_by, 'platform.settings.manage') THEN
+        PERFORM platform.fail('HK_PLT_PERMISSION', 'a tenant override of a platform setting needs platform.settings.manage');
+      END IF;
+      IF NEW.mode <> 'set' OR NEW.limit_value IS NULL OR NEW.limit_value < v_min OR NEW.limit_value > v_max THEN
+        PERFORM platform.fail('HK_PLT_SETTING_RANGE',
+          format('a tenant override of %s sets one value within %s..%s', NEW.feature_key, v_min, v_max));
+      END IF;
+    END IF;
     RETURN NEW;
   END IF;
   IF (to_jsonb(NEW) - 'revoked_at' - 'revoked_by') <> (to_jsonb(OLD) - 'revoked_at' - 'revoked_by') OR OLD.revoked_at IS NOT NULL THEN
     PERFORM platform.fail('HK_PLT_IMMUTABLE_FIELD', 'overrides change only by revocation');
+  END IF;
+  IF v_setting AND (NEW.revoked_by IS DISTINCT FROM platform.current_staff_id()
+                                     OR NOT platform.staff_has_permission(NEW.revoked_by, 'platform.settings.manage')) THEN
+    PERFORM platform.fail('HK_PLT_PERMISSION', 'revoking a tenant override of a platform setting needs the acting staff member with platform.settings.manage');
   END IF;
   RETURN NEW;
 END $$;
@@ -5020,6 +5042,9 @@ CREATE OR REPLACE FUNCTION platform.impersonation_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
   c platform.support_consent%ROWTYPE;
+  v_dp text;
+  v_tstatus text;
+  v_pstate text;
 BEGIN
   IF TG_OP = 'DELETE' THEN
     PERFORM platform.fail('HK_PLT_IMMUTABLE', 'impersonation requests are kept');
@@ -5053,6 +5078,19 @@ BEGIN
     END IF;
     IF NEW.mode = 'read_write' AND NEW.status <> 'requested' THEN
       PERFORM platform.fail('HK_PLT_APPROVAL_REQUIRED', 'write impersonation needs a second approver');
+    END IF;
+    -- تصمیم مالک D4-2 (همتای core.impersonation_guard سلول که مرجع اجراست): فقط مستأجر active، read_only یا suspended صفحهٔ داده؛
+    -- در read_only و suspended فقط نشست فقط‌خواندنی («فقط کمک»)؛ هرگز مستأجر در حال جابه‌جایی یا خروج (exporting) یا بایگانی‌شده.
+    -- پرتال نماینده (v1.1) جای‌گذاری را نمی‌بیند؛ برای او فقط وضعیت چرخهٔ عمر سنجیده می‌شود و سلول بقیه را رد می‌کند.
+    SELECT t.status INTO v_tstatus FROM platform.tenant t WHERE t.id = NEW.tenant_id;
+    IF has_table_privilege('platform.tenant_placement', 'SELECT') THEN
+      SELECT p.state INTO v_pstate FROM platform.tenant_placement p WHERE p.tenant_id = NEW.tenant_id;
+    END IF;
+    v_dp := CASE WHEN v_tstatus IS NOT NULL THEN platform.data_plane_status(v_tstatus, v_pstate) END;
+    IF v_dp IS NULL OR v_dp NOT IN ('active','read_only','suspended') OR (v_dp <> 'active' AND NEW.mode <> 'read_only') THEN
+      PERFORM platform.fail('HK_PLT_IMPERSONATION_TENANT',
+        format('no %s impersonation for a tenant whose data plane is %s (D4-2: help only, read-only outside active, never exporting)',
+               NEW.mode, coalesce(v_dp, 'unknown')));
     END IF;
     IF NEW.mode = 'read_only' THEN
       NEW.status := 'approved';
@@ -6385,6 +6423,41 @@ END $$;
 DROP TRIGGER IF EXISTS trg_apply ON platform.platform_setting;
 CREATE TRIGGER trg_apply AFTER UPDATE ON platform.platform_setting FOR EACH ROW EXECUTE FUNCTION platform.platform_setting_apply();
 
+-- ممیزی هر تغییر تنظیم پلتفرم و هر جایگزین مستأجر (اعطا و لغو) در زنجیرهٔ hash پلتفرم، هم‌تراکنش با تغییر (تصمیم مالک D4-4:
+-- «چه کسی سقف را عوض کرد، مقدار قبلی و تازه»). کنشگر همان کارمند جاری است (audit_actor_guard)؛ برنامه ردیف دوم نمی‌نویسد.
+CREATE OR REPLACE FUNCTION platform.platform_setting_audit() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO platform.audit_log (actor_kind, actor_id, session_id, action, subject_type, subject_id, details)
+  VALUES ('staff', NEW.updated_by, platform.current_staff_session_id(), 'platform.setting.changed', 'platform_setting', NEW.feature_key,
+          jsonb_build_object('feature_key', NEW.feature_key, 'old_value', OLD.limit_value, 'new_value', NEW.limit_value,
+                             'min_value', NEW.min_value, 'max_value', NEW.max_value, 'row_version', NEW.row_version)::text);
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS trg_audit ON platform.platform_setting;
+CREATE TRIGGER trg_audit AFTER UPDATE ON platform.platform_setting FOR EACH ROW EXECUTE FUNCTION platform.platform_setting_audit();
+
+-- برای تنظیم پلتفرم old/new مقدار مؤثر مستأجر است (اعطا: مقدار سراسری ← مقدار جایگزین؛ لغو: برعکس؛ جایگزین‌ها هم‌پوشانی ندارند)
+CREATE OR REPLACE FUNCTION platform.entitlement_override_audit() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE v_staff uuid := platform.current_staff_id(); v_base numeric;
+BEGIN
+  SELECT ps.limit_value INTO v_base FROM platform.platform_setting ps WHERE ps.feature_key = NEW.feature_key;
+  INSERT INTO platform.audit_log (actor_kind, actor_id, session_id, action, subject_type, subject_id, tenant_id, reason, details)
+  VALUES (CASE WHEN v_staff IS NULL THEN 'system' ELSE 'staff' END, v_staff, platform.current_staff_session_id(),
+          CASE WHEN TG_OP = 'INSERT' THEN 'platform.entitlement_override.granted' ELSE 'platform.entitlement_override.revoked' END,
+          'tenant_entitlement_override', NEW.id::text, NEW.tenant_id, NEW.reason,
+          jsonb_build_object('feature_key', NEW.feature_key, 'mode', NEW.mode, 'enabled', NEW.enabled, 'limit_value', NEW.limit_value,
+                             'valid_from', NEW.valid_from, 'valid_to', NEW.valid_to, 'granted_by', NEW.granted_by,
+                             'revoked_by', NEW.revoked_by, 'platform_setting', v_base IS NOT NULL,
+                             'old_value', CASE WHEN v_base IS NULL THEN NULL WHEN TG_OP = 'INSERT' THEN v_base ELSE NEW.limit_value END,
+                             'new_value', CASE WHEN v_base IS NULL THEN NULL WHEN TG_OP = 'INSERT' THEN NEW.limit_value ELSE v_base END)::text);
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS trg_audit ON platform.tenant_entitlement_override;
+CREATE TRIGGER trg_audit AFTER INSERT OR UPDATE ON platform.tenant_entitlement_override
+  FOR EACH ROW EXECUTE FUNCTION platform.entitlement_override_audit();
+
 CREATE OR REPLACE FUNCTION platform.effective_entitlements(p_tenant uuid, p_on date DEFAULT current_date)
 RETURNS TABLE (feature_key text, kind text, enabled boolean, limit_value numeric, unlimited boolean, enforcement text, overage_pct smallint)
 LANGUAGE plpgsql STABLE AS $$
@@ -7056,6 +7129,9 @@ INSERT INTO platform.feature (key, kind, unit, enforcement, data_plane_key, desc
   -- D3-3: مدت نگهداری شرکت آزمایشی انتقال داده؛ تنظیم پلتفرم (platform_setting) که با hkstate/1 به سلول می‌رسد
   -- (60: migration.rehearsal_retention)؛ مبنای قیمت نیست و در هیچ مؤلفهٔ قیمت یا شمارش صورتحساب نمی‌آید
   ('migration.rehearsal.retention_days', 'limit', 'days', 'data_plane', 'migration.rehearsal.retention_days', 'مدت نگهداری شرکت آزمایشی انتقال داده (روز؛ D3-3)', '2026.11.0'),
+  -- D4-4: حداکثر ساعت کار صندوق بدون اینترنت؛ تنظیم پلتفرم (platform_setting) که با hkstate/1 به core.tenant_entitlement سلول و
+  -- سقف و پیش‌فرض تنظیم pos.offline.max_hours (setting_def.platform_cap_key) می‌رسد؛ مستأجر فقط سخت‌گیرانه‌تر (کمتر)
+  ('pos.offline.max_hours',      'limit', 'hours',     'data_plane',    'pos.offline.max_hours', 'حداکثر ساعت کار صندوق بدون اینترنت از شروع نشست آفلاین (D4-4)', '2026.11.0'),
   ('meter.inquiry_calls',        'meter', 'calls',     'both',          'credit.inquiry_calls', 'استعلام پولی', '2026.11.0'),
   ('meter.invoices_issued',      'meter', 'count',     'control_plane', NULL,                   'فاکتور صادره (مصرف)', '2026.11.0'),
   ('meter.moadian_sent',         'meter', 'count',     'control_plane', NULL,                   'ارسال به مؤدیان', '2026.11.0'),
@@ -7075,10 +7151,15 @@ ALTER TABLE platform.feature DROP CONSTRAINT IF EXISTS feature_data_plane_key_co
 ALTER TABLE platform.feature ADD CONSTRAINT feature_data_plane_key_core_shape
   CHECK (data_plane_key ~ '^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$');
 UPDATE platform.feature SET billable = false
- WHERE key IN ('migration.rehearsal.retention_days', 'meter.sms_security_parts') AND billable;
+ WHERE key IN ('migration.rehearsal.retention_days', 'meter.sms_security_parts', 'pos.offline.max_hours') AND billable;
 -- مقدار سراسری پیش‌فرض: ۳۰ روز (بازهٔ ۱..۳۶۵ همان بستن migration.rehearsal_retention در 60)
 INSERT INTO platform.platform_setting (feature_key, limit_value, min_value, max_value, description)
 VALUES ('migration.rehearsal.retention_days', 30, 1, 365, 'شرکت آزمایشی انتقال داده پس از این چند روز از ساخت خودکار پاک می‌شود (D3-3)')
+ON CONFLICT (feature_key) DO NOTHING;
+-- D4-4: پیش‌فرض ۷۲ ساعت؛ بازهٔ امن ۱..۱۶۸ (حداکثر یک هفته؛ مرز فقط با migration). صاحب پلتفرم عدد را از صفحهٔ «تنظیمات پلتفرم»
+-- (مجوز platform.settings.manage) و برای یک مستأجر با جایگزین set در همان بازه تغییر می‌دهد؛ هر تغییر ممیزی و حالت مطلوب همه بازسازی می‌شود.
+INSERT INTO platform.platform_setting (feature_key, limit_value, min_value, max_value, description)
+VALUES ('pos.offline.max_hours', 72, 1, 168, 'حداکثر ساعت فروش صندوق بدون اینترنت از شروع نشست آفلاین؛ مستأجر فقط کمتر می‌تواند تنظیم کند (D4-4)')
 ON CONFLICT (feature_key) DO NOTHING;
 
 -- پرچم سراسری دستیار (ops_kill_switch؛ اهداف cell/plan/tenant). جدول feature_flag کاتالوگ کدی نیست؛ این فقط بذر اولیه است

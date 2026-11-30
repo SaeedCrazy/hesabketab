@@ -49,13 +49,13 @@
    - «پذیرفته» یعنی ذخیرهٔ ماندگار. نتیجهٔ پردازش جداگانه و به ترتیب `device_seq` ثبت می‌شود. صف «نیازمند بررسی» مسدودکننده نیست.
    - سرور تنها مرجع دفتر کل است. واقعیت‌های فروش آفلاین هرگز دور ریخته نمی‌شوند. اختلاف قیمت، موجودی منفی، دورهٔ بسته و سقف اعتبار علامت می‌خورند یا به صف بررسی می‌روند.
 10. **سقف آفلاین و مهلت مؤدیان:**
-    - سقف آفلاین پیش‌فرض ۷۲ ساعت از شروع نشست آفلاین است، به‌اضافهٔ سقف مبلغ و نسیه. این‌ها روی دستگاه اجبار و به سرور گزارش می‌شوند.
+    - سقف ساعت کار بی‌اینترنت را **صاحب پلتفرم** تعیین می‌کند (تصمیم مالک D4-4): پیش‌فرض ۷۲ ساعت از شروع نشست آفلاین، بازهٔ امن ۱ تا ۱۶۸ ساعت، قابل تغییر از پنل مالک برای همه و برای یک مستأجر. مستأجر، شعبه و پایانه فقط سخت‌گیرانه‌تر (کمتر) تنظیم می‌کنند. سقف در «اجازهٔ آفلاین» امضاشده (`pos.offline_lease`) به دستگاه می‌رسد؛ دستگاه با رسیدن به آن فروش تازه را تا همگام‌سازی موفق مسدود می‌کند و سرور هنگام همگام‌سازی گذر را علامت می‌زند و ممیزی می‌کند (D-T24). سقف مبلغ و نسیه هم روی دستگاه اجبار و به سرور گزارش می‌شوند.
     - مهلت ۷ روزهٔ مؤدیان پارامتر قواعد است. هشدار پیش از روز ششم هم روی دستگاه و هم در سرور (برای دستگاه همگام‌نشده) داده می‌شود.
     - مستأجر فقط‌خواندنی یا معلق (RV-X2-09): فروش آفلاینی که پیش از `core.tenant.status_since` رخ داده همگام، ثبت و به مؤدیان فرستاده می‌شود؛ فرمان دیرتر تا بازگشت به `active` در review می‌ماند (D-T37).
 11. **دور سوم تصمیم‌های مالک:** تسعیر ارز در v1 (D3-4؛ D-T38)، سرفصل کامل و توقف پیشاپیش هر عملیات با «کار راه‌اندازی» (D3-7؛ D-T39)، شمارهٔ رسید = شمارهٔ فاکتور (D3-6؛ D-T35)، صندوق فعال ممنوع در شرکت آزمایشی انتقال داده (D3-3)، و توقف پیامک غیرامنیتی با پایان اعتبار (D3-5؛ §۵-۱۲).
 
 **اندازه:**
-- **SQL:** ۷۱ جدول (۶۴ مستأجری و ۷ کاتالوگ)، ۲ جدول مرجع `ref`، ۸۹ تابع، ۱۹۶ تریگر (۱۷۷ تریگر خود بخش با تریگرهای قید deferred، به‌اضافهٔ ۱۹ نگهبان دستیار `"0_actor_via_guard"`؛ بی ۶۴ حصار نوشتن core) و ۵ ویو؛ دو مدل چاپ و سه قالب در `core.print_model`.
+- **SQL:** ۷۲ جدول (۶۵ مستأجری و ۷ کاتالوگ؛ با `pos.offline_lease`، D4-4)، ۲ جدول مرجع `ref`، ۹۲ تابع، ۲۰۰ تریگر (۱۸۱ تریگر خود بخش با تریگرهای قید deferred، به‌اضافهٔ ۱۹ نگهبان دستیار `"0_actor_via_guard"`؛ بی ۶۵ حصار نوشتن core) و ۶ ویو؛ دو مدل چاپ و سه قالب در `core.print_model`.
 - **ناوردایی‌ها:** ۱۰۸ ناوردایی شماره‌دار: ۸۶ با سد پایگاه داده‌ای و آزمون SQL سبز، یکی با `core.security_lint()`، و ۲۱ سرویسی، کلاینتی یا CI.
 - **آزمون پایگاه داده:** ۵۸۱ ادعا در ۳۸ گروه (T00 تا T24 و T30 تا T41، با همروندی واقعی دو نشستی در T34). هر کد خطای `HK_*` این فایل (۱۳۶ کد) دست‌کم یک آزمون منفی با الگوی دقیق دارد. آزمون روی PostgreSQL 18.7 در زنجیرهٔ مستقل و روی کپی پایگاه یکپارچه (`INTEGRATED_TESTS=1`) سبز است و گام جهش هارنس (`mutation:treasury_pos`) هر ۲۱۱ محل raise را می‌کشد (§۹-۱).
 
@@ -394,11 +394,13 @@
   - **رد امنیتی:** فقط این موارد رد می‌شوند: امضای نامعتبر، فرمان پس از ابطال دستگاه، و بازپرداخت کارتی آفلاین.
 - **مرجع:** [۰۷ §۲-۶-۲ بند ۱ و ۴](../research/07-saas-onprem-platform.md#۲-۶-۲-طرح-پیشنهادی-همگامسازی-حسابکتاب)، [۰۶ §۷-۴](../research/06-feature-benchmark.md#۷-۴-pos-آفلاینمحور)
 
-### D-T24 — سقف آفلاین از شروع نشست آفلاین؛ اجرا روی دستگاه، گزارش به سرور
+### D-T24 — سقف آفلاین از شروع نشست آفلاین؛ عدد صاحب پلتفرم؛ اجرا روی دستگاه، سنجش و ممیزی در سرور (تصمیم مالک D4-4)
 - **تصمیم:**
-  - **پیش‌فرض‌ها:** `pos.offline.max_hours = 72` از شروع نشست آفلاین، نه از زمان هر فروش. سقف مبلغ (`max_amount`) و سقف نسیه (`max_credit_amount`) هم وجود دارند. هر سه در سطوح مستأجر، شرکت و شعبه تنظیم‌پذیرند و پایانه می‌تواند `offline_policy` خودش را داشته باشد.
-  - **روی دستگاه:** با رسیدن به سقف، فروش تازه **روی دستگاه** مسدود می‌شود. این عملیات در حالت آفلاین ممنوع‌اند: بازپرداخت کارتی، تغییر قیمت پایه و تعریف مشتری اعتباری تازه.
-  - **در سرور:** نشست با فرمان‌های `offline.session_started/ended` در `pos.offline_session` ثبت می‌شود. سرور مجموع‌ها را بازمی‌شمارد و `limit_exceeded` را علامت می‌زند. فروش را رد نمی‌کند (D-T23).
+  - **عدد صاحب پلتفرم (D4-4، Q-T6 بسته):** حداکثر ساعت کار بی‌اینترنت، از شروع نشست آفلاین و نه از زمان هر فروش، **تنظیم پلتفرم** `pos.offline.max_hours` است: پیش‌فرض ۷۲ ساعت، بازهٔ امن ۱..۱۶۸ (حداکثر یک هفته؛ مرز فقط با migration)، قابل تغییر از صفحهٔ «تنظیمات پلتفرم» پنل مالک برای همه و با جایگزین مستأجر (فقط `set` در همان بازه) برای یک مستأجر (۰۹ D-P09، `platform_setting`). هر تغییر در ممیزی پلتفرم با کارمند، مقدار قبلی و تازه ثبت می‌شود.
+  - **تحویل به سلول:** عدد با حق استفادهٔ `pos.offline.max_hours` در سند امضاشدهٔ `hkstate/1` به `core.tenant_entitlement` می‌رسد (ممیزی مستأجر با قبلی و تازه؛ ۰۲ §۵.۲۱). تنظیم مستأجر `pos.offline.max_hours` (`setting_def.platform_cap_key`) آن را هم پیش‌فرض و هم سقف می‌داند: مستأجر، شرکت و شعبه فقط کمتر (`HK_SETTING_ABOVE_PLATFORM_CAP`)، و سقفِ بعداً پایین‌آمده مقدار بالاتر قبلی را هنگام خواندن می‌بُرد. پایانه می‌تواند `offline_policy.max_hours` سخت‌گیرانه‌تر داشته باشد (`HK_POS_OFFLINE_POLICY`). سقف مبلغ (`max_amount`) و سقف نسیه (`max_credit_amount`) تنظیم مستأجرند.
+  - **اجازهٔ آفلاین امضاشده:** سرور در bootstrap و پس از هر همگام‌سازی موفق `pos.offline_lease` صادر می‌کند؛ `max_hours` آن را خود پایگاه داده حساب می‌کند (`pos.offline_cap_hours`: کمینهٔ سقف پلتفرم، تنظیم سخت‌گیرانه‌تر و سیاست پایانه) و سقف پلتفرم همان لحظه را نگه می‌دارد. اجازه در پاسخ امضاشدهٔ سلول به دستگاه می‌رسد.
+  - **روی دستگاه:** نشست آفلاین زیر آخرین اجازهٔ دریافتی آغاز می‌شود. با رسیدن به `started_at + max_hours`، فروش تازه **روی دستگاه** مسدود می‌شود تا یک همگام‌سازی موفق (که اجازهٔ تازه می‌دهد). این عملیات در حالت آفلاین ممنوع‌اند: بازپرداخت کارتی، تغییر قیمت پایه و تعریف مشتری اعتباری تازه.
+  - **در سرور (هنگام همگام‌سازی):** نشست با فرمان‌های `offline.session_started/ended` در `pos.offline_session` و با `lease_id` ثبت می‌شود و `max_hours` آن باید همان اجازه باشد (`HK_POS_OFFLINE_LEASE`؛ دستگاه نمی‌تواند سقف بزرگ‌تری گزارش کند). رسید آفلاین مال نشست همان دستگاه و پایانه است. رسیدی که پس از سقف رخ داده رد نمی‌شود (فروش رخ داده؛ D-T23)، ولی تریگر رسید نشست را `limit_exceeded` می‌کند و یک ردیف ممیزی `pos.offline.limit_exceeded` (کنشگر دستگاه، سقف، اجازه، ساعت آفلاین) در همان تراکنش می‌نویسد؛ فهرست رسیدهای پس از سقف `pos.v_offline_cap_breach` است و اعلان مدیر از رویداد برنامه. سرور مجموع‌ها را هم بازمی‌شمارد.
 - **دلیل:** الگوی Square (پژوهش ۰۷ §۲-۶-۱). کارتخوان ایران دستگاه مستقل PSP است، پس ریسک «پرداخت کارتی منقضی» Square اینجا نیست. ریسک اصلی، طولانی شدن عدم ارسال به مؤدیان و حسابرسی است.
 - **مرجع:** [۰۷ §۲-۶-۱](../research/07-saas-onprem-platform.md#۲-۶-۱-شواهد-از-محصولات-و-ابزارها)
 
@@ -693,7 +695,8 @@ erDiagram
 | `pos.command_outcome` | نتیجه. یکی برای هر فرمان؛ ساخت تریگر. ستون‌ها: وضعیت (pending، deferred، applied، review، rejected)، کد خطا (برای review، rejected و deferred اجباری)، جزئیات، `produced` (شناسه‌های ساخته‌شده)، تلاش‌ها، زمان‌ها، حل‌کننده و یادداشت |
 | `pos.device_seq_gap` | بازهٔ از دست رفتهٔ اعلام‌شده (دستگاه از دست رفته یا پاک‌شده)، دلیل ≥ ۱۰ نویسه، اعلام‌کننده |
 | `pos.client_id_alias` | نگاشت شناسهٔ کلاینت به شناسهٔ مرجع (مشتری آفلاین با کد ملی موجود، شخص ادغام‌شده) |
-| `pos.offline_session` | نشست آفلاین گزارش‌شده. ستون‌ها: شروع و پایان (با فرمان)، snapshot سیاست (ساعت، سقف مبلغ و نسیه)، تعداد و جمع فروش و نسیه، `limit_exceeded` |
+| `pos.offline_lease` | اجازهٔ آفلاین (فقط‌افزودنی؛ D4-4): پایانه، دستگاه، `max_hours` (۱..۱۶۸) که پایگاه داده از `pos.offline_cap_hours` می‌سازد (عدد بزرگ‌تر ← `HK_POS_OFFLINE_LEASE`)، سقف پلتفرم همان لحظه (`platform_cap_hours`)، زمان صدور. فقط برای پایانهٔ فعال روی دستگاه خودش |
+| `pos.offline_session` | نشست آفلاین گزارش‌شده. ستون‌ها: شروع و پایان (با فرمان؛ پایان یک‌بار)، `lease_id` و snapshot سیاست (ساعت = همان اجازه، سقف مبلغ و نسیه؛ ثابت)، تعداد و جمع فروش و نسیه، `limit_exceeded` (فقط false → true؛ تریگر رسید). تریگر `offline_session_guard` (`HK_POS_OFFLINE_LEASE`، `HK_POS_OFFLINE_SESSION`) |
 | `pos.sync_stream_version`، `pos.stream_change`، `pos.stream_snapshot` | جریان‌های خواندنی (§۵-۱۹). تغییر با FK به (جریان، دامنه)؛ upsert با payload و delete بدون آن |
 
 ### ۴-۱۰. صندوق: سفارش و رسید
@@ -716,6 +719,9 @@ erDiagram
 | `treasury.v_party_cheque_exposure` | به ازای شخص مؤثر: جمع چک‌های وصول‌نشده و برگشتی. ورودی کنترل اعتبار sales (`credit_includes_uncleared_cheques` بخش ۰۴) |
 | `treasury.v_card_clearing_aging` | تراکنش‌های تسویه‌نشده به تفکیک پایانه و روز |
 | `pos.v_device_sync_health` | سر زنجیره، آخرین دریافت، اختلاف ساعت و شمار pending، review و deferred هر دستگاه |
+| `pos.v_offline_cap_breach` | رسیدهای آفلاینی که پس از سقف ساعت نشست رخ داده‌اند، با ساعت آفلاین (گزارش مدیر و حسابرس؛ D4-4) |
+| `pos.offline_cap_hours(terminal)` | سقف ساعت آفلاین مؤثر پایانه: کمینهٔ `pos.offline.max_hours` مؤثر شعبه (سقف پلتفرم در آن است) و `offline_policy.max_hours` پایانه (D4-4) |
+| `pos.ticket_offline_cap()` | تریگر رسید: رسید نشست دستگاه و پایانهٔ خودش است؛ گذر از سقف ← `limit_exceeded` و ممیزی `pos.offline.limit_exceeded` (D4-4) |
 | `treasury.cheque_holdings(kind, company, as_of)` و چهار تابع `subledger_*` چک | زیردفتر چک برای `ledger.check_control_accounts` |
 | `treasury.subledger_party(company, as_of)` | زیردفتر اشخاص (حساب کنترل، بُعد شخص مؤثر، ارز، ماندهٔ ارزی و پایه در تاریخ) برای `ledger.check_control_accounts` (INV-TRS-18) |
 | `treasury.party_dim(tenant, party)`، `open_item_resolve` | بُعد `party` شخص مؤثر؛ حل حساب کنترل قلم باز از سند مبدأ |
@@ -1471,7 +1477,8 @@ TerminalService.provision(company, branch, device_id, cash_box?, ...):
   4  INSERT pos.terminal (تریگر §۴-۸) ؛ INSERT pos.device_sync_state(last_seq=0, last_hash=genesis(device))
   5  Outbox pos.terminal.provisioned → جریان settings/layout
 bootstrap (GET /pos/sync/bootstrap با توکن دستگاه):
-  terminal config + offline_policy مؤثر (setting_effective + overrides) + نسخهٔ جریان‌ها و نشانی snapshotها
+  terminal config + اجازهٔ آفلاین تازه (INSERT pos.offline_lease؛ max_hours = pos.offline_cap_hours پایانه، شامل سقف پلتفرم D4-4)
+  + سقف مبلغ و نسیهٔ مؤثر (setting_effective + offline_policy) + نسخهٔ جریان‌ها و نشانی snapshotها
   + سری رسید (آخرین شمارهٔ ثبت‌شده در سرور برای بازیابی) + رزرو سریال مالیاتی فعال (range) + زمان سرور
   + اعضای مجاز با PIN verifier آفلاین (از core §۵.۲) ؛ امضاشده با کلید سلول (Ed25519) تا دستگاه دستکاری را تشخیص دهد
   + آمادگی نگاشت: treasury.flow_setup_tasks(company, ['pos.ticket','pos.shift_close']) ← اگر خالی نیست، صندوق «کار راه‌اندازی»
@@ -1526,7 +1533,8 @@ SyncIngestService.push (یک تراکنش؛ route pos.sync.push در فهرست 
        seq > head+1 → توقف: پاسخ gap {expected_seq: head+1} (دستگاه از آن seq دوباره می‌فرستد)
        INSERT device_command (تریگرها: بدنه، hash، زنجیره، دستگاه) ← outcome 'pending' با تریگر
   4  enqueue job pos.sync.process_device (dedupe/concurrency_key = device_id)
-  5  202 { accepted_through_seq, duplicates[], gap, server_time, clock_offset_ms }
+  5  202 { accepted_through_seq, duplicates[], gap, server_time, clock_offset_ms, offline_lease }
+     offline_lease: پس از هر push موفق اجازهٔ آفلاین تازه (pos.offline_lease با سقف مؤثر همان لحظه؛ D4-4) در پاسخ امضاشده
 ```
 
 **تأیید دومرحله‌ای:**
@@ -1580,7 +1588,7 @@ loop:
 | `kitchen.sent` | order_id، line_ids[]، course_no، station_id | سطرها sent می‌شوند. چاپ محلی است و فرمان فقط ثبت است |
 | `card.payment_started` / `card.payment_resolved` | sale_ref، amount، card_terminal_id / result، rrn، stan، masked_pan | ممیزی حل unknown (INV-DEV-01) |
 | `customer.created` | client_id، party fields | `PartyService.create(id=client_id)`. کد ملی تکراری → `client_id_alias(duplicate_national_id)` |
-| `offline.session_started` / `ended` | session_id، started_at، policy snapshot / ended_at، totals | `pos.offline_session` و `limit_exceeded` |
+| `offline.session_started` / `ended` | session_id، started_at، `lease_id`، policy snapshot (`max_hours` = همان اجازه) / ended_at، totals | `pos.offline_session` (`HK_POS_OFFLINE_LEASE` اگر سقف ≠ اجازه) و `limit_exceeded` |
 | `receipt.number_voided` | value، reason | `core.number_void` روی سری دستگاه |
 | `tax.serial_voided` | memory_ref، serial، reason | `TaxOfflineService.void_serial` (مالک tax) |
 | `device.clock_report` | device_now، ntp_offset_ms | ثبت در وضعیت همگام‌سازی |
@@ -1608,7 +1616,8 @@ loop:
 | کالای سریالی بی‌سریال یا سریال تکراری | بررسی | `review: pos.sale.serial_conflict` (سریال در `ticket_line_tracking`؛ تکرار را inventory در `post_from_pos` می‌گیرد) |
 | بازپرداخت کارتی (نباید آفلاین ساخته شود) | رد | `rejected: pos.refund.card_offline` (CHECK هم مانع است) |
 | اختلاف ساعت بیش از حد، یا taxid با `indatim` آینده | بررسی برای بخش مالیاتی؛ فروش ذخیره | `review: pos.sync.clock_skew` |
-| سقف آفلاین (ساعت، مبلغ یا نسیه) شکسته | پذیرش با پرچم نشست | applied + `limit_exceeded` + اعلان مدیر |
+| سقف آفلاین (ساعت، مبلغ یا نسیه) شکسته | پذیرش با پرچم نشست؛ گذر ساعت را خود پایگاه داده با تریگر رسید علامت می‌زند و ممیزی می‌کند (D4-4) | applied + `limit_exceeded` + ممیزی `pos.offline.limit_exceeded` (یک بار برای هر نشست) + اعلان مدیر؛ فهرست در `pos.v_offline_cap_breach` |
+| نشست آفلاین با سقفی جز اجازهٔ خودش، یا رسید آفلاینی که مال نشست دستگاه و پایانهٔ دیگر است یا پیش از شروع نشست رخ داده | بررسی (دستکاری یا باگ دستگاه؛ داده می‌ماند) | `review: pos.offline.lease_mismatch` / `pos.offline.session_mismatch` (سد DB `HK_POS_OFFLINE_LEASE` / `HK_POS_OFFLINE_SESSION`) |
 | شیفت بسته‌شده در سرور پیش از رسیدن فروش (`force_close`) | پذیرش در همان شیفت. اختلاف شمارش دوباره محاسبه و تعدیل جدا ثبت می‌شود | applied + `pos.shift.late_ticket` |
 | شمارهٔ رسید تکراری (دستگاه بازگردانی‌شده) | رد ساختاری (یکتایی) → بررسی | `review: pos.ticket.duplicate_number` |
 | شمارهٔ رسید نه از سری همان دستگاه، یا متن آن ≠ شمارهٔ ثبت‌شده | رد ساختاری → بررسی (D3-6) | `review: pos.ticket.number_invalid` (سد DB `HK_POS_TICKET_NUMBER`) |
@@ -1619,12 +1628,16 @@ loop:
 
 ### ۵-۱۸. سقف آفلاین، ساعت، مهلت مؤدیان
 
+**سقف ساعت (تصمیم مالک D4-4):** عدد صاحب پلتفرم (پیش‌فرض ۷۲، بازهٔ ۱..۱۶۸) با `hkstate/1` به سلول می‌رسد و پیش‌فرض و سقف تنظیم `pos.offline.max_hours` است؛ مستأجر، شعبه و پایانه فقط کمتر. سرور آن را در اجازهٔ آفلاین (`pos.offline_lease`) به دستگاه می‌دهد: در bootstrap و در پاسخ هر push موفق. دستگاه همیشه آخرین اجازهٔ دریافتی را نگه می‌دارد.
+
 **روی دستگاه** (`packages/sync` + منطق صندوق):
 
 ```
-on connectivity lost: offline_session(started_at = now_corrected) + command offline.session_started
+on connectivity lost: offline_session(started_at = now_corrected, lease_id = last_lease.id, max_hours = last_lease.max_hours)
+                      + command offline.session_started
 before each sale:
-  hours = (now − session.started_at) ; if hours ≥ policy.max_hours → block «حداکثر زمان آفلاین؛ اتصال برقرار کنید»
+  hours = (now − session.started_at) ; if hours ≥ session.max_hours → block «حداکثر زمان کار بدون اینترنت؛ اتصال برقرار کنید»
+     (مسدود تا یک push موفق که اجازهٔ تازه بدهد؛ راه‌اندازی دوباره یا تغییر ساعت دستگاه آن را باز نمی‌کند: ساعت با offset اصلاح می‌شود)
   if policy.max_amount > 0 and session.sales_amount + total > max_amount → block
   if payment.on_account and session.credit_amount + amount > policy.max_credit_amount → block
   oldest unsent tax invoice age ≥ deadline_days(rules) − warn_before_deadline_h → banner مسدودکننده (قابل تأیید مدیر با PIN)
@@ -1636,6 +1649,8 @@ on reconnect: push → offline.session_ended(totals)
 - `clock_offset_ms` از پاسخ push و از `GET /pos/sync/time` (هر ۱۵ دقیقه) گرفته می‌شود.
 - `now_corrected = Date.now() + offset` است.
 - اگر |offset| > آستانه باشد، taxid آفلاین متوقف می‌شود و فقط «رسید موقت غیرمالیاتی» صادر می‌شود. این رسید بعد از اتصال صورتحساب الکترونیکی می‌گیرد: بخش مالیات صورتحساب را با زمان سرور می‌سازد.
+
+**سرور هنگام همگام‌سازی (D4-4):** درج `pos.offline_session` بی اجازهٔ همان دستگاه و پایانه یا با `max_hours` ≠ اجازه رد می‌شود (`HK_POS_OFFLINE_LEASE` ← review). رسید آفلاین فقط در نشست همان دستگاه و پایانه و پس از شروع آن (`HK_POS_OFFLINE_SESSION`). رسید پس از `started_at + max_hours` پذیرفته می‌شود (D-T23)، ولی تریگر `pos.ticket_offline_cap` در همان تراکنش نشست را `limit_exceeded` (برگشت‌ناپذیر) و یک ردیف ممیزی `pos.offline.limit_exceeded` می‌نویسد؛ این در مستأجر `read_only`/`suspended` هم کار می‌کند (دستور تریگری از حصار نوشتن می‌گذرد). فهرست: `pos.v_offline_cap_breach`.
 
 **سرور** (job ساعتی `pos.tax.deadline_watch`): برای هر پایانه با `tax_mode ∈ {device_memory, reserved_range}`، اگر `now − last_cmd_received_at ≥ deadline − warn` باشد، اعلان اجباری `pos.tax_deadline` به مدیر شعبه و مالک فرستاده می‌شود: «صندوق X بیش از N روز همگام نشده است».
 
@@ -1720,6 +1735,14 @@ class SalesInvoiceService(Protocol):                   # بخش ۰۵ (§۵-۳ آ
 - در بستن شیفت (§۵-۲۲)، `post_shift_batch` یک سند تجمیعی فروش و مالیات برای شیفت می‌سازد. treasury هم یک رسید تجمیعی به ازای ابزار می‌سازد (نقد کشو و کارت هر پایانهٔ کارتخوان)، با `origin='pos'` و `origin_ref = shift_id` (شناسه‌های UUIDv7 رسید و شیفت هرگز برخورد نمی‌کنند، پس یکتایی `(origin, origin_ref)` همچنان یک سند زنده برای هر مبدأ را تضمین می‌کند).
 - رسیدهای نسیه و مشتری نام‌دار همیشه per_ticket (`per_document`) ثبت می‌شوند، چون قلم باز لازم دارند.
 - سری عطف دفتر کل در این مد چند ده برابر کمتر مصرف می‌شود (C-L16 بخش ۰۳). مرز شیفت با شمارش نقد هم‌خوان است، پس کسری و اضافه و فروش نقدی همان شیفت در یک بازه می‌نشینند.
+
+### ۵-۲۰-ب. فروش امانی در صندوق (تصمیم مالک D4-3؛ مالک طراحی ۰۵ §۵-۱۸)
+
+- **دستگاه مالکیت را فقط وقتی می‌نویسد که قطعی است.** جریان کاتالوگ (`catalog.*`) پذیرش امانی هر variant (`consignment_policy`) و جریان تازهٔ `inventory.consignment_agreement.*` (مشترک `pos.sync_streams`) قرارداد حق‌العملی زنده و `moadian_contract_uid` آن را به دستگاه می‌برند. برای variant «فقط امانی» زیر قرارداد حق‌العملی (۰۵ تضمین می‌کند حداکثر یکی است) دستگاه `pos.ticket_line.consignment_agreement_id` را پر و شناسهٔ قرارداد را روی سطر صورتحساب مؤدیان دستگاه درج می‌کند ⚠ (۰۷ Q-CMP-23). برای بقیه (variant مختلط یا خرید-فروش) دستگاه هیچ مالکیتی نمی‌نویسد.
+- **تخصیص در سرور، هنگام ثبت رسید** (`post_from_pos` → `SalesInvoiceService`): `inventory.consignment_allocate` با ترتیب تنظیم `inventory.consignment.consume_order` شعبهٔ پایانه (پیش‌فرض اول کالای خود فروشگاه)؛ حرکت آفلاین با قرارداد روی سطر فاکتور صندوق (`pos_ticket_line_id`) می‌نشیند و `pos.ticket_link_check` برابری مالکیت اعلام‌شدهٔ سطر رسید با سطر فاکتور را در commit می‌سنجد (`HK_POS_TICKET_CONSIGN_LINK`؛ آزمون T39b، 99 C9). پس «مالکیت کالای مصرف‌شدهٔ هر رسید» = حرکت‌های سطر فاکتور صندوق همان سطر رسید (پرس‌وجوی گزارش: `pos.ticket_line` ← `sales.invoice_line.pos_ticket_line_id` ← `inventory.stock_move.consignment_agreement_id`).
+- **قاعدهٔ آفلاین (INV-INV-16، بی‌تغییر):** رسید آفلاین هرگز رد نمی‌شود. مازاد بر موجودی امانی variant مختلط به کالای خود فروشگاه می‌رود (استثنای منفی عادی)؛ مازاد variant «فقط امانی» روی قرارداد خودش منفی می‌شود و استثنای `negative_stock` با شناسهٔ قرارداد می‌سازد (۰۵ INV-CSG-02). variant «فقط امانی» بی هیچ قرارداد زنده (پیکربندی ناقص) رسید را در `review` نگه می‌دارد تا مدیر قرارداد را فعال کند. حرکت آفلاین از نگهبان‌های وضعیت قرارداد و سطر معاف است (بازبینی امانی ۰۵، CSG-AT-04/FLOW-03/FLOW-07): فروش یا مرجوعی آفلاینی که پس از تعلیق یا بستن قرارداد یا غیرفعال‌شدن سطرش به سرور می‌رسد همان مالکیت را می‌گیرد و رد نمی‌شود. مازاد آفلاین variant مختلط که بعداً معلوم شود مال امانت‌گذار بوده با سند reclass `in` (۰۵ §۵-۱۸-د) از کالای خود فروشگاه به امانت‌گذار منتقل می‌شود (CSG-AT-13).
+- **مرجوعی و تعویض دو-رسیدی (D-C27):** رسید مرجوعی با `consignment_return_allocate` به همان مالکیت‌های سطر فروش اصلی برمی‌گردد (عکس ترتیب مصرف؛ کالای سریالی بر پایهٔ مالکیت حرکت فروش همان سریال، نه مقدار — D4R-DB-02، `HK_INV_CONSIGN_SERIAL_OWNER`) و رسید فروش تعویض تخصیص تازه می‌گیرد؛ مرجوعی پس از بستن قرارداد هم پذیرفته است و ردیف تعهد آن در تسویهٔ بعدی (حتی تسویهٔ اعتباری) می‌آید؛ تعهد امانی هر دو را ۰۵ می‌سازد. فروش امانی در دستهٔ GL صندوق (`gl_mode='batched'`) همان سند موجودی دسته را با تعهد امانی دارد.
+- **پرداخت به امانت‌گذار** پرداخت عادی تأمین‌کننده در treasury روی قلم باز صورت‌حساب تسویه (`party_role='supplier'`) است؛ تهاتر فاکتور حق‌العمل با `allocation` نوع `offset`. هیچ نوع سند پول تازه‌ای افزوده نشد.
 
 ### ۵-۲۱. رستوران
 
@@ -1866,6 +1889,9 @@ BusinessDayService.close: همهٔ شیفت‌ها بسته (تریگر؛ باز
 | `HK_POS_TENANT_READ_ONLY` (RV-X2-09) | (پردازش فرمان) outcome `review` با `pos.tenant_read_only` | — |
 | `HK_TENANT_READ_ONLY` (حصار نوشتن core؛ 25006) | `core.tenant.read_only` (۴۰۹) یا برای push در exporting و archived `core.tenant.locked` | 409 / 423 |
 | `HK_POS_TERMINAL_REHEARSAL` (D3-3) | `pos.terminal.rehearsal_company` | 422 |
+| `HK_POS_OFFLINE_POLICY` (D4-4) | `pos.terminal.offline_policy_above_cap` | 422 |
+| `HK_SETTING_ABOVE_PLATFORM_CAP` (از core؛ D4-4) | `core.validation.failed` با `errors[].field = value` (بیش از سقف پلتفرم) | 422 |
+| `HK_POS_OFFLINE_LEASE` / `HK_POS_OFFLINE_SESSION` (D4-4) | صدور اجازه در سرویس: `core.internal.invariant`؛ پردازش فرمان: outcome `review` با `pos.offline.lease_mismatch` / `pos.offline.session_mismatch` | 500 / — |
 | `HK_APPROVAL_NOT_FOUND` / `HK_APPROVAL_REQUIRED` (از core؛ RV-CORE-26) | `core.approval.not_found` / `core.approval.required` | 409 |
 | `HK_CORE_ACTOR_VIA` (از core؛ نگهبان دستیار) | `core.internal.invariant` (باگ سرویس: مسیر ثبت در تراکنش دستیار) | 500 |
 | شکاف نگاشت پیش از عملیات (`treasury.flow_setup_tasks`؛ D3-7) | `ledger.mapping.setup_required` با فهرست کار راه‌اندازی | 409 |
@@ -1896,7 +1922,7 @@ BusinessDayService.close: همهٔ شیفت‌ها بسته (تریگر؛ باز
 | `treasury.recon.date_window_days` | int ۳ | tenant، company |
 | `treasury.card.settlement_window_days` / `clearing_alert_days` | int ۳ / ۵ | tenant، company |
 | `treasury.gateway.inquiry_after_min` | int ۱۵ | tenant |
-| `pos.offline.max_hours` | int ۷۲ (۱..۷۲۰) | tenant، company، branch |
+| `pos.offline.max_hours` | int؛ پیش‌فرض و سقف = تنظیم پلتفرم با همین کلید (پیش‌فرض ۷۲؛ D4-4)؛ ۱..۱۶۸؛ فقط کمتر از سقف پلتفرم (`platform_cap_key`) | tenant، company، branch (+ `offline_policy.max_hours` پایانه، فقط کمتر) |
 | `pos.offline.max_amount` / `max_credit_amount` | decimal "0" (= بی‌سقف) | tenant، company، branch |
 | `pos.offline.negative_stock` | enum `allow_warn`، `review` | tenant، company، branch |
 | `pos.offline.price_variance_pct` | decimal "0" (هر اختلاف گزارش) | tenant، company |
@@ -2181,6 +2207,7 @@ BusinessDayService.close: همهٔ شیفت‌ها بسته (تریگر؛ باز
 | **INV-POS-19** | شمارهٔ رسید همان شمارهٔ قانونی فاکتور است: روی سری `pos.ticket` «دستگاهی» و پیشونددار همان دستگاه و شرکت، برای همین رسید و با همان متن ثبت شده است؛ فاکتور صندوقی که رسید به آن ثبت می‌شود همان `number_issued_id` و `pos_ticket_id` = رسید و همان سند مؤدیان را دارد و `posted` است؛ رسید خزانهٔ پیوسته سند ثبت‌شده با `origin='pos'` همین رسید یا شیفتش است (D3-6، CR-C18) | تریگر `ticket_guard` (`HK_POS_TICKET_NUMBER`)؛ قید deferred `ticket_link_check` (`HK_POS_TICKET_SALES_LINK`، `HK_POS_TICKET_RECEIPT_LINK`)؛ CHECK و تریگر ۰۵ (`HK_COMMERCE_NUMBER_LINK`)؛ CHECK پیشوند core | `T39 D3-6 printed receipt number equals the legal number issued to the ticket`، `… a device number issued to another document cannot be reused by a ticket`، `T39 CR-C18 a ticket cannot be posted to an invoice that does not exist`، `T39 D3-6 the POS invoice carries the receipt number (same number_issued_id)`، `T39 CR-C18 a ticket is posted only to a posted invoice`، `… the ticket Moadian document is the one of its invoice`، `… a ticket links only a treasury document of origin pos`؛ 99 C4 |
 | **INV-POS-20** | تعویض دو رسید است (مرجوعی سپس فروش) با `exchange_ref` مشترک؛ `exchange_credit` فقط در تعویض، منفی در مرجوعی و مثبت در فروش، و فروش دقیقاً اعتبار مرجوعیِ همان دستگاه و مشتری را با دنبالهٔ بزرگ‌تر مصرف می‌کند؛ هر تعویض حداکثر یک مرجوعی و یک فروش دارد (CR-C18، RV-X2-04) | قید deferred `ticket_check` (`HK_POS_EXCHANGE`)؛ CHECK نوع رسید؛ ایندکس یکتای `ticket_exchange_uq` | `T39 RV-X2-04 an exchange return settles through exchange_credit`، `… the sale uses exactly the credit of its return (net settlement)`، `… an exchange is two tickets, each with its own legal number`، `… one return and one sale per exchange` |
 | **INV-POS-21** | شرکت آزمایشی تمرین انتقال داده پایانهٔ صندوق فعال ندارد (D3-3، D3-6) | تریگر `terminal_guard` (`HK_POS_TERMINAL_REHEARSAL`) | `T39 D3-3 a migration rehearsal company never runs an active POS terminal` |
+| **INV-POS-22** | فروش امانی (D4-3): مالکیت اعلام‌شدهٔ سطر رسید (فقط variant «فقط امانی» حق‌العملی) همان قرارداد سطر فاکتور صندوق همان سطر است؛ تخصیص بقیه در سرور و روی حرکت‌های فاکتور (۰۵ INV-CSG-06) | `pos.ticket_link_check` (`HK_POS_TICKET_CONSIGN_LINK`؛ خواندن پویای sales)، FK 99 `fk_ticket_line__inventory_consignment_agreement` | T39b؛ 99 C9 |
 | **INV-POS-15** | پایانه‌ای با صورتحساب مالیاتی ارسال‌نشده، پیش از گذشتن `مهلت − warn_before_deadline_h`، روی دستگاه بنر مسدودکننده و در سرور اعلان اجباری مدیر دارد. مهلت فقط از پارامتر تاریخ‌دار قواعد خوانده می‌شود | دستگاه + job `pos.tax.deadline_watch` | `packages/pos-core/test/offline-limits.test.ts::deadline_banner`، `tests/integration/pos/test_tax_deadline_watch.py::test_alert_before_deadline`، `::test_reads_rule_param` |
 
 ### ۷-۶. همگام‌سازی (SYNC) و لبه (EDGE)
@@ -2199,7 +2226,7 @@ BusinessDayService.close: همهٔ شیفت‌ها بسته (تریگر؛ باز
 | **INV-SYNC-10** | هیچ فرمانی پیش از سنجش امضا با کلید عمومی دستگاه (Ed25519 یا ECDSA P-256 خام ۶۴ بایتی) ذخیره نمی‌شود. امضای نامعتبر، `cmd_id` تکراری با hash دیگر، یا fork دسته را رد و دستگاه را قرنطینه می‌کند | سرویس `SyncIngestService.push` | `tests/unit/pos/test_sync_ingest.py::test_bad_signature_rejects_batch`، `::test_cmd_conflict_quarantines`، `::test_fork_quarantines`، `::test_p256_and_ed25519_vectors` |
 | **INV-SYNC-11** | پاسخ ۲۰۲ و `accepted_through_seq` فقط پس از commit فرمان‌ها برمی‌گردد. دستگاه فقط تا همان seq را acked می‌کند. تکرار همان دسته همان پاسخ را می‌دهد | سرویس + idempotency (بخش ۰۱ INV-DEV-04) | `tests/integration/pos/test_sync_durability.py::test_crash_before_commit_no_ack`، `::test_replay_same_batch_same_response` |
 | **INV-SYNC-12** | کانونی‌سازی JCS و hash در TypeScript، پایتون و SQL روی بردارهای طلایی یکسان است (اعداد مبلغ رشته‌اند) | بردار مشترک `pos_envelope_vectors_v1.json` | `packages/sync/test/envelope.vectors.test.ts`، `tests/unit/pos/test_envelope.py::test_vectors`، `tests/db/test_envelope_vectors.py` |
-| **INV-SYNC-13** | در نشست آفلاین، فروش پس از `max_hours` یا با گذر از سقف مبلغ یا نسیه روی دستگاه مسدود است. سرور نشستِ گذرکرده را `limit_exceeded` علامت می‌زند و اعلان می‌دهد | دستگاه + `pos.offline_session` | `packages/pos-core/test/offline-limits.test.ts`، `tests/integration/pos/test_offline_session.py::test_limit_exceeded_flagged` |
+| **INV-SYNC-13** | سقف ساعت آفلاین عدد صاحب پلتفرم است (پیش‌فرض ۷۲، ۱..۱۶۸) و مستأجر، شعبه و پایانه فقط کمتر؛ دستگاه با اجازهٔ آفلاینی کار می‌کند که پایگاه داده سقفش را ساخته و نشست دقیقاً همان سقف را دارد. در نشست آفلاین، فروش پس از `max_hours` یا با گذر از سقف مبلغ یا نسیه روی دستگاه تا همگام‌سازی موفق مسدود است. سرور رسید پس از سقف را نگه می‌دارد، نشست را برگشت‌ناپذیر `limit_exceeded` می‌کند و یک ردیف ممیزی می‌نویسد (D4-4) | دستگاه + `setting_value_guard`/`setting_effective` (۰۲)، `pos.offline_lease_guard`، `offline_session_guard`، `ticket_offline_cap`، `terminal_guard` (`HK_SETTING_ABOVE_PLATFORM_CAP`، `HK_POS_OFFLINE_LEASE`، `HK_POS_OFFLINE_SESSION`، `HK_POS_OFFLINE_POLICY`) | `T42 D4-4 …` (۲۵ ادعا: سقف پلتفرم از حالت مطلوب، فقط کمتر برای شعبه و پایانه، سقف اجازه = سقف مؤثر، نشست = اجازه، رسید پیش از نشست، پرچم و ممیزی یک‌باره، فهرست، پرچم برگشت‌ناپذیر، سقف پایین‌آمده در اجازهٔ بعدی)؛ ۰۲ `T31 D4-4 …`؛ ۰۹ `T36 D4-4 …`؛ `packages/pos-core/test/offline-limits.test.ts` (مسدود تا همگام‌سازی موفق)، `tests/integration/pos/test_offline_session.py::test_limit_exceeded_flagged` |
 | **INV-SYNC-14** | فرمان فروش با امضای معتبر هرگز دور ریخته نمی‌شود: نتیجهٔ آن `applied`، `review` یا `deferred` است. `rejected` فقط برای کدهای امنیتی (ابطال دستگاه، امضا) است و داده‌اش در `device_command` می‌ماند | سرویس `SyncProcessService` + جدول سیاست §۵-۱۷ | `tests/property/pos/test_conflict_policy.py::test_signed_sale_never_lost` (hypothesis: SKU، قیمت، موجودی، دوره، اعتبار تصادفی) |
 | **INV-SYNC-15** | پردازش دوباره یا موازی یک فرمان سند تکراری نمی‌سازد (یکتایی `origin`، `cmd_id` رسید، `number_issued_id`) | سرویس + INV-TRS-11 و INV-POS-06 | `tests/property/pos/test_sync_processor_stateful.py::SyncMachine` (hypothesis stateful: push تکراری، crash میان پردازش، دو worker) |
 | **INV-SYNC-16** | در مستأجر `read_only` یا `suspended` فقط push و پردازش فرمان می‌نویسند؛ فرمانی با `occurred_at > core.tenant.status_since` نه رسید می‌سازد، نه ثبت و نه `applied` می‌شود و در review با `pos.tenant_read_only` می‌ماند تا مستأجر `active` شود؛ `exporting` و `archived` حتی push را رد می‌کنند (RV-X2-09) | حصار نوشتن core + فهرست مجاز؛ `pos.assert_tenant_accepts` در `ticket_guard` و `command_outcome_guard` (`HK_POS_TENANT_READ_ONLY`، `HK_SYNC_OUTCOME`) | `T40 RV-X2-09 …` (۱۱ ادعا: حصار بیرون از فهرست، push در read_only، claim کار، رسید و applied پیش از status_since، رد رسید، applied و ثبت پس از آن، requeue فقط پس از active، exporting) |
@@ -2336,13 +2363,14 @@ BusinessDayService.close: همهٔ شیفت‌ها بسته (تریگر؛ باز
   - **T22 (افزوده، RV-TP-24):** زیردفتر چک = GL برای چک برگشتی (1204)، دریافتنی بلندمدت (2501) و پرداختنی بلندمدت و جاری (4103 و 3102 با P7) در چهار تاریخ؛ سند گذار پرداختنی سطر بستانکار نگهداری دارد.
   - **T40 (RV-X2-09):** مستأجر B `read_only`: حصار نوشتن، push، claim کار `pos.command.process`، رسید و applied فرمان پیش از `status_since`، رد رسید، ثبت و applied فرمان پس از آن، review با `pos.tenant_read_only` و requeue فقط پس از `active`، و رد push در `exporting`.
   - **T41 (RV-TP-12، گام `mutation:treasury_pos`):** ۳۶ ادعای منفی که متن پیام همان محل raise را می‌خوانند، نه فقط کد، برای محل‌هایی که لایهٔ دیگری (FK، UNIQUE، GRANT یا محل دیگری با همان کد) پیش‌تر همان خطا را می‌داد: شرکت منبع وجه و ارائه‌دهندهٔ حساب درگاه، ابطال پیش‌نویس و جابه‌جایی سطر سند، تخصیص غیرفعال، حذف شمارش و تنخواه ثبت‌شده، پیوند جبران یک‌بار، برگ تازه، `last_event_seq` تازه، نخستین رویداد، منبع وجه و مقادیر «پس از» گذار، برگ چک تبدیل‌شده، RRN، تسویهٔ کارت، وضعیت آغازین درگاه، سطر صورتحساب و قلم تطبیق، هویت روز کاری و سفارش و سطر آن، شمارندهٔ صورتحساب، رسید ثبت‌شده در درج، همگام‌سازی، نتیجهٔ فرمان، و `stream_change` با postgres (لایهٔ دوم پشت GRANT). همهٔ آماده‌سازی‌ها برمی‌گردند.
+  - **T42 (تصمیم مالک D4-4؛ INV-SYNC-13):** سقف ساعت آفلاین: پیش‌فرض ۷۲ بی سقف پلتفرم؛ سقف پلتفرم از سند امضاشدهٔ حالت مطلوب پیش‌فرض همهٔ پایانه‌ها؛ شعبه و پایانه فقط کمتر (`HK_SETTING_ABOVE_PLATFORM_CAP`، `HK_POS_OFFLINE_POLICY`)؛ اجازهٔ آفلاین با سقف حساب‌شدهٔ پایگاه داده و فقط برای دستگاه پایانه (`HK_POS_OFFLINE_LEASE`)، فقط‌افزودنی؛ نشست دقیقاً با سقف اجازه؛ رسید پیش از نشست رد (`HK_POS_OFFLINE_SESSION`)؛ رسید درون سقف بی‌پرچم؛ رسید پس از سقف پذیرفته با پرچم نشست، یک ردیف ممیزی `pos.offline.limit_exceeded` و فهرست `pos.v_offline_cap_breach`؛ پرچم برگشت‌ناپذیر، سقف و پایان نشست ثابت؛ سقف پایین‌آمدهٔ پلتفرم در اجازهٔ بعدی. همه در زیرتراکنش برگشت‌خورده.
   - **قابل‌حمل بودن (RV-X2-08):** fixture رسید ثبت‌شدهٔ T18 روی کپی یکپارچه، که شناسهٔ فاکتورش ساختگی است، فقط همان یک نوشتن را با `session_replication_role = replica` انجام می‌دهد؛ همهٔ ادعاها دست‌نخورده‌اند.
-- **پوشش:** ۵۸۱ ادعا (۱۴۲ `tp_assert`، ۴۲۵ `tp_expect` و ۱۴ `tp_ok`) در ۳۸ گروه. هر کد خطای `HK_*` فایل (۱۳۶ کد، با دو کد پیش‌شرط `HK_ENCODING` و `HK_PREREQ` در سرآیند) دست‌کم یک آزمون منفی با الگوی دقیق دارد.
+- **پوشش:** ۶۱۰ ادعا (۱۵۶ `tp_assert`، ۴۳۹ `tp_expect` و ۱۵ `tp_ok`)، با T39b (D4-3) و T42 (D4-4). هر کد خطای `HK_*` فایل (۱۴۰ کد، با دو کد پیش‌شرط `HK_ENCODING` و `HK_PREREQ` در سرآیند) دست‌کم یک آزمون منفی با الگوی دقیق دارد.
 - **آزمون جهش (R-QUALITY، RV-TP-12):** هر جهش یک شرط تریگر یا قید را حذف یا تضعیف می‌کند؛ اجرا: پایگاه تازه، اعمال فایل جهش‌یافته، اجرای کامل آزمون.
   - ۵۵ جهش هدفمند بازبین: ۴۶ کشته؛ ۷ بی‌موضوع چون آن کد بازنویسی شد (نسخهٔ بازهدف‌شدهٔ هر ۷ روی کد تازه کشته شد)؛ ۲ هم‌ارز.
   - ۶۲ جهش روی کد تازه یا بازنویسی‌شدهٔ همین دور: همه کشته جز یک هم‌ارز.
   - سه جهش **هم‌ارز** رفتار را عوض نمی‌کنند: `crd_foreign_terminal_ok` (پایانهٔ شرکت دیگر پیش‌تر با FK سه‌ستونی و `card_txn_guard` رد می‌شود و `terminal_id` منجمد است)، `gw_irt_fraction_ok` (`api_amount` ستون عدد صحیح است) و `leaf_void_active` (برگ unused با چک فعال با `cheque_leaf_sync` دست‌نیافتنی است).
-  - گام `mutation:treasury_pos` هارنس (هر `PERFORM core.raise_hk(` با تابع بی‌اثر؛ آشتی دور سوم): ۱۰ محل تازه یا تغییریافتهٔ این دور (`HK_POS_TENANT_READ_ONLY`، `HK_POS_TICKET_NUMBER`، `HK_POS_TICKET_SALES_LINK`، `HK_POS_TICKET_RECEIPT_LINK`، دو `HK_POS_EXCHANGE`، `HK_POS_TERMINAL_REHEARSAL`، `HK_CHQ_JOURNAL_SOURCE`، `HK_SYNC_OUTCOME`، `HK_TRS_FUND_DIMENSION`) همه کشته شدند. اجرای کامل گام پیش از T41، ۳۷ بازماندهٔ پیشین (موجود در HEAD) نشان داد: یکی کد مردهٔ `treasury.freeze_columns` بود (بی تریگر؛ برداشته شد، CR-T12) و ۳۶ محل دیگر را T41 می‌کشد. فهرست مجاز `MUT_ALLOW` برای این بخش خالی است و گام بی‌استثنا سبز است.
+  - گام `mutation:treasury_pos` هارنس (هر `PERFORM core.raise_hk(` با تابع بی‌اثر؛ آشتی دور سوم): ۱۰ محل تازه یا تغییریافتهٔ این دور (`HK_POS_TENANT_READ_ONLY`، `HK_POS_TICKET_NUMBER`، `HK_POS_TICKET_SALES_LINK`، `HK_POS_TICKET_RECEIPT_LINK`، دو `HK_POS_EXCHANGE`، `HK_POS_TERMINAL_REHEARSAL`، `HK_CHQ_JOURNAL_SOURCE`، `HK_SYNC_OUTCOME`، `HK_TRS_FUND_DIMENSION`) همه کشته شدند. اجرای کامل گام پیش از T41، ۳۷ بازماندهٔ پیشین (موجود در HEAD) نشان داد: یکی کد مردهٔ `treasury.freeze_columns` بود (بی تریگر؛ برداشته شد، CR-T12) و ۳۶ محل دیگر را T41 می‌کشد. فهرست مجاز `MUT_ALLOW` برای این بخش خالی است و گام بی‌استثنا سبز است. دور چهارم (D4-3 و D4-4): گام روی ۲۲۰ محل **۲۲۰ از ۲۲۰ کشته**؛ ۸ محل تازهٔ سقف آفلاین (`HK_POS_OFFLINE_POLICY`، سه `HK_POS_OFFLINE_LEASE`، چهار `HK_POS_OFFLINE_SESSION`) را T42 می‌کشد.
 - **اجرا:** فرمان‌ها در سرآیند فایل‌اند. خروجی موفق `ALL 40_treasury_pos TESTS PASSED` است.
 - **CI:** `pytest tests/db/test_sql_suites.py::test_treasury_pos_sql_suite` روی PostgreSQL 18 واقعی.
 - **ادغام:** FKهای بین‌ماژولی §۱۲ روی `inventory.warehouse` و `sales.invoice` واقعی (`30_commerce.sql`) و stub برای `tax` در تراکنش برگشتی سنجیده شدند.
@@ -2421,7 +2449,7 @@ BusinessDayService.close: همهٔ شیفت‌ها بسته (تریگر؛ باز
 
 | فاز | محتوا |
 |---|---|
-| **v1** | **خزانه:** همهٔ منابع وجه؛ سند دریافت و پرداخت چندابزاری؛ اقلام باز و زیردفتر اشخاص تطبیق‌پذیر با GL، تخصیص دستی و خودکار، تهاتر و طبقه‌بندی پیش‌دریافت؛ **تسعیر تحقق‌یافته در تسویهٔ ارزی** (RV-X3-01، هم‌خوان با ۰۳ §۱۰) و **تسعیر پایان دورهٔ بانک، صندوق و اشخاص ارزی** با سند ۰۳ (D3-4؛ D-T38)؛ آمادگی نگاشت پیش از هر عملیات با سرفصل کامل پیش‌فرض (D3-7؛ D-T39)؛ تأیید همین سند با FK چهارستونی (RV-CORE-26)؛ اقلام باز هر قسط فاکتور اقساطی (RV-X3-03)؛ **سوخت مطالبات با تأیید و برگشت در وصول بعدی** (RV-X2-06)؛ ارزش افزودهٔ تنخواه با دفتر خرید مالیاتی؛ انتقال با وجوه در راه؛ شمارش نقد؛ تنخواه با صورت‌خرج و SoD؛ چک کامل (همهٔ گذارها، undo، ابطال، صیاد دستی، استعلام دستی، وضعیت حقوقی، چاپ، یادآور، گزارش‌ها، ورود مهاجرت از هلو، سپیدار و حسابفا طبق Q-G)؛ ورود صورتحساب با پروفایل عمومی و پروفایل‌های بانک‌های پایلوت؛ مغایرت‌گیری چهارمرحله‌ای و صورت مغایرت؛ کارتخوان با تسویهٔ بازه‌ای؛ درگاه برای زرین‌پال، زیبال و ملت؛ رابط پیامک با دو ارائه‌دهنده.<br>**صندوق:** پایانه، روز و شیفت، فروش، مرجوعی، تعویض دو رسیدی (CR-C18)، hold؛ شمارهٔ رسید = شمارهٔ قانونی فاکتور (D3-6)؛ ادامهٔ همگام‌سازی فروش پیش از محدودیت در مستأجر فقط‌خواندنی (RV-X2-09)؛ رستوران بدون لبه (میز، کورس، modifier، ایستگاه، تقسیم، حق سرویس، انعام، بیرون‌بر)؛ پروتکل کامل آفلاین؛ سقف‌ها؛ مهلت مؤدیان؛ جریان‌ها؛ چاپ رسید و ایستگاه، کشو، بارکد و کارتخوان PSP از پل سخت‌افزار. صنف‌ها طبق Q-A: کافه و رستوران، کفش و پوشاک، لوازم برقی و SME عمومی |
+| **v1** | **خزانه:** همهٔ منابع وجه؛ سند دریافت و پرداخت چندابزاری؛ اقلام باز و زیردفتر اشخاص تطبیق‌پذیر با GL، تخصیص دستی و خودکار، تهاتر و طبقه‌بندی پیش‌دریافت؛ **تسعیر تحقق‌یافته در تسویهٔ ارزی** (RV-X3-01، هم‌خوان با ۰۳ §۱۰) و **تسعیر پایان دورهٔ بانک، صندوق و اشخاص ارزی** با سند ۰۳ (D3-4؛ D-T38)؛ آمادگی نگاشت پیش از هر عملیات با سرفصل کامل پیش‌فرض (D3-7؛ D-T39)؛ تأیید همین سند با FK چهارستونی (RV-CORE-26)؛ اقلام باز هر قسط فاکتور اقساطی (RV-X3-03)؛ **سوخت مطالبات با تأیید و برگشت در وصول بعدی** (RV-X2-06)؛ ارزش افزودهٔ تنخواه با دفتر خرید مالیاتی؛ انتقال با وجوه در راه؛ شمارش نقد؛ تنخواه با صورت‌خرج و SoD؛ چک کامل (همهٔ گذارها، undo، ابطال، صیاد دستی، استعلام دستی، وضعیت حقوقی، چاپ، یادآور، گزارش‌ها، ورود مهاجرت از هلو، سپیدار و حسابفا طبق Q-G)؛ ورود صورتحساب با پروفایل عمومی و پروفایل‌های بانک‌های پایلوت؛ مغایرت‌گیری چهارمرحله‌ای و صورت مغایرت؛ کارتخوان با تسویهٔ بازه‌ای؛ درگاه برای زرین‌پال، زیبال و ملت؛ رابط پیامک با دو ارائه‌دهنده.<br>**صندوق:** پایانه، روز و شیفت، فروش، مرجوعی، تعویض دو رسیدی (CR-C18)، hold؛ شمارهٔ رسید = شمارهٔ قانونی فاکتور (D3-6)؛ ادامهٔ همگام‌سازی فروش پیش از محدودیت در مستأجر فقط‌خواندنی (RV-X2-09)؛ رستوران بدون لبه (میز، کورس، modifier، ایستگاه، تقسیم، حق سرویس، انعام، بیرون‌بر)؛ پروتکل کامل آفلاین؛ سقف‌ها (سقف ساعت = تنظیم پلتفرم با اجازهٔ آفلاین امضاشده و سنجش سرور؛ D4-4)؛ مهلت مؤدیان؛ جریان‌ها؛ چاپ رسید و ایستگاه، کشو، بارکد و کارتخوان PSP از پل سخت‌افزار. صنف‌ها طبق Q-A: کافه و رستوران، کفش و پوشاک، لوازم برقی و SME عمومی |
 | **v1.1** | استعلام صیاد و شبا با ارائه‌دهنده (فینوتک یا جیبیت)؛ فایل پنل PSP برای تسویهٔ دقیق با RRN؛ درگاه‌های سامان، پی‌پینگ، نکست‌پی، وندار، سداد و جیبیت؛ قاعده‌های مغایرت پیشرفته؛ پرتال نمایندگان برای مشاهدهٔ سلامت همگام‌سازی مشتری (Q-E)؛ مد `per_shift` |
 | **v2** | سرور لبه (اسکیما در v1 آماده است)؛ ترازو؛ تسویهٔ تسهیمی کارتخوان؛ پرداخت حقوق گروهی با فایل پایا/ساتنا (همراه payroll، Q-D)؛ پیش‌بینی نقد با سناریو؛ ذخیرهٔ مطالبات مشکوک‌الوصول (روش ذخیره)؛ `import_cheque_history` برای بازپخش رویداد چک مهاجرت (CR-MG02).<br>**رستوران و خرده‌فروشی (پژوهش V2-05؛ RV-X3-10):**<br>• **KDS** (نمایشگر آشپزخانه): مالک این بخش (`pos.station` و مسیر ایستگاه از v1 هست؛ v2 جریان وضعیت آماده‌سازی را اضافه می‌کند).<br>• **منوی QR و کیوسک:** سفارش مشتری به `pos.open_order` با فرمان امضاشدهٔ دستگاه کیوسک یا سفارش وب؛ مالک این بخش، قیمت از ۰۵.<br>• **کانال سفارش بیرونی (اسنپ‌فود و مشابه):** سفارش کانال در ۰۵ (`sales`، `attr:channel`)، تحویل در صندوق از این بخش، و تسویهٔ کانال با کسر کمیسیون مثل تسویهٔ کارتخوان (`card_settlement`-مانند؛ کارمزد کانال) در treasury.<br>• **کیف پول مشتری و کارت هدیه:** بدهی به مشتری است؛ مانده و تراکنش‌ها در treasury (قلم باز `party_advance` روی حساب پیش‌دریافت)، فروش و مصرف کارت از ۰۵.<br>• **باشگاه مشتریان (امتیاز) و کوپن:** موتور قیمت ۰۵ (هم‌خوان با ۰۵ §۱۰)؛ ارزش امتیاز، اگر بدهی شود، از ۰۳ کلید می‌گیرد |
 | **بعد** | open banking در صورت ایجاد چارچوب قانونی (اتصال مستقیم صورتحساب)؛ ثبت چک در صیاد از API بانکی رسمی در صورت امکان؛ صنف‌های دیگر به‌صورت بسته |
@@ -2438,6 +2466,7 @@ BusinessDayService.close: همهٔ شیفت‌ها بسته (تریگر؛ باز
 | ۰۴ اطلاعات پایه | اشخاص، نقش‌ها، `canonical_party`، `posting_attributes`، حساب بانکی شخص؛ کالا، بارکد، modifier SKU؛ `ref.bank` و شبا |
 | ۰۵ تجارت | `SalesInvoiceService.post_from_pos` و `ReceiptService.record_and_allocate` (§۵-۲۰)؛ `sales.gl_batch(pos_shift)`؛ ثبت اقلام باز در sales و purchase؛ کسر موجودی و دستور پخت؛ ضایعات؛ کنترل اعتبار با `ChequeQuery.party_exposure` |
 | ۰۷ انطباق (مالیات) | `tax.memory`، `tax.invoice`، `TaxOfflineService` (سری رزرو، ابطال سریال)، پارامتر مهلت ارسال `tax.moadian.send_deadline_days` (CR-T09)؛ `TaxRegisterService.record_purchase` و `tax.purchase_entry` برای ارزش افزودهٔ اعتباری تنخواه (RV-TP-10)؛ نوع صورتحساب (`inty`، `inp`) رسید آفلاین از قاعدهٔ مؤدیان (RV-X2-16) |
+| ۰۹ پنل مالک | تنظیم پلتفرم `pos.offline.max_hours` (پیش‌فرض ۷۲، بازهٔ امن ۱..۱۶۸، جایگزین مستأجر، ممیزی هر تغییر) که با `hkstate/1` به `core.tenant_entitlement` می‌رسد (D4-4؛ D-T24) |
 | ۱۰ دستیار | ابزارهای فقط‌خواندنی و پیشنهادی روی viewهای منتشرشده؛ `treasury.propose_payment_reminder` به `PartyReminderService` و مجوز `treasury.reminder.send` همین بخش تکیه دارد (C-AS-09) |
 | مهاجرت | نگاشت چک‌ها، مانده‌ها و اقلام باز از هلو، سپیدار، حسابفا و Excel (Q-G) |
 
@@ -2461,10 +2490,11 @@ BusinessDayService.close: همهٔ شیفت‌ها بسته (تریگر؛ باز
 | D3-5 | پایان اعتبار پیامک: غیرامنیتی متوقف، امنیتی همیشه | یادآور چک، صیاد و پیامک یادآوری بدهی غیرامنیتی‌اند و متوقف می‌شوند؛ هشدار مهلت مؤدیان درون‌برنامه‌ای می‌ماند (§۵-۱۲) |
 | D3-6 | شمارهٔ رسید صندوق = شمارهٔ فاکتور در دفاتر و مؤدیان؛ سری جدا برای هر صندوق | D-T35: سری پیشونددار دستگاه، `HK_POS_TICKET_NUMBER` و پیوند فاکتور `HK_POS_TICKET_SALES_LINK` (INV-POS-19؛ T39 و 99 C4) |
 | D3-7 | سرفصل کامل؛ کمبود نگاشت = توقف پیشاپیش با راهنمای تنظیم | D-T39: `treasury.posting_flows()` و `flow_setup_tasks()` پیش از هر عملیات؛ همهٔ جریان‌ها با `ir.general` بی‌تنظیم آماده (INV-TRS-22؛ T39) |
+| D4-4 (پاسخ Q-T6) | حداکثر کار صندوق بدون اینترنت: پیش‌فرض ۷۲ ساعت؛ صاحب پلتفرم بعداً از پنل مدیریت تغییرش می‌دهد | D-T24 و §۵-۱۸: تنظیم پلتفرم `pos.offline.max_hours` (۰۹؛ بازهٔ امن ۱..۱۶۸، جایگزین مستأجر، ممیزی کارمند و قبلی/تازه) ← `hkstate/1` ← `core.tenant_entitlement` ← سقف و پیش‌فرض تنظیم مستأجر (۰۲ `platform_cap_key`؛ فقط کمتر) ← اجازهٔ آفلاین امضاشدهٔ دستگاه (`pos.offline_lease`) ← مسدود روی دستگاه تا همگام‌سازی موفق ← سنجش، پرچم و ممیزی سرور هنگام دریافت رسید (INV-SYNC-13؛ T42) |
 
 ### ۱۱-۳. پرسش‌های باز این بخش
 
-این‌ها پرسش‌های خود این بخش‌اند و صاحب محصول هنوز به آن‌ها پاسخ نداده است (در `docs/00-decisions.md` نیستند). تا پاسخ، پیش‌فرض ستون آخر اجرا می‌شود و همه با تنظیم قابل تغییرند. پرسش پیشین ۰۳ دربارهٔ «تسعیر پایان دوره» (C-L15) با تصمیم مالک D3-4 بسته شد: هر دو تسعیر تحقق‌یافته و پایان دوره در v1 هستند (D-T38).
+این‌ها پرسش‌های خود این بخش‌اند و صاحب محصول هنوز به آن‌ها پاسخ نداده است (در `docs/00-decisions.md` نیستند). تا پاسخ، پیش‌فرض ستون آخر اجرا می‌شود و همه با تنظیم قابل تغییرند. پرسش پیشین ۰۳ دربارهٔ «تسعیر پایان دوره» (C-L15) با تصمیم مالک D3-4 بسته شد: هر دو تسعیر تحقق‌یافته و پایان دوره در v1 هستند (D-T38). **Q-T6** («صندوق بدون اینترنت حداکثر چند ساعت؟») با تصمیم مالک D4-4 بسته شد: پیش‌فرض ۷۲ ساعت که صاحب پلتفرم از پنل مالک تغییرش می‌دهد (D-T24، §۱۱-۲).
 
 | شناسه | پرسش | پیش‌فرض تا پاسخ |
 |---|---|---|
@@ -2473,7 +2503,6 @@ BusinessDayService.close: همهٔ شیفت‌ها بسته (تریگر؛ باز
 | Q-T3 | استعلام چک و شبا را با قرارداد خود پلتفرم (فینوتک یا جیبیت) بدهیم، یا هر مشتری حساب خودش را وصل کند؟ | هر مشتری حساب خودش را وصل کند (v1.1) |
 | Q-T4 | پیامک‌ها از کدام شرکت فرستاده شود، و اگر آن شرکت قطع بود، کدام شرکت جایگزین شود؟ | کاوه‌نگار، سپس ملی‌پیامک |
 | Q-T5 | در نسخهٔ ۱، کارتخوان کدام شرکت‌ها (PSP) مستقیم به صندوق وصل شود؟ | دو شرکت پرکاربرد مشتریان اول؛ بقیه دستی |
-| Q-T6 | صندوق بدون اینترنت حداکثر چند ساعت کار کند؟ آیا ۷۲ ساعت برای همهٔ صنف‌ها خوب است؟ | ۷۲ ساعت، برای هر شعبه قابل تغییر |
 
 ## ۱۲. کلیدهای خارجی بین‌ماژولی
 
@@ -2485,6 +2514,9 @@ ALTER TABLE pos.terminal ADD CONSTRAINT fk_terminal__inventory_warehouse
   FOREIGN KEY (tenant_id, company_id, warehouse_id) REFERENCES inventory.warehouse (tenant_id, company_id, id);
 ALTER TABLE pos.ticket ADD CONSTRAINT fk_ticket__sales_invoice
   FOREIGN KEY (tenant_id, company_id, sales_doc_id) REFERENCES sales.invoice (tenant_id, company_id, id);
+-- pos → inventory (فروش امانی D4-3؛ سطر رسید company_id ندارد ⇒ دوستونی)
+ALTER TABLE pos.ticket_line ADD CONSTRAINT fk_ticket_line__inventory_consignment_agreement
+  FOREIGN KEY (tenant_id, consignment_agreement_id) REFERENCES inventory.consignment_agreement (tenant_id, id);
 
 -- pos → tax (بخش ۰۷؛ سه‌ستونی؛ CR-T09، CR-CMP-05)
 ALTER TABLE pos.terminal ADD CONSTRAINT fk_terminal__tax_memory
@@ -2584,3 +2616,9 @@ ALTER TABLE core.role_assignment_scope ADD CONSTRAINT fk_role_assignment_scope__
 | 10:C-AS-22 (RV-X1-21) | فقط `payment_reminder_sms` در v1 | **انجام‌شده:** §۵-۲۷ («نه در v1» برای پیش‌نویس سند، تطبیق و تخصیص) |
 | 01 (RV-X1-19) | مسیر لبه فقط `/api/v1/pos/edge-nodes` و `/{id}/config` | **انجام‌شده:** §۵-۲۳ و §۶-۶ |
 | 01 (RV-X2-09) | قاعدهٔ مستأجر فقط‌خواندنی و آزمون سرتاسری | **انجام‌شده:** D-T37، §۵-۱۵، §۶-۷، INV-SYNC-16؛ سدهای پایگاه داده‌ای در T40؛ سرتاسری در §۹-۴ (`test_read_only_tenant.py`) |
+
+**دور چهارم — سقف کار صندوق بدون اینترنت (تصمیم مالک D4-4؛ پاسخ Q-T6):** درخواست‌ها و اجرا: (۱) ۰۹ تنظیم پلتفرم `pos.offline.max_hours` (پیش‌فرض ۷۲، بازهٔ امن ۱..۱۶۸، جایگزین مستأجر فقط `set` در همان بازه با مجوز `platform.settings.manage`، ممیزی زنجیره‌ای هر تغییر با کارمند و قبلی/تازه؛ `HK_PLT_SETTING_RANGE`؛ ۰۹ T36) — **انجام‌شده**؛ (۲) ۰۲ سازوکار عمومی «سقف پلتفرم تنظیم» (`setting_def.platform_cap_key`، `core.setting_platform_cap`، `setting_value_guard` با `HK_SETTING_ABOVE_PLATFORM_CAP`، `setting_effective` با سقف به‌عنوان پیش‌فرض و برش، و ممیزی قبلی/تازهٔ حق استفاده در `apply_desired_state`؛ ۰۲ T31) — **انجام‌شده**؛ (۳) این بخش: `pos.offline_lease`، `pos.offline_session.lease_id`، `pos.offline_cap_hours`، تریگرهای `offline_lease_guard`، `offline_session_guard`، `ticket_offline_cap`، بررسی `offline_policy` در `terminal_guard`، `pos.v_offline_cap_breach`، بازهٔ تنظیم ۱..۱۶۸ (D-T24، §۵-۱۸، INV-SYNC-13؛ T42) — **انجام‌شده**. Q-T6 بسته شد.
+
+**دور چهارم — فروش امانی (تصمیم مالک D4-3؛ فقط رفتار امانی صندوق؛ مالک طراحی ۰۵ §۵-۱۸):** ستون `pos.ticket_line.consignment_agreement_id` (ارتقای امن `ADD COLUMN IF NOT EXISTS`؛ FK در 99)، سنجش آن در `pos.ticket_link_check` (INV-POS-22؛ T39b با جدول‌های خُرد sales در زنجیرهٔ مستقل)، اشتراک `inventory.consignment_agreement.*` ← `pos.sync_streams`، و §۵-۲۰-ب. سقف کار آفلاین و دیگر رفتارهای صندوق دست نخورد.
+
+**بازبینی امانی (۷ آذر ۱۴۰۵؛ فقط متن §۵-۲۰-ب):** معافیت آفلاین از وضعیت قرارداد/سطر، reclass مازاد آفلاین variant مختلط، مرجوعی سریالی بر پایهٔ مالکیت فروش همان سریال و مرجوعی پس از بستن قرارداد (همه در ۰۵ پیاده و آزموده: T107، T108، T109، T110). سقف کار آفلاین و دیگر رفتارهای صندوق دست نخورد.

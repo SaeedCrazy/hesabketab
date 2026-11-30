@@ -1,0 +1,77 @@
+/* لایهٔ پایه (از ONE CAFE: رنگ پس‌زمینه، فونت، اسکرول‌بار، انتخاب متن) + فوکوس همیشه‌قابل‌دید (۰۱ §۵-۲۳-۱۰) */
+@layer base {
+  html {
+    color-scheme: dark;
+    background-color: var(--color-surface-base);
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    font-family: var(--font-sans);
+    color: var(--color-text-default);
+    background-color: var(--color-surface-base);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  /* هالهٔ نارنجی ONE CAFE فقط در تم تیره و حالت کامل جلوه‌ها */
+  :root:not([data-theme]) body,
+  :root[data-theme='dark'] body {
+    background-image: radial-gradient(900px 480px at 12% -8%, rgb(255 79 26 / 0.09), transparent 65%);
+    background-repeat: no-repeat;
+  }
+  :root[data-fx='lite'] body {
+    background-image: none;
+  }
+
+  /* حلقهٔ فوکوس صفحه‌کلید روی هر عنصر تعامل‌پذیر؛ outline-none بی جایگزین را lint رد می‌کند */
+  :focus-visible {
+    outline: 2px solid var(--color-focus-ring);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background-color: var(--color-brand-solid);
+    color: var(--color-text-on-brand);
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-border-subtle) transparent;
+  }
+
+  input,
+  select,
+  textarea,
+  button {
+    font: inherit;
+  }
+
+  /* شناسه، شبا، کارت، کد و مبلغ منفی در جزیرهٔ LTR (۰۱ §۵-۲۳-۶) */
+  bdi[dir='ltr'],
+  .ltr-island {
+    unicode-bidi: isolate;
+    direction: ltr;
+  }
+
+  [hidden] {
+    display: none !important;
+  }
+
+  /* حرکت: reduced-motion و liteMode همهٔ انیمیشن‌های تزئینی را خاموش می‌کنند (۰۱ §۵-۲۳-۱۰) */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+  :root[data-fx='lite'] *,
+  :root[data-fx='lite'] ::before,
+  :root[data-fx='lite'] ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

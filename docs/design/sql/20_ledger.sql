@@ -3684,10 +3684,10 @@ FROM (VALUES
   ('ir.apparel',    '6112', '61', 'فروش پوشاک',                     'income',  'credit', '{pl.revenue}'),
   ('ir.apparel',    '7111', '71', 'بهای تمام‌شدهٔ کفش فروش‌رفته',      'expense', 'debit',  '{pl.cogs}'),
   ('ir.apparel',    '7112', '71', 'بهای تمام‌شدهٔ پوشاک فروش‌رفته',    'expense', 'debit',  '{pl.cogs}'),
-  -- کفش و پوشاک امانی (D4-3): بهای تمام‌شدهٔ کالای امانی و درآمد حق‌العمل به تفکیک گروه
+  -- کفش و پوشاک امانی (D4-3): بهای تمام‌شدهٔ کالای امانی (مدل خرید-فروش) به تفکیک گروه کالا. درآمد حق‌العمل (مدل حق‌العملی) فقط
+  -- در فاکتور حق‌العمل خدمت ثبت می‌شود و تفکیک گروه کالا ندارد (۶۱۰۷ عمومی)
   ('ir.apparel',    '7113', '71', 'بهای تمام‌شدهٔ کفش امانی فروش‌رفته',  'expense', 'debit',  '{pl.cogs}'),
   ('ir.apparel',    '7114', '71', 'بهای تمام‌شدهٔ پوشاک امانی فروش‌رفته', 'expense', 'debit',  '{pl.cogs}'),
-  ('ir.apparel',    '6113', '61', 'درآمد حق‌العمل پوشاک و کفش امانی',   'income',  'credit', '{pl.revenue}'),
   -- کالای برق: فروش عمده به همکاران (گروه شخص CONTRACTOR) جدا از خرده‌فروشی؛ ذخیرهٔ گارانتی later
   ('ir.electrical', '6121', '61', 'فروش عمده به همکاران',            'income',  'credit', '{pl.revenue}')
 ) AS v(t, code, parent, name, atype, nature, tags)
@@ -3701,9 +3701,6 @@ INSERT INTO ledger.coa_template_posting_rule (template_code, template_version, p
   ('ir.apparel',    1, 'inventory.cogs', 50, '{"attr:item_posting_group":"APPAREL"}', '7112'),
   ('ir.apparel',    1, 'inventory.consignment_cogs', 50, '{"attr:item_posting_group":"SHOES"}',   '7113'),
   ('ir.apparel',    1, 'inventory.consignment_cogs', 50, '{"attr:item_posting_group":"APPAREL"}', '7114'),
-  ('ir.apparel',    1, 'sales.consignment_commission_income', 50, '{"attr:item_posting_group":"SHOES"}',   '6113'),
-  -- کلید جدول قالب (کلید، اولویت، حساب) شرط ندارد؛ دو گروه با یک حساب اولویت جدا می‌گیرند (هر دو پیش از گروه شخص ۶۰)
-  ('ir.apparel',    1, 'sales.consignment_commission_income', 51, '{"attr:item_posting_group":"APPAREL"}', '6113'),
   ('ir.electrical', 1, 'sales.revenue',  60, '{"attr:customer_group":"CONTRACTOR"}',  '6121')
 ON CONFLICT DO NOTHING;
 

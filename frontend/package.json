@@ -1,0 +1,29 @@
+{
+  "name": "@hk/frontend",
+  "version": "2026.11.0",
+  "private": true,
+  "description": "حساب‌کتاب — فضای کاری فرانت (۰۱ §۵-۲۳ و §۵-۲۵)",
+  "type": "module",
+  "packageManager": "pnpm@10.34.1",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "lint": "pnpm -r lint",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "build": "pnpm -r build",
+    "size": "size-limit",
+    "e2e": "pnpm --filter @hk/e2e e2e",
+    "format": "prettier --write ."
+  },
+  "devDependencies": {
+    "@hk/config-eslint": "workspace:*",
+    "@size-limit/file": "catalog:",
+    "eslint": "catalog:",
+    "jiti": "catalog:",
+    "prettier": "catalog:",
+    "size-limit": "catalog:",
+    "typescript": "catalog:"
+  }
+}

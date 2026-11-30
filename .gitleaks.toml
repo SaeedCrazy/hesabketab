@@ -24,6 +24,15 @@ description = "PostgreSQL DSN with an inline password"
 regex = '''\bpostgres(?:ql)?(?:\+[a-z0-9]+)?://[^:@/\s'"]+:([^@\s'"]+)@'''
 secretGroup = 1
 keywords = ["postgres://", "postgresql://", "postgresql+"]
+# آزمون واحد backend: DSN ساختگی با میزبان «db» (نشانی حل‌نشدنی) تا ثابت شود مقدار راز هرگز چاپ نمی‌شود
+# (tests/unit/kernel/test_settings.py و tests/contract/test_openapi_and_cli.py). هر دو شرط با هم و در سطح قاعده: در
+# gitleaks 8.30 فهرست مجاز سراسریِ دارای paths کل فایل را در اسکن dir نادیده می‌گیرد و condition را نمی‌بیند (ADR 0008 §۷).
+[[rules.allowlists]]
+description = "Backend unit tests use fake DSNs against the unresolvable host 'db' to prove secrets are never printed"
+condition = "AND"
+regexTarget = "line"            # تطبیق قاعده به «@» ختم می‌شود؛ میزبان در سطر است
+paths = ['''^backend/tests/''']
+regexes = ['''postgres(?:ql)?(?:\+[a-z0-9]+)?://[a-z_]+:[^@\s'"]+@db/''']
 
 # کلید خصوصی Ed25519 به شکل خام (keyring، امضای HKSB، کلید دستگاه)؛ PEMها را قاعدهٔ پیش‌فرض private-key می‌گیرد.
 [[rules]]
@@ -32,6 +41,17 @@ description = "Raw Ed25519 private seed assigned to a key-like variable"
 regex = '''(?i)\b(?:ed25519|signing|root|online)_?(?:private_?)?(?:key|seed)\b\s*[:=]\s*['"]?([A-Za-z0-9+/]{43}=|[0-9a-f]{64})['"]?'''
 secretGroup = 1
 keywords = ["ed25519", "signing", "seed"]
+
+# قاعدهٔ پیش‌فرض generic-api-key مقدار enum «tsp_taxpayer_key» (حالت ارسال مؤدیان) در آزمون SQL طراحی را «نام کلید»
+# می‌خواند؛ فقط همان سطر با همان مقدار در همان فایل‌ها (افزودن فهرست مجاز به قاعدهٔ پایه با همان id).
+[[rules]]
+id = "generic-api-key"
+[[rules.allowlists]]
+description = "Moadian send_mode enum value 'tsp_taxpayer_key' in the design SQL tests is not a credential"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^docs/design/sql/tests/[0-9]+_[a-z_]+_test\.sql$''']
+regexes = [''''tsp_taxpayer_key', 'direct_v1_''']
 
 # --- استثناهای مستند (فقط رمزهای شناخته‌شدهٔ توسعه) ---
 [[allowlists]]
@@ -52,3 +72,4 @@ paths = [
   '''^docs/research/''',
   '''^docs/design/sql/tests/.*\.json$''',
 ]
+

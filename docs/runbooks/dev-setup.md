@@ -64,6 +64,18 @@ psql -X -h localhost -p 5433 -U postgres -d postgres -Atc \
 PREFIX=hk_it bash docs/design/sql/run_all.sh     # از ریشهٔ مخزن؛ ۷۸ گام
 ```
 
+**وقتی فایل‌های SQL طراحی هم‌زمان در حال ویرایش‌اند** (کار هم‌زمان چند نفر روی `docs/design/sql`)، آزمون‌ها و هارنس را روی
+یک snapshot از commit معلوم اجرا کنید تا نیمه‌کارهٔ دیگران نتیجه را خراب نکند. آزمون یکپارچهٔ `99_integration_test.sql`
+فایل‌های `deploy/ci/*-allowlist.toml` را نسبت به پوشهٔ جاری می‌خواند، پس snapshot باید `deploy/ci` را هم داشته باشد
+(وگرنه `A5.secdef_allowlist_file_mirrors` و `A9.read_only_allowlist_file_mirrors` قرمز می‌شوند):
+
+```bash
+SNAP=$(mktemp -d)
+git archive <commit> docs/design/sql deploy/ci | tar -x -C "$SNAP"
+(cd "$SNAP" && PREFIX=hk_it bash docs/design/sql/run_all.sh)              # هارنس از ریشهٔ snapshot
+(cd backend && HK_DESIGN_SQL_DIR="$SNAP/docs/design/sql" uv run pytest)   # baseline و آزمون‌های پایگاه داده
+```
+
 ## ۴. ساخت پایگاه توسعه با `hk migrate` و اجرای API
 
 ```bash
@@ -154,3 +166,5 @@ docker compose -f deploy/compose/dev.yml down -v                        # حذف
 | `backend/.importlinter is stale` | `uv run python ../tools/arch/gen_importlinter.py --write` |
 | `PsqlMetaCommandError` | فایل SQL طراحی فرمان psql غیرمجاز دارد؛ فقط `\set ON_ERROR_STOP` مجاز است |
 | readyz: `schema: missing` یا `mismatch` | `hk migrate` اجرا نشده یا نسخهٔ برنامه با head پایگاه نمی‌خواند |
+| هارنس: فقط `A5.secdef_allowlist_file_mirrors` و `A9.read_only_allowlist_file_mirrors` قرمز | هارنس از ریشهٔ مخزن (یا snapshot همراه `deploy/ci`) اجرا نشده است (بخش ۳) |
+| PgBouncer محلی: `could not open … pgbouncer.ini` | کاربر `postgres` به پوشهٔ پیکربندی دسترسی ندارد؛ پوشه‌ای مثل `/tmp/hk-pgbouncer` بسازید (بخش ۵) |

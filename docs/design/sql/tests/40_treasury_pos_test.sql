@@ -1597,7 +1597,7 @@ END $$;
 -- ---------- T23: قیدهای جزئی پیکربندی (قالب چاپ چک، لبه، چاپگر، ایستگاه، modifier، نشست آفلاین، نام مستعار، کسری دنباله) ----------
 DO $$
 DECLARE CA uuid := '4a000000-0000-7000-8000-0000000000c1'; BA uuid := '4a000000-0000-7000-8000-0000000000b1';
-        v_tpl uuid := uuidv7(); v_ch uuid; DA1 uuid := '4a000000-0000-7000-8000-0000000000d1';
+        v_tpl uuid := uuidv7(); v_ch uuid; DA1 uuid := '4a000000-0000-7000-8000-0000000000d1'; v_lease uuid; v_lease_h smallint;
 BEGIN
   PERFORM tp_ctx('A');
   PERFORM tp_expect($q$INSERT INTO treasury.cheque_print_template (tenant_id, code, name, page_width_mm, page_height_mm, layout)
@@ -1634,8 +1634,11 @@ BEGIN
   PERFORM tp_expect(format($q$INSERT INTO pos.device_seq_gap (tenant_id, device_id, from_seq, to_seq, reason, declared_by)
                      VALUES (core.current_tenant_id(), %L, 10, 5, 'دستگاه پاک‌سازی شد', '4a000000-0000-7000-8000-00000000a002')$q$, DA1),
                     'seq_gap_range', 'T23 declared gap range');
-  PERFORM tp_expect(format($q$INSERT INTO pos.offline_session (tenant_id, id, device_id, terminal_id, started_at, ended_at, max_hours, start_cmd_id)
-                     VALUES (core.current_tenant_id(), uuidv7(), %L, '4a000000-0000-7000-8000-000000000701', now(), now() - interval '1 hour', 72, uuidv7())$q$, DA1),
+  INSERT INTO pos.offline_lease (tenant_id, terminal_id, device_id)
+  VALUES (core.current_tenant_id(), '4a000000-0000-7000-8000-000000000701', DA1) RETURNING id, max_hours INTO v_lease, v_lease_h;
+  PERFORM tp_expect(format($q$INSERT INTO pos.offline_session (tenant_id, id, device_id, terminal_id, started_at, ended_at, max_hours, start_cmd_id, lease_id)
+                     VALUES (core.current_tenant_id(), uuidv7(), %L, '4a000000-0000-7000-8000-000000000701', now(), now() - interval '1 hour', %s, uuidv7(), %L)$q$,
+                           DA1, v_lease_h, v_lease),
                     'offline_session_end', 'T23 offline session end after start (with its command)');
   PERFORM tp_expect(format($q$INSERT INTO treasury.money_document (tenant_id, company_id, direction, doc_date, total_amount, status)
                      VALUES (core.current_tenant_id(), %L, 'receipt', DATE '2026-04-05', 10, 'posted')$q$, CA),
@@ -3071,11 +3074,12 @@ BEGIN
           '4a000000-0000-7000-8000-0000000000d1', (p_prep->>'cmd')::uuid, p_kind, 'retail', coalesce(p_no_override, p_prep->>'no'),
           (p_prep->>'num')::uuid, p_xref, '4a000000-0000-7000-8000-0000000000e3', (p_prep->>'sub')::numeric, p_tax, p_total,
           (SELECT occurred_at FROM pos.device_command WHERE cmd_id = (p_prep->>'cmd')::uuid), '4a000000-0000-7000-8000-00000000a001');
+  -- consignment_agreement_id: مالکیت اعلام‌شدهٔ سطر (فروش امانی، D4-3؛ کلید اختیاری ag)
   INSERT INTO pos.ticket_line (tenant_id, ticket_id, line_no, direction, item_id, variant_id, uom_id, qty, unit_price, price_source, line_gross,
-                               line_net, tax_amount)
+                               line_net, tax_amount, consignment_agreement_id)
   SELECT core.current_tenant_id(), v_t, (l->>'no')::smallint, coalesce(l->>'dir', 'sale'), (l->>'item')::uuid, (l->>'var')::uuid,
          '4a000000-0000-7000-8000-0000000000f1', (l->>'qty')::numeric, (l->>'price')::numeric, 'list', (l->>'net')::numeric,
-         (l->>'net')::numeric, coalesce((l->>'tax')::numeric, 0)
+         (l->>'net')::numeric, coalesce((l->>'tax')::numeric, 0), (l->>'ag')::uuid
     FROM jsonb_array_elements(p_lines) l;
   INSERT INTO pos.ticket_payment (tenant_id, ticket_id, line_no, method, amount, tendered)
   SELECT core.current_tenant_id(), v_t, o.ord::smallint, x->>'m', (x->>'amt')::numeric,
@@ -3095,6 +3099,13 @@ BEGIN
     COMMENT ON TABLE sales.invoice IS 'tp-stub: 40_treasury_pos_test T39 only (standalone chain without 30_commerce)';
     GRANT USAGE ON SCHEMA sales TO hk_app;
     GRANT SELECT, INSERT ON sales.invoice TO hk_app;
+  END IF;
+  -- سطر خُرد فاکتور صندوق (فروش امانی، D4-3): ستون‌هایی که ticket_link_check برای مالکیت اعلام‌شدهٔ سطر رسید می‌خواند
+  IF to_regclass('sales.invoice_line') IS NULL THEN
+    CREATE TABLE sales.invoice_line (tenant_id uuid NOT NULL, id uuid PRIMARY KEY, invoice_id uuid NOT NULL, pos_ticket_line_id uuid,
+                                     consignment_agreement_id uuid);
+    COMMENT ON TABLE sales.invoice_line IS 'tp-stub: 40_treasury_pos_test T39b only (standalone chain without 30_commerce)';
+    GRANT SELECT, INSERT ON sales.invoice_line TO hk_app;
   END IF;
 END $$;
 SET ROLE hk_app;
@@ -3183,6 +3194,41 @@ BEGIN
    WHERE id = v_md;
   UPDATE pos.ticket SET money_document_id = v_md WHERE id = v_s;
   PERFORM tp_assert((SELECT money_document_id FROM pos.ticket WHERE id = v_s) = v_md, 'T39 CR-C18 ticket linked to its posted pos receipt');
+END $$;
+
+-- T39b (فروش امانی D4-3؛ ۰۶ §۵ «امانی»): مالکیت اعلام‌شدهٔ سطر رسید (variant «فقط امانی» حق‌العملی که دستگاه آفلاین قرارداد و شناسهٔ
+-- مؤدیانش را دارد) باید روی سطر فاکتور صندوق همان سطر بنشیند. فقط با جدول‌های خُرد؛ روی پایگاه یکپارچه 99 C9 همین را با فاکتور واقعی می‌سنجد.
+DO $$
+DECLARE CA uuid := '4a000000-0000-7000-8000-0000000000c1'; ESP uuid := '4a000000-0000-7000-8000-0000000000f2'; ESPV uuid := '4a000000-0000-7000-8000-0000000000f3';
+        v_ag uuid := '4a000000-0000-7000-8000-00000000c601'; v_lines jsonb; v_pays jsonb := '[{"m":"cash","amt":495000}]'; v_p jsonb; v_s uuid;
+        v_num uuid; v_inv uuid := uuidv7(); v_inv2 uuid := uuidv7(); v_tl uuid;
+BEGIN
+  PERFORM tp_ctx('A');
+  PERFORM tp_assert(EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'pos' AND table_name = 'ticket_line'
+                              AND column_name = 'consignment_agreement_id'),
+                    'T39b D4-3 a POS ticket line can carry its declared consignment ownership');
+  IF coalesce(obj_description('sales.invoice_line'::regclass, 'pg_class') LIKE 'tp-stub%', false) THEN
+    v_lines := jsonb_build_array(jsonb_build_object('no',1,'item',ESP,'var',ESPV,'qty',1,'price',450000,'net',450000,'tax',45000,'ag',v_ag));
+    v_p := tp_ticket_prep('sale', 9501, v_lines, v_pays, 495000, 45000);
+    v_s := tp_ticket_xins(v_p, 'sale', v_lines, v_pays, 495000, 45000);
+    v_num := (v_p->>'num')::uuid;
+    SELECT id INTO v_tl FROM pos.ticket_line WHERE ticket_id = v_s AND line_no = 1;
+    PERFORM tp_assert((SELECT consignment_agreement_id FROM pos.ticket_line WHERE id = v_tl) = v_ag, 'T39b D4-3 the declared ownership is stored with the line');
+    INSERT INTO sales.invoice (tenant_id, company_id, id, status, number_issued_id, pos_ticket_id) VALUES
+      (core.current_tenant_id(), CA, v_inv, 'posted', v_num, v_s);
+    INSERT INTO sales.invoice_line (tenant_id, id, invoice_id, pos_ticket_line_id, consignment_agreement_id) VALUES
+      (core.current_tenant_id(), uuidv7(), v_inv, v_tl, NULL);
+    PERFORM tp_expect(format($q$UPDATE pos.ticket SET posting_status = 'posted', posted_at = now(), sales_doc_id = %L WHERE id = %L$q$, v_inv, v_s),
+                      'HK_POS_TICKET_CONSIGN_LINK', 'T39b D4-3 the POS invoice line carries the consignment agreement the ticket line declared');
+    INSERT INTO sales.invoice (tenant_id, company_id, id, status, number_issued_id, pos_ticket_id) VALUES
+      (core.current_tenant_id(), CA, v_inv2, 'posted', v_num, v_s);
+    INSERT INTO sales.invoice_line (tenant_id, id, invoice_id, pos_ticket_line_id, consignment_agreement_id) VALUES
+      (core.current_tenant_id(), uuidv7(), v_inv2, v_tl, v_ag);
+    PERFORM tp_ok(format($q$UPDATE pos.ticket SET posting_status = 'posted', posted_at = now(), sales_doc_id = %L WHERE id = %L$q$, v_inv2, v_s),
+                  'T39b D4-3 a ticket whose invoice line keeps the declared ownership posts');
+  ELSE
+    RAISE NOTICE 'T39b integrated copy: covered by 99_integration_test C9 (consignment flow through a POS ticket)';
+  END IF;
 END $$;
 
 -- RV-X2-04 (CR-C18): تعویض = دو رسید (مرجوعی سپس فروش) با exchange_ref مشترک و تسویهٔ خالص با exchange_credit
@@ -3428,6 +3474,9 @@ RESET ROLE;
 DO $$
 BEGIN
   IF coalesce(obj_description('sales.invoice'::regclass, 'pg_class') LIKE 'tp-stub%', false) THEN DROP TABLE sales.invoice; END IF;
+  IF to_regclass('sales.invoice_line') IS NOT NULL AND coalesce(obj_description('sales.invoice_line'::regclass, 'pg_class') LIKE 'tp-stub%', false) THEN
+    DROP TABLE sales.invoice_line;
+  END IF;
 END $$;
 SET ROLE hk_app;
 
@@ -3663,6 +3712,128 @@ BEGIN
   END;
 END $$;
 SET ROLE hk_app;
+
+-- ---------- T42 (تصمیم مالک D4-4؛ D-T24، INV-SYNC-13): سقف کار صندوق بدون اینترنت — سقف پلتفرم با حالت مطلوب، تنظیم فقط
+--            سخت‌گیرانه‌تر، اجازهٔ آفلاین (lease) با سقف حساب‌شدهٔ پایگاه داده، نشست زیر همان اجازه، و سنجش و ممیزی سرور هنگام
+--            دریافت رسیدها. همه در زیرتراکنش برگشت‌خورده تا شمارش‌های T20/T21 دست نخورد. ----------
+RESET ROLE;
+-- رسید آفلاین یک‌سطری مستأجر A با زمان دلخواه دستگاه (فرمان امضاشدهٔ همان زمان) در یک نشست آفلاین
+CREATE OR REPLACE FUNCTION public.tp_off_ticket(p_no int, p_at timestamptz, p_session uuid) RETURNS uuid
+LANGUAGE plpgsql AS $$
+DECLARE DA1 uuid := '4a000000-0000-7000-8000-0000000000d1'; v_t uuid := uuidv7(); v_cmd uuid; v_num uuid;
+        v_no text := 'R1-' || lpad(p_no::text, 6, '0');
+BEGIN
+  v_cmd := tp_cmd(DA1, 'sale.completed',
+                  jsonb_build_object('ticket_id', v_t, 'subtotal', '100000', 'tax_total', '0', 'tip_amount', '0', 'total', '100000',
+                                     'amount_unit', 'IRR', 'offline_session_id', p_session,
+                                     'lines', '[{"line_no":1}]'::jsonb, 'payments', '[{"method":"cash","amount":"100000"}]'::jsonb),
+                  tp_batch(DA1, (SELECT last_seq + 1 FROM pos.device_sync_state WHERE device_id = DA1), 1), p_at);
+  v_num := core.number_record_external('4a000000-0000-7000-8000-000000000501', 'all', p_no, v_no, 'pos.ticket', v_t, DA1);
+  INSERT INTO pos.ticket (tenant_id, id, company_id, branch_id, terminal_id, shift_id, business_day_id, device_id, cmd_id, kind, order_type, ticket_no,
+                          number_issued_id, customer_party_id, subtotal, total, occurred_at, cashier_user_id, created_offline, offline_session_id)
+  VALUES (core.current_tenant_id(), v_t, '4a000000-0000-7000-8000-0000000000c1', '4a000000-0000-7000-8000-0000000000b1',
+          '4a000000-0000-7000-8000-000000000701', '4a000000-0000-7000-8000-000000000901', '4a000000-0000-7000-8000-000000000801', DA1, v_cmd,
+          'sale', 'retail', v_no, v_num, '4a000000-0000-7000-8000-0000000000e3', 100000, 100000,
+          (SELECT occurred_at FROM pos.device_command WHERE cmd_id = v_cmd), '4a000000-0000-7000-8000-00000000a001', true, p_session);
+  INSERT INTO pos.ticket_line (tenant_id, ticket_id, line_no, direction, item_id, variant_id, uom_id, qty, unit_price, price_source, line_gross, line_net)
+  VALUES (core.current_tenant_id(), v_t, 1, 'sale', '4a000000-0000-7000-8000-0000000000f2', '4a000000-0000-7000-8000-0000000000f3',
+          '4a000000-0000-7000-8000-0000000000f1', 1, 100000, 'list', 100000, 100000);
+  INSERT INTO pos.ticket_payment (tenant_id, ticket_id, line_no, method, amount, tendered) VALUES (core.current_tenant_id(), v_t, 1, 'cash', 100000, 100000);
+  SET CONSTRAINTS ALL IMMEDIATE;   -- جمع‌ها و پیوندهای deferred رسید همین‌جا سنجیده می‌شوند
+  SET CONSTRAINTS ALL DEFERRED;
+  RETURN v_t;
+END $$;
+GRANT EXECUTE ON FUNCTION public.tp_off_ticket(int, timestamptz, uuid) TO hk_app;
+SET ROLE hk_app;
+DO $$
+DECLARE CA uuid := '4a000000-0000-7000-8000-0000000000c1'; BA uuid := '4a000000-0000-7000-8000-0000000000b1';
+        T1 uuid := '4a000000-0000-7000-8000-000000000701'; DA1 uuid := '4a000000-0000-7000-8000-0000000000d1';
+        DA2 uuid := '4a000000-0000-7000-8000-0000000000d2'; sig bytea := decode(repeat('ab', 64), 'hex');
+        v_l uuid; v_l2 uuid; v_h smallint; v_s uuid := uuidv7(); v_t1 uuid; v_t2 uuid; v_t3 uuid; a core.audit_log;
+BEGIN
+  PERFORM tp_ctx('A');
+  BEGIN
+    PERFORM tp_assert(pos.offline_cap_hours(T1) = 72, 'T42 D4-4 without a platform cap the POS offline cap defaults to 72 hours');
+    PERFORM set_config('app.user_id', '', true);    -- حالت مطلوب فقط در UoW سیستمی
+    PERFORM tp_assert(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', core.current_tenant_id(), 'version', 1,
+        'status', 'active', 'entitlements', jsonb_build_array(jsonb_build_object('key', 'pos.offline.max_hours', 'enabled', true, 'limit', 48,
+        'enforcement', 'hard')))::text, sig, 'plt-2026-1') = 'applied', 'T42 D4-4 the platform cap arrives with the signed desired state');
+    PERFORM tp_assert(pos.offline_cap_hours(T1) = 48 AND core.setting_effective('pos.offline.max_hours') = '48'::jsonb,
+                      'T42 D4-4 the platform value is the default offline cap of every terminal');
+    PERFORM tp_expect(format($q$INSERT INTO core.setting_value (tenant_id, setting_key, level, company_id, branch_id, value)
+                               VALUES (core.current_tenant_id(), 'pos.offline.max_hours', 'branch', %L, %L, '72')$q$, CA, BA),
+                      'HK_SETTING_ABOVE_PLATFORM_CAP', 'T42 D4-4 a branch cannot allow more offline hours than the platform');
+    INSERT INTO core.setting_value (tenant_id, setting_key, level, company_id, branch_id, value)
+    VALUES (core.current_tenant_id(), 'pos.offline.max_hours', 'branch', CA, BA, '36');
+    PERFORM tp_assert(pos.offline_cap_hours(T1) = 36, 'T42 D4-4 a stricter branch value applies');
+    PERFORM tp_expect(format($q$UPDATE pos.terminal SET offline_policy = '{"max_hours": 40}' WHERE id = %L$q$, T1),
+                      'HK_POS_OFFLINE_POLICY', 'T42 D4-4 a terminal cannot allow more offline hours than its branch');
+    PERFORM tp_expect(format($q$UPDATE pos.terminal SET offline_policy = '{"max_hours": "12"}' WHERE id = %L$q$, T1),
+                      'HK_POS_OFFLINE_POLICY', 'T42 D4-4 the terminal cap is a whole number of hours');
+    PERFORM tp_expect(format($q$UPDATE pos.terminal SET offline_policy = '{"max_hours": 0}' WHERE id = %L$q$, T1),
+                      'HK_POS_OFFLINE_POLICY', 'T42 D4-4 the terminal cap is at least one hour');
+    UPDATE pos.terminal SET offline_policy = '{"max_hours": 24}' WHERE id = T1;
+    PERFORM tp_assert(pos.offline_cap_hours(T1) = 24, 'T42 D4-4 a stricter terminal value applies');
+    -- اجازهٔ آفلاین: سقف را پایگاه داده حساب می‌کند
+    PERFORM tp_expect(format($q$INSERT INTO pos.offline_lease (tenant_id, terminal_id, device_id, max_hours) VALUES (core.current_tenant_id(), %L, %L, 48)$q$, T1, DA1),
+                      'HK_POS_OFFLINE_LEASE: lease max_hours 48 differs from the effective offline cap 24',
+                      'T42 D4-4 a lease cannot carry more hours than the effective cap');
+    PERFORM tp_expect(format($q$INSERT INTO pos.offline_lease (tenant_id, terminal_id, device_id) VALUES (core.current_tenant_id(), %L, %L)$q$, T1, DA2),
+                      'HK_POS_OFFLINE_LEASE: an offline lease is issued only to an active terminal on its own device',
+                      'T42 D4-4 a lease is issued to the terminal device only');
+    INSERT INTO pos.offline_lease (tenant_id, terminal_id, device_id) VALUES (core.current_tenant_id(), T1, DA1) RETURNING id, max_hours INTO v_l, v_h;
+    PERFORM tp_assert(v_h = 24 AND (SELECT platform_cap_hours = 48 AND issued_at = now() FROM pos.offline_lease WHERE id = v_l),
+                      'T42 D4-4 the lease carries the effective cap and records the platform cap of that moment');
+    PERFORM tp_expect(format($q$UPDATE pos.offline_lease SET max_hours = 72 WHERE id = %L$q$, v_l), 'permission denied|HK_IMMUTABLE',
+                      'T42 D4-4 a lease is append-only');
+    -- نشست آفلاین زیر همان اجازه و دقیقاً با سقف آن
+    PERFORM tp_expect(format($q$INSERT INTO pos.offline_session (tenant_id, id, device_id, terminal_id, started_at, max_hours, start_cmd_id, lease_id)
+                               VALUES (core.current_tenant_id(), uuidv7(), %L, %L, now() - interval '30 hours', 72, uuidv7(), %L)$q$, DA1, T1, v_l),
+                      'HK_POS_OFFLINE_LEASE', 'T42 D4-4 the device cannot report a larger cap than its lease');
+    PERFORM tp_expect(format($q$INSERT INTO pos.offline_session (tenant_id, id, device_id, terminal_id, started_at, max_hours, start_cmd_id, lease_id)
+                               VALUES (core.current_tenant_id(), uuidv7(), %L, %L, now() - interval '30 hours', 24, uuidv7(), %L)$q$, DA2, T1, v_l),
+                      'HK_POS_OFFLINE_LEASE', 'T42 D4-4 an offline session runs under a lease of its own device');
+    INSERT INTO pos.offline_session (tenant_id, id, device_id, terminal_id, started_at, max_hours, start_cmd_id, lease_id)
+    VALUES (core.current_tenant_id(), v_s, DA1, T1, now() - interval '30 hours', 24, uuidv7(), v_l);
+    -- سنجش سرور هنگام همگام‌سازی: رسید درون سقف بی‌پرچم؛ رسید پس از سقف پذیرفته (فروش رخ داده) ولی نشست علامت و ممیزی می‌گیرد
+    PERFORM tp_expect(format($q$SELECT tp_off_ticket(9420, now() - interval '40 hours', %L)$q$, v_s),
+                      'HK_POS_OFFLINE_SESSION: an offline ticket belongs to an offline session',
+                      'T42 D4-4 an offline ticket cannot predate its offline session');
+    v_t1 := tp_off_ticket(9421, now() - interval '10 hours', v_s);
+    PERFORM tp_assert(NOT (SELECT limit_exceeded FROM pos.offline_session WHERE id = v_s)
+                      AND NOT EXISTS (SELECT 1 FROM core.audit_log WHERE action = 'pos.offline.limit_exceeded' AND resource_id = v_s),
+                      'T42 D4-4 a ticket within the cap leaves the session unflagged');
+    v_t2 := tp_off_ticket(9422, now() - interval '5 hours', v_s);
+    PERFORM tp_assert((SELECT limit_exceeded FROM pos.offline_session WHERE id = v_s) AND (SELECT posting_status = 'pending' FROM pos.ticket WHERE id = v_t2),
+                      'T42 D4-4 a ticket sold after the cap is kept (the sale happened) and flags its session');
+    SELECT * INTO a FROM core.audit_log WHERE action = 'pos.offline.limit_exceeded' AND resource_id = v_s;
+    PERFORM tp_assert(a.actor_kind = 'device' AND a.device_id = DA1 AND (a.details::jsonb ->> 'max_hours')::int = 24
+                      AND (a.details::jsonb ->> 'first_ticket_id')::uuid = v_t2 AND (a.details::jsonb ->> 'lease_id')::uuid = v_l
+                      AND (a.details::jsonb ->> 'hours_offline')::numeric > 24,
+                      'T42 D4-4 the server audits the breach on sync (device, cap, lease, first late ticket)');
+    v_t3 := tp_off_ticket(9423, now() - interval '1 hour', v_s);
+    PERFORM tp_assert((SELECT count(*) = 1 FROM core.audit_log WHERE action = 'pos.offline.limit_exceeded' AND resource_id = v_s)
+                      AND (SELECT array_agg(ticket_id ORDER BY occurred_at) = ARRAY[v_t2, v_t3] FROM pos.v_offline_cap_breach WHERE offline_session_id = v_s),
+                      'T42 D4-4 one audit row per breached session; every late ticket is listed for the manager');
+    PERFORM tp_expect(format($q$UPDATE pos.offline_session SET limit_exceeded = false WHERE id = %L$q$, v_s),
+                      'HK_POS_OFFLINE_SESSION: a breached offline cap stays flagged', 'T42 D4-4 a breach flag is never cleared');
+    PERFORM tp_expect(format($q$UPDATE pos.offline_session SET max_hours = 48 WHERE id = %L$q$, v_s),
+                      'HK_POS_OFFLINE_SESSION: offline session identity, start, lease and caps are fixed', 'T42 D4-4 the session cap is fixed');
+    UPDATE pos.offline_session SET ended_at = now(), end_cmd_id = uuidv7(), sales_count = 3, sales_amount = 300000 WHERE id = v_s;
+    PERFORM tp_expect(format($q$UPDATE pos.offline_session SET ended_at = now() + interval '1 hour' WHERE id = %L$q$, v_s),
+                      'HK_POS_OFFLINE_SESSION: an ended offline session keeps its end', 'T42 D4-4 an ended session keeps its end');
+    -- صاحب پلتفرم سقف را پایین می‌آورد: اجازهٔ بعدی با سقف تازه؛ نشست جاری با اجازهٔ خودش سنجیده شد
+    PERFORM tp_assert(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', core.current_tenant_id(), 'version', 2,
+        'status', 'active', 'entitlements', jsonb_build_array(jsonb_build_object('key', 'pos.offline.max_hours', 'enabled', true, 'limit', 12,
+        'enforcement', 'hard')))::text, sig, 'plt-2026-1') = 'applied', 'T42 D4-4 the platform owner lowers the cap');
+    INSERT INTO pos.offline_lease (tenant_id, terminal_id, device_id) VALUES (core.current_tenant_id(), T1, DA1) RETURNING id, max_hours INTO v_l2, v_h;
+    PERFORM tp_assert(v_h = 12 AND (SELECT max_hours = 24 FROM pos.offline_session WHERE id = v_s),
+                      'T42 D4-4 the next lease after a successful sync carries the lowered cap; the stricter terminal value is clamped too');
+    RAISE EXCEPTION 'tp_rollback';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'tp_rollback' THEN RAISE; END IF;
+  END;
+END $$;
 
 -- ---------- T22 (INV-CHQ-14): زیردفتر چک = دفتر کل (ledger.check_control_accounts) در شرکت تمیز CA2 ----------
 DO $$

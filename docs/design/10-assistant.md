@@ -441,7 +441,7 @@ erDiagram
 | `tool_permission` | مجوز ابزار با `requirement` (`read`، `read_optional`، `materialize`). CHECK فعل (`.read`؛ `materialize` فقط `.create` یا `.send`). تریگر `tool_permission_guard`: مجوز critical ممنوع، ابزار کمکی بی‌مجوز، materialize فقط برای پیشنهاد. **بدون FK** به `core.permission`، چون مجوز ماژول‌های دیگر با همگام‌سازی کاتالوگ می‌آید. سه دفاع به‌جای FK (RV-X1-08): (۱) تریگر `assistant_ceiling_guard` روی `core.permission` ثبت یا تغییر ریسک مجوزی را که در این جدول آمده به `critical` رد می‌کند؛ (۲) `v_permission_ceiling` و `tool_call_guard` در زمان خواندن فقط مجوزهای ثبت‌شده، غیرمنسوخ و غیر critical را می‌پذیرند (مجوزِ غایب یا خطرناک‌شده یعنی ابزار در دسترس نیست)؛ (۳) `catalog_lint()` نبود و critical بودن را گزارش می‌کند |
 | `prompt_suggestion` | پیشنهاد آغاز **عمومی** (مستقل از صنف): کد، `page_context` (مثل `dock`، `treasury.cheques`)، زبان، متن نرمال (CHECK)، ابزارهای لازم (۱ تا ۴؛ تریگر: باید موجود باشند)، ترتیب، `active`. پیشنهادهای صنفی در این جدول نیستند و از مانیفست بسته می‌آیند (D-AS-25). هر پیشنهاد فقط وقتی نشان داده می‌شود که همهٔ ابزارهایش برای کاربر در دسترس باشند (INV-AI-33). `catalog_lint` پیشنهادی را که ابزار منسوخ دارد گزارش می‌کند |
 
-ابزارهای v1 (۱۹ ابزار؛ جزئیات خروجی در §۵-۶):
+ابزارهای v1 (۲۱ ابزار؛ جزئیات خروجی در §۵-۶؛ دو ابزار امانی با تصمیم مالک D4-3، FLOW-10):
 
 | ابزار | نوع | سرویس ماژول | مجوز `read` (+ اختیاری) | `materialize` | رده‌ها (+ اختیاری) |
 |---|---|---|---|---|---|
@@ -458,12 +458,16 @@ erDiagram
 | `tax.vat_position` | query | `TaxQuery.vat_return` | `tax.vat_return.read` | — | financial_aggregate |
 | `payroll.cost_summary` | query | `PayrollQuery.cost_summary` (C-AS-08) | `payroll.report.read` (C-AS-08) | — | payroll_aggregate |
 | `catalog.item_search` | query | `CatalogQuery.search` | `catalog.item.read` (+`inventory.stock.read`) | — | item_name |
+| `inventory.consigned_stock` | query | `ConsignmentQuery.stock` (۰۵ §۵-۱۸؛ ویوی `inventory.v_consigned_stock`) | `inventory.consignment.read` (+`parties.party.read`، `inventory.cost.read`) | — | item_name (+party_name، cost_margin) |
+| `purchase.consignment_payable` | query | `ConsignmentQuery.aging` (۰۵ §۵-۱۸؛ ویوی `purchase.v_consignment_aging`) | `inventory.consignment.read`، `inventory.cost.read` (+`parties.party.read`) | — | financial_aggregate (+party_name) |
 | `parties.party_search` | query | `PartyQuery.search` | `parties.party.read` | — | party_name |
 | `assistant.calculate` | utility | `Calculator.evaluate` | — | — | — |
 | `ledger.propose_journal` | proposal (`journal_draft`) | `ManualJournalService.validate` | `ledger.account.read` | `ledger.journal.create` | financial_aggregate، reference_names |
 | `purchase.propose_order` | proposal (`purchase_order_draft`) | `PurchaseOrderService.validate` (C-AS-12) | `catalog.item.read`، `parties.party.read` | `purchase.order.create` | item_name، party_name |
 | `treasury.propose_payment_reminder` | proposal (`payment_reminder_sms`) | `PartyReminderService.preview` (C-AS-09) | `treasury.document.read`، `parties.party.read` | `treasury.reminder.send` (C-AS-09) | financial_aggregate، party_name |
 | `parties.propose_party` | proposal (`party_form_prefill`) | `PartyService.validate` | `parties.party.read` | `parties.party.create` | party_name |
+
+**ابزارهای امانی (D4-3؛ آزمون 80 T25):** «چند تا از کالای امانی فلان امانت‌گذار مانده؟» و «به امانت‌گذارها چقدر بدهکاریم؟» فقط با دو ابزار پرس‌وجوی بالا پاسخ می‌گیرد. هیچ ابزار پیشنهاد یا نوشتن امانی نیست؛ قرارداد، سطر قرارداد، تسویه و گزارش امانت‌گیر نگهبان `"0_actor_via_guard"` دارند (۰۵ INV-CSG-18). بهای توافقی و تعهد زیر `inventory.cost.read` است (۰۵ field_guard؛ FLOW-12)، پس بی آن مجوز ابزار موجودی فقط مقدار را برمی‌گرداند و ابزار پرداختنی در دسترس نیست.
 
 ### ۴-۳. جدول‌های مستأجری
 
@@ -1739,6 +1743,7 @@ FKهای درون اسکیما (نه بین‌ماژولی) که در این ب�
 | **C-AS-23** | بخش ۰۱ / یکپارچه‌ساز (پایه) | نقش جدا برای نوشتن سیاست (RV-AST-10، دفاع لایهٔ دوم) | نقش اختیاری `hk_policy_sync` (NOBYPASSRLS) که تنها نویسندهٔ `assistant.tenant_policy` باشد و `hk_app` فقط `SELECT` داشته باشد. ستون‌های سیاست اکنون از سند امضاشده تولید می‌شوند، پس این فقط محدود کردن نویسندهٔ سند است (v1.1، §۱۰) | v1.1. ۰۲ آن را برای خودش رد کرد چون نقش‌ها فقط در `00_foundation.sql` ساخته می‌شوند (R-ROLE)؛ نقش با یکپارچه‌ساز (پایه) و GRANT روی `assistant.tenant_policy` با همین بخش (§۱۰) |
 | **C-AS-24** | بخش ۰۲ (هسته) و ۰۸ (مهاجرت) | شرکت آزمایشی تمرین انتقال داده (D3-3) | ۱) نشانهٔ پایدار «شرکت آزمایشی» روی `core.company` که دروازهٔ دستیار و `run_guard` آن را بخوانند (پایگاه داده رشته و اجرای هر هدفی را در شرکت آزمایشی رد کند)؛ ۲) با این قاعده هیچ رشته، اجرا یا دور دستیار به شرکت آزمایشی ارجاع ندارد، پس پاک‌سازی خودکار آن شرکت به FKهای `assistant` (`thread`، `run`، `proposal` → `core.company`) و ردیف سنجش ۴۰۰روزه برنمی‌خورد | **پذیرفته و انجام شد:** نشانه `core.company.kind = 'rehearsal'` پایه (تغییرناپذیر؛ ۰۲ §۵.۲۱ به‌جای `purpose='migration_trial'` پیشنهادی)؛ این بخش آن را در دروازه (`REHEARSAL_COMPANY`) و در `thread_guard`/`run_guard` اجبار می‌کند (`HK_AST_REHEARSAL_COMPANY`؛ INV-AI-37، T24). پاک‌سازی ۰۸ ردیف دستیاری برای آن شرکت نمی‌یابد؛ `ErasureHook` دستیار برای آن بی‌کار است |
 | **C-AS-25** | بخش ۰۶ (و ۰۲ برای وضعیت اعتبار) | هشدار اعتبار پیامک در پیش‌نمایش یادآوری (D3-5) | `ReminderPreview` از `PartyReminderService.preview` فیلد `delivery` (`immediate` یا `held_until_topup`) را از همان دروازهٔ اعتبار `core.notification`/`SmsRouter` بدهد تا کارت پیشنهاد پیش از «ارسال» هشدار «اعتبار پیامک تمام شده؛ پیام تا شارژ نگه داشته می‌شود» نشان دهد. بی آن، رفتار درست است (هسته پیام را `held` می‌کند) و کارت فقط پس از ارسال وضعیت را نشان می‌دهد | — (تازه؛ v1.1) |
+| ۰۵ (D4-3، بازبینی امانی FLOW-10) | بازرگانی | پرسش‌های امانی دستیار | **انجام شد:** دو ابزار خواندنی `inventory.consigned_stock` و `purchase.consignment_payable` با ردیف‌های `tool_permission` (§۴-۲)؛ هیچ نوع پیشنهاد امانی (80 T25) |
 
 **درخواست‌های واردشده به این بخش و وضعیت آن‌ها:**
 

@@ -1,0 +1,113 @@
+# حساب‌کتاب — سیاست مجوز وابستگی‌ها (۰۱ §۵-۱۵-۲؛ job «license-scan» در §۵-۱۶؛ ADR 0008 §۴)
+# متن طراحی با یک تفاوت نحوی: کلیدهای هر [[exceptions]] هرکدام در یک سطرند (TOML جداکنندهٔ «;» ندارد).
+#
+# ارزیاب: deploy/ci/license_gate.py روی SBOMهای CycloneDX که deploy/ci/sbom.sh می‌سازد. هر SBOM در
+# metadata.properties کلید `hk:scopes` دارد و هر جزء در همهٔ آن scopeها سنجیده می‌شود.
+# ترتیب حکم برای هر مجوز (برگ عبارت SPDX؛ OR = بهترین شاخه، AND و چند مجوز اعلام‌شده = بدترین):
+#   ۱. ورودی [[exceptions]] با همان بسته، همان مجوز و همان scope ← مجاز (با دلیل در گزارش)
+#   ۲. [deny] ← رد؛ مگر scope از internal_ops و مجوز در [internal_ops_allow]
+#   ۳. [allow] ← مجاز
+#   ۴. [review] ← فقط با exception؛ بی آن رد
+#   ۵. هر چیز دیگر ← unknown = "deny"
+# تغییر این فایل بازبینی دونفره می‌خواهد (۰۱ §۵-۱۶ «شاخه‌ها»).
+
+[scopes]                       # «shipped» = هرچه به دست مشتری یا مرورگر می‌رسد
+shipped      = ["backend-image", "web-assets", "onprem-bundle", "desktop", "android", "edge", "agent"]
+build_only   = ["ci-tools", "test"]
+internal_ops = ["grafana", "loki", "tempo", "forgejo"]
+
+[allow]
+licenses = ["MIT", "MIT-0", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0", "ISC", "0BSD", "Zlib",
+            "PSF-2.0", "Python-2.0", "Unicode-3.0", "Unicode-DFS-2016", "CC0-1.0", "BlueOak-1.0.0",
+            "MPL-2.0", "OFL-1.1", "BSL-1.0"]          # BSL-1.0 = Boost، نه BUSL
+
+[review]                        # فقط با ورودی exceptions
+licenses = ["LGPL-2.1-only", "LGPL-2.1-or-later", "LGPL-3.0-only", "LGPL-3.0-or-later", "EPL-2.0"]
+
+[deny]
+licenses = ["GPL-*", "AGPL-*", "SSPL-*", "BUSL-*", "FSL-*", "Elastic-2.0", "Commons-Clause",
+            "CC-BY-NC-*", "RSAL-*", "JSON"]
+unknown  = "deny"               # مجوز ناشناخته یعنی رد
+
+# ---------------------------------------------------------------- استثناهای طراحی (۰۱ §۵-۱۵-۲)
+[[exceptions]]
+package = "psycopg"
+license = "LGPL-3.0-only"
+scopes = ["backend-image", "onprem-bundle", "edge"]
+reason  = "کتابخانهٔ Python با import پویا، بدون تغییر و قابل جایگزینی توسط کاربر"
+[[exceptions]]
+package = "psycopg-pool"
+license = "LGPL-3.0-only"
+scopes = ["backend-image", "onprem-bundle", "edge"]
+reason  = "همان"
+[[exceptions]]
+package = "pyinstaller"
+license = "GPL-2.0-or-later WITH Bootloader-exception"
+scopes = ["agent"]
+reason  = "ابزار بیلد؛ bootloader exception توزیع برنامهٔ منجمد را با هر مجوزی اجازه می‌دهد"
+
+# ---------------------------------------------------------------- افزوده‌های فاز ۰ (ADR 0008 §۴؛ هرکدام با شاهد)
+[[exceptions]]
+package = "psycopg-binary"
+license = "LGPL-3.0-only"
+scopes = ["backend-image", "onprem-bundle", "edge"]
+reason  = "همان psycopg با libpq و OpenSSL درون wheel (extra «binary» در backend/pyproject.toml)؛ بی‌تغییر و قابل جایگزینی با psycopg[c]؛ طراحی فقط psycopg و psycopg-pool را نام برده بود"
+[[exceptions]]
+package = "chardet"
+license = "LGPL-2.1-or-later"
+scopes = ["ci-tools"]
+reason  = "وابستگی cyclonedx-bom در deploy/ci؛ فقط برای ساخت SBOM در CI، هرگز در artifact تحویلی"
+[[exceptions]]
+package = "caniuse-lite"
+license = "CC-BY-4.0"
+scopes = ["ci-tools", "test"]
+reason  = "دادهٔ browserslist برای @vitejs/plugin-legacy و ابزار CSS در زمان build؛ در dist نیست (اسکن sourcemap در sbom_pnpm.py همین را می‌سنجد)"
+
+# ---------------------------------------------------------------- مجوز اعلام‌نشده یا مبهم در فرادادهٔ بسته
+# فقط وقتی فرادادهٔ خود بسته مجوز SPDX روشن ندارد؛ مقدار از فایل LICENSE همان نسخه خوانده و اینجا ثبت می‌شود.
+# version = "*" یعنی هر نسخه؛ با ارتقا باید دوباره بازبینی شود (گزارش هر clarification بی‌استفاده را هشدار می‌دهد).
+[[clarifications]]
+ecosystem = "npm"
+package = "vazirmatn"
+version = "33.0.3"
+license = "OFL-1.1"
+reason = "package.json فقط «OFL» دارد؛ OFL.txt همان نسخه: «SIL Open Font License, Version 1.1» (ADR 0006)"
+
+[[clarifications]]
+ecosystem = "pypi"
+package = "import-linter"
+version = "2.11"
+license = "BSD-2-Clause"
+reason = "classifier مبهم «BSD License»؛ فیلد License و LICENSE همان نسخه: «BSD 2-Clause License»"
+
+[[clarifications]]
+ecosystem = "pypi"
+package = "grimp"
+version = "3.14"
+license = "BSD-2-Clause"
+reason = "classifier مبهم «BSD License»؛ licenses/LICENSE همان نسخه: «BSD 2-Clause License» (وابستگی import-linter)"
+
+[[clarifications]]
+ecosystem = "pypi"
+package = "jsonpointer"
+version = "3.1.1"
+license = "BSD-3-Clause"
+reason = "classifier مبهم «BSD License»؛ LICENSE.txt همان نسخه سه‌بندی BSD با بند «name of the author» (فقط deploy/ci)"
+
+[[clarifications]]
+ecosystem = "pypi"
+package = "chardet"
+version = "5.2.0"
+license = "LGPL-2.1-or-later"
+reason = "classifier «LGPLv2+» و فیلد «LGPL»؛ LICENSE همان نسخه متن GNU LGPL نسخهٔ 2.1 است (فقط deploy/ci)"
+
+# ---------------------------------------------------------------- بستهٔ build-only که خروجی‌اش در artifact تحویلی می‌نشیند
+# sbom_pnpm.py این بسته‌ها را افزون بر بستهٔ دیده‌شده در sourcemap و وابستگی prod برنامه‌ها در scope تحویلی می‌گذارد.
+[shipped_extra]
+npm = [
+  { package = "vazirmatn",   reason = "زیرمجموعهٔ فونت woff2 در packages/ui/src/fonts (ADR 0006)" },
+  { package = "tailwindcss", reason = "CSS پایه (preflight) و utilityهای تولیدشده در dist" },
+]
+
+[internal_ops_allow]            # AGPL و GPL فقط برای ابزار داخلی بدون تغییر، و هرگز در scope shipped
+licenses = ["AGPL-3.0-only", "AGPL-3.0-or-later", "GPL-3.0-or-later"]

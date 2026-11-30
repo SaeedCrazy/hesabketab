@@ -1,0 +1,62 @@
+[
+  {
+    "name": "web: entry JS — framework, shell and first route (gzip) ≤ 200 KB (01 §5-23-9)",
+    "path": "apps/web/dist/assets/index-*.js",
+    "gzip": true,
+    "limit": "200 KB"
+  },
+  {
+    "name": "web: lazy route chunk ledger/JournalPage (gzip) ≤ 120 KB",
+    "path": "apps/web/dist/assets/JournalPage-*.js",
+    "gzip": true,
+    "limit": "120 KB"
+  },
+  {
+    "name": "web: lazy route chunk home/HomePage (gzip) ≤ 120 KB",
+    "path": "apps/web/dist/assets/HomePage-*.js",
+    "gzip": true,
+    "limit": "120 KB"
+  },
+  {
+    "name": "web: lazy route chunk errors/NotFoundPage (gzip) ≤ 120 KB",
+    "path": "apps/web/dist/assets/NotFoundPage-*.js",
+    "gzip": true,
+    "limit": "120 KB"
+  },
+  {
+    "name": "web: total CSS (gzip) ≤ 40 KB",
+    "path": "apps/web/dist/assets/*.css",
+    "gzip": true,
+    "limit": "40 KB"
+  },
+  {
+    "name": "web: fonts, 4 woff2 weights (raw) ≤ 160 KB",
+    "path": "apps/web/dist/assets/*.woff2",
+    "brotli": false,
+    "limit": "160 KB"
+  },
+  {
+    "name": "pos (tier B, Chromium 88 build): total JS with polyfills (gzip) ≤ 450 KB",
+    "path": "apps/pos/dist/assets/*.js",
+    "gzip": true,
+    "limit": "450 KB"
+  },
+  {
+    "name": "pos (tier A reference build): total JS (gzip) ≤ 450 KB",
+    "path": "apps/pos/dist-modern/assets/*.js",
+    "gzip": true,
+    "limit": "450 KB"
+  },
+  {
+    "name": "pos (tier B): total CSS (gzip) ≤ 40 KB",
+    "path": "apps/pos/dist/assets/*.css",
+    "gzip": true,
+    "limit": "40 KB"
+  },
+  {
+    "name": "pos: fonts, 4 woff2 weights (raw) ≤ 160 KB",
+    "path": "apps/pos/dist/assets/*.woff2",
+    "brotli": false,
+    "limit": "160 KB"
+  }
+]

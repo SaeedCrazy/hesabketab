@@ -1,0 +1,23 @@
+// حساب‌کتاب — $GRADLE_USER_HOME/init.d/hk-mirrors.gradle (Reposilite؛ ۰۱ §۵-۱۵-۱). هر مخزن دیگری رد می‌شود.
+// درستی هر artifact با gradle/verification-metadata.xml پروژهٔ اندروید (sha256) سنجیده می‌شود، نه با اعتماد به میرور.
+def hkMaven = 'https://maven.ops.example.ir/releases'
+def hkGoogle = 'https://maven.ops.example.ir/google'
+def hkPlugins = 'https://maven.ops.example.ir/gradle-plugins'
+
+settingsEvaluated { settings ->
+    settings.pluginManagement.repositories {
+        clear()
+        maven { url = hkPlugins }
+        maven { url = hkGoogle }
+        maven { url = hkMaven }
+    }
+    settings.dependencyResolutionManagement.repositories {
+        clear()
+        maven { url = hkGoogle }
+        maven { url = hkMaven }
+    }
+}
+allprojects {
+    buildscript.repositories { clear(); maven { url = hkGoogle }; maven { url = hkMaven } }
+    repositories { clear(); maven { url = hkGoogle }; maven { url = hkMaven } }
+}

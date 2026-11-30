@@ -1,0 +1,13 @@
+# حساب‌کتاب — $CARGO_HOME/config.toml روی runner و ماشین بی‌اینترنت (panamax؛ ۰۱ §۵-۱۵-۱)
+# rustup هم از همان میرور: RUSTUP_DIST_SERVER=https://crates.ops.example.ir  RUSTUP_UPDATE_ROOT=https://crates.ops.example.ir/rustup
+[source.crates-io]
+replace-with = "hk-panamax"
+
+[source.hk-panamax]
+registry = "sparse+https://crates.ops.example.ir/index/"
+
+[net]
+offline = false          # میرور در دسترس است؛ برای build کاملاً آفلاین `cargo build --offline --locked` از cargo vendor
+
+[registries.crates-io]
+protocol = "sparse"

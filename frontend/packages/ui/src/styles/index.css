@@ -1,0 +1,11 @@
+/*
+ * نقطهٔ ورود سبک بستهٔ UI: `@import '@hk/ui/styles.css';` در CSS برنامه.
+ * بسته‌های فضای کاری زیر node_modules خودکار اسکن نمی‌شوند؛ هر برنامه با `@source` فقط کامپوننت‌هایی را که به کار
+ * می‌برد اسکن می‌کند تا CSS صندوق (ردهٔ B) کلاس اضافه نگیرد (ADR 0005).
+ */
+@import 'tailwindcss';
+@import './fonts.css';
+@import './tokens.css';
+@import './themes.css';
+@import './base.css';
+@import './utilities.css';

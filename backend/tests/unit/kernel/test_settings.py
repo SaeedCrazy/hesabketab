@@ -97,6 +97,31 @@ def test_secret_ref_never_accepts_literal_secrets(raw: str) -> None:
         SecretRef.parse(raw)
 
 
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "openbao://a//#_",  # مثال یافتهٔ Hypothesis: مسیر فقط از «/»
+        "openbao://kv//cells#dsn",  # بخش تهی میانی (پیش‌تر پذیرفته می‌شد)
+        "openbao:///kv/cells#dsn",  # mount تهی (پیش‌تر پذیرفته می‌شد)
+        "openbao://kv/cells/#dsn",  # بخش تهی پایانی
+        "openbao://kv/cells#",  # field تهی
+        "openbao://kv/cells#a/b",  # field با «/»
+        "openbao://kv/ce lls#dsn",  # فاصله
+        "openbao://kv/cells#dsn#x",  # دو «#»
+    ],
+)
+def test_openbao_ref_rejects_empty_segments_and_junk(raw: str) -> None:
+    with pytest.raises(ValueError, match="openbao reference"):
+        SecretRef.parse(raw)
+
+
+@pytest.mark.parametrize(
+    "raw", ["openbao://kv/x#f", "openbao://kv/cells/cell-01/db#dsn", "openbao://kv-v2/a.b/c_d#url"]
+)
+def test_openbao_ref_accepts_well_formed(raw: str) -> None:
+    assert str(SecretRef.parse(raw)) == raw
+
+
 def test_secret_ref_resolution(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("HK_T_SECRET", "s3cr3t")
     assert SecretRef.parse("env://HK_T_SECRET").resolve() == "s3cr3t"

@@ -47,7 +47,7 @@ def test_property_problem_shape_for_any_code_and_language(code: ErrorCode, lang:
     ref=st.one_of(
         st.from_regex(r"\Aenv://[A-Z_][A-Z0-9_]{0,30}\Z"),
         st.from_regex(r"\Afile:///[a-z0-9_/.-]{1,40}\Z"),
-        st.from_regex(r"\Aopenbao://[a-z]{1,8}/[a-z0-9/_-]{1,20}#[a-z_]{1,10}\Z"),
+        st.from_regex(r"\Aopenbao://[a-z]{1,8}(/[a-z0-9_.-]{1,8}){1,4}#[a-z_]{1,10}\Z"),
         st.from_regex(r"\Adpapi://machine/[a-z_]{1,20}\Z"),
     )
 )
@@ -56,6 +56,37 @@ def test_property_secret_ref_roundtrip(ref: str) -> None:
     assert str(parsed) == ref
     assert SecretRef.parse(str(parsed)) == parsed
     assert hash(SecretRef.parse(ref)) == hash(parsed)
+
+
+openbao_segment = st.from_regex(r"\A[a-z0-9_.-]{1,8}\Z")
+
+
+@given(
+    mount=openbao_segment,
+    path=st.lists(openbao_segment, min_size=1, max_size=4),
+    field=openbao_segment,
+    hole=st.integers(min_value=0, max_value=5),
+    where=st.sampled_from(["leading", "inner", "trailing", "no-field", "no-path", "space"]),
+)
+def test_property_malformed_openbao_ref_rejected(
+    mount: str, path: list[str], field: str, hole: int, where: str
+) -> None:
+    """هر ارجاع openbao با بخش تهی، بی مسیر، بی field یا با فاصله رد می‌شود (نه گاهی پذیرفته و گاهی رد)."""
+    segments = [mount, *path]
+    if where == "leading":
+        segments.insert(0, "")
+    elif where == "inner":
+        segments.insert(1 + hole % len(path), "")
+    elif where == "trailing":
+        segments.append("")
+    elif where == "no-path":
+        segments = [mount]
+    elif where == "space":
+        segments[hole % len(segments)] += " x"
+    suffix = "" if where == "no-field" else f"#{field}"
+    raw = "openbao://" + "/".join(segments) + suffix
+    with pytest.raises(ValueError, match="openbao reference"):
+        SecretRef.parse(raw)
 
 
 async def _run_middleware(header: bytes | None) -> dict[bytes, bytes]:

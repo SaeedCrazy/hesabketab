@@ -1,0 +1,23 @@
+# حساب‌کتاب — /etc/rancher/rke2/registries.yaml (و هم‌ارز containerd/Docker روی runner): هر رجیستری بیرونی به Harbor
+# (۰۱ §۵-۱۵-۱؛ deploy/k8s). ایمیج‌ها همیشه با digest ارجاع می‌شوند، پس محتوای میرور با قفل سنجیده می‌شود.
+mirrors:
+  docker.io:
+    endpoint: ["https://harbor.ops.example.ir"]
+    rewrite:
+      "^(.*)$": "upstream/$1"
+  ghcr.io:
+    endpoint: ["https://harbor.ops.example.ir"]
+    rewrite:
+      "^(.*)$": "upstream/ghcr.io/$1"
+  quay.io:
+    endpoint: ["https://harbor.ops.example.ir"]
+    rewrite:
+      "^(.*)$": "upstream/quay.io/$1"
+  mcr.microsoft.com:
+    endpoint: ["https://harbor.ops.example.ir"]
+    rewrite:
+      "^(.*)$": "upstream/mcr.microsoft.com/$1"
+configs:
+  harbor.ops.example.ir:
+    tls:
+      ca_file: /etc/hk/pki/hk-internal-ca.pem    # CA داخلی (۰۱ §۵-۱۹؛ بی Let's Encrypt)

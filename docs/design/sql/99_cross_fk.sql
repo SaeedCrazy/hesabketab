@@ -238,6 +238,17 @@ SELECT fk, pg_temp.hk_add_fk(fk, src::regclass, cols, dst::regclass, refcols) AS
    'tax.purchase_entry', '{tenant_id,id,source_line_id}'::text[])                                   -- 06-treasury-pos.md §۱۲ (CR-T21، CR-CMP-28)
 ) AS v(fk, src, cols, dst, refcols);
 
+-- =====================================================================
+-- ۵-د. فروش امانی (تصمیم مالک D4-3؛ 05 §۵-۱۸ و §۱۲، 06 §۱۲): pos (L6) → inventory (L4)، هم‌جهت DAG
+--    مالکیت اعلام‌شدهٔ سطر رسید صندوق (variant «فقط امانی» زیر قرارداد حق‌العملی) به قرارداد امانی. سطر رسید company_id ندارد ⇒
+--    دوستونی (R-XFK-1)؛ هم‌شرکتی را ticket_link_check از راه سطر فاکتور صندوق و sales.consignment_verify می‌سنجد. FKهای درون 30
+--    (inventory/sales/purchase → inventory.consignment_*، parties، ledger) در خود 30 ساخته می‌شوند (R-XFK-6).
+-- =====================================================================
+SELECT fk, pg_temp.hk_add_fk(fk, src::regclass, cols, dst::regclass, refcols) AS status FROM (VALUES
+  ('fk_ticket_line__inventory_consignment_agreement', 'pos.ticket_line', '{tenant_id,consignment_agreement_id}'::text[],
+   'inventory.consignment_agreement', '{tenant_id,id}'::text[])                                   -- 06-treasury-pos.md §۱۲ (D4-3)
+) AS v(fk, src, cols, dst, refcols);
+
 -- ---------- عمداً بیرون از این فایل ----------
 -- * migration.posting.{stock_doc_id, cheque_id, open_item_id} (08-migration.md:1940-1952): پیشنهادی و
 --   «فقط اگر ستون‌ها افزوده شوند». این فایل ستون نمی‌سازد؛ تصمیم CR-MG-OPT در change-requests.md (رد).

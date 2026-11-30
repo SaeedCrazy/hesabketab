@@ -1,0 +1,205 @@
+# حساب‌کتاب — CI روی GitHub (آینهٔ .forgejo/workflows/ci.yml تا Forgejo خودمیزبان آماده شود؛ ۰۱ §۵-۱۶؛ ADR 0008)
+#
+# هیچ منطقی این‌جا نیست: هر job فقط ابزار را آماده می‌کند و `tools/ci/run-local.sh --ci <job>` را اجرا می‌کند، همان
+# فرمانی که بازبین روی ماشین خودش می‌زند. actionها با SHA کامل commit پین‌اند (deploy/ci/lock_check.py) و ایمیج
+# PostgreSQL با digest همان deploy/versions.lock.toml است.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      mutation:
+        description: Also run the SQL guard mutation job
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HK_CI_DB_PREFIX: hkci_
+  HK_CI_OUT: ${{ github.workspace }}/out/ci
+  HYPOTHESIS_PROFILE: ci
+  PGHOST: localhost
+  PGPORT: "5432"
+  PGUSER: postgres
+  PGPASSWORD: postgres # فقط service container موقت همین job
+
+jobs:
+  lock-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: ./.github/actions/toolchain
+      # نصب آنلاین (cache گرم) و سپس اثبات build با شبکهٔ بسته از همان cache و store
+      - run: tools/ci/run-local.sh --ci lock-check offline-build
+
+  secrets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0 # gitleaks کل تاریخچه را می‌خواند
+      - uses: ./.github/actions/toolchain
+        with:
+          node: "false"
+          tools: gitleaks
+      - run: tools/ci/run-local.sh --ci secrets
+
+  ci-self:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: ./.github/actions/toolchain
+        with:
+          node: "false"
+          tools: actionlint gitleaks
+      - run: command -v shellcheck || { sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck; }
+      - run: tools/ci/run-local.sh --ci ci-self
+
+  sql-harness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: docker.io/library/postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0 # snapshot SQL با git archive
+      - uses: ./.github/actions/toolchain
+        with:
+          node: "false"
+          postgres-client: "true"
+      - run: tools/ci/run-local.sh --ci sql-harness
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sql-harness-logs
+          path: out/ci/harness
+          retention-days: 14
+
+  sql-mutation:
+    # جهش نگهبان core و treasury_pos (R-QUALITY): job جدا، روی PR و main
+    if: github.event_name != 'workflow_dispatch' || inputs.mutation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    services:
+      postgres:
+        image: docker.io/library/postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      MUTATION_JOBS: "4"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/toolchain
+        with:
+          node: "false"
+          postgres-client: "true"
+      - run: tools/ci/run-local.sh --ci sql-mutation
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sql-mutation-logs
+          path: out/ci/harness
+          retention-days: 14
+
+  backend:
+    # lint-py، type-py، arch-py و test-py (PostgreSQL 18)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: docker.io/library/postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/toolchain
+        with:
+          node: "false"
+          postgres-client: "true"
+      - run: tools/ci/run-local.sh --ci backend
+
+  frontend:
+    # lint-fe، type-fe، unit-fe (با برابری SQL)، build-fe (size-limit) و e2e (Playwright + axe)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: docker.io/library/postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/toolchain
+        with:
+          postgres-client: "true"
+          playwright: "true"
+      - run: tools/ci/run-local.sh --ci frontend
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: e2e-results
+          path: frontend/e2e/test-results
+          retention-days: 14
+
+  license:
+    # SBOM CycloneDX (Python و JS) و دروازهٔ مجوز
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: ./.github/actions/toolchain
+      - run: pnpm --dir frontend install --frozen-lockfile
+      - run: tools/ci/run-local.sh --ci license
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sbom
+          path: |
+            out/ci/sbom/*.cdx.json
+            out/ci/license-report.json
+          retention-days: 90
+
+  vuln-scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: ./.github/actions/toolchain
+        with:
+          node: "false"
+          tools: osv-scanner
+      - run: tools/ci/run-local.sh --ci vuln-scan

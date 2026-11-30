@@ -2365,15 +2365,19 @@ CREATE TABLE IF NOT EXISTS tax.vat_return_line (
   FOREIGN KEY (tenant_id, vat_return_id) REFERENCES tax.vat_return(tenant_id, id),
   -- دسته‌های توضیح تطبیق GL با مؤدیان، فهرست بسته (RV-X2-16؛ pos_late_ticket = رسید دیررس صندوق که در سال/دورهٔ قفل با
   -- prior_period_adjustment در دفتر کل آمده و سند مؤدیانش تاریخ دستگاه را دارد، RV-X2-13)
+  -- agency_sales (D4-3؛ CSG-AT-02، FLOW-09): مالیات سطرهای حق‌العملی صورتحساب‌های ثبت‌شده مال آمر است و در دفتر کل به واسط ۳۱۰۶ رفته، نه
+  -- tax.vat_payable؛ پس تفاوت دفتر کل با مؤدیان با این دسته توضیح داده می‌شود
   CONSTRAINT vat_return_line_reconciliation CHECK (section <> 'reconciliation' OR category IN
-        ('unregistered_sales','registered_not_in_gl','pending_inquiry','period_mismatch','pos_late_ticket','manual_adjustment'))
+        ('unregistered_sales','registered_not_in_gl','pending_inquiry','period_mismatch','pos_late_ticket','manual_adjustment','agency_sales'))
 );
 SELECT core.enable_tenant_rls('tax.vat_return_line');
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'tax.vat_return_line'::regclass AND conname = 'vat_return_line_reconciliation') THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'tax.vat_return_line'::regclass AND conname = 'vat_return_line_reconciliation'
+                    AND pg_get_constraintdef(oid) LIKE '%agency_sales%') THEN
+    ALTER TABLE tax.vat_return_line DROP CONSTRAINT IF EXISTS vat_return_line_reconciliation;
     ALTER TABLE tax.vat_return_line ADD CONSTRAINT vat_return_line_reconciliation CHECK (section <> 'reconciliation' OR category IN
-        ('unregistered_sales','registered_not_in_gl','pending_inquiry','period_mismatch','pos_late_ticket','manual_adjustment'));
+        ('unregistered_sales','registered_not_in_gl','pending_inquiry','period_mismatch','pos_late_ticket','manual_adjustment','agency_sales'));
   END IF;
 END $$;
 
@@ -5192,6 +5196,72 @@ BEGIN
                    r.ev, r.tbl, CASE WHEN r.cond IS NULL THEN '' ELSE 'WHEN (' || r.cond || ')' END);
   END LOOP;
 END $$;
+
+-- =====================================================================
+-- ۱۹-ج. فروش امانی (تصمیم مالک D4-3؛ ۰۵ §۵-۱۸، ۰۷ §۵ «امانی»)
+--   مدل پیش‌فرض «خرید-فروش» (principal): فروشگاه به نام خود و با حافظهٔ خود به مشتری صورتحساب می‌دهد (همان مسیر فاکتور فروش)؛
+--   امانت‌گذار برای مقدار فروش‌رفته به فروشگاه صورتحساب مؤدیان می‌دهد که از صندوق ورودی کارپوشه با صورت‌حساب تسویه تطبیق و در
+--   tax.purchase_entry (source_doc_type = 'purchase.consignment_settlement') ثبت می‌شود؛ اعتبار مالیات خرید با همان قاعدهٔ
+--   tax.vat.input_credit_rule. مدل «حق‌العمل‌کاری» (agency): صورتحساب فروش کالای امانی به مشتری شناسهٔ یکتای قرارداد ثبت‌شده در
+--   کارپوشه را روی سطر دارد و سامانه آن را به کارپوشهٔ امانت‌گذار (آمر) می‌برد؛ حق‌العمل فروشگاه با فاکتور خدمت جدا به امانت‌گذار.
+--   همهٔ نکته‌های حقوقی ⚠ (مشاور مالیاتی؛ Q-CMP-22..25 در ۰۷ §۱۱) و هیچ رقمی hardcode نیست.
+-- =====================================================================
+-- شناسهٔ یکتای ثبت قرارداد حق‌العمل‌کاری روی سطر صورتحساب صادرشده (⚠ نام فیلد JSON و الزام آن با مشخصات فنی جاری سامانه تطبیق شود؛
+-- سرویس از inventory.consignment_agreement.moadian_contract_uid سطر فاکتور فروش می‌خواند؛ tax به inventory وابسته نیست، پس فقط مقدار)
+ALTER TABLE tax.invoice_issue_line ADD COLUMN IF NOT EXISTS agency_contract_uid text;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'tax.invoice_issue_line'::regclass AND conname = 'line_agency_contract_uid') THEN
+    ALTER TABLE tax.invoice_issue_line ADD CONSTRAINT line_agency_contract_uid
+      CHECK (agency_contract_uid IS NULL OR agency_contract_uid ~ '^[0-9A-Za-z-]{4,64}$');
+  END IF;
+END $$;
+
+-- کلیدهای تاریخ‌دار امانی (فقط تعریف؛ مقدار فقط از بستهٔ امضاشدهٔ ir.tax با تأیید مشاور) ⚠
+INSERT INTO rules.param_def (key, domain, package_code, value_type, unit, enum_values, qualifier_kind, override_policy, override_levels,
+                             description_key, introduced_in, value_fields) VALUES
+  -- مدل مالیاتی پیش‌فرض قرارداد امانی تازه (پیش‌فرض طراحی principal؛ هر قرارداد خودش انتخاب می‌کند)
+  ('tax.consignment.default_model', 'tax', 'ir.tax', 'enum', NULL, '{principal,agency}', 'none', 'none', '{}',
+   'rules.tax.consignment.default_model', '1.0', NULL),
+  -- آیا صورتحساب حق‌العمل‌کاری بی شناسهٔ قرارداد ثبت‌شده در کارپوشه صادر نمی‌شود (فعال‌سازی قرارداد agency را می‌بندد)
+  ('tax.consignment.agency_contract_uid_required', 'tax', 'ir.tax', 'boolean', NULL, NULL, 'none', 'none', '{}',
+   'rules.tax.consignment.agency_contract_uid_required', '1.0', NULL),
+  -- مهلت تأیید یا رد صورتحساب حق‌العمل‌کاری در کارپوشهٔ آمر پیش از «تأیید سیستمی» (گزارش‌شده ۳۰ روز؛ دستورالعمل ۱۴۰۴ ⚠)
+  ('tax.consignment.agency_reaction_days', 'tax', 'ir.tax', 'integer', 'days', NULL, 'none', 'none', '{}',
+   'rules.tax.consignment.agency_reaction_days', '1.0', NULL),
+  -- دورهٔ صدور فاکتور حق‌العمل به امانت‌گذار (گزارش‌شده «دوره‌ای»؛ پیش‌فرض تنظیم: با هر صورت‌حساب تسویه)
+  ('tax.consignment.agency_fee_invoice_period', 'tax', 'ir.tax', 'enum', NULL, '{per_settlement,monthly,per_sale}', 'none', 'none', '{}',
+   'rules.tax.consignment.agency_fee_invoice_period', '1.0', NULL),
+  -- کدام مبلغ فروش حق‌العملی در گردش سقف ثبت‌نام/پایانه (ThresholdService) شمرده می‌شود: تمام فروش (gross) یا فقط حق‌العمل (commission)؛
+  -- پیش‌فرض طراحی commission تا پاسخ مشاور (Q-CMP-23) ⚠ (CSG-AT-02)
+  ('tax.consignment.agency_threshold_basis', 'tax', 'ir.tax', 'enum', NULL, '{gross,commission}', 'none', 'none', '{}',
+   'rules.tax.consignment.agency_threshold_basis', '1.0', NULL),
+  -- کالای ما نزد امانت‌گیر (consignment-out): لحظهٔ عرضهٔ مشمول مالیات = گزارش فروش امانت‌گیر (report) یا تحویل به او (transfer)؛
+  -- پیش‌فرض طراحی report (فاکتور به امانت‌گیر با گزارش) تا پاسخ مشاور (Q-CMP-26) ⚠ (CSG-AT-12)
+  ('tax.consignment.out_supply_point', 'tax', 'ir.tax', 'enum', NULL, '{report,transfer}', 'none', 'none', '{}',
+   'rules.tax.consignment.out_supply_point', '1.0', NULL)
+ON CONFLICT (key) DO NOTHING;
+
+-- مالیات خروجی ثبت‌شدهٔ دوره به تفکیک فروشگاه و آمر (CSG-AT-02، FLOW-09): VatReturnService.compute خروجی فروشگاه (output_vat_registered و
+-- پرداختنی اظهارنامه) را فقط از سطرهای بی agency_contract_uid می‌گیرد؛ مالیات سطرهای حق‌العملی مال آمر است (در دفتر کل واسط ۳۱۰۶ و با تسویه
+-- به او پرداخت می‌شود) و جدا در output_vat_agency و سطر output با دستهٔ agency:principal و سطر تطبیق agency_sales گزارش می‌شود؛ وگرنه فروشگاه
+-- همان مالیات را هم به اداره و هم به آمر می‌پرداخت. ⚠ اگر مشاور حق‌العمل‌کار را پرداخت‌کنندهٔ مالیات بداند (Q-CMP-23)، مسیر GL عوض می‌شود، نه این جمع.
+-- علامت: ins=1,2 مثبت، ins=3,4 منفی (همان قاعدهٔ §۵-۹ ۰۷).
+CREATE OR REPLACE FUNCTION tax.vat_output_split(p_company_id uuid, p_from date, p_to date)
+RETURNS TABLE (shop_vat numeric, agency_vat numeric, shop_docs bigint, agency_docs bigint)
+LANGUAGE sql STABLE AS $$
+  WITH l AS (
+    SELECT i.id AS issue_id, CASE WHEN i.subject IN (3,4) THEN -1 ELSE 1 END AS sg, il.vam, il.agency_contract_uid IS NOT NULL AS agency
+      FROM tax.invoice_issue i JOIN tax.invoice_issue_line il ON il.tenant_id = i.tenant_id AND il.issue_id = i.id
+     WHERE i.company_id = p_company_id AND i.status = 'success' AND i.issue_date BETWEEN p_from AND p_to)
+  SELECT coalesce(sum(l.sg * l.vam) FILTER (WHERE NOT l.agency), 0), coalesce(sum(l.sg * l.vam) FILTER (WHERE l.agency), 0),
+         count(DISTINCT l.issue_id) FILTER (WHERE NOT l.agency), count(DISTINCT l.issue_id) FILTER (WHERE l.agency)
+    FROM l
+$$;
+GRANT EXECUTE ON FUNCTION tax.vat_output_split(uuid, date, date) TO hk_app, hk_readonly;
+
+-- مالیات آمر در اظهارنامه فقط گزارشی است (بیرون از payable_amount)
+ALTER TABLE tax.vat_return ADD COLUMN IF NOT EXISTS output_vat_agency core.amount NOT NULL DEFAULT 0;
 
 -- =====================================================================
 -- ۲۰. دسترسی نقش‌ها

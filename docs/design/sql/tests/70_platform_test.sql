@@ -3240,8 +3240,9 @@ BEGIN
     EXISTS (SELECT 1 FROM platform.uplink_event_type WHERE event_type = 'core.tenant.provisioned' AND producer = 'core' AND scope = 'tenant'));
   -- hkstate/1: entitlements آرایهٔ {key, enabled, limit, enforcement} و هرگز provisioning
   v_ents := platform.hkstate_entitlements(plt_t.u('TG'));
-  PERFORM plt_t.ok('T34 entitlements of a tenant without a plan carry the platform setting only',
-    v_ents = '[{"key": "migration.rehearsal.retention_days", "limit": 30, "enabled": true, "enforcement": "hard"}]'::jsonb);
+  PERFORM plt_t.ok('T34 entitlements of a tenant without a plan carry the platform settings only (D3-3 retention, D4-4 POS offline cap)',
+    v_ents = '[{"key": "migration.rehearsal.retention_days", "limit": 30, "enabled": true, "enforcement": "hard"},
+               {"key": "pos.offline.max_hours", "limit": 72, "enabled": true, "enforcement": "hard"}]'::jsonb);
   v_doc := jsonb_build_object('format','hkstate/1','version',1,'tenant_id',plt_t.u('TG'),'status','provisioning','entitlements',v_ents);
   PERFORM plt_t.fails('T34 hkstate never carries provisioning',
     format($q$INSERT INTO platform.desired_state (tenant_id, version, document, document_sha256, signature, kid, cause) VALUES (%L, 1, %L, plt_t.h('g1'), plt_t.sig(), 'k', 'lifecycle')$q$,
@@ -3505,6 +3506,95 @@ BEGIN
   UPDATE platform.service_order SET migration_job_ref = '70000000-0000-7000-8000-00000000701f' WHERE id = plt_t.u('SO1');
   PERFORM plt_t.ok('T34 a paid service order links the live migration job',
     (SELECT migration_job_ref = '70000000-0000-7000-8000-00000000701f' FROM platform.service_order WHERE id = plt_t.u('SO1')));
+END $$;
+
+-- T36 (hk_platform_app) دور چهارم تصمیم‌های مالک، D4-4: «حداکثر کار صندوق بدون اینترنت پیش‌فرض ۷۲ ساعت؛ صاحب پلتفرم بعداً از پنل
+-- تغییرش می‌دهد». تنظیم پلتفرم با بازهٔ امن، جایگزین مستأجر در همان بازه، رسیدن به حالت مطلوب، و ممیزی هر تغییر با کنشگر و قبلی/تازه.
+DO $$
+DECLARE v_seq bigint; a platform.audit_log%ROWTYPE; v_o uuid;
+BEGIN
+  PERFORM plt_t.ok('T36 D4-4 the POS offline cap is a non-billable data-plane platform setting, default 72 hours within 1..168',
+    (SELECT limit_value = 72 AND min_value = 1 AND max_value = 168 FROM platform.platform_setting WHERE feature_key = 'pos.offline.max_hours')
+    AND (SELECT NOT billable AND kind = 'limit' AND unit = 'hours' AND enforcement = 'data_plane' AND data_plane_key = 'pos.offline.max_hours'
+           FROM platform.feature WHERE key = 'pos.offline.max_hours'));
+  PERFORM plt_t.ok('T36 D4-4 every tenant gets the cap in its signed desired state (hard)',
+    EXISTS (SELECT 1 FROM jsonb_array_elements(platform.hkstate_entitlements(plt_t.u('TA'))) e
+             WHERE e->>'key' = 'pos.offline.max_hours' AND (e->>'limit')::int = 72 AND e->>'enforcement' = 'hard' AND (e->>'enabled')::boolean));
+  PERFORM plt_t.fails('T36 D4-4 the cap is never sold in a plan',
+    format($q$INSERT INTO platform.product_entitlement (product_version_id, feature_key, limit_value) VALUES (%L, 'pos.offline.max_hours', 240)$q$, plt_t.u('PV5')),
+    'HK_PLT_ENTITLEMENT_SHAPE: pos.offline.max_hours is a platform setting or platform cost, never sold in a product%');
+  PERFORM plt_t.as_staff(plt_t.u('S'));
+  PERFORM plt_t.fails('T36 D4-4 changing the cap needs platform.settings.manage',
+    format($q$UPDATE platform.platform_setting SET limit_value = 96, updated_by = %L WHERE feature_key = 'pos.offline.max_hours'$q$, plt_t.u('S')),
+    'HK_PLT_PERMISSION: changing a platform setting needs platform.settings.manage%');
+  PERFORM plt_t.as_staff(plt_t.u('A'));
+  PERFORM plt_t.fails('T36 D4-4 the cap stays within the safe range (at most one week)',
+    format($q$UPDATE platform.platform_setting SET limit_value = 169, updated_by = %L WHERE feature_key = 'pos.offline.max_hours'$q$, plt_t.u('A')),
+    '%platform_setting_bounds%');
+  PERFORM plt_t.fails('T36 D4-4 the cap is at least one hour',
+    format($q$UPDATE platform.platform_setting SET limit_value = 0, updated_by = %L WHERE feature_key = 'pos.offline.max_hours'$q$, plt_t.u('A')),
+    '%platform_setting_bounds%');
+  SELECT coalesce(max(seq), 0) INTO v_seq FROM platform.audit_log;
+  UPDATE platform.platform_setting SET limit_value = 96, updated_by = plt_t.u('A') WHERE feature_key = 'pos.offline.max_hours';
+  SELECT * INTO a FROM platform.audit_log WHERE seq > v_seq AND action = 'platform.setting.changed';
+  PERFORM plt_t.ok('T36 D4-4 changing the cap is audited in the platform chain: who, old and new',
+    a.actor_kind = 'staff' AND a.actor_id = plt_t.u('A') AND a.subject_type = 'platform_setting' AND a.subject_id = 'pos.offline.max_hours'
+    AND (a.details::jsonb->>'old_value')::int = 72 AND (a.details::jsonb->>'new_value')::int = 96
+    AND NOT EXISTS (SELECT 1 FROM platform.audit_verify()));
+  PERFORM plt_t.ok('T36 D4-4 the new cap reaches every tenant and queues their desired-state builds',
+    (SELECT limit_value = 96 FROM platform.effective_entitlements(plt_t.u('TA')) WHERE feature_key = 'pos.offline.max_hours')
+    AND EXISTS (SELECT 1 FROM platform.job WHERE kind = 'control.desired_state.build'
+                                             AND dedupe_key = 'setting:pos.offline.max_hours:2:' || plt_t.u('TA')));
+  -- جایگزین یک مستأجر (مثلاً شعبهٔ پرریسک: حداکثر یک روز)
+  PERFORM plt_t.as_staff(plt_t.u('S'));
+  PERFORM plt_t.fails('T36 D4-4 a tenant override of the cap needs platform.settings.manage',
+    format($q$INSERT INTO platform.tenant_entitlement_override (tenant_id, feature_key, mode, limit_value, valid_to, reason, granted_by)
+              VALUES (%L, 'pos.offline.max_hours', 'set', 24, now() + interval '90 days', 'high-risk branch: one day offline at most', %L)$q$,
+           plt_t.u('TA'), plt_t.u('S')),
+    'HK_PLT_PERMISSION: a tenant override of a platform setting needs platform.settings.manage%');
+  PERFORM plt_t.as_staff(plt_t.u('A'));
+  PERFORM plt_t.fails('T36 D4-4 a tenant override stays within the safe range',
+    format($q$INSERT INTO platform.tenant_entitlement_override (tenant_id, feature_key, mode, limit_value, valid_to, reason, granted_by)
+              VALUES (%L, 'pos.offline.max_hours', 'set', 200, now() + interval '90 days', 'remote branch with weekly visits', %L)$q$,
+           plt_t.u('TA'), plt_t.u('A')),
+    'HK_PLT_SETTING_RANGE: a tenant override of pos.offline.max_hours sets one value within 1..168%');
+  PERFORM plt_t.fails('T36 D4-4 a tenant override of the cap sets one value (never adds)',
+    format($q$INSERT INTO platform.tenant_entitlement_override (tenant_id, feature_key, mode, limit_value, valid_to, reason, granted_by)
+              VALUES (%L, 'pos.offline.max_hours', 'add', 10, now() + interval '90 days', 'remote branch with weekly visits', %L)$q$,
+           plt_t.u('TA'), plt_t.u('A')),
+    'HK_PLT_SETTING_RANGE%');
+  SELECT coalesce(max(seq), 0) INTO v_seq FROM platform.audit_log;
+  INSERT INTO platform.tenant_entitlement_override (tenant_id, feature_key, mode, limit_value, valid_from, valid_to, reason, granted_by)
+  VALUES (plt_t.u('TA'), 'pos.offline.max_hours', 'set', 24, now() - interval '1 day', now() + interval '90 days',
+          'high-risk branch: one day offline at most', plt_t.u('A'))
+  RETURNING id INTO v_o;
+  PERFORM plt_t.ok('T36 D4-4 the per-tenant override wins over the platform value for that tenant only',
+    (SELECT limit_value = 24 FROM platform.effective_entitlements(plt_t.u('TA')) WHERE feature_key = 'pos.offline.max_hours')
+    AND (SELECT limit_value = 96 FROM platform.effective_entitlements(plt_t.u('TC')) WHERE feature_key = 'pos.offline.max_hours')
+    AND EXISTS (SELECT 1 FROM jsonb_array_elements(platform.hkstate_entitlements(plt_t.u('TA'))) e
+                 WHERE e->>'key' = 'pos.offline.max_hours' AND (e->>'limit')::int = 24));
+  SELECT * INTO a FROM platform.audit_log WHERE seq > v_seq AND action = 'platform.entitlement_override.granted';
+  PERFORM plt_t.ok('T36 D4-4 granting the override is audited: who, tenant, reason, old and new',
+    a.actor_kind = 'staff' AND a.actor_id = plt_t.u('A') AND a.tenant_id = plt_t.u('TA') AND a.subject_id = v_o::text
+    AND a.reason = 'high-risk branch: one day offline at most'
+    AND (a.details::jsonb->>'old_value')::int = 96 AND (a.details::jsonb->>'new_value')::int = 24);
+  PERFORM plt_t.as_staff(plt_t.u('S'));
+  PERFORM plt_t.fails('T36 D4-4 revoking the override needs platform.settings.manage',
+    format($q$UPDATE platform.tenant_entitlement_override SET revoked_at = now(), revoked_by = %L WHERE id = %L$q$, plt_t.u('S'), v_o),
+    'HK_PLT_PERMISSION: revoking a tenant override of a platform setting%');
+  PERFORM plt_t.as_staff(plt_t.u('A'));
+  PERFORM plt_t.fails('T36 D4-4 the override is revoked by the acting staff member',
+    format($q$UPDATE platform.tenant_entitlement_override SET revoked_at = now(), revoked_by = %L WHERE id = %L$q$, plt_t.u('O'), v_o),
+    'HK_PLT_PERMISSION: revoking a tenant override of a platform setting%');
+  SELECT coalesce(max(seq), 0) INTO v_seq FROM platform.audit_log;
+  UPDATE platform.tenant_entitlement_override SET revoked_at = now(), revoked_by = plt_t.u('A') WHERE id = v_o;
+  SELECT * INTO a FROM platform.audit_log WHERE seq > v_seq AND action = 'platform.entitlement_override.revoked';
+  PERFORM plt_t.ok('T36 D4-4 revoking the override is audited (24 -> platform value) and the platform value applies again',
+    a.actor_id = plt_t.u('A') AND (a.details::jsonb->>'old_value')::int = 24 AND (a.details::jsonb->>'new_value')::int = 96
+    AND (SELECT limit_value = 96 FROM platform.effective_entitlements(plt_t.u('TA')) WHERE feature_key = 'pos.offline.max_hours'));
+  UPDATE platform.platform_setting SET limit_value = 72, updated_by = plt_t.u('A') WHERE feature_key = 'pos.offline.max_hours';
+  PERFORM plt_t.ok('T36 D4-4 the owner can set the default back to 72',
+    (SELECT limit_value = 72 FROM platform.platform_setting WHERE feature_key = 'pos.offline.max_hours'));
 END $$;
 
 -- =====================================================================
@@ -4260,6 +4350,43 @@ BEGIN
   PERFORM plt_t.fails('T34 a retired copy is purged once',
     format($q$INSERT INTO platform.cell_command (cell_id, tenant_id, kind, signature, kid, expires_at) VALUES ('cell-01', %L, 'tenant.purge', plt_t.sig(), 'k', now() + interval '1 day')$q$, plt_t.u('TB')),
     'HK_PLT_COMMAND_WRONG_CELL: purge targets%');
+END $$;
+ROLLBACK;
+
+-- T36b D4-2 (rollback): ورود پشتیبانی فقط برای مستأجری که صفحهٔ داده‌اش active، read_only یا suspended است؛ در read_only و
+-- suspended فقط فقط‌خواندنی («فقط کمک»)؛ هرگز در جابه‌جایی یا خروج (exporting). وضعیت با دور زدن آگاهانه (نقش مالک) چیده می‌شود.
+BEGIN;
+SET LOCAL session_replication_role = replica;
+UPDATE platform.tenant SET status = 'suspended' WHERE id = plt_t.u('TA');
+SET LOCAL session_replication_role = origin;
+SET LOCAL ROLE hk_platform_app;
+DO $$
+BEGIN
+  PERFORM plt_t.as_staff(plt_t.u('S'));
+  PERFORM plt_t.fails('T36 D4-2 a suspended tenant gets no read_write impersonation (help only)',
+    format($q$INSERT INTO platform.impersonation_request (tenant_id, grant_id, requester_kind, staff_id, mode, target_user_id, reason, ticket_ref, max_minutes)
+              VALUES (%L, %L, 'staff', %L, 'read_write', gen_random_uuid(), 'fix a wrong opening balance', 'T-36', 60)$q$,
+           plt_t.u('TA'), plt_t.u('G2'), plt_t.u('S')),
+    'HK_PLT_IMPERSONATION_TENANT: no read_write impersonation for a tenant whose data plane is suspended%');
+  INSERT INTO platform.impersonation_request (tenant_id, grant_id, requester_kind, staff_id, mode, reason, ticket_ref, max_minutes)
+  VALUES (plt_t.u('TA'), plt_t.u('G1'), 'staff', plt_t.u('S'), 'read_only', 'help the customer pay the overdue invoice', 'T-36', 30);
+  PERFORM plt_t.ok('T36 D4-2 a suspended tenant can still get read-only help',
+    (SELECT status = 'approved' FROM platform.impersonation_request WHERE reason = 'help the customer pay the overdue invoice'));
+END $$;
+RESET ROLE;
+SET LOCAL session_replication_role = replica;
+UPDATE platform.tenant SET status = 'active' WHERE id = plt_t.u('TA');
+UPDATE platform.tenant_placement SET state = 'frozen' WHERE tenant_id = plt_t.u('TA');
+SET LOCAL session_replication_role = origin;
+SET LOCAL ROLE hk_platform_app;
+DO $$
+BEGIN
+  PERFORM plt_t.as_staff(plt_t.u('S'));
+  PERFORM plt_t.fails('T36 D4-2 never an impersonation for a tenant whose data plane is exporting (frozen placement)',
+    format($q$INSERT INTO platform.impersonation_request (tenant_id, grant_id, requester_kind, staff_id, mode, reason, ticket_ref, max_minutes)
+              VALUES (%L, %L, 'staff', %L, 'read_only', 'help the customer pay the overdue invoice', 'T-36', 30)$q$,
+           plt_t.u('TA'), plt_t.u('G1'), plt_t.u('S')),
+    'HK_PLT_IMPERSONATION_TENANT: no read_only impersonation for a tenant whose data plane is exporting%');
 END $$;
 ROLLBACK;
 

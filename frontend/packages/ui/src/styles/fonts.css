@@ -1,0 +1,33 @@
+/*
+ * Vazirmatn 33.0.3 — خودمیزبان از بستهٔ npm؛ ۴ وزن زیرمجموعه (عربی، فارسی و لاتین پایه) با همهٔ ویژگی‌های چیدمان
+ * از جمله tnum (۰۱ §۵-۲۳-۹: ≤ ۱۶۰ KB؛ spike R-09، ADR 0006). منبع و sha256 هر فایل: ../fonts/fonts.lock.json
+ * هیچ CDN یا نشانی بیرونی (INV-ARCH-10).
+ */
+@font-face {
+  font-family: 'Vazirmatn';
+  src: url('../fonts/Vazirmatn-Regular.subset.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Vazirmatn';
+  src: url('../fonts/Vazirmatn-Medium.subset.woff2') format('woff2');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Vazirmatn';
+  src: url('../fonts/Vazirmatn-Bold.subset.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Vazirmatn';
+  src: url('../fonts/Vazirmatn-ExtraBold.subset.woff2') format('woff2');
+  font-weight: 800;
+  font-style: normal;
+  font-display: swap;
+}

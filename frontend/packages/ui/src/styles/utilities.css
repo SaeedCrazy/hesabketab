@@ -1,0 +1,192 @@
+/*
+ * utilityهای ONE CAFE (btn-primary، btn-ghost، card، field، label-caps، stagger، num) با اصلاحات D-23:
+ * btn-danger و field-invalid اضافه شدند؛ فوکوس قابل‌دید؛ sheen فقط وقتی liteMode خاموش است؛ هیچ رنگ نیمه‌شفاف
+ * روی توکن تم‌پذیر؛ ارتفاع h-10 برای وب و btn-lg (h-12، ≥ ۴۴px) برای صندوق (۰۱ §۵-۲۳-۱۰).
+ */
+@utility btn-base {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  height: 2.5rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  overflow: hidden;
+  border-radius: 0.75rem;
+  border: 1px solid transparent;
+  padding-inline: 1rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+  user-select: none;
+  cursor: pointer;
+  transition:
+    transform 0.45s var(--ease-spring),
+    box-shadow 0.35s ease,
+    background-color 0.25s ease,
+    border-color 0.25s ease;
+  &:disabled,
+  &[aria-disabled='true'] {
+    cursor: not-allowed;
+    opacity: 0.55;
+  }
+}
+
+@utility btn-primary {
+  @apply btn-base;
+  background-color: var(--color-brand-solid);
+  color: var(--color-text-on-brand);
+  box-shadow: 0 8px 30px -8px rgb(214 58 12 / 0.6);
+  &:not(:disabled):hover {
+    background-color: var(--color-brand-solid-hover);
+  }
+}
+
+@utility btn-ghost {
+  @apply btn-base;
+  border-color: var(--color-border-subtle);
+  background-color: var(--color-surface-raised);
+  color: var(--color-text-default);
+  &:not(:disabled):hover {
+    background-color: var(--color-surface-hover);
+  }
+}
+
+@utility btn-danger {
+  @apply btn-base;
+  background-color: var(--color-danger-solid);
+  color: var(--color-text-on-danger);
+}
+
+/* هدف لمسی صندوق ≥ ۴۴×۴۴ (۰۱ §۵-۲۳-۱۰) */
+@utility btn-lg {
+  height: 3rem;
+  min-width: 3rem;
+  padding-inline: 1.25rem;
+  font-size: 1rem;
+}
+
+@utility card {
+  position: relative;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--color-border-subtle);
+  background-color: var(--color-surface-raised);
+  box-shadow: 0 24px 48px -32px rgb(0 0 0 / 0.6);
+}
+
+@utility field {
+  display: block;
+  height: 2.75rem;
+  width: 100%;
+  border-radius: 0.75rem;
+  border: 1px solid var(--color-border-field);
+  background-color: var(--color-surface-sunken);
+  padding-inline: 0.875rem;
+  font-size: 0.875rem;
+  color: var(--color-text-default);
+  transition:
+    border-color 0.25s,
+    box-shadow 0.35s;
+  &::placeholder {
+    color: var(--color-text-muted);
+    opacity: 1;
+  }
+  &:focus-visible {
+    border-color: var(--color-brand-solid);
+    outline: 2px solid var(--color-focus-ring);
+    outline-offset: 1px;
+  }
+}
+
+@utility field-invalid {
+  border-color: var(--color-danger);
+  &:focus-visible {
+    border-color: var(--color-danger);
+  }
+}
+
+@utility label-caps {
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 500;
+  color: var(--color-text-muted);
+}
+
+@utility stagger {
+  & > * {
+    animation: rise 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  }
+  & > :nth-child(2) {
+    animation-delay: 60ms;
+  }
+  & > :nth-child(3) {
+    animation-delay: 120ms;
+  }
+  & > :nth-child(n + 4) {
+    animation-delay: 180ms;
+  }
+}
+
+/* ارقام جدولی برای مبلغ و ستون عددی (Vazirmatn از tnum پشتیبانی می‌کند؛ R-09) */
+@utility num {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+}
+
+/* متن فقط برای صفحه‌خوان */
+@utility sr-only-focusable {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  &:focus,
+  &:focus-visible {
+    width: auto;
+    height: auto;
+    clip: auto;
+    overflow: visible;
+  }
+}
+
+/* جلوه‌های تزئینی فقط در حالت کامل و بی reduced-motion */
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-fx='full'] .btn-primary:not(:disabled):hover,
+  :root[data-fx='full'] .btn-ghost:not(:disabled):hover {
+    transform: translateY(-1px);
+  }
+  :root[data-fx='full'] .btn-primary:not(:disabled):active,
+  :root[data-fx='full'] .btn-ghost:not(:disabled):active {
+    transform: scale(0.97);
+  }
+  :root[data-fx='full'] .btn-primary::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: linear-gradient(105deg, transparent 35%, rgb(255 255 255 / 0.3) 50%, transparent 65%);
+    transform: translateX(-120%);
+  }
+  :root[data-fx='full'] .btn-primary:not(:disabled):hover::after {
+    animation: sheen 0.9s ease;
+  }
+}
+@keyframes sheen {
+  from {
+    transform: translateX(-120%);
+  }
+  to {
+    transform: translateX(120%);
+  }
+}
+
+@keyframes spin-hk {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.hk-spin {
+  animation: spin-hk 0.9s linear infinite;
+}

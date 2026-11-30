@@ -1851,6 +1851,11 @@ BEGIN
                              'parties.party.merged','parties.role.changed','parties.hold.placed','parties.hold.released',
                              'parties.bank_account.changed','catalog.item.created','catalog.item.updated','catalog.item.locked',
                              'catalog.item.status_changed']),
+    ('05 §5-13 امانی (D4-3)', ARRAY['inventory.consignment_agreement.activated','inventory.consignment_agreement.suspended',
+                                   'inventory.consignment_agreement.closed','inventory.consignment_agreement.line_changed',
+                                   'inventory.consignment_doc.posted','inventory.consignment_doc.cancelled',
+                                   'purchase.consignment_settlement.posted','purchase.consignment_settlement.cancelled',
+                                   'sales.consignee_report.posted']),
     ('06 §6 رویدادها', ARRAY['pos.order.line_wasted','pos.terminal.provisioned','pos.terminal.updated']),
     ('07 §5', ARRAY['rules.package.activated','tax.invoice.registered']),
     ('08 §6 رویدادها', ARRAY['migration.job.status_changed','migration.job.committed','migration.job.live','migration.job.rolled_back',
@@ -1871,6 +1876,500 @@ BEGIN
    WHERE p.event_type !~ '^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$'
       OR NOT EXISTS (SELECT 1 FROM core.module_registry() m WHERE m.module = split_part(p.event_type, '.', 1));
   PERFORM it_rec('C', 'C8.published event names are <module>.<aggregate>.<verb> of a registered module', v IS NULL, v);
+END $$;
+
+-- ---------- C9: فروش امانی سرتاسری (تصمیم مالک D4-3؛ ۰۵ §۵-۱۸، ۰۶ §۵ «امانی»، ۰۷، ۰۳) ----------
+-- کالای امانی نزد ما (مدل خرید-فروش، بهای توافقی): قرارداد → رسید امانی → فروش با فاکتور و با رسید صندوق (تخصیص مالکیت در سرور) →
+-- برگشت از فروش (به همان قرارداد) → برگشت به امانت‌گذار → صورت‌حساب تسویه (پرداختنی + ثبت دفتر خرید مالیاتی) → پرداخت عادی تأمین‌کننده با
+-- تسویهٔ قلم باز؛ و کالای ما نزد امانت‌گیر (انتقال به انبار امانت‌گیر روی حساب ۱۴۰۳ → گزارش فروش او با فاکتور به امانت‌گیر). برای هر دو
+-- مستأجر اجرا می‌شود تا کاوش‌های نشت B.2 روی همهٔ جدول‌های امانی دادهٔ واقعی هر دو مستأجر را داشته باشند.
+RESET ROLE;
+DO $$
+DECLARE x text; n text; v_t uuid; v_co uuid; v_br uuid; v_dt uuid;
+BEGIN
+  FOREACH x IN ARRAY ARRAY['A','B'] LOOP
+    FOREACH n IN ARRAY ARRAY['CNS','CNE','WC','AGI','AGO','NS.CREC','NS.CRTN','NS.CSET','NS.CREP','NS.PAY'] LOOP
+      INSERT INTO public.it_key VALUES (x || '.' || n, uuidv7()) ON CONFLICT (name) DO NOTHING;
+    END LOOP;
+    v_t := it_k(x || '.T'); v_co := it_k(x || '.CO'); v_br := it_k(x || '.BR');
+    PERFORM set_config('app.tenant_id', v_t::text, true);
+    INSERT INTO parties.party (tenant_id, id, code, person_type, name, created_by) VALUES
+      (v_t, it_k(x || '.CNS'), 'CNS1', 'legal', 'تولیدی کفش امانت‌گذار ' || x, it_k(x || '.U1')),
+      (v_t, it_k(x || '.CNE'), 'CNE1', 'legal', 'فروشگاه امانت‌گیر ' || x, it_k(x || '.U1'));
+    INSERT INTO parties.party_role (tenant_id, party_id, role) VALUES
+      (v_t, it_k(x || '.CNS'), 'consignor'), (v_t, it_k(x || '.CNS'), 'supplier'),
+      (v_t, it_k(x || '.CNE'), 'consignee'), (v_t, it_k(x || '.CNE'), 'customer');
+    SELECT id INTO v_dt FROM ledger.dimension_type WHERE tenant_id = v_t AND code = 'party';
+    INSERT INTO ledger.dimension_value (tenant_id, dimension_type_id, slot, code, name, source_module, source_entity_id)
+    SELECT v_t, v_dt, 1, p.code, p.name, 'parties', p.id FROM parties.party p WHERE p.id IN (it_k(x || '.CNS'), it_k(x || '.CNE'));
+    INSERT INTO core.number_series (tenant_id, id, company_id, code, name, doc_type, scope, allocation, pattern, reset_policy, is_default) VALUES
+      (v_t, it_k(x || '.NS.CREC'), v_co, 'crec', 'رسید امانی',          'inventory.consignment_receipt', 'company', 'server', 'CR-{seq}', 'never', true),
+      (v_t, it_k(x || '.NS.CRTN'), v_co, 'crtn', 'برگشت به امانت‌گذار', 'inventory.consignment_return',  'company', 'server', 'CT-{seq}', 'never', true),
+      (v_t, it_k(x || '.NS.CSET'), v_co, 'cset', 'صورت‌حساب تسویهٔ امانی', 'purchase.consignment_settlement', 'company', 'server', 'CS-{seq}', 'never', true),
+      (v_t, it_k(x || '.NS.CREP'), v_co, 'crep', 'گزارش فروش امانت‌گیر', 'sales.consignee_report', 'company', 'server', 'CE-{seq}', 'never', true),
+      (v_t, it_k(x || '.NS.PAY'),  v_co, 'pay',  'سند پرداخت',          'treasury.payment', 'company', 'server', 'PY-{seq}', 'never', true);
+    -- کالای GOODS1 هم کالای خود فروشگاه دارد و هم امانی می‌پذیرد (catalog.item_variant.consignment_policy)
+    UPDATE catalog.item_variant SET consignment_policy = 'allowed' WHERE id = it_k(x || '.VAR');
+    INSERT INTO inventory.warehouse (tenant_id, id, company_id, branch_id, code, name, kind, negative_policy, consignee_party_id)
+    VALUES (v_t, it_k(x || '.WC'), v_co, v_br, 'WC1', 'انبار امانت‌گیر', 'consignee', 'block', it_k(x || '.CNE'));
+  END LOOP;
+END $$;
+
+-- (۱) قرارداد ورودی و رسید امانی (ConsignmentAgreementService.activate، ConsignmentDocService.post)
+CREATE OR REPLACE FUNCTION public.it_c9_receive(x text) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE v_co uuid := it_k(x || '.CO'); v_br uuid := it_k(x || '.BR'); v_ag uuid := it_k(x || '.AGI'); v_doc uuid := uuidv7(); v_l uuid := uuidv7();
+        n record; v_d date := DATE '2026-05-15';
+BEGIN
+  INSERT INTO inventory.consignment_agreement (tenant_id, id, company_id, direction, party_id, code, title, valid_from, currency, payment_days, created_by)
+  VALUES (core.current_tenant_id(), v_ag, v_co, 'in', it_k(x || '.CNS'), 'AGI-1', 'قرارداد امانی کفش', DATE '2026-03-21', 'IRR', 10, it_k(x || '.U1'));
+  INSERT INTO inventory.consignment_agreement_line (tenant_id, agreement_id, item_id, variant_id, effective_from, pricing_basis, agreed_unit_cost, reference_price)
+  VALUES (core.current_tenant_id(), v_ag, it_k(x || '.ITEM'), it_k(x || '.VAR'), DATE '2026-03-21', 'agreed_cost', 600000, 1500000);
+  UPDATE inventory.consignment_agreement SET status = 'active', activated_at = now(), activated_by = it_k(x || '.U1') WHERE id = v_ag;
+  INSERT INTO inventory.consignment_doc (tenant_id, id, company_id, branch_id, agreement_id, doc_type, doc_date, warehouse_id, consignor_ref, created_by)
+  VALUES (core.current_tenant_id(), v_doc, v_co, v_br, v_ag, 'receipt', v_d, it_k(x || '.WH'), 'HV-1001', it_k(x || '.U1'));
+  INSERT INTO inventory.consignment_doc_line (tenant_id, id, doc_id, line_no, item_id, variant_id, uom_id, qty, qty_base, direction)
+  VALUES (core.current_tenant_id(), v_l, v_doc, 1, it_k(x || '.ITEM'), it_k(x || '.VAR'), it_k(x || '.UOM'), 5, 5, 'in');
+  INSERT INTO inventory.stock_move (tenant_id, company_id, branch_id, warehouse_id, item_id, variant_id, move_date, move_kind, qty_base, uom_id, qty_uom,
+                                    valuation_rule, consignment_agreement_id, source_module, source_doc_type, source_doc_id, source_line_id, origin)
+  VALUES (core.current_tenant_id(), v_co, v_br, it_k(x || '.WH'), it_k(x || '.ITEM'), it_k(x || '.VAR'), v_d, 'consign_receipt', 5, it_k(x || '.UOM'), 5,
+          'none', v_ag, 'inventory', 'inventory.consignment_doc', v_doc, v_l, 'online');
+  SELECT * INTO n FROM core.number_next(it_k(x || '.NS.CREC'), 'all', 'CR-{seq}', 'inventory.consignment_receipt', v_doc);
+  UPDATE inventory.consignment_doc SET status = 'posted', number_issued_id = n.number_id, doc_no = n.formatted, posted_at = now(),
+         posted_by = it_k(x || '.U1') WHERE id = v_doc;
+  INSERT INTO public.it_key VALUES (x || '.CREC1', v_doc) ON CONFLICT (name) DO UPDATE SET id = EXCLUDED.id;
+END $$;
+
+-- ردیف تعهد یک حرکت امانی فروش/برگشت (سرویس؛ همان فرمول sales.consignment_verify، ارز پایه = ریال)
+CREATE OR REPLACE FUNCTION public.it_c9_entry(p_move uuid, p_kind text, p_q numeric, p_line_q numeric, p_net numeric, p_tax numeric, p_doc uuid,
+                                              p_doc_type text) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE m inventory.stock_move; al inventory.consignment_agreement_line; sg int := CASE WHEN p_kind = 'sale_return' THEN -1 ELSE 1 END;
+BEGIN
+  SELECT * INTO m FROM inventory.stock_move WHERE id = p_move;
+  al := inventory.consignment_line_on(m.consignment_agreement_id, m.variant_id, m.move_date);
+  INSERT INTO inventory.consignment_entry (tenant_id, agreement_id, agreement_line_id, party_id, entry_kind, move_id, entry_date, qty_base, sale_net_base,
+                                           sale_tax_base, commission_base, liability_base, source_module, source_doc_type, source_doc_id)
+  SELECT core.current_tenant_id(), a.id, al.id, a.party_id, p_kind, p_move, m.move_date, -m.qty_base,
+         sg * round(p_net * p_q / p_line_q), sg * round(p_tax * p_q / p_line_q), 0, sg * round(al.agreed_unit_cost * p_q), 'sales', p_doc_type, p_doc
+    FROM inventory.consignment_agreement a WHERE a.id = m.consignment_agreement_id;
+END $$;
+
+-- (۲) فاکتور فروش: تخصیص مالکیت با inventory.consignment_allocate (ترتیب consigned_first از تنظیم inventory.consignment.consume_order)؛
+-- سند فروش عادی (درآمد و مالیات فروشگاه)؛ سند موجودی: بهای کالای خود فروشگاه + بد بهای تمام‌شدهٔ امانی / بس بدهی امانی [امانت‌گذار]
+CREATE OR REPLACE FUNCTION public.it_c9_sale(x text) RETURNS uuid
+LANGUAGE plpgsql AS $$
+DECLARE v_inv uuid := uuidv7(); v_line uuid := uuidv7(); v_co uuid := it_k(x || '.CO'); v_d date := DATE '2026-06-10'; n record; v_j uuid; v_sj uuid;
+        al record; v_m uuid; v_acct uuid; v_lines jsonb; v_tax uuid := uuidv7();
+BEGIN
+  INSERT INTO sales.invoice (tenant_id, id, company_id, branch_id, doc_kind, status, doc_date, number_source, customer_party_id, buyer_person_type,
+                             buyer_economic_code, currency, currency_minor, exchange_rate, prices_include_tax, settlement_method, stock_mode,
+                             warehouse_id, moadian_required, moadian_type, moadian_pattern, tax_snapshot, channel, gl_mode, created_by,
+                             gross_amount, net_amount, vat_amount, total_amount, total_base)
+  VALUES (core.current_tenant_id(), v_inv, v_co, it_k(x || '.BR'), 'invoice', 'draft', v_d, 'server', it_k(x || '.CUST'), 'legal', '14003778990',
+          'IRR', 0, 1, false, 'credit', 'immediate', it_k(x || '.WH'), true, 1, 1, '{"vat_rule":"rules:vat.standard_rate"}', 'invoice',
+          'per_document', it_k(x || '.U1'), 3000000, 3000000, 300000, 3300000, 3300000);
+  INSERT INTO sales.invoice_line (tenant_id, id, invoice_id, line_no, item_id, variant_id, uom_id, qty, qty_base, unit_price, currency_minor,
+                                  gross_amount, line_discount_amount, invoice_discount_alloc, discount_amount, net_amount, tax_rounding,
+                                  vat_rate, vat_amount, other_tax_rate, other_tax_amount, other_levy_rate, other_levy_amount, line_total,
+                                  sstid, moadian_unit_code, price_source, moadian_extra)
+  VALUES (core.current_tenant_id(), v_line, v_inv, 1, it_k(x || '.ITEM'), it_k(x || '.VAR'), it_k(x || '.UOM'), 2, 2, 1500000, 0,
+          3000000, 0, 0, 0, 3000000, 'truncate', 10, 300000, 0, 0, 0, 0, 3300000, '2710000138624', '1627', 'price_list', '{}');
+  SELECT * INTO n FROM core.number_next(it_k(x || '.NS.SINV'), 'all', 'SI-{seq}', 'sales.invoice', v_inv);
+  FOR al IN SELECT * FROM inventory.consignment_allocate(v_co, it_k(x || '.WH'), it_k(x || '.VAR'), NULL, 2, v_d, NULL, 'consigned_first') LOOP
+    v_m := uuidv7();
+    v_acct := CASE WHEN al.consignment_agreement_id IS NULL THEN it_acct(x, 'inventory.asset', v_d) END;
+    INSERT INTO inventory.stock_move (tenant_id, id, company_id, branch_id, warehouse_id, item_id, variant_id, move_date, move_kind, qty_base, uom_id,
+                                      qty_uom, valuation_rule, consignment_agreement_id, party_id, asset_account_id, source_module, source_doc_type,
+                                      source_doc_id, source_line_id, origin)
+    VALUES (core.current_tenant_id(), v_m, v_co, it_k(x || '.BR'), it_k(x || '.WH'), it_k(x || '.ITEM'), it_k(x || '.VAR'), v_d, 'sale_issue', -al.qty,
+            it_k(x || '.UOM'), al.qty, CASE WHEN al.consignment_agreement_id IS NULL THEN 'pool_out' ELSE 'none' END, al.consignment_agreement_id,
+            it_k(x || '.CUST'), v_acct, 'sales', 'sales.invoice', v_inv, v_line, 'online');
+    IF al.consignment_agreement_id IS NOT NULL THEN
+      PERFORM public.it_c9_entry(v_m, 'sale', al.qty, 2, 3000000, 300000, v_inv, 'sales.invoice');
+    END IF;
+  END LOOP;
+  v_j := it_jr(x, v_d, 'sales', 'sales.invoice', v_inv, 'post', jsonb_build_array(
+           jsonb_build_object('key', 'sales.receivable', 'dr', 3300000, 'party', it_k(x || '.CUST')),
+           jsonb_build_object('key', 'sales.revenue', 'cr', 3000000), jsonb_build_object('key', 'tax.vat_payable', 'cr', 300000)));
+  SELECT coalesce(jsonb_agg(jsonb_build_object('key', e.key, 'dr', (e.value)::numeric)
+           || CASE WHEN e.key = 'inventory.consignment_accrued' THEN jsonb_build_object('party', it_k(x || '.CNS')) ELSE '{}'::jsonb END), '[]')
+    INTO v_lines FROM jsonb_each_text(inventory.consignment_gl_expected(ARRAY[v_inv], false)) e WHERE (e.value)::numeric <> 0;
+  v_sj := it_jr(x, v_d, 'inventory', 'sales.invoice', v_inv, 'post', v_lines);
+  INSERT INTO treasury.open_item (tenant_id, company_id, branch_id, party_id, party_role, account_class, direction, source_module, source_doc_type,
+                                  source_doc_id, source_doc_no, doc_date, due_date, currency, amount, amount_base, journal_id)
+  VALUES (core.current_tenant_id(), v_co, it_k(x || '.BR'), it_k(x || '.CUST'), 'customer', 'receivable', 'debit', 'sales', 'sales.invoice',
+          v_inv, n.formatted, v_d, v_d + 30, 'IRR', 3300000, 3300000, v_j);
+  INSERT INTO tax.invoice (tenant_id, id, company_id, memory_ref, source_kind, sales_invoice_id, source_doc_no, subject, inv_type, pattern,
+                           instruction_version, status, created_by)
+  VALUES (core.current_tenant_id(), v_tax, v_co, it_k(x || '.MEM'), 'sales_invoice', v_inv, n.formatted, 1, 1, 1, 'RC_IITP.IS-1', 'pending', it_k(x || '.U1'));
+  UPDATE sales.invoice SET status = 'posted', number_issued_id = n.number_id, doc_no = n.formatted, issued_at = now(), posted_at = now(),
+         posted_by = it_k(x || '.U1'), gl_journal_id = v_j, stock_journal_id = v_sj, tax_document_id = v_tax WHERE id = v_inv;
+  INSERT INTO public.it_key VALUES (x || '.CSINV', v_inv), (x || '.CSINV.L1', v_line) ON CONFLICT (name) DO UPDATE SET id = EXCLUDED.id;
+  RETURN v_inv;
+END $$;
+
+-- (۳) رسید صندوق (آفلاین) کالای امانی: دستگاه مالکیت این variant مختلط را نمی‌داند؛ سرور هنگام post_from_pos تخصیص می‌دهد و حرکت
+-- آفلاین با قرارداد روی سطر فاکتور صندوق (pos_ticket_line_id) می‌نشیند؛ رسید نقد کشو مثل C4
+CREATE OR REPLACE FUNCTION public.it_c9_pos(x text, p_ticket uuid) RETURNS uuid
+LANGUAGE plpgsql AS $$
+DECLARE t pos.ticket; v_inv uuid := uuidv7(); v_line uuid := uuidv7(); v_d date := DATE '2026-05-20'; v_j uuid; v_sj uuid; al record; v_m uuid;
+        v_acct uuid; v_lines jsonb; v_tax uuid := uuidv7(); v_doc uuid := uuidv7(); v_rj uuid; v_ii uuid := uuidv7(); v_ri uuid := uuidv7(); n record;
+        v_ddim uuid; v_tl uuid;
+BEGIN
+  SELECT * INTO t FROM pos.ticket WHERE id = p_ticket;
+  SELECT id INTO v_tl FROM pos.ticket_line WHERE ticket_id = t.id AND line_no = 1;
+  INSERT INTO sales.invoice (tenant_id, id, company_id, branch_id, doc_kind, status, doc_date, number_source, device_id, pos_ticket_id,
+                             customer_party_id, buyer_person_type, currency, currency_minor, exchange_rate, prices_include_tax,
+                             settlement_method, stock_mode, warehouse_id, moadian_required, moadian_type, moadian_pattern, tax_snapshot,
+                             channel, source_ref, gl_mode, gross_amount, net_amount, vat_amount, total_amount, total_base)
+  VALUES (core.current_tenant_id(), v_inv, t.company_id, t.branch_id, 'invoice', 'draft', v_d, 'device', t.device_id, t.id,
+          t.customer_party_id, 'natural', 'IRR', 0, 1, false, 'cash', 'immediate', it_k(x || '.WH'), true, 2, 1,
+          '{"vat_rule":"rules:vat.standard_rate"}', 'pos', 'pos:' || t.cmd_id, 'per_document', 3000000, 3000000, 300000, 3300000, 3300000);
+  INSERT INTO sales.invoice_line (tenant_id, id, invoice_id, line_no, item_id, variant_id, uom_id, qty, qty_base, unit_price, currency_minor,
+                                  gross_amount, line_discount_amount, invoice_discount_alloc, discount_amount, net_amount, tax_rounding,
+                                  vat_rate, vat_amount, other_tax_rate, other_tax_amount, other_levy_rate, other_levy_amount, line_total,
+                                  sstid, moadian_unit_code, price_source, moadian_extra, pos_ticket_line_id)
+  VALUES (core.current_tenant_id(), v_line, v_inv, 1, it_k(x || '.ITEM'), it_k(x || '.VAR'), it_k(x || '.UOM'), 1, 1, 3000000, 0,
+          3000000, 0, 0, 0, 3000000, 'truncate', 10, 300000, 0, 0, 0, 0, 3300000, '2710000138624', '1627', 'price_list', '{}', v_tl);
+  FOR al IN SELECT * FROM inventory.consignment_allocate(t.company_id, it_k(x || '.WH'), it_k(x || '.VAR'), NULL, 1, v_d, NULL, 'consigned_first') LOOP
+    v_m := uuidv7();
+    v_acct := CASE WHEN al.consignment_agreement_id IS NULL THEN it_acct(x, 'inventory.asset', v_d) END;
+    INSERT INTO inventory.stock_move (tenant_id, id, company_id, branch_id, warehouse_id, item_id, variant_id, move_date, move_kind, qty_base, uom_id,
+                                      qty_uom, valuation_rule, consignment_agreement_id, party_id, asset_account_id, source_module, source_doc_type,
+                                      source_doc_id, source_line_id, origin, device_id)
+    VALUES (core.current_tenant_id(), v_m, t.company_id, t.branch_id, it_k(x || '.WH'), it_k(x || '.ITEM'), it_k(x || '.VAR'), v_d, 'sale_issue',
+            -al.qty, it_k(x || '.UOM'), al.qty, CASE WHEN al.consignment_agreement_id IS NULL THEN 'pool_out' ELSE 'none' END,
+            al.consignment_agreement_id, t.customer_party_id, v_acct, 'sales', 'sales.invoice', v_inv, v_line, 'offline_device', t.device_id);
+    IF al.consignment_agreement_id IS NOT NULL THEN
+      PERFORM public.it_c9_entry(v_m, 'sale', al.qty, 1, 3000000, 300000, v_inv, 'sales.invoice');
+    END IF;
+  END LOOP;
+  v_j := it_jr(x, v_d, 'sales', 'sales.invoice', v_inv, 'post', jsonb_build_array(
+           jsonb_build_object('key', 'sales.receivable', 'dr', 3300000, 'party', t.customer_party_id),
+           jsonb_build_object('key', 'sales.revenue', 'cr', 3000000), jsonb_build_object('key', 'tax.vat_payable', 'cr', 300000)));
+  SELECT coalesce(jsonb_agg(jsonb_build_object('key', e.key, 'dr', (e.value)::numeric)
+           || CASE WHEN e.key = 'inventory.consignment_accrued' THEN jsonb_build_object('party', it_k(x || '.CNS')) ELSE '{}'::jsonb END), '[]')
+    INTO v_lines FROM jsonb_each_text(inventory.consignment_gl_expected(ARRAY[v_inv], false)) e WHERE (e.value)::numeric <> 0;
+  v_sj := it_jr(x, v_d, 'inventory', 'sales.invoice', v_inv, 'post', v_lines);
+  INSERT INTO treasury.open_item (tenant_id, id, company_id, branch_id, party_id, party_role, account_class, direction, source_module,
+                                  source_doc_type, source_doc_id, source_doc_no, doc_date, due_date, currency, amount, amount_base, journal_id)
+  VALUES (core.current_tenant_id(), v_ii, t.company_id, t.branch_id, t.customer_party_id, 'customer', 'receivable', 'debit', 'sales',
+          'sales.invoice', v_inv, t.ticket_no, v_d, v_d, 'IRR', 3300000, 3300000, v_j);
+  INSERT INTO tax.invoice (tenant_id, id, company_id, memory_ref, source_kind, sales_invoice_id, source_doc_no, subject, inv_type, pattern,
+                           instruction_version, status)
+  VALUES (core.current_tenant_id(), v_tax, t.company_id, it_k(x || '.MEM'), 'sales_invoice', v_inv, t.ticket_no, 1, 2, 1, 'RC_IITP.IS-1', 'pending');
+  UPDATE sales.invoice SET status = 'posted', number_issued_id = t.number_issued_id, doc_no = t.ticket_no, issued_at = t.occurred_at,
+         posted_at = now(), gl_journal_id = v_j, stock_journal_id = v_sj, tax_document_id = v_tax WHERE id = v_inv;
+  SELECT dimension_value_id INTO v_ddim FROM treasury.cash_box WHERE id = it_k(x || '.DRAWER');
+  INSERT INTO treasury.money_document (tenant_id, id, company_id, branch_id, direction, doc_date, party_id, total_amount, origin, origin_ref, created_by)
+  VALUES (core.current_tenant_id(), v_doc, t.company_id, t.branch_id, 'receipt', v_d, t.customer_party_id, 3300000, 'pos', t.id, it_k(x || '.U2'));
+  INSERT INTO treasury.money_instrument (tenant_id, document_id, line_no, kind, amount, cash_box_id)
+  VALUES (core.current_tenant_id(), v_doc, 1, 'cash', 3300000, it_k(x || '.DRAWER'));
+  INSERT INTO treasury.money_counter_line (tenant_id, document_id, line_no, kind, party_id, party_role, amount)
+  VALUES (core.current_tenant_id(), v_doc, 1, 'party', t.customer_party_id, 'customer', 3300000);
+  v_rj := it_jr(x, v_d, 'treasury', 'treasury.receipt', v_doc, 'post', jsonb_build_array(
+            jsonb_build_object('key', 'treasury.cash', 'dr', 3300000, 'dim1', v_ddim),
+            jsonb_build_object('key', 'sales.receivable', 'cr', 3300000, 'party', t.customer_party_id)));
+  SELECT * INTO n FROM core.number_next(it_k(x || '.NS.RCPT'), 'all', 'RC-{seq}', 'treasury.receipt', v_doc);
+  UPDATE treasury.money_document SET status = 'posted', journal_id = v_rj, number_issued_id = n.number_id, doc_no = n.formatted,
+         posted_at = now(), posted_by = it_k(x || '.U2') WHERE id = v_doc;
+  INSERT INTO treasury.open_item (tenant_id, id, company_id, branch_id, party_id, party_role, account_class, direction, source_module,
+                                  source_doc_type, source_doc_id, source_doc_no, doc_date, due_date, currency, amount, amount_base, journal_id)
+  VALUES (core.current_tenant_id(), v_ri, t.company_id, t.branch_id, t.customer_party_id, 'customer', 'receivable', 'credit', 'treasury',
+          'treasury.receipt', v_doc, n.formatted, v_d, v_d, 'IRR', 3300000, 3300000, v_rj);
+  INSERT INTO treasury.allocation (tenant_id, company_id, debit_item_id, credit_item_id, amount, currency, allocation_date, created_by)
+  VALUES (core.current_tenant_id(), t.company_id, v_ii, v_ri, 3300000, 'IRR', v_d, it_k(x || '.U2'));
+  UPDATE pos.ticket SET posting_status = 'posted', sales_doc_id = v_inv, money_document_id = v_doc, tax_doc_id = v_tax, posted_at = now()
+   WHERE id = p_ticket;
+  INSERT INTO public.it_key VALUES (x || '.CPOSINV', v_inv) ON CONFLICT (name) DO UPDATE SET id = EXCLUDED.id;
+  RETURN v_inv;
+END $$;
+
+-- (۴) برگشت یک عدد از فاکتور فروش امانی: مالکیت با inventory.consignment_return_allocate (عکس ترتیب مصرف) ← همان قرارداد؛
+-- سند برگشت فروش و سند موجودی قرینهٔ تعهد (بد بدهی امانی / بس بهای تمام‌شدهٔ امانی)
+CREATE OR REPLACE FUNCTION public.it_c9_return(x text) RETURNS uuid
+LANGUAGE plpgsql AS $$
+DECLARE v_inv uuid := uuidv7(); v_line uuid := uuidv7(); v_co uuid := it_k(x || '.CO'); v_d date := DATE '2026-06-15'; n record; v_j uuid; v_sj uuid;
+        al record; v_m uuid; v_lines jsonb; v_src uuid;
+BEGIN
+  INSERT INTO sales.invoice (tenant_id, id, company_id, branch_id, doc_kind, status, doc_date, number_source, original_invoice_id, customer_party_id,
+                             buyer_person_type, buyer_economic_code, currency, currency_minor, exchange_rate, prices_include_tax, settlement_method,
+                             stock_mode, warehouse_id, moadian_required, moadian_type, moadian_pattern, tax_snapshot, channel, gl_mode, created_by,
+                             gross_amount, net_amount, vat_amount, total_amount, total_base)
+  VALUES (core.current_tenant_id(), v_inv, v_co, it_k(x || '.BR'), 'return', 'draft', v_d, 'server', it_k(x || '.CSINV'), it_k(x || '.CUST'), 'legal',
+          '14003778990', 'IRR', 0, 1, false, 'credit', 'immediate', it_k(x || '.WH'), true, 1, 1, '{"vat_rule":"rules:vat.standard_rate"}',
+          'invoice', 'per_document', it_k(x || '.U1'), 1500000, 1500000, 150000, 1650000, 1650000);
+  INSERT INTO sales.invoice_line (tenant_id, id, invoice_id, line_no, item_id, variant_id, uom_id, qty, qty_base, unit_price, currency_minor,
+                                  gross_amount, line_discount_amount, invoice_discount_alloc, discount_amount, net_amount, tax_rounding,
+                                  vat_rate, vat_amount, other_tax_rate, other_tax_amount, other_levy_rate, other_levy_amount, line_total,
+                                  sstid, moadian_unit_code, price_source, moadian_extra, original_line_id)
+  VALUES (core.current_tenant_id(), v_line, v_inv, 1, it_k(x || '.ITEM'), it_k(x || '.VAR'), it_k(x || '.UOM'), 1, 1, 1500000, 0,
+          1500000, 0, 0, 0, 1500000, 'truncate', 10, 150000, 0, 0, 0, 0, 1650000, '2710000138624', '1627', 'price_list', '{}', it_k(x || '.CSINV.L1'));
+  SELECT * INTO n FROM core.number_next(it_k(x || '.NS.SRET'), 'all', 'SR-{seq}', 'sales.return', v_inv);
+  FOR al IN SELECT * FROM inventory.consignment_return_allocate(it_k(x || '.CSINV.L1'), 1) LOOP
+    v_m := uuidv7();
+    SELECT m.id INTO v_src FROM inventory.stock_move m WHERE m.source_line_id = it_k(x || '.CSINV.L1') AND m.move_kind = 'sale_issue'
+       AND m.consignment_agreement_id IS NOT DISTINCT FROM al.consignment_agreement_id LIMIT 1;
+    INSERT INTO inventory.stock_move (tenant_id, id, company_id, branch_id, warehouse_id, item_id, variant_id, move_date, move_kind, qty_base, uom_id,
+                                      qty_uom, valuation_rule, consignment_agreement_id, cost_source_move_id, party_id, asset_account_id,
+                                      source_module, source_doc_type, source_doc_id, source_line_id, origin)
+    VALUES (core.current_tenant_id(), v_m, v_co, it_k(x || '.BR'), it_k(x || '.WH'), it_k(x || '.ITEM'), it_k(x || '.VAR'), v_d, 'sale_return', al.qty,
+            it_k(x || '.UOM'), al.qty, CASE WHEN al.consignment_agreement_id IS NULL THEN 'source' ELSE 'none' END, al.consignment_agreement_id,
+            CASE WHEN al.consignment_agreement_id IS NULL THEN v_src END, it_k(x || '.CUST'),
+            CASE WHEN al.consignment_agreement_id IS NULL THEN it_acct(x, 'inventory.asset', v_d) END, 'sales', 'sales.return', v_inv, v_line, 'online');
+    IF al.consignment_agreement_id IS NOT NULL THEN
+      PERFORM public.it_c9_entry(v_m, 'sale_return', al.qty, 1, 1500000, 150000, v_inv, 'sales.return');
+    END IF;
+  END LOOP;
+  v_j := it_jr(x, v_d, 'sales', 'sales.return', v_inv, 'post', jsonb_build_array(
+           jsonb_build_object('key', 'sales.returns', 'dr', 1500000), jsonb_build_object('key', 'tax.vat_payable', 'dr', 150000),
+           jsonb_build_object('key', 'sales.receivable', 'cr', 1650000, 'party', it_k(x || '.CUST'))));
+  SELECT coalesce(jsonb_agg(jsonb_build_object('key', e.key, 'dr', (e.value)::numeric)
+           || CASE WHEN e.key = 'inventory.consignment_accrued' THEN jsonb_build_object('party', it_k(x || '.CNS')) ELSE '{}'::jsonb END), '[]')
+    INTO v_lines FROM jsonb_each_text(inventory.consignment_gl_expected(ARRAY[v_inv], false)) e WHERE (e.value)::numeric <> 0;
+  v_sj := it_jr(x, v_d, 'inventory', 'sales.return', v_inv, 'post', v_lines);
+  INSERT INTO treasury.open_item (tenant_id, company_id, branch_id, party_id, party_role, account_class, direction, source_module, source_doc_type,
+                                  source_doc_id, source_doc_no, doc_date, due_date, currency, amount, amount_base, journal_id)
+  VALUES (core.current_tenant_id(), v_co, it_k(x || '.BR'), it_k(x || '.CUST'), 'customer', 'receivable', 'credit', 'sales', 'sales.return',
+          v_inv, n.formatted, v_d, v_d, 'IRR', 1650000, 1650000, v_j);
+  UPDATE sales.invoice SET status = 'posted', number_issued_id = n.number_id, doc_no = n.formatted, issued_at = now(), posted_at = now(),
+         posted_by = it_k(x || '.U1'), gl_journal_id = v_j, stock_journal_id = v_sj WHERE id = v_inv;
+  INSERT INTO public.it_key VALUES (x || '.CSRET', v_inv) ON CONFLICT (name) DO UPDATE SET id = EXCLUDED.id;
+  RETURN v_inv;
+END $$;
+
+-- (۵) برگشت کالای فروش‌نرفته به امانت‌گذار، (۶) صورت‌حساب تسویه (پرداختنی + دفتر خرید مالیاتی تا رسیدن صورتحساب مؤدیان امانت‌گذار)،
+-- (۷) پرداخت عادی تأمین‌کننده با تسویهٔ قلم باز
+CREATE OR REPLACE FUNCTION public.it_c9_settle_pay(x text) RETURNS uuid
+LANGUAGE plpgsql AS $$
+DECLARE v_co uuid := it_k(x || '.CO'); v_br uuid := it_k(x || '.BR'); v_ag uuid := it_k(x || '.AGI'); v_cns uuid := it_k(x || '.CNS');
+        v_doc uuid := uuidv7(); v_l uuid := uuidv7(); n record; v_s uuid := uuidv7(); t record; v_j uuid; v_pi uuid := uuidv7();
+        v_pay uuid := uuidv7(); v_pj uuid; v_di uuid := uuidv7(); v_bdim uuid; v_d date := DATE '2026-06-30';
+BEGIN
+  INSERT INTO inventory.consignment_doc (tenant_id, id, company_id, branch_id, agreement_id, doc_type, doc_date, warehouse_id, created_by)
+  VALUES (core.current_tenant_id(), v_doc, v_co, v_br, v_ag, 'return', DATE '2026-06-20', it_k(x || '.WH'), it_k(x || '.U1'));
+  INSERT INTO inventory.consignment_doc_line (tenant_id, id, doc_id, line_no, item_id, variant_id, uom_id, qty, qty_base, direction)
+  VALUES (core.current_tenant_id(), v_l, v_doc, 1, it_k(x || '.ITEM'), it_k(x || '.VAR'), it_k(x || '.UOM'), 1, 1, 'out');
+  INSERT INTO inventory.stock_move (tenant_id, company_id, branch_id, warehouse_id, item_id, variant_id, move_date, move_kind, qty_base, uom_id, qty_uom,
+                                    valuation_rule, consignment_agreement_id, source_module, source_doc_type, source_doc_id, source_line_id, origin)
+  VALUES (core.current_tenant_id(), v_co, v_br, it_k(x || '.WH'), it_k(x || '.ITEM'), it_k(x || '.VAR'), DATE '2026-06-20', 'consign_return', -1,
+          it_k(x || '.UOM'), 1, 'none', v_ag, 'inventory', 'inventory.consignment_doc', v_doc, v_l, 'online');
+  SELECT * INTO n FROM core.number_next(it_k(x || '.NS.CRTN'), 'all', 'CT-{seq}', 'inventory.consignment_return', v_doc);
+  UPDATE inventory.consignment_doc SET status = 'posted', number_issued_id = n.number_id, doc_no = n.formatted, posted_at = now(),
+         posted_by = it_k(x || '.U1') WHERE id = v_doc;
+  -- تسویه: همهٔ ردیف‌های تسویه‌نشدهٔ قرارداد تا period_to؛ مالیات صورتحساب امانت‌گذار ۱۰٪ بدهی
+  INSERT INTO purchase.consignment_settlement (tenant_id, id, company_id, branch_id, agreement_id, party_id, tax_model, doc_date, period_to, currency,
+                                               currency_minor, consignor_invoice_no, consignor_invoice_date, created_by)
+  VALUES (core.current_tenant_id(), v_s, v_co, v_br, v_ag, v_cns, 'principal', v_d, v_d, 'IRR', 0, 'CNS-INV-77', v_d, it_k(x || '.U1'));
+  INSERT INTO purchase.consignment_settlement_line (tenant_id, settlement_id, entry_id)
+  SELECT core.current_tenant_id(), v_s, e.id FROM inventory.consignment_entry e WHERE e.agreement_id = v_ag AND e.entry_date <= v_d;
+  SELECT sum(e.qty_base) q, sum(e.sale_net_base) net, sum(e.sale_tax_base) tax, sum(e.liability_base) acc
+    INTO t FROM purchase.consignment_settlement_line l JOIN inventory.consignment_entry e ON e.id = l.entry_id WHERE l.settlement_id = v_s;
+  UPDATE purchase.consignment_settlement SET qty_total = t.q, sale_net_total = t.net, sale_tax_total = t.tax, accrued_total = t.acc,
+         vat_input_amount = round(t.acc * 0.10), payable_amount = t.acc + round(t.acc * 0.10) WHERE id = v_s;
+  v_j := it_jr(x, v_d, 'purchase', 'purchase.consignment_settlement', v_s, 'post', jsonb_build_array(
+           jsonb_build_object('key', 'inventory.consignment_accrued', 'dr', t.acc, 'party', v_cns),
+           jsonb_build_object('key', 'tax.vat_receivable', 'dr', round(t.acc * 0.10)),
+           jsonb_build_object('key', 'purchase.payable', 'cr', t.acc + round(t.acc * 0.10), 'party', v_cns)));
+  SELECT * INTO n FROM core.number_next(it_k(x || '.NS.CSET'), 'all', 'CS-{seq}', 'purchase.consignment_settlement', v_s);
+  UPDATE purchase.consignment_settlement SET status = 'posted', number_issued_id = n.number_id, doc_no = n.formatted, posted_at = now(),
+         posted_by = it_k(x || '.U1'), gl_journal_id = v_j, due_date = v_d + 10 WHERE id = v_s;
+  INSERT INTO treasury.open_item (tenant_id, id, company_id, branch_id, party_id, party_role, account_class, direction, source_module, source_doc_type,
+                                  source_doc_id, source_doc_no, doc_date, due_date, currency, amount, amount_base, journal_id)
+  VALUES (core.current_tenant_id(), v_pi, v_co, v_br, v_cns, 'supplier', 'payable', 'credit', 'purchase', 'purchase.consignment_settlement',
+          v_s, n.formatted, v_d, v_d + 10, 'IRR', t.acc + round(t.acc * 0.10), t.acc + round(t.acc * 0.10), v_j);
+  -- دفتر خرید مالیاتی (۰۷ TaxRegisterService.record_purchase): اعتبار مالیات خرید تا رسیدن صورتحساب مؤدیان امانت‌گذار «در انتظار»
+  INSERT INTO tax.purchase_entry (tenant_id, company_id, source_module, source_doc_type, source_doc_id, source_doc_no, entry_kind, supplier_party_id,
+                                  supplier_tin, doc_date, period_key, sign, net_amount, vat_amount)
+  VALUES (core.current_tenant_id(), v_co, 'purchase', 'purchase.consignment_settlement', v_s, n.formatted, 'invoice', v_cns, NULL, v_d,
+          'jq:1405Q2', 1, t.acc, round(t.acc * 0.10));
+  -- پرداخت حواله‌ای از بانک (پرداخت عادی تأمین‌کننده) و تسویهٔ قلم باز
+  SELECT dimension_value_id INTO v_bdim FROM treasury.bank_account WHERE id = it_k(x || '.BANK');
+  INSERT INTO treasury.money_document (tenant_id, id, company_id, branch_id, direction, doc_date, party_id, total_amount, created_by)
+  VALUES (core.current_tenant_id(), v_pay, v_co, v_br, 'payment', DATE '2026-07-05', v_cns, t.acc + round(t.acc * 0.10), it_k(x || '.U1'));
+  INSERT INTO treasury.money_instrument (tenant_id, document_id, line_no, kind, amount, bank_account_id, transfer_method)
+  VALUES (core.current_tenant_id(), v_pay, 1, 'bank_transfer', t.acc + round(t.acc * 0.10), it_k(x || '.BANK'), 'paya');
+  INSERT INTO treasury.money_counter_line (tenant_id, document_id, line_no, kind, party_id, party_role, amount)
+  VALUES (core.current_tenant_id(), v_pay, 1, 'party', v_cns, 'supplier', t.acc + round(t.acc * 0.10));
+  v_pj := it_jr(x, DATE '2026-07-05', 'treasury', 'treasury.payment', v_pay, 'post', jsonb_build_array(
+            jsonb_build_object('key', 'purchase.payable', 'dr', t.acc + round(t.acc * 0.10), 'party', v_cns),
+            jsonb_build_object('key', 'treasury.bank', 'cr', t.acc + round(t.acc * 0.10), 'dim1', v_bdim)));
+  SELECT * INTO n FROM core.number_next(it_k(x || '.NS.PAY'), 'all', 'PY-{seq}', 'treasury.payment', v_pay);
+  UPDATE treasury.money_document SET status = 'posted', journal_id = v_pj, number_issued_id = n.number_id, doc_no = n.formatted,
+         posted_at = now(), posted_by = it_k(x || '.U1') WHERE id = v_pay;
+  INSERT INTO treasury.open_item (tenant_id, id, company_id, branch_id, party_id, party_role, account_class, direction, source_module, source_doc_type,
+                                  source_doc_id, source_doc_no, doc_date, due_date, currency, amount, amount_base, journal_id)
+  VALUES (core.current_tenant_id(), v_di, v_co, v_br, v_cns, 'supplier', 'payable', 'debit', 'treasury', 'treasury.payment', v_pay, n.formatted,
+          DATE '2026-07-05', DATE '2026-07-05', 'IRR', t.acc + round(t.acc * 0.10), t.acc + round(t.acc * 0.10), v_pj);
+  INSERT INTO treasury.allocation (tenant_id, company_id, debit_item_id, credit_item_id, amount, currency, allocation_date, created_by)
+  VALUES (core.current_tenant_id(), v_co, v_di, v_pi, t.acc + round(t.acc * 0.10), 'IRR', DATE '2026-07-05', it_k(x || '.U1'));
+  INSERT INTO public.it_key VALUES (x || '.CSET', v_s), (x || '.CPAY', v_pay) ON CONFLICT (name) DO UPDATE SET id = EXCLUDED.id;
+  RETURN v_s;
+END $$;
+
+-- (۸) کالای ما نزد امانت‌گیر: قرارداد خروجی، انتقال ۲ عدد به انبار امانت‌گیر (حساب ۱۴۰۳)، گزارش فروش ۱ عدد با فاکتور به امانت‌گیر
+CREATE OR REPLACE FUNCTION public.it_c9_out(x text) RETURNS uuid
+LANGUAGE plpgsql AS $$
+DECLARE v_co uuid := it_k(x || '.CO'); v_br uuid := it_k(x || '.BR'); v_ag uuid := it_k(x || '.AGO'); v_cne uuid := it_k(x || '.CNE');
+        v_tdoc uuid := uuidv7(); v_out uuid := uuidv7(); v_in uuid := uuidv7(); v_val numeric; v_inv uuid := uuidv7(); v_line uuid := uuidv7();
+        v_m uuid := uuidv7(); n record; v_j uuid; v_sj uuid; v_r uuid := uuidv7(); v_tax uuid := uuidv7();
+        v_d date := DATE '2026-06-05'; v_a1401 uuid; v_a1403 uuid;
+BEGIN
+  INSERT INTO inventory.consignment_agreement (tenant_id, id, company_id, direction, party_id, code, valid_from, currency, warehouse_id, created_by)
+  VALUES (core.current_tenant_id(), v_ag, v_co, 'out', v_cne, 'AGO-1', DATE '2026-03-21', 'IRR', it_k(x || '.WC'), it_k(x || '.U1'));
+  INSERT INTO inventory.consignment_agreement_line (tenant_id, agreement_id, item_id, variant_id, effective_from, pricing_basis, agreed_unit_cost)
+  VALUES (core.current_tenant_id(), v_ag, it_k(x || '.ITEM'), it_k(x || '.VAR'), DATE '2026-03-21', 'agreed_cost', 2500000);
+  UPDATE inventory.consignment_agreement SET status = 'active', activated_at = now(), activated_by = it_k(x || '.U1') WHERE id = v_ag;
+  v_a1401 := it_acct(x, 'inventory.asset', v_d); v_a1403 := it_acct(x, 'inventory.consigned_out', v_d);
+  INSERT INTO inventory.stock_move (tenant_id, id, company_id, branch_id, warehouse_id, item_id, variant_id, move_date, move_kind, qty_base, uom_id,
+                                    qty_uom, valuation_rule, asset_account_id, source_module, source_doc_type, source_doc_id, origin)
+  VALUES (core.current_tenant_id(), v_out, v_co, v_br, it_k(x || '.WH'), it_k(x || '.ITEM'), it_k(x || '.VAR'), v_d, 'transfer_out', -2,
+          it_k(x || '.UOM'), 2, 'pool_out', v_a1401, 'inventory', 'inventory.transfer', v_tdoc, 'online');
+  INSERT INTO inventory.stock_move (tenant_id, id, company_id, branch_id, warehouse_id, item_id, variant_id, move_date, move_kind, qty_base, uom_id,
+                                    qty_uom, valuation_rule, cost_source_move_id, asset_account_id, source_module, source_doc_type, source_doc_id, origin)
+  VALUES (core.current_tenant_id(), v_in, v_co, v_br, it_k(x || '.WC'), it_k(x || '.ITEM'), it_k(x || '.VAR'), v_d, 'transfer_in', 2,
+          it_k(x || '.UOM'), 2, 'source', v_out, v_a1403, 'inventory', 'inventory.transfer', v_tdoc, 'online');
+  SELECT sum(l.value) INTO v_val FROM inventory.valuation_layer l WHERE l.move_id = v_in AND l.reason IN ('move','negative_settlement');
+  PERFORM it_jr(x, v_d, 'inventory', 'inventory.transfer', v_tdoc, 'post', jsonb_build_array(
+            jsonb_build_object('acct', v_a1403, 'key', 'inventory.consigned_out', 'dr', v_val),
+            jsonb_build_object('acct', v_a1401, 'key', 'inventory.asset', 'cr', v_val)));
+  -- گزارش فروش امانت‌گیر: فاکتور ۱ عدد به قیمت توافقی از انبار امانت‌گیر (درآمد و بهای تمام‌شده همین‌جا)
+  INSERT INTO sales.invoice (tenant_id, id, company_id, branch_id, doc_kind, status, doc_date, number_source, customer_party_id, buyer_person_type,
+                             buyer_economic_code, currency, currency_minor, exchange_rate, prices_include_tax, settlement_method, stock_mode,
+                             warehouse_id, moadian_required, moadian_type, moadian_pattern, tax_snapshot, channel, gl_mode, created_by,
+                             gross_amount, net_amount, vat_amount, total_amount, total_base)
+  VALUES (core.current_tenant_id(), v_inv, v_co, v_br, 'invoice', 'draft', DATE '2026-06-25', 'server', v_cne, 'legal', '14003778990',
+          'IRR', 0, 1, false, 'credit', 'immediate', it_k(x || '.WC'), true, 1, 1, '{"vat_rule":"rules:vat.standard_rate"}', 'invoice',
+          'per_document', it_k(x || '.U1'), 2500000, 2500000, 250000, 2750000, 2750000);
+  INSERT INTO sales.invoice_line (tenant_id, id, invoice_id, line_no, item_id, variant_id, uom_id, qty, qty_base, unit_price, currency_minor,
+                                  gross_amount, line_discount_amount, invoice_discount_alloc, discount_amount, net_amount, tax_rounding,
+                                  vat_rate, vat_amount, other_tax_rate, other_tax_amount, other_levy_rate, other_levy_amount, line_total,
+                                  sstid, moadian_unit_code, price_source, moadian_extra)
+  VALUES (core.current_tenant_id(), v_line, v_inv, 1, it_k(x || '.ITEM'), it_k(x || '.VAR'), it_k(x || '.UOM'), 1, 1, 2500000, 0,
+          2500000, 0, 0, 0, 2500000, 'truncate', 10, 250000, 0, 0, 0, 0, 2750000, '2710000138624', '1627', 'price_list', '{}');
+  SELECT * INTO n FROM core.number_next(it_k(x || '.NS.SINV'), 'all', 'SI-{seq}', 'sales.invoice', v_inv);
+  INSERT INTO inventory.stock_move (tenant_id, id, company_id, branch_id, warehouse_id, item_id, variant_id, move_date, move_kind, qty_base, uom_id,
+                                    qty_uom, valuation_rule, party_id, asset_account_id, source_module, source_doc_type, source_doc_id, source_line_id, origin)
+  VALUES (core.current_tenant_id(), v_m, v_co, v_br, it_k(x || '.WC'), it_k(x || '.ITEM'), it_k(x || '.VAR'), DATE '2026-06-25', 'sale_issue', -1,
+          it_k(x || '.UOM'), 1, 'pool_out', v_cne, v_a1403, 'sales', 'sales.invoice', v_inv, v_line, 'online');
+  v_j := it_jr(x, DATE '2026-06-25', 'sales', 'sales.invoice', v_inv, 'post', jsonb_build_array(
+           jsonb_build_object('key', 'sales.receivable', 'dr', 2750000, 'party', v_cne),
+           jsonb_build_object('key', 'sales.revenue', 'cr', 2500000), jsonb_build_object('key', 'tax.vat_payable', 'cr', 250000)));
+  v_sj := it_stock_jr(x, DATE '2026-06-25', 'sales.invoice', v_inv);
+  INSERT INTO treasury.open_item (tenant_id, company_id, branch_id, party_id, party_role, account_class, direction, source_module, source_doc_type,
+                                  source_doc_id, source_doc_no, doc_date, due_date, currency, amount, amount_base, journal_id)
+  VALUES (core.current_tenant_id(), v_co, v_br, v_cne, 'customer', 'receivable', 'debit', 'sales', 'sales.invoice',
+          v_inv, n.formatted, DATE '2026-06-25', DATE '2026-07-25', 'IRR', 2750000, 2750000, v_j);
+  INSERT INTO tax.invoice (tenant_id, id, company_id, memory_ref, source_kind, sales_invoice_id, source_doc_no, subject, inv_type, pattern,
+                           instruction_version, status, created_by)
+  VALUES (core.current_tenant_id(), v_tax, v_co, it_k(x || '.MEM'), 'sales_invoice', v_inv, n.formatted, 1, 1, 1, 'RC_IITP.IS-1', 'pending', it_k(x || '.U1'));
+  UPDATE sales.invoice SET status = 'posted', number_issued_id = n.number_id, doc_no = n.formatted, issued_at = now(), posted_at = now(),
+         posted_by = it_k(x || '.U1'), gl_journal_id = v_j, stock_journal_id = v_sj, tax_document_id = v_tax WHERE id = v_inv;
+  INSERT INTO sales.consignee_report (tenant_id, id, company_id, branch_id, agreement_id, party_id, doc_date, period_from, period_to, consignee_ref,
+                                      sales_invoice_id, created_by)
+  VALUES (core.current_tenant_id(), v_r, v_co, v_br, v_ag, v_cne, DATE '2026-06-25', DATE '2026-06-01', DATE '2026-06-25', 'REP-6', v_inv, it_k(x || '.U1'));
+  INSERT INTO sales.consignee_report_line (tenant_id, report_id, line_no, item_id, variant_id, qty_base, reported_unit_price, invoice_line_id)
+  VALUES (core.current_tenant_id(), v_r, 1, it_k(x || '.ITEM'), it_k(x || '.VAR'), 1, 3200000, v_line);
+  SELECT * INTO n FROM core.number_next(it_k(x || '.NS.CREP'), 'all', 'CE-{seq}', 'sales.consignee_report', v_r);
+  UPDATE sales.consignee_report SET status = 'posted', number_issued_id = n.number_id, doc_no = n.formatted, posted_at = now(),
+         posted_by = it_k(x || '.U1') WHERE id = v_r;
+  INSERT INTO public.it_key VALUES (x || '.CREP', v_r), (x || '.CEINV', v_inv) ON CONFLICT (name) DO UPDATE SET id = EXCLUDED.id;
+  RETURN v_r;
+END $$;
+GRANT EXECUTE ON FUNCTION public.it_c9_receive(text), public.it_c9_entry(uuid, text, numeric, numeric, numeric, numeric, uuid, text),
+  public.it_c9_sale(text), public.it_c9_pos(text, uuid), public.it_c9_return(text), public.it_c9_settle_pay(text), public.it_c9_out(text) TO hk_app;
+SET ROLE hk_app;
+DO $$
+DECLARE x text; v text;
+BEGIN
+  FOREACH x IN ARRAY ARRAY['A','B'] LOOP
+    PERFORM it_ctx(x);
+    v := it_try(format($q$SELECT it_c9_receive(%L)$q$, x));
+    PERFORM it_rec('C', 'C9.consignment agreement activated and consigned goods received (quantity only) [' || x || ']', v IS NULL, v, 'D4-3', 'commerce');
+    v := it_try(format($q$SELECT it_c9_sale(%L)$q$, x));
+    PERFORM it_rec('C', 'C9.consigned sale by invoice: liability at sale, accrual in the stock journal [' || x || ']', v IS NULL, v, 'D4-3', 'commerce');
+    -- شمارهٔ بعدی سری همان دستگاه (A: رسید ۱ و ۲ در C4؛ B: رسید ۱)
+    v := it_try(format($q$SELECT it_c4_ticket(%L, %s, 'CTICKET'); SELECT it_c9_pos(%L, it_k(%L))$q$, x, CASE x WHEN 'A' THEN 3 ELSE 2 END, x, x || '.CTICKET'));
+    PERFORM it_rec('C', 'C9.consigned sale by an offline POS ticket: server allocates ownership at posting [' || x || ']', v IS NULL, v, 'D4-3', 'treasury_pos');
+    v := it_try(format($q$SELECT it_c9_return(%L)$q$, x));
+    PERFORM it_rec('C', 'C9.sales return restores the consigned ownership it was sold from [' || x || ']', v IS NULL, v, 'D4-3', 'commerce');
+    v := it_try(format($q$SELECT it_c9_settle_pay(%L)$q$, x));
+    PERFORM it_rec('C', 'C9.return to consignor, settlement statement and ordinary supplier payment [' || x || ']', v IS NULL, v, 'D4-3', 'commerce');
+    v := it_try(format($q$SELECT it_c9_out(%L)$q$, x));
+    PERFORM it_rec('C', 'C9.goods placed with a consignee (1403) and the consignee sales report [' || x || ']', v IS NULL, v, 'D4-3', 'commerce');
+  END LOOP;
+END $$;
+-- C9 راستی‌آزمایی: موجودی و مالکیت، بی‌ارزش بودن کالای امانی، GL و اقلام باز، دفتر خرید مالیاتی، کالای ما نزد امانت‌گیر
+DO $$
+DECLARE x text; v_cns_dim uuid; v_acc uuid; v_pay uuid; v_ok boolean; v_det text;
+BEGIN
+  FOREACH x IN ARRAY ARRAY['A','B'] LOOP
+    PERFORM it_ctx(x);
+    -- رسید ۵ − فاکتور ۲ − صندوق ۱ + برگشت ۱ − برگشت به امانت‌گذار ۱ = ۲
+    PERFORM it_rec('C', 'C9.consigned balance 5-2-1+1-1 = 2; sales and the POS ticket consumed consigned stock first [' || x || ']',
+      (SELECT qty FROM inventory.stock_balance WHERE warehouse_id = it_k(x || '.WH') AND variant_id = it_k(x || '.VAR')
+          AND consignment_agreement_id = it_k(x || '.AGI')) = 2
+      AND (SELECT count(*) FROM inventory.stock_move m WHERE m.source_doc_id IN (it_k(x || '.CSINV'), it_k(x || '.CPOSINV'))
+             AND m.consignment_agreement_id = it_k(x || '.AGI')) = 2
+      AND EXISTS (SELECT 1 FROM inventory.stock_move m WHERE m.source_doc_id = it_k(x || '.CPOSINV') AND m.origin = 'offline_device'
+                    AND m.consignment_agreement_id = it_k(x || '.AGI')),
+      (SELECT string_agg(coalesce(consignment_agreement_id::text, 'own') || '=' || qty, ', ') FROM inventory.stock_balance
+        WHERE warehouse_id = it_k(x || '.WH') AND variant_id = it_k(x || '.VAR')), 'D4-3', 'commerce');
+    PERFORM it_rec('C', 'C9.consigned goods never enter valuation, cost pools or the inventory subledger [' || x || ']',
+      NOT EXISTS (SELECT 1 FROM inventory.valuation_layer l JOIN inventory.stock_move m ON m.id = l.move_id WHERE m.consignment_agreement_id IS NOT NULL)
+      AND NOT EXISTS (SELECT 1 FROM inventory.stock_move m WHERE m.consignment_agreement_id IS NOT NULL AND (m.pool_id IS NOT NULL OR m.asset_account_id IS NOT NULL))
+      AND NOT EXISTS (SELECT 1 FROM inventory.verify_derived(it_k(x || '.CO'))), NULL, 'D4-3', 'commerce');
+    SELECT it_pdim(it_k(x || '.CNS')) INTO v_cns_dim;
+    v_acc := it_acct(x, 'inventory.consignment_accrued'); v_pay := it_acct(x, 'purchase.payable');
+    v_ok := it_gl(x, v_acc, DATE '2027-03-20', v_cns_dim) = 0
+        AND it_gl(x, v_pay, DATE '2027-03-20', v_cns_dim) = 0
+        AND it_gl(x, it_acct(x, 'inventory.consignment_cogs')) = 1200000
+        AND (SELECT accrued_total = 1200000 AND vat_input_amount = 120000 AND payable_amount = 1320000 AND qty_total = 2
+               FROM purchase.consignment_settlement WHERE id = it_k(x || '.CSET'))
+        AND (SELECT count(*) FROM treasury.open_item WHERE party_id = it_k(x || '.CNS') AND status = 'closed') = 2;
+    v_det := format('accrued %s payable %s cogs %s', it_gl(x, v_acc, DATE '2027-03-20', v_cns_dim), it_gl(x, v_pay, DATE '2027-03-20', v_cns_dim),
+                    it_gl(x, it_acct(x, 'inventory.consignment_cogs')));
+    PERFORM it_rec('C', 'C9.GL and open items reconcile: accrual (2 sold + 1 POS - 1 returned) x agreed cost settled, payable paid, items closed [' || x || ']',
+                   v_ok IS TRUE, v_det, 'D4-3', 'commerce');
+    PERFORM it_rec('C', 'C9.settlement registers the consignor purchase VAT pending the consignor Moadian invoice (07) [' || x || ']',
+      (SELECT credit_eligibility = 'pending' AND vat_amount = 120000 AND supplier_party_id = it_k(x || '.CNS') FROM tax.purchase_entry
+        WHERE source_doc_type = 'purchase.consignment_settlement' AND source_doc_id = it_k(x || '.CSET')), NULL, 'D4-3', 'compliance');
+    PERFORM it_rec('C', 'C9.consignor statement and aging views follow the settlement [' || x || ']',
+      (SELECT count(*) FROM purchase.v_consignment_statement WHERE agreement_id = it_k(x || '.AGI') AND settlement_id = it_k(x || '.CSET')) = 3
+      AND NOT EXISTS (SELECT 1 FROM purchase.v_consignment_aging WHERE agreement_id = it_k(x || '.AGI'))
+      AND (SELECT qty FROM inventory.v_consigned_stock WHERE agreement_id = it_k(x || '.AGI')) = 2, NULL, 'D4-3', 'commerce');
+    PERFORM it_rec('C', 'C9.goods with the consignee stay our inventory on 1403 until reported; report bills the consignee [' || x || ']',
+      (SELECT qty FROM sales.v_consignee_stock WHERE warehouse_id = it_k(x || '.WC')) = 1
+      AND it_gl(x, it_acct(x, 'inventory.consigned_out')) = (SELECT value FROM sales.v_consignee_stock WHERE warehouse_id = it_k(x || '.WC'))
+      AND it_gl(x, it_acct(x, 'inventory.consigned_out')) > 0
+      AND (SELECT status FROM sales.consignee_report WHERE id = it_k(x || '.CREP')) = 'posted',
+      format('1403 %s, consignee stock value %s', it_gl(x, it_acct(x, 'inventory.consigned_out')),
+             (SELECT value FROM sales.v_consignee_stock WHERE warehouse_id = it_k(x || '.WC'))), 'D4-3', 'commerce');
+  END LOOP;
+END $$;
+-- C9 کاوش‌های بین‌مستأجری صریح (کنار B.2 پویا): ارجاع به قرارداد مستأجر دیگر از هر جدول تازهٔ ارجاع‌دهنده رد می‌شود
+DO $$
+DECLARE v1 text; v2 text; v3 text;
+BEGIN
+  PERFORM it_ctx('A');
+  v1 := it_try_rollback(format($q$INSERT INTO inventory.consignment_doc (tenant_id, company_id, agreement_id, doc_type, doc_date, warehouse_id)
+                                  VALUES (%L, %L, %L, 'receipt', DATE '2026-06-01', %L)$q$, it_k('A.T'), it_k('A.CO'), it_k('B.AGI'), it_k('A.WH')));
+  v2 := it_try_rollback(format($q$INSERT INTO inventory.consignment_agreement_line (tenant_id, agreement_id, item_id, variant_id, effective_from,
+                                  pricing_basis, agreed_unit_cost) VALUES (%L, %L, %L, %L, DATE '2026-03-21', 'agreed_cost', 1)$q$,
+                                it_k('A.T'), it_k('B.AGI'), it_k('A.ITEM'), it_k('A.VAR')));
+  v3 := it_try_rollback(format($q$INSERT INTO sales.consignee_report (tenant_id, company_id, branch_id, agreement_id, party_id, doc_date, period_from, period_to)
+                                  VALUES (%L, %L, %L, %L, %L, DATE '2026-06-25', DATE '2026-06-01', DATE '2026-06-25')$q$,
+                                it_k('A.T'), it_k('A.CO'), it_k('A.BR'), it_k('B.AGO'), it_k('A.CNE')));
+  PERFORM it_rec('B', 'B2.8 D4-3 a tenant cannot reference another tenant''s consignment agreement (composite FKs)',
+                 v1 LIKE '23503%' AND v2 LIKE '23503%' AND v3 LIKE '23503%', concat_ws(' | ', v1, v2, v3), 'D4-3', 'commerce');
+  PERFORM it_rec('B', 'B2.8 D4-3 tenant A sees no consignment rows of tenant B',
+    NOT EXISTS (SELECT 1 FROM inventory.consignment_agreement WHERE tenant_id <> it_k('A.T'))
+    AND NOT EXISTS (SELECT 1 FROM inventory.consignment_entry WHERE tenant_id <> it_k('A.T'))
+    AND NOT EXISTS (SELECT 1 FROM purchase.consignment_settlement WHERE tenant_id <> it_k('A.T'))
+    AND NOT EXISTS (SELECT 1 FROM sales.consignee_report WHERE tenant_id <> it_k('A.T'))
+    AND NOT EXISTS (SELECT 1 FROM inventory.v_consigned_stock WHERE tenant_id <> it_k('A.T'))
+    AND (SELECT count(*) FROM inventory.consignment_agreement) = 2, NULL, 'D4-3', 'commerce');
 END $$;
 
 -- =====================================================================

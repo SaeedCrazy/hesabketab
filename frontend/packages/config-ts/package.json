@@ -1,0 +1,15 @@
+{
+  "name": "@hk/config-ts",
+  "version": "2026.11.0",
+  "private": true,
+  "description": "پیش‌تنظیم‌های مشترک TypeScript (۰۱ §۵-۲۳-۲)",
+  "type": "module",
+  "files": [
+    "*.json"
+  ],
+  "exports": {
+    "./lib.json": "./lib.json",
+    "./vue.json": "./vue.json",
+    "./node.json": "./node.json"
+  }
+}

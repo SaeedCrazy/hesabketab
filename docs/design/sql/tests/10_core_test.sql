@@ -2338,4 +2338,153 @@ SELECT public.assert_true(core.apply_desired_state(jsonb_build_object('format', 
                                                    decode(repeat('ab', 64), 'hex'), 'plt-2026-1') = 'applied', 'T30 move aborted: tenant active again') \gset
 COMMIT;
 
+-- ---------- T31: دور چهارم تصمیم‌های مالک — سقف پلتفرم تنظیم (D4-4) و ورود پشتیبانی «فقط کمک» (D4-2) ----------
+-- تنظیم آزمایشی دارای سقف پلتفرم (همان سازوکار pos.offline.max_hours بخش ۰۶، که در زنجیرهٔ مستقل core نیست)
+RESET ROLE;
+INSERT INTO core.setting_def (key, module, value_type, min_value, max_value, allowed_levels, default_value, write_permission,
+                              description_key, introduced_in, platform_cap_key)
+VALUES ('core.t31_capped_hours', 'core', 'int', 1, 168, '{tenant,company,branch}', '72', 'core.setting.manage',
+        'setting.core.t31_capped_hours', '1.0', 'core.t31_cap')
+ON CONFLICT (key) DO NOTHING;
+DO $$
+BEGIN
+  PERFORM public.expect_error('T31 D4-4 only an integer setting can carry a platform cap',
+    $q$INSERT INTO core.setting_def (key, module, value_type, allowed_levels, default_value, write_permission, description_key, introduced_in, platform_cap_key)
+       VALUES ('core.t31_capped_text', 'core', 'text', '{tenant}', '"x"', 'core.setting.manage', 'x', '1.0', 'core.t31_cap')$q$, '23514');
+END $$;
+SET ROLE hk_app;
+-- T31.1 (D4-4): سقف با حالت مطلوب به سلول می‌رسد؛ پیش‌فرض و سقف تنظیم مستأجر است؛ مستأجر فقط کمتر؛ هر تغییر سقف با قبلی/تازه در ممیزی
+DO $$
+DECLARE t_a uuid := '0a000000-0000-7000-8000-000000000001'; ca uuid := '0a000000-0000-7000-8000-0000000000c1';
+        ba uuid := '0a000000-0000-7000-8000-0000000000b1'; sig bytea := decode(repeat('ab', 64), 'hex'); a jsonb;
+BEGIN
+  PERFORM set_config('app.tenant_id', t_a::text, true);
+  PERFORM set_config('app.user_id', '', true);
+  PERFORM public.assert_true(core.setting_effective('core.t31_capped_hours') = '72'::jsonb,
+                             'T31 D4-4 without a platform cap the definition default applies');
+  INSERT INTO core.setting_value (tenant_id, setting_key, level, value) VALUES (t_a, 'core.t31_capped_hours', 'tenant', '100');
+  PERFORM public.assert_true(core.setting_effective('core.t31_capped_hours') = '100'::jsonb,
+                             'T31 D4-4 without a platform cap the tenant value applies within the definition range');
+  PERFORM public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', t_a, 'version', 107, 'status', 'active',
+      'entitlements', jsonb_build_array(jsonb_build_object('key', 'core.t31_cap', 'enabled', true, 'limit', 48, 'enforcement', 'hard')))::text,
+      sig, 'plt-2026-1') = 'applied', 'T31 D4-4 the platform cap arrives with the signed desired state');
+  PERFORM public.assert_true(core.setting_effective('core.t31_capped_hours') = '48'::jsonb,
+                             'T31 D4-4 the platform cap clamps an earlier higher tenant value');
+  SELECT details::jsonb INTO a FROM core.audit_log WHERE action = 'core.tenant.desired_state_applied' AND details::jsonb ->> 'version' = '107';
+  PERFORM public.assert_true(a -> 'entitlement_changes'
+                               = '[{"key": "core.t31_cap", "old": null, "new": {"limit": 48, "enabled": true, "enforcement": "hard"}}]'::jsonb,
+                             'T31 D4-4 the cap change is audited in the tenant chain with old and new value (got '
+                             || coalesce(a ->> 'entitlement_changes', 'null') || ')');
+  PERFORM public.expect_error('T31 D4-4 a tenant value above the platform cap is refused',
+    $q$UPDATE core.setting_value SET value = '60' WHERE setting_key = 'core.t31_capped_hours' AND level = 'tenant'$q$, 'HK_SETTING_ABOVE_PLATFORM_CAP');
+  PERFORM public.expect_error('T31 D4-4 a branch value above the platform cap is refused',
+    format($q$INSERT INTO core.setting_value (tenant_id, setting_key, level, company_id, branch_id, value)
+              VALUES (%L, 'core.t31_capped_hours', 'branch', %L, %L, '49')$q$, t_a, ca, ba), 'HK_SETTING_ABOVE_PLATFORM_CAP');
+  DELETE FROM core.setting_value WHERE setting_key = 'core.t31_capped_hours';
+  PERFORM public.assert_true(core.setting_effective('core.t31_capped_hours') = '48'::jsonb,
+                             'T31 D4-4 without a tenant choice the platform value is the default');
+  INSERT INTO core.setting_value (tenant_id, setting_key, level, company_id, value) VALUES (t_a, 'core.t31_capped_hours', 'company', ca, '24');
+  INSERT INTO core.setting_value (tenant_id, setting_key, level, value) VALUES (t_a, 'core.t31_capped_hours', 'tenant', '48');
+  PERFORM public.assert_true(core.setting_effective('core.t31_capped_hours', ca) = '24'::jsonb
+                             AND core.setting_effective('core.t31_capped_hours') = '48'::jsonb,
+                             'T31 D4-4 a stricter (lower) company value applies under the platform cap');
+  PERFORM public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', t_a, 'version', 108, 'status', 'active',
+      'entitlements', jsonb_build_array(jsonb_build_object('key', 'core.t31_cap', 'enabled', true, 'limit', 12, 'enforcement', 'hard')))::text,
+      sig, 'plt-2026-1') = 'applied', 'T31 D4-4 the platform owner lowers the cap later');
+  PERFORM public.assert_true(core.setting_effective('core.t31_capped_hours', ca) = '12'::jsonb
+                             AND core.setting_effective('core.t31_capped_hours', ca, ba) = '12'::jsonb,
+                             'T31 D4-4 a lowered cap wins over tenant values that are now higher');
+  SELECT details::jsonb INTO a FROM core.audit_log WHERE action = 'core.tenant.desired_state_applied' AND details::jsonb ->> 'version' = '108';
+  PERFORM public.assert_true(a #>> '{entitlement_changes,0,old,limit}' = '48' AND a #>> '{entitlement_changes,0,new,limit}' = '12'
+                             AND jsonb_array_length(a -> 'entitlement_changes') = 1, 'T31 D4-4 lowering the cap is audited 48 -> 12');
+  PERFORM public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', t_a, 'version', 109, 'status', 'active',
+      'entitlements', jsonb_build_array(jsonb_build_object('key', 'core.t31_cap', 'enabled', false, 'limit', 12, 'enforcement', 'hard')))::text,
+      sig, 'plt-2026-1') = 'applied', 'T31 D4-4 a disabled cap row is applied');
+  PERFORM public.assert_true(core.setting_effective('core.t31_capped_hours', ca) = '24'::jsonb, 'T31 D4-4 a disabled cap row is no cap');
+  PERFORM public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', t_a, 'version', 110, 'status', 'active',
+      'entitlements', '[]'::jsonb)::text, sig, 'plt-2026-1') = 'applied', 'T31 D4-4 the cap is removed');
+  PERFORM public.assert_true(core.setting_effective('core.t31_capped_hours') = '48'::jsonb
+                             AND core.setting_effective('core.t31_capped_hours', ca) = '24'::jsonb,
+                             'T31 D4-4 without the cap the tenant choices apply again');
+  PERFORM public.assert_true((SELECT count(*) FROM core.setting_history WHERE setting_key = 'core.t31_capped_hours') >= 4,
+                             'T31 D4-4 every tenant-side change of the capped setting is in the setting history');
+END $$;
+-- T31.2 (D4-2): ورود پشتیبانی — ممیزی و اعلان مالکان هم‌تراکنش؛ بی خروجی داده؛ در read_only/suspended فقط‌خواندنی؛ هرگز exporting
+DO $$
+DECLARE t_a uuid := '0a000000-0000-7000-8000-000000000001'; ua1 uuid := '0a000000-0000-7000-8000-00000000a001';
+        ua2 uuid := '0a000000-0000-7000-8000-00000000a002'; staff uuid := '0f000000-0000-7000-8000-0000000031a1';
+        sig bytea := decode(repeat('ab', 64), 'hex'); g uuid; g_rw uuid; s uuid; s2 uuid; n_owner int;
+BEGIN
+  PERFORM set_config('app.tenant_id', t_a::text, true);
+  PERFORM set_config('app.user_id', '', true);
+  INSERT INTO core.support_access_grant (tenant_id, granted_by, access_mode, max_session_minutes, expires_at, reason)
+  VALUES (t_a, ua1, 'read_only', 60, now() + interval '24 hours', 'کمک به تمدید اشتراک') RETURNING id INTO g;
+  INSERT INTO core.support_access_grant (tenant_id, granted_by, access_mode, max_session_minutes, expires_at, reason)
+  VALUES (t_a, ua1, 'read_write', 60, now() + interval '24 hours', 'اصلاح تنظیم چاپ') RETURNING id INTO g_rw;
+  INSERT INTO core.impersonation_session (tenant_id, grant_id, staff_id, staff_display_name, assertion_jti, token_hash, reason, ticket_ref, mode, expires_at)
+  VALUES (t_a, g, staff, 'پشتیبان', 'jti-t31-1', sha256('jti-t31-1'), 'راهنمایی تمدید اشتراک مشتری', 'T-31', 'read_only', now() + interval '30 minutes')
+  RETURNING id INTO s;
+  PERFORM public.assert_true(EXISTS (SELECT 1 FROM core.audit_log a
+                                      WHERE a.action = 'core.impersonation.started' AND a.impersonation_session_id = s AND a.act_staff_id = staff
+                                        AND a.actor_kind = 'platform_staff' AND a.resource_id = s
+                                        AND (a.details::jsonb ->> 'export_allowed')::boolean IS FALSE),
+                             'T31 D4-2 the session start is written to the tenant audit chain in the same transaction');
+  SELECT count(*) INTO n_owner FROM core.tenant_membership WHERE is_owner AND status = 'active';
+  PERFORM public.assert_true(n_owner >= 1 AND n_owner = (SELECT count(*) FROM core.notification x
+                                                          WHERE x.resource_id = s AND x.channel = 'in_app' AND x.category = 'core.support'
+                                                            AND x.template_code = 'core.impersonation_start'
+                                                            AND x.recipient_user_id IN (SELECT m.user_id FROM core.tenant_membership m
+                                                                                         WHERE m.is_owner AND m.status = 'active')),
+                             'T31 D4-2 every active tenant owner sees an in-app notice of the session at once');
+  PERFORM set_config('app.impersonation_session_id', s::text, true);
+  PERFORM public.expect_error('T31 D4-2 no data export inside an impersonation session',
+    format($q$INSERT INTO core.tenant_export (tenant_id, purpose, requested_by_staff_id) VALUES (%L, 'backup', %L)$q$, t_a, staff),
+    'HK_IMP_EXPORT_FORBIDDEN');
+  PERFORM public.expect_error('T31 D4-2 no export job queued inside an impersonation session',
+    format($q$INSERT INTO core.job (tenant_id, queue, kind) VALUES (%L, 'heavy', 'core.export.build')$q$, t_a), 'HK_IMP_EXPORT_FORBIDDEN');
+  PERFORM public.expect_error('T31 D4-2 no report export queued inside an impersonation session',
+    format($q$INSERT INTO core.job (tenant_id, queue, kind) VALUES (%L, 'report', 'reports.trial_balance.export')$q$, t_a), 'HK_IMP_EXPORT_FORBIDDEN');
+  INSERT INTO core.job (tenant_id, queue, kind, dedupe_key) VALUES (t_a, 'default', 'core.diagnostics.collect', 't31-help');
+  PERFORM public.assert_true(EXISTS (SELECT 1 FROM core.job WHERE kind = 'core.diagnostics.collect' AND dedupe_key = 't31-help'),
+                             'T31 D4-2 helping (a non-export job) is still possible inside the session');
+  UPDATE core.job SET status = 'cancelled', finished_at = now() WHERE kind = 'core.diagnostics.collect' AND dedupe_key = 't31-help';
+  PERFORM set_config('app.impersonation_session_id', '', true);
+  INSERT INTO core.tenant_export (tenant_id, purpose, requested_by) VALUES (t_a, 'backup', ua1);
+  PERFORM public.assert_true(EXISTS (SELECT 1 FROM core.tenant_export WHERE requested_by = ua1 AND purpose = 'backup'),
+                             'T31 D4-2 the tenant itself can still export its data');
+  UPDATE core.impersonation_session SET ended_at = now(), end_reason = 'staff_ended' WHERE id = s;
+  PERFORM public.assert_true(EXISTS (SELECT 1 FROM core.audit_log WHERE action = 'core.impersonation.ended' AND resource_id = s AND reason = 'staff_ended'),
+                             'T31 D4-2 the end of the session is audited too');
+  -- مستأجر بدهکار (read_only): فقط نشست فقط‌خواندنی، و ممیزی و اعلان همان لحظه (بی وابستگی به مشترک مکث‌شده)
+  PERFORM public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', t_a, 'version', 111, 'status', 'read_only')::text,
+                                                      sig, 'plt-2026-1') = 'applied', 'T31 D4-2 tenant becomes read_only (dunning)');
+  PERFORM set_config('hk.tenant_write_scope', 'route:core.impersonation.start', true);
+  PERFORM public.expect_error('T31 D4-2 a read_only tenant gets only a read-only (help) session',
+    format($q$INSERT INTO core.impersonation_session (tenant_id, grant_id, staff_id, staff_display_name, assertion_jti, token_hash, reason, ticket_ref,
+                                                    mode, expires_at, write_approver_staff_id, target_user_id)
+              VALUES (%L, %L, %L, 'پشتیبان', 'jti-t31-2', sha256('jti-t31-2'), 'اصلاح تنظیم چاپ مشتری', 'T-31', 'read_write',
+                      now() + interval '30 minutes', '0f000000-0000-7000-8000-0000000031a2', %L)$q$, t_a, g_rw, staff, ua2),
+    'HK_IMP_TENANT_STATUS');
+  INSERT INTO core.impersonation_session (tenant_id, grant_id, staff_id, staff_display_name, assertion_jti, token_hash, reason, ticket_ref, mode, expires_at)
+  VALUES (t_a, g, staff, 'پشتیبان', 'jti-t31-3', sha256('jti-t31-3'), 'راهنمایی پرداخت بدهی اشتراک', 'T-31', 'read_only', now() + interval '30 minutes')
+  RETURNING id INTO s2;
+  PERFORM set_config('hk.tenant_write_scope', '', true);
+  PERFORM public.assert_true(EXISTS (SELECT 1 FROM core.audit_log WHERE action = 'core.impersonation.started' AND impersonation_session_id = s2
+                                        AND details::jsonb ->> 'tenant_status' = 'read_only')
+                             AND EXISTS (SELECT 1 FROM core.notification WHERE resource_id = s2 AND recipient_user_id = ua1),
+                             'T31 D4-2 in a read_only tenant the start is audited and shown to the owners at once');
+  -- مستأجر در حال خروج (exporting): هرگز؛ حتی وقتی حصار نوشتن در همین تراکنش (حوزهٔ desired_state) گذشته است، نگهبان ردیف رد می‌کند
+  PERFORM public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', t_a, 'version', 112, 'status', 'exporting')::text,
+                                                      sig, 'plt-2026-1') = 'applied', 'T31 D4-2 tenant starts exporting');
+  PERFORM set_config('hk.tenant_write_scope', 'desired_state', true);
+  PERFORM public.expect_error('T31 D4-2 never an impersonation session for an exporting tenant (row guard behind the write fence)',
+    format($q$INSERT INTO core.impersonation_session (tenant_id, grant_id, staff_id, staff_display_name, assertion_jti, token_hash, reason, ticket_ref, mode, expires_at)
+              VALUES (%L, %L, %L, 'پشتیبان', 'jti-t31-4', sha256('jti-t31-4'), 'راهنمایی پرداخت بدهی اشتراک', 'T-31', 'read_only',
+                      now() + interval '30 minutes')$q$, t_a, g, staff), 'HK_IMP_TENANT_STATUS');
+  PERFORM set_config('hk.tenant_write_scope', '', true);
+  PERFORM public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', t_a, 'version', 113, 'status', 'active')::text,
+                                                      sig, 'plt-2026-1') = 'applied', 'T31 tenant active again');
+END $$;
+RESET ROLE;
+
 \echo 'ALL 10_core TESTS PASSED'

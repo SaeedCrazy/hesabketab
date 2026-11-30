@@ -4122,7 +4122,28 @@ CREATE TABLE IF NOT EXISTS pos.client_id_alias (
 );
 SELECT core.enable_tenant_rls('pos.client_id_alias');
 
--- نشست آفلاین گزارش‌شدهٔ دستگاه (سقف زمان از شروع نشست، سقف مبلغ و نسیه؛ snapshot سیاست)
+-- اجازهٔ کار بی‌اینترنت (offline lease؛ تصمیم مالک D4-4): سرور در bootstrap و پس از هر همگام‌سازی موفق برای دستگاه پایانه صادر
+-- می‌کند و در پاسخ امضاشدهٔ سلول به دستگاه می‌دهد. max_hours را خود پایگاه داده حساب می‌کند (pos.offline_cap_hours: کمینهٔ مقدار
+-- مؤثر pos.offline.max_hours شعبه، که سقف پلتفرم را دارد، و offline_policy پایانه)، پس برنامه یا دستگاه عدد بزرگ‌تری نمی‌سازد؛
+-- platform_cap_hours سقف پلتفرم همان لحظه برای ممیزی است. فقط‌افزودنی.
+CREATE TABLE IF NOT EXISTS pos.offline_lease (
+  tenant_id           uuid NOT NULL REFERENCES core.tenant(id),
+  id                  uuid NOT NULL DEFAULT uuidv7(),
+  terminal_id         uuid NOT NULL,
+  device_id           uuid NOT NULL,
+  max_hours           smallint NOT NULL CHECK (max_hours BETWEEN 1 AND 168),
+  platform_cap_hours  smallint CHECK (platform_cap_hours >= 1),
+  issued_at           timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (id),
+  UNIQUE (tenant_id, id),
+  FOREIGN KEY (tenant_id, device_id) REFERENCES core.device(tenant_id, id),
+  FOREIGN KEY (tenant_id, terminal_id) REFERENCES pos.terminal(tenant_id, id)
+);
+SELECT core.enable_tenant_rls('pos.offline_lease');
+CREATE INDEX IF NOT EXISTS offline_lease_device_idx ON pos.offline_lease (tenant_id, device_id, issued_at);
+
+-- نشست آفلاین گزارش‌شدهٔ دستگاه (سقف زمان از شروع نشست، سقف مبلغ و نسیه؛ snapshot سیاست). max_hours همان اجازهٔ آفلاین
+-- (lease_id) است که دستگاه با آن قطع شد (D4-4؛ offline_session_guard)؛ گذر از آن را سرور هنگام دریافت رسیدها علامت می‌زند.
 CREATE TABLE IF NOT EXISTS pos.offline_session (
   tenant_id         uuid NOT NULL REFERENCES core.tenant(id),
   id                uuid NOT NULL,
@@ -4130,7 +4151,7 @@ CREATE TABLE IF NOT EXISTS pos.offline_session (
   terminal_id       uuid NOT NULL,
   started_at        timestamptz NOT NULL,
   ended_at          timestamptz,
-  max_hours         smallint NOT NULL CHECK (max_hours BETWEEN 1 AND 720),
+  max_hours         smallint NOT NULL CHECK (max_hours BETWEEN 1 AND 168),
   amount_cap        core.amount CHECK (amount_cap > 0),
   credit_cap        core.amount CHECK (credit_cap >= 0),
   sales_count       integer NOT NULL DEFAULT 0 CHECK (sales_count >= 0),
@@ -4139,15 +4160,27 @@ CREATE TABLE IF NOT EXISTS pos.offline_session (
   limit_exceeded    boolean NOT NULL DEFAULT false,
   start_cmd_id      uuid NOT NULL,
   end_cmd_id        uuid,
+  lease_id          uuid NOT NULL,
   updated_at        timestamptz NOT NULL DEFAULT now(),
   row_version       integer NOT NULL DEFAULT 1,
   PRIMARY KEY (id),
   UNIQUE (tenant_id, id),
   FOREIGN KEY (tenant_id, device_id) REFERENCES core.device(tenant_id, id),
   FOREIGN KEY (tenant_id, terminal_id) REFERENCES pos.terminal(tenant_id, id),
+  FOREIGN KEY (tenant_id, lease_id) REFERENCES pos.offline_lease(tenant_id, id),
   CONSTRAINT offline_session_end CHECK ((ended_at IS NULL) = (end_cmd_id IS NULL) AND (ended_at IS NULL OR ended_at >= started_at))
 );
 SELECT core.enable_tenant_rls('pos.offline_session');
+-- ارتقای درجا (D4-4): ستون اجازهٔ آفلاین؛ نشست تازه را offline_session_guard بی آن نمی‌پذیرد
+ALTER TABLE pos.offline_session ADD COLUMN IF NOT EXISTS lease_id uuid;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'pos.offline_session'::regclass AND contype = 'f'
+                    AND confrelid = 'pos.offline_lease'::regclass) THEN
+    ALTER TABLE pos.offline_session ADD CONSTRAINT offline_session_lease_fk
+      FOREIGN KEY (tenant_id, lease_id) REFERENCES pos.offline_lease(tenant_id, id);
+  END IF;
+END $$;
 
 -- جریان‌های خواندنی (کاتالوگ، قیمت، اشخاص، ...) با نسخهٔ یکنواخت برای هر (جریان، دامنه)
 CREATE TABLE IF NOT EXISTS pos.sync_stream_version (
@@ -4481,6 +4514,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS ticket_line_tracking_serial_uq ON pos.ticket_l
   WHERE serial_no IS NOT NULL;
 -- جست‌وجوی مرجوعی‌های یک سطر فروش و فروش‌های یک سطر سفارش باز (ticket_check؛ RV-TP-19)
 CREATE INDEX IF NOT EXISTS ticket_line_original_idx ON pos.ticket_line (tenant_id, original_line_id) WHERE original_line_id IS NOT NULL;
+-- مالکیت اعلام‌شدهٔ سطر (فروش امانی، D4-3؛ ۰۵ §۵-۱۸): فقط وقتی دستگاه آفلاین آن را از جریان کاتالوگ قطعاً می‌داند — variant «فقط امانی»
+-- زیر قرارداد حق‌العملی که صورتحساب مؤدیان دستگاه شناسهٔ قرارداد را روی سطر می‌خواهد. تخصیص مالکیت بقیهٔ سطرها (variant مختلط) در
+-- سرور هنگام ثبت رسید است و روی حرکت‌های فاکتور صندوق می‌نشیند (inventory.consignment_allocate)؛ برگشت با consignment_return_allocate.
+-- FK به inventory.consignment_agreement در 99 (زنجیرهٔ مستقل 00→40 بی inventory است)؛ هم‌خوانی با سطر فاکتور در ticket_link_check.
+ALTER TABLE pos.ticket_line ADD COLUMN IF NOT EXISTS consignment_agreement_id uuid;
 CREATE INDEX IF NOT EXISTS ticket_line_open_order_line_idx ON pos.ticket_line (tenant_id, open_order_line_id) WHERE open_order_line_id IS NOT NULL;
 
 -- =====================================================================
@@ -4522,7 +4560,7 @@ BEGIN
     EXECUTE format('DROP TRIGGER IF EXISTS trg_touch ON pos.%I', t);
     EXECUTE format('CREATE TRIGGER trg_touch BEFORE UPDATE ON pos.%I FOR EACH ROW EXECUTE FUNCTION core.touch_row()', t);
   END LOOP;
-  FOREACH t IN ARRAY ARRAY['shift_count','sync_batch','device_command','device_seq_gap','client_id_alias','stream_snapshot'] LOOP
+  FOREACH t IN ARRAY ARRAY['shift_count','sync_batch','device_command','device_seq_gap','client_id_alias','stream_snapshot','offline_lease'] LOOP
     EXECUTE format('DROP TRIGGER IF EXISTS trg_append_only ON pos.%I', t);
     EXECUTE format('CREATE TRIGGER trg_append_only BEFORE UPDATE OR DELETE ON pos.%I FOR EACH ROW EXECUTE FUNCTION core.forbid_mutation()', t);
   END LOOP;
@@ -4547,7 +4585,7 @@ END $$;
 
 CREATE OR REPLACE FUNCTION pos.terminal_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
-DECLARE d core.device; s core.number_series; cb treasury.cash_box; v_anon boolean; v_edge_branch uuid;
+DECLARE d core.device; s core.number_series; cb treasury.cash_box; v_anon boolean; v_edge_branch uuid; v_pol_hours integer;
 BEGIN
   IF TG_OP = 'UPDATE' AND (NEW.company_id, NEW.branch_id) IS DISTINCT FROM (OLD.company_id, OLD.branch_id) THEN
     PERFORM core.raise_hk('HK_TRS_IMMUTABLE_FIELD', 'terminal company and branch cannot change');
@@ -4581,6 +4619,17 @@ BEGIN
     SELECT branch_id INTO v_edge_branch FROM pos.edge_node WHERE tenant_id = NEW.tenant_id AND id = NEW.edge_node_id;
     IF v_edge_branch <> NEW.branch_id THEN
       PERFORM core.raise_hk('HK_POS_TERMINAL_EDGE', 'edge node must be in the terminal branch');
+    END IF;
+  END IF;
+  -- D4-4: سقف آفلاین خود پایانه فقط سخت‌گیرانه‌تر از سقف مؤثر شعبه (که سقف پلتفرم را دارد)؛ هنگام نوشتن همان سیاست سنجیده می‌شود
+  -- و سقفِ بعداً پایین‌آمده را pos.offline_cap_hours هنگام صدور اجازه اعمال می‌کند
+  IF NEW.offline_policy ? 'max_hours' AND (TG_OP = 'INSERT' OR NEW.offline_policy IS DISTINCT FROM OLD.offline_policy) THEN
+    v_pol_hours := CASE WHEN jsonb_typeof(NEW.offline_policy -> 'max_hours') = 'number' AND (NEW.offline_policy ->> 'max_hours') ~ '^[0-9]{1,5}$'
+                        THEN (NEW.offline_policy ->> 'max_hours')::integer END;
+    IF v_pol_hours IS NULL OR v_pol_hours < 1
+       OR v_pol_hours > (core.setting_effective('pos.offline.max_hours', NEW.company_id, NEW.branch_id) #>> '{}')::integer THEN
+      PERFORM core.raise_hk('HK_POS_OFFLINE_POLICY',
+        'terminal offline_policy.max_hours is a whole number of hours, at least 1 and never above the effective (platform-capped) limit (D4-4)');
     END IF;
   END IF;
   RETURN NEW;
@@ -4810,7 +4859,7 @@ CREATE TRIGGER trg_guard BEFORE INSERT OR UPDATE ON pos.ticket FOR EACH ROW EXEC
 -- sales.invoice کنار می‌رود. رسید خزانه: سند ثبت‌شده با مبدأ pos برای همین رسید (per_ticket) یا شیفت آن (per_shift).
 CREATE OR REPLACE FUNCTION pos.ticket_link_check() RETURNS trigger
 LANGUAGE plpgsql AS $$
-DECLARE t pos.ticket; md treasury.money_document; v_co uuid; v_st text; v_num uuid; v_pt uuid; v_tax uuid;
+DECLARE t pos.ticket; md treasury.money_document; v_co uuid; v_st text; v_num uuid; v_pt uuid; v_tax uuid; v_bad text;
 BEGIN
   SELECT * INTO t FROM pos.ticket WHERE tenant_id = NEW.tenant_id AND id = NEW.id;
   -- فقط پیوندی که همین رویداد عوض کرده سنجیده می‌شود (مقدار جاری ردیف)
@@ -4823,6 +4872,18 @@ BEGIN
       PERFORM core.raise_hk('HK_POS_TICKET_SALES_LINK',
         format('ticket %s must link the posted POS invoice that carries its number and its Moadian document (invoice %s: status %s, number %s, ticket %s, tax %s)',
                t.id, t.sales_doc_id, v_st, v_num, v_pt, v_tax));
+    END IF;
+    -- فروش امانی (D4-3): مالکیت اعلام‌شدهٔ هر سطر رسید = قرارداد سطر فاکتور همان سطر (pos_ticket_line_id)؛ مالکیت مصرف‌شدهٔ سرور روی
+    -- حرکت‌های همان سطر فاکتور است و ۰۵ (sales.consignment_verify) آن را با سطر می‌سنجد
+    IF EXISTS (SELECT 1 FROM pos.ticket_line l WHERE l.tenant_id = t.tenant_id AND l.ticket_id = t.id AND l.consignment_agreement_id IS NOT NULL) THEN
+      EXECUTE 'SELECT string_agg(l.line_no::text, '','' ORDER BY l.line_no) FROM pos.ticket_line l
+                 LEFT JOIN sales.invoice_line x ON x.tenant_id = l.tenant_id AND x.pos_ticket_line_id = l.id AND x.invoice_id = $3
+                WHERE l.tenant_id = $1 AND l.ticket_id = $2 AND l.consignment_agreement_id IS NOT NULL
+                  AND x.consignment_agreement_id IS DISTINCT FROM l.consignment_agreement_id'
+         INTO v_bad USING t.tenant_id, t.id, t.sales_doc_id;
+      IF v_bad IS NOT NULL THEN
+        PERFORM core.raise_hk('HK_POS_TICKET_CONSIGN_LINK', format('ticket %s lines %s: the POS invoice line must carry the declared consignment agreement', t.id, v_bad));
+      END IF;
     END IF;
   END IF;
   IF NEW.money_document_id IS DISTINCT FROM OLD.money_document_id AND t.money_document_id IS NOT NULL THEN
@@ -5281,6 +5342,108 @@ CREATE OR REPLACE VIEW pos.v_device_sync_health WITH (security_invoker = true) A
          (SELECT count(*) FROM pos.command_outcome o WHERE o.tenant_id = s.tenant_id AND o.device_id = s.device_id AND o.status = 'deferred') AS deferred
     FROM pos.device_sync_state s;
 
+-- ---------- سقف کار صندوق بدون اینترنت (تصمیم مالک D4-4؛ D-T24) ----------
+-- سقف مؤثر یک پایانه: کمینهٔ pos.offline.max_hours مؤثر شعبهٔ پایانه (core.setting_effective سقف پلتفرم را هم پیش‌فرض و هم سقف
+-- می‌کند) و offline_policy.max_hours خود پایانه (فقط سخت‌گیرانه‌تر).
+CREATE OR REPLACE FUNCTION pos.offline_cap_hours(p_terminal_id uuid) RETURNS integer
+LANGUAGE sql STABLE AS $$
+  SELECT least((core.setting_effective('pos.offline.max_hours', t.company_id, t.branch_id) #>> '{}')::integer,
+               coalesce((t.offline_policy ->> 'max_hours')::integer, 32767))
+    FROM pos.terminal t WHERE t.id = p_terminal_id
+$$;
+
+-- اجازهٔ آفلاین فقط برای پایانهٔ فعال روی دستگاه خودش، با همان سقفی که پایگاه داده حساب می‌کند (برنامه max_hours را خالی می‌گذارد
+-- یا همان عدد را می‌دهد)؛ سقف پلتفرم همان لحظه و زمان صدور را خود پایگاه داده می‌نویسد.
+CREATE OR REPLACE FUNCTION pos.offline_lease_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE t pos.terminal; v_cap integer;
+BEGIN
+  SELECT * INTO t FROM pos.terminal WHERE tenant_id = NEW.tenant_id AND id = NEW.terminal_id;
+  IF t.status IS DISTINCT FROM 'active' OR t.device_id IS DISTINCT FROM NEW.device_id THEN
+    PERFORM core.raise_hk('HK_POS_OFFLINE_LEASE', 'an offline lease is issued only to an active terminal on its own device');
+  END IF;
+  v_cap := pos.offline_cap_hours(NEW.terminal_id);
+  IF NEW.max_hours IS NULL THEN
+    NEW.max_hours := v_cap;
+  ELSIF NEW.max_hours <> v_cap THEN
+    PERFORM core.raise_hk('HK_POS_OFFLINE_LEASE',
+      format('lease max_hours %s differs from the effective offline cap %s of the terminal (D4-4)', NEW.max_hours, v_cap));
+  END IF;
+  NEW.platform_cap_hours := core.setting_platform_cap('pos.offline.max_hours');
+  NEW.issued_at := now();
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS trg_guard ON pos.offline_lease;
+CREATE TRIGGER trg_guard BEFORE INSERT ON pos.offline_lease FOR EACH ROW EXECUTE FUNCTION pos.offline_lease_guard();
+
+-- نشست آفلاین زیر اجازهٔ همان دستگاه و پایانه و دقیقاً با max_hours همان اجازه (دستگاه نمی‌تواند سقف را بزرگ‌تر گزارش کند)؛
+-- پس از درج فقط پایان (یک‌بار)، شمارنده‌ها و پرچم گذر (فقط false → true) تغییر می‌کنند.
+CREATE OR REPLACE FUNCTION pos.offline_session_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE l pos.offline_lease;
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    SELECT * INTO l FROM pos.offline_lease WHERE tenant_id = NEW.tenant_id AND id = NEW.lease_id;
+    IF l.id IS NULL OR l.device_id <> NEW.device_id OR l.terminal_id <> NEW.terminal_id OR l.max_hours <> NEW.max_hours THEN
+      PERFORM core.raise_hk('HK_POS_OFFLINE_LEASE',
+        'an offline session runs under a lease of its own device and terminal and carries exactly its max_hours (D4-4)');
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF (NEW.tenant_id, NEW.id, NEW.device_id, NEW.terminal_id, NEW.started_at, NEW.max_hours, NEW.amount_cap, NEW.credit_cap,
+      NEW.start_cmd_id, NEW.lease_id)
+     IS DISTINCT FROM (OLD.tenant_id, OLD.id, OLD.device_id, OLD.terminal_id, OLD.started_at, OLD.max_hours, OLD.amount_cap, OLD.credit_cap,
+      OLD.start_cmd_id, OLD.lease_id) THEN
+    PERFORM core.raise_hk('HK_POS_OFFLINE_SESSION', 'offline session identity, start, lease and caps are fixed');
+  END IF;
+  IF OLD.limit_exceeded AND NOT NEW.limit_exceeded THEN
+    PERFORM core.raise_hk('HK_POS_OFFLINE_SESSION', 'a breached offline cap stays flagged');
+  END IF;
+  IF OLD.ended_at IS NOT NULL AND (NEW.ended_at, NEW.end_cmd_id) IS DISTINCT FROM (OLD.ended_at, OLD.end_cmd_id) THEN
+    PERFORM core.raise_hk('HK_POS_OFFLINE_SESSION', 'an ended offline session keeps its end');
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS trg_guard ON pos.offline_session;
+CREATE TRIGGER trg_guard BEFORE INSERT OR UPDATE ON pos.offline_session FOR EACH ROW EXECUTE FUNCTION pos.offline_session_guard();
+
+-- سنجش سرور هنگام همگام‌سازی (D4-4؛ D-T23): رسید آفلاین مال نشست آفلاین همان دستگاه و پایانه است که پیش از آن آغاز شده. رسیدی که
+-- پس از started_at + max_hours رخ داده (دستگاه باید فروش را تا همگام‌سازی موفق مسدود می‌کرد) رد نمی‌شود، چون فروش رخ داده است؛
+-- نشست در همان تراکنش limit_exceeded می‌شود و یک ردیف ممیزی pos.offline.limit_exceeded (کنشگر دستگاه، با سقف، شروع و ساعت آفلاین)
+-- می‌گیرد. فهرست رسیدهای پس از سقف: pos.v_offline_cap_breach.
+CREATE OR REPLACE FUNCTION pos.ticket_offline_cap() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE s pos.offline_session;
+BEGIN
+  IF NEW.offline_session_id IS NULL THEN RETURN NULL; END IF;
+  SELECT * INTO s FROM pos.offline_session WHERE tenant_id = NEW.tenant_id AND id = NEW.offline_session_id FOR UPDATE;
+  IF s.device_id <> NEW.device_id OR s.terminal_id <> NEW.terminal_id OR NEW.occurred_at < s.started_at THEN
+    PERFORM core.raise_hk('HK_POS_OFFLINE_SESSION',
+      'an offline ticket belongs to an offline session of its own device and terminal that started before it');
+  END IF;
+  IF NEW.occurred_at > s.started_at + make_interval(hours => s.max_hours) AND NOT s.limit_exceeded THEN
+    UPDATE pos.offline_session SET limit_exceeded = true WHERE tenant_id = s.tenant_id AND id = s.id;
+    INSERT INTO core.audit_log (tenant_id, actor_kind, device_id, action, resource_type, resource_id, company_id, branch_id, reason, details)
+    VALUES (NEW.tenant_id, 'device', NEW.device_id, 'pos.offline.limit_exceeded', 'pos.offline_session', s.id, NEW.company_id, NEW.branch_id,
+            'offline_hours_cap',
+            jsonb_build_object('terminal_id', NEW.terminal_id, 'lease_id', s.lease_id, 'max_hours', s.max_hours, 'started_at', s.started_at,
+                               'first_ticket_id', NEW.id, 'ticket_occurred_at', NEW.occurred_at,
+                               'hours_offline', round(extract(epoch FROM NEW.occurred_at - s.started_at) / 3600, 2))::text);
+  END IF;
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS trg_offline_cap ON pos.ticket;
+CREATE TRIGGER trg_offline_cap AFTER INSERT ON pos.ticket FOR EACH ROW EXECUTE FUNCTION pos.ticket_offline_cap();
+
+-- رسیدهای پس از سقف آفلاین (گزارش مدیر و حسابرس؛ D4-4)
+CREATE OR REPLACE VIEW pos.v_offline_cap_breach WITH (security_invoker = true) AS
+  SELECT x.tenant_id, x.id AS offline_session_id, x.terminal_id, x.device_id, x.lease_id, x.started_at, x.max_hours,
+         t.id AS ticket_id, t.ticket_no, t.occurred_at,
+         round(extract(epoch FROM t.occurred_at - x.started_at) / 3600, 2) AS hours_offline
+    FROM pos.offline_session x
+    JOIN pos.ticket t ON t.tenant_id = x.tenant_id AND t.offline_session_id = x.id
+   WHERE t.occurred_at > x.started_at + make_interval(hours => x.max_hours);
+
 -- تعویض دو رسید است (return.completed سپس sale.completed با exchange_ref مشترک؛ CR-C18، RV-X2-04): نوع فرمان یک‌رسیدی مختلط حذف
 -- می‌شود. فقط وقتی هیچ فرمانی به آن ارجاع ندارد (پیش از انتشار v1)؛ وگرنه منسوخ علامت می‌خورد و دیگر رسیدی از آن ساخته نمی‌شود.
 DELETE FROM pos.command_type t WHERE t.type = 'exchange.completed'
@@ -5509,7 +5672,7 @@ INSERT INTO core.setting_def (key, module, value_type, enum_values, min_value, m
   ('treasury.card.settlement_window_days', 'treasury', 'int',  NULL, 0, 15, '{tenant,company}', '3', NULL, 'core.setting.manage', 'setting.treasury.card.settlement_window_days', '1.0'),
   ('treasury.card.clearing_alert_days',    'treasury', 'int',  NULL, 1, 60, '{tenant,company}', '5', NULL, 'core.setting.manage', 'setting.treasury.card.clearing_alert_days', '1.0'),
   ('treasury.gateway.inquiry_after_min',   'treasury', 'int',  NULL, 1, 1440, '{tenant}', '15', NULL, 'core.setting.manage', 'setting.treasury.gateway.inquiry_after_min', '1.0'),
-  ('pos.offline.max_hours',                'pos', 'int',  NULL, 1, 720, '{tenant,company,branch}', '72', NULL, 'core.setting.manage', 'setting.pos.offline.max_hours', '1.0'),
+  ('pos.offline.max_hours',                'pos', 'int',  NULL, 1, 168, '{tenant,company,branch}', '72', NULL, 'core.setting.manage', 'setting.pos.offline.max_hours', '1.0'),
   ('pos.offline.max_amount',               'pos', 'decimal', NULL, 0, NULL, '{tenant,company,branch}', '"0"', NULL, 'core.setting.manage', 'setting.pos.offline.max_amount', '1.0'),
   ('pos.offline.max_credit_amount',        'pos', 'decimal', NULL, 0, NULL, '{tenant,company,branch}', '"0"', NULL, 'core.setting.manage', 'setting.pos.offline.max_credit_amount', '1.0'),
   ('pos.offline.negative_stock',           'pos', 'enum', '{allow_warn,review}', NULL, NULL, '{tenant,company,branch}', '"allow_warn"', NULL, 'core.setting.manage', 'setting.pos.offline.negative_stock', '1.0'),
@@ -5520,6 +5683,10 @@ INSERT INTO core.setting_def (key, module, value_type, enum_values, min_value, m
   ('pos.tips.enabled',                     'pos', 'bool', NULL, NULL, NULL, '{tenant,company,branch}', 'false', NULL, 'core.setting.manage', 'setting.pos.tips.enabled', '1.0'),
   ('pos.tax.warn_before_deadline_h',       'pos', 'int',  NULL, 1, 144, '{tenant}', '24', NULL, 'core.setting.manage', 'setting.pos.tax.warn_before_deadline_h', '1.0')
 ON CONFLICT (key) DO NOTHING;
+-- D4-4: سقف و پیش‌فرض pos.offline.max_hours از تنظیم پلتفرم با همین کلید در حالت مطلوب (core.tenant_entitlement؛ ۰۹ platform_setting،
+-- پیش‌فرض ۷۲، بازهٔ امن ۱..۱۶۸)؛ مستأجر، شرکت و شعبه فقط سخت‌گیرانه‌تر (HK_SETTING_ABOVE_PLATFORM_CAP)؛ همگرایی پایگاه پیشین
+UPDATE core.setting_def SET platform_cap_key = 'pos.offline.max_hours', max_value = 168
+ WHERE key = 'pos.offline.max_hours' AND (platform_cap_key IS DISTINCT FROM 'pos.offline.max_hours' OR max_value IS DISTINCT FROM 168);
 -- گام گرد کردن نقدی صندوق تنظیم واحد ۰۵ است (sales.cash_rounding.increment؛ D-C30، CR-C19)؛ تنظیم تکراری pos حذف می‌شود
 DELETE FROM core.setting_def d WHERE d.key = 'pos.cash_rounding_increment'
    AND NOT EXISTS (SELECT 1 FROM core.setting_value v WHERE v.setting_key = d.key);
@@ -5549,6 +5716,8 @@ INSERT INTO core.event_subscription (event_type, subscriber) VALUES
   ('parties.role.changed',           'pos.sync_streams'),
   ('parties.hold.*',                 'pos.sync_streams'),
   ('pos.terminal.*',                 'pos.sync_streams'),
+  -- فروش امانی (D4-3): قرارداد حق‌العملی و شناسهٔ مؤدیانش برای سطر رسید آفلاین variant «فقط امانی»
+  ('inventory.consignment_agreement.*', 'pos.sync_streams'),
   ('parties.party.merged',           'pos.party_merged'),
   ('parties.party.merged',           'treasury.party_merged'),
   ('parties.bank_account.changed',   'treasury.payee_bank_changed')
@@ -5610,6 +5779,7 @@ INSERT INTO core.export_table_registry (schema_name, table_name, module, mode, e
   ('pos','command_outcome',            'pos', 'rows', 634, '{}', NULL),
   ('pos','device_seq_gap',             'pos', 'rows', 636, '{}', NULL),
   ('pos','client_id_alias',            'pos', 'rows', 638, '{}', NULL),
+  ('pos','offline_lease',              'pos', 'rows', 639, '{}', NULL),
   ('pos','offline_session',            'pos', 'rows', 640, '{}', NULL),
   ('pos','sync_stream_version',        'pos', 'skip', 642, '{}', 'derived; rebuilt by pos import hook (devices re-bootstrap after a tenant move)'),
   ('pos','stream_change',              'pos', 'skip', 644, '{}', 'derived delta log; rebuilt'),
@@ -5655,7 +5825,7 @@ GRANT DELETE ON pos.stream_change TO hk_app;   -- فقط فشرده‌سازی �
 GRANT SELECT, INSERT ON
   treasury.cheque_event, treasury.cheque_sayad_inquiry, treasury.cheque_print_log, treasury.gateway_event, treasury.card_day_close,
   pos.shift_count, pos.sync_batch, pos.device_command, pos.device_seq_gap, pos.client_id_alias, pos.stream_change, pos.stream_snapshot,
-  pos.ticket_line_tracking
+  pos.ticket_line_tracking, pos.offline_lease
 TO hk_app;
 
 -- hk_readonly (و hk_reports که عضو آن است): همه به‌جز ستون‌های راز رجیستری صدور (R-GRANT؛ RV-IT2-11):
@@ -5681,5 +5851,5 @@ BEGIN
   END LOOP;
 END $$;
 GRANT SELECT ON treasury.v_open_item, treasury.v_cheque_due, treasury.v_party_cheque_exposure, treasury.v_card_clearing_aging,
-                pos.v_device_sync_health TO hk_app;
+                pos.v_device_sync_health, pos.v_offline_cap_breach TO hk_app;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA treasury, pos TO hk_app, hk_readonly;

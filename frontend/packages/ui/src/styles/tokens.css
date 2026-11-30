@@ -1,0 +1,141 @@
+/*
+ * توکن‌های طراحی حساب‌کتاب — از زبان بصری ONE CAFE (styles/main.css → @theme) با اصلاحات D-23 و ۰۱ §۵-۲۳-۱۱:
+ * - طیف ink، bone، نارنجی برند (one → brand)، mint، rose، amber، --radius-card، --ease-spring و انیمیشن‌ها حفظ شدند.
+ * - نام‌گذاری معنایی: --color-surface-*، --color-text-*، --color-brand-*، --color-success|danger|warning، --color-border-*.
+ * - text-muted = #85858e (۵٫۲۴:۱ روی #0f0f11؛ مقدار اصلی ink-400 #6b6b74 فقط ۳٫۶۳:۱ بود و اکنون فقط مرز فیلد است).
+ * - پس‌زمینهٔ دکمهٔ اصلی brand-600 = #d63a0c (متن سفید ۴٫۷:۱؛ one-500 اصلی ۳٫۲۹:۱ بود).
+ * - تم پیش‌فرض تیره است؛ روشن و پرکنتراست در themes.css. همهٔ جفت‌های متن/پس‌زمینه را test/contrast.spec.ts می‌سنجد.
+ * - هیچ رنگ نیمه‌شفافی روی توکن قابل‌تغییر تم ساخته نمی‌شود (پسوند /NN ممنوع)، تا build ردهٔ B (Chromium 88) آن را
+ *   بی color-mix و بی وابستگی به تم بسازد (ADR 0005).
+ */
+@theme static {
+  --font-sans: 'Vazirmatn', ui-sans-serif, system-ui, sans-serif;
+
+  /* ---- طیف خام ONE CAFE (فقط برای ساخت توکن معنایی؛ مستقیم در کامپوننت به کار نمی‌رود) ---- */
+  --color-ink-950: #000000;
+  --color-ink-900: #0a0a0b;
+  --color-ink-850: #0f0f11;
+  --color-ink-800: #141417;
+  --color-ink-750: #1c1c20;
+  --color-ink-600: #26262b;
+  --color-ink-500: #3a3a41;
+  --color-ink-400: #6b6b74;
+  --color-ink-300: #9d9da6;
+  --color-ink-200: #c9c9cf;
+  --color-ink-100: #ececef;
+  --color-bone: #f5f2ec;
+  --color-brand-300: #ff9a73;
+  --color-brand-400: #ff7446;
+  --color-brand-500: #ff4f1a;
+  --color-brand-600: #d63a0c;
+  --color-brand-700: #b3300a;
+  --color-mint-400: #4ade80;
+  --color-rose-400: #fb7185;
+  --color-amber-300: #fcd34d;
+
+  /* ---- توکن‌های معنایی (تم تیره؛ روشن و پرکنتراست در themes.css) ---- */
+  --color-surface-base: #000000;
+  --color-surface-sunken: #0a0a0b;
+  --color-surface-raised: #0f0f11;
+  --color-surface-overlay: #141417;
+  --color-surface-hover: #1c1c20;
+  --color-text-strong: #f5f2ec;
+  --color-text-default: #ececef;
+  --color-text-secondary: #9d9da6;
+  --color-text-muted: #85858e;
+  --color-text-brand: #ff7446;
+  --color-text-on-brand: #ffffff;
+  --color-text-on-danger: #ffffff;
+  --color-success: #4ade80;
+  --color-danger: #fb7185;
+  --color-warning: #fcd34d;
+  --color-brand-solid: #d63a0c;
+  --color-brand-solid-hover: #b3300a;
+  --color-danger-solid: #be123c;
+  --color-success-soft: #0f2a1a;
+  --color-danger-soft: #2a0f16;
+  --color-warning-soft: #2a2208;
+  --color-brand-soft: #2a140c;
+  --color-neutral-soft: #26262b;
+  --color-border-subtle: #26262b;
+  --color-border-field: #6b6b74;
+  --color-focus-ring: #ff9a73;
+  --color-scrim: rgb(0 0 0 / 0.72);
+
+  /* ---- نام کوتاه utilityها (text-muted، bg-raised، border-field) روی توکن‌های معنایی ---- */
+  --text-color-strong: var(--color-text-strong);
+  --text-color-default: var(--color-text-default);
+  --text-color-secondary: var(--color-text-secondary);
+  --text-color-muted: var(--color-text-muted);
+  --text-color-brand: var(--color-text-brand);
+  --text-color-on-brand: var(--color-text-on-brand);
+  --text-color-on-danger: var(--color-text-on-danger);
+  --text-color-success: var(--color-success);
+  --text-color-danger: var(--color-danger);
+  --text-color-warning: var(--color-warning);
+  --background-color-base: var(--color-surface-base);
+  --background-color-sunken: var(--color-surface-sunken);
+  --background-color-raised: var(--color-surface-raised);
+  --background-color-overlay: var(--color-surface-overlay);
+  --background-color-hover: var(--color-surface-hover);
+  --background-color-brand: var(--color-brand-solid);
+  --background-color-brand-hover: var(--color-brand-solid-hover);
+  --background-color-danger: var(--color-danger-solid);
+  --background-color-success-soft: var(--color-success-soft);
+  --background-color-danger-soft: var(--color-danger-soft);
+  --background-color-warning-soft: var(--color-warning-soft);
+  --background-color-brand-soft: var(--color-brand-soft);
+  --background-color-neutral-soft: var(--color-neutral-soft);
+  --background-color-scrim: var(--color-scrim);
+  --border-color-subtle: var(--color-border-subtle);
+  --border-color-field: var(--color-border-field);
+  --border-color-brand: var(--color-brand-solid);
+  --border-color-danger: var(--color-danger);
+  --outline-color-focus: var(--color-focus-ring);
+
+  --radius-card: 1.25rem;
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  --animate-rise: rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  --animate-pop: pop 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  --animate-float: float 4s ease-in-out infinite;
+  --animate-drift: drift 9s ease-in-out infinite alternate;
+
+  @keyframes pop {
+    from {
+      opacity: 0;
+      transform: translateY(14px) scale(0.96);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes float {
+    0%,
+    100% {
+      transform: translateY(0);
+    }
+    50% {
+      transform: translateY(-5px);
+    }
+  }
+  @keyframes drift {
+    from {
+      transform: translate(0, 0) scale(1);
+    }
+    to {
+      transform: translate(40px, 30px) scale(1.25);
+    }
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+}

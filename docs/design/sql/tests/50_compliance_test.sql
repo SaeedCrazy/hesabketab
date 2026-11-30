@@ -3492,4 +3492,59 @@ BEGIN
 END $$;
 DROP TABLE public.cp_petty_line_probe;
 
+-- ---------- G14 (D4-3، ۰۵ §۵-۱۸): فروش امانی — کلیدهای قواعد و شناسهٔ قرارداد حق‌العمل‌کاری روی سطر صورتحساب ----------
+DO $$
+DECLARE t uuid := (SELECT tenant_id FROM tax.invoice_issue WHERE id = 'c5a00000-0000-7000-8000-000000007101');
+BEGIN
+  PERFORM set_config('app.tenant_id', t::text, true);
+  PERFORM public.cp_assert((SELECT count(*) FROM rules.param_def WHERE key LIKE 'tax.consignment.%' AND package_code = 'ir.tax') = 6
+                           AND (SELECT enum_values = '{principal,agency}' FROM rules.param_def WHERE key = 'tax.consignment.default_model')
+                           AND (SELECT unit = 'days' FROM rules.param_def WHERE key = 'tax.consignment.agency_reaction_days'),
+                           'INV-RUL-18 D4-3 consignment tax treatment is dated ir.tax rules (no hardcoded legal figure)');
+  PERFORM public.cp_assert(NOT EXISTS (SELECT 1 FROM rules.param_value v WHERE v.key LIKE 'tax.consignment.%'
+                                         AND v.package_id NOT IN (SELECT id FROM rules.package WHERE installed_via = 'test_fixture')),
+                           'INV-RUL-18 D4-3 consignment keys ship without a value in SQL (signed package + advisor)');
+  -- سطر صادرشده پس از آماده‌سازی فقط‌افزودنی و تغییرناپذیر است (HK_TAX_ISSUE_IMMUTABLE پیش از CHECK)؛ پس قید از کاتالوگ سنجیده می‌شود
+  PERFORM public.cp_assert((SELECT pg_get_constraintdef(c.oid) LIKE '%agency_contract_uid%' FROM pg_constraint c
+                             WHERE c.conrelid = 'tax.invoice_issue_line'::regclass AND c.conname = 'line_agency_contract_uid')
+                           AND NOT EXISTS (SELECT 1 FROM tax.invoice_issue_line WHERE agency_contract_uid IS NOT NULL AND agency_contract_uid !~ '^[0-9A-Za-z-]{4,64}$'),
+                           'INV-TAX-03 D4-3 issued lines carry a well-formed agency contract id (CHECK line_agency_contract_uid)');
+END $$;
+
+-- ---------- G15 (D4-3؛ CSG-AT-02، FLOW-09): مالیات سطر حق‌العملی مال آمر است، نه خروجی اظهارنامهٔ فروشگاه ----------
+DO $$
+DECLARE t uuid := 'c5a00000-0000-7000-8000-000000000001'; c uuid := 'c5a00000-0000-7000-8000-0000000000c1';
+        m2 uuid := 'c5a00000-0000-7000-8000-000000006002'; ind bigint := public.cp_ms('2026-03-25 08:00:00+00'); v_tax text;
+        b record; a record;
+BEGIN
+  PERFORM set_config('app.tenant_id', t::text, true);
+  SELECT * INTO b FROM tax.vat_output_split(c, '2026-03-21', '2026-06-21');
+  INSERT INTO tax.invoice (tenant_id, id, company_id, memory_ref, source_kind, subject, inv_type, pattern, instruction_version)
+  VALUES (t, 'c5a00000-0000-7000-8000-000000007021', c, m2, 'migration', 1, 2, 1, 'RC_IITP.IS-7.8');
+  v_tax := tax.taxid_build('A2HP31', (ind / 86400000)::int, 451);
+  -- یک صورتحساب: کالای خود فروشگاه (مالیات ۱۰۰) و کالای حق‌العملی با شناسهٔ قرارداد (مالیات ۲۰۰ مال آمر)
+  INSERT INTO tax.invoice_issue (tenant_id, id, company_id, invoice_id, issue_no, memory_ref, memory_id, serial, allocation, indatim_ms, issue_date, taxid,
+              subject, inv_type, pattern, setm, tprdis, tdis, tadis, tvam, todam, tolam, tbill, seller_tin, payload, payload_sha256, rule_snapshot_id,
+              send_deadline_at, status, success_at, success_reference_number)
+  VALUES (t, 'c5a00000-0000-7000-8000-000000007121', c, 'c5a00000-0000-7000-8000-000000007021', 1, m2, 'A2HP31', 451, 'migration', ind, '2026-03-25', v_tax,
+          1, 2, 1, 1, 3000, 0, 3000, 300, 0, 0, 3300, '14003778990',
+          jsonb_build_object('header', jsonb_build_object('taxid', v_tax, 'indatim', ind, 'inno', substr(v_tax, 12, 10), 'inty', 2, 'inp', 1, 'ins', 1,
+                                                          'tbill', 3300, 'tvam', 300, 'setm', 1),
+                             'body', '[{"sstid":"2710000138624"},{"sstid":"2710000138624"}]'::jsonb),
+          sha256('m2'), 'c5a00000-0000-7000-8000-000000005004', now() + interval '1 day', 'success', now(), 'OLD-451');
+  INSERT INTO tax.invoice_issue_line (tenant_id, issue_id, line_no, sstid, sstt, mu, am, fee, amount_scale, prdis, dis, adis, vra, vam, tsstam, rate_source,
+                                      agency_contract_uid)
+  VALUES (t, 'c5a00000-0000-7000-8000-000000007121', 1, '2710000138624', 'کالای فروشگاه', '1627', 1, 1000, 0, 1000, 0, 1000, 10, 100, 1100, 'migration', NULL),
+         (t, 'c5a00000-0000-7000-8000-000000007121', 2, '2710000138624', 'کالای حق‌العملی', '1627', 1, 2000, 0, 2000, 0, 2000, 10, 200, 2200, 'migration', 'CTR-0001');
+  PERFORM public.cp_flush();
+  SELECT * INTO a FROM tax.vat_output_split(c, '2026-03-21', '2026-06-21');
+  PERFORM public.cp_assert(a.shop_vat - b.shop_vat = 100 AND a.agency_vat - b.agency_vat = 200 AND a.agency_docs - b.agency_docs = 1,
+                           'INV-TAX-03 D4-3 CSG-AT-02 an agency line adds nothing to the shop''s registered output VAT; its VAT is reported apart');
+  PERFORM public.cp_assert((SELECT pg_get_constraintdef(x.oid) LIKE '%agency_sales%' FROM pg_constraint x
+                             WHERE x.conrelid = 'tax.vat_return_line'::regclass AND x.conname = 'vat_return_line_reconciliation')
+                           AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'tax' AND table_name = 'vat_return'
+                                         AND column_name = 'output_vat_agency'),
+                           'INV-TAX-03 D4-3 FLOW-09 the VAT return explains agency VAT as agency_sales and reports it outside payable');
+END $$;
+
 \echo 'ALL 50_compliance TESTS PASSED'

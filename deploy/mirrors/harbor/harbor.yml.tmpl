@@ -1,0 +1,29 @@
+# حساب‌کتاب — قالب پیکربندی نصب Harbor 2.15.1 (نسخه: deploy/versions.lock.toml [tools.harbor]؛ ۰۱ §۵-۱۵-۱)
+# نصب: نصب‌کنندهٔ آفلاین Harbor از خزانهٔ ابزار (sha256 ثبت‌شده)، سپس `./install.sh --with-trivy`.
+# ${...} را envsubst از متغیرهای استقرار پر می‌کند؛ رازها فقط مسیر فایل‌اند (از OpenBao روی دیسک رمزشده؛ ۰۱ §۵-۲۱).
+hostname: harbor.${OPS_DOMAIN}
+https:
+  port: 443
+  certificate: /etc/hk/pki/harbor.crt          # صادرشده از CA داخلی (۰۱ §۵-۱۹)
+  private_key: /etc/hk/pki/harbor.key
+harbor_admin_password: ${HARBOR_ADMIN_PASSWORD_FROM_FILE}   # فقط هنگام نصب؛ پس از آن ورود فقط با OIDC/Keycloak
+database:
+  password: ${HARBOR_DB_PASSWORD_FROM_FILE}
+  max_idle_conns: 50
+  max_open_conns: 200
+data_volume: /srv/harbor
+trivy:
+  ignore_unfixed: false
+  skip_update: true             # پایگاه trivy-db فقط از bucket روزانهٔ ایستگاه واردات (بی اینترنت)
+  skip_java_db_update: true
+  offline_scan: true
+  insecure: false
+jobservice:
+  max_job_workers: 10
+log:
+  level: info
+  local:
+    rotate_count: 50
+    rotate_size: 200M
+    location: /var/log/harbor
+_version: 2.15.0

@@ -789,7 +789,8 @@ loop:
 ```python
 class TaxRegisterService:
     async def record_purchase(self, uow, e: PurchaseTaxEntryIn) -> UUID: ...           # idempotent روی (منبع، سند، سطر، نوع ورود)؛ برگشت/ابطال با reverses_entry_id و شمارش اصل
-        # منبع‌ها: purchase (purchase.invoice/return)، assets، migration، و treasury (RV-TP-10): source_doc_type='treasury.petty_cash_claim'،
+        # منبع‌ها: purchase (purchase.invoice/return و purchase.consignment_settlement — صورت‌حساب تسویهٔ امانی مدل خرید-فروش، D4-3)،
+        # assets، migration، و treasury (RV-TP-10): source_doc_type='treasury.petty_cash_claim'،
         # source_line_id = سطر input_credit، moadian_taxid = tax_invoice_taxid سطر، supplier = vendor_party_id (اجباری)؛ شناسهٔ ثبت را برمی‌گرداند
         # و treasury آن را پیش از ثبت صورت‌خرج در petty_cash_claim_line.tax_purchase_entry_id می‌نویسد؛ صلاحیت: tax.vat.input_credit_rule
     async def update_moadian_match(self, uow, entry_id: UUID, *, taxid: str, inv_type: int, portal_status: str) -> None: ...
@@ -804,6 +805,10 @@ class VatReturnService:
     async def create_draft(self, uow, company_id: UUID, period_key: str) -> UUID: ...
     async def compute(self, uow, return_id: UUID) -> VatReturnOut: ...
         # خروجی: Σ tvam نسخه‌های success با issue_date در فصل (ins=1,2 +؛ ins=3,4 −)؛ ثبت‌نشده‌ها جدا
+        # فروش امانی حق‌العملی (D4-3؛ CSG-AT-02، FLOW-09): مالیات سطرهای دارای agency_contract_uid مال آمر است (GL: واسط ۳۱۰۶، نه
+        #   tax.vat_payable) ← output_vat_registered = tax.vat_output_split(...).shop_vat؛ agency_vat در output_vat_agency، سطر output
+        #   «agency:principal» و سطر تطبیق «agency_sales» (بیرون از payable_amount)؛ ThresholdService گردش حق‌العملی را با
+        #   tax.consignment.agency_threshold_basis می‌شمارد ⚠
         # GL: BalanceQuery.turnover(company, key='tax.vat_payable'|'tax.vat_receivable', from, to)
         # ورودی: Σ purchase_entry.vat × sign با eligibility ∈ {eligible, paper_grace} (برگشت‌ها شمارش اصل را دارند؛ RV-CMP-15)
         # فقط ثبت‌های فصل به اظهارنامهٔ draft/computed همان فصل پیوند می‌خورند؛ تسلیم این جمع را دوباره می‌سنجد (RV-CMP-06)
@@ -815,6 +820,26 @@ class VatReturnService:
                    post_settlement: bool) -> None: ...                               # قفل؛ سند tax.vat_settlement اختیاری
     async def amend(self, uow, return_id: UUID) -> UUID: ...
 ```
+
+### ۵-۹-ب. فروش امانی: رفتار مالیاتی و نگاشت مؤدیان (تصمیم مالک D4-3؛ ۰۵ §۵-۱۸؛ همه ⚠)
+
+مدل هر قرارداد امانی (`inventory.consignment_agreement.tax_model`) رفتار این ماژول را تعیین می‌کند؛ پیش‌فرض قرارداد تازه از کلید تاریخ‌دار `tax.consignment.default_model` (مقدار فقط از بستهٔ امضاشدهٔ `ir.tax`؛ پیش‌فرض طراحی `principal`):
+
+| | خرید-فروش (`principal`، پیش‌فرض) | حق‌العمل‌کاری (`agency`) |
+|---|---|---|
+| صورتحساب فروش به مشتری | همان مسیر §۵-۷ (فروشنده = فروشگاه، حافظهٔ خودش)؛ هیچ فیلد امانی | همان مسیر §۵-۷ با `agency_contract_uid` روی هر سطر حق‌العملی (`tax.invoice_issue_line`؛ CHECK قالب؛ نام فیلد JSON سامانه ⚠)؛ صورتحساب به کارپوشهٔ آمر می‌رود و آمر در `tax.consignment.agency_reaction_days` (گزارش‌شده ۳۰ روز ⚠) تأیید یا رد می‌کند، وگرنه «تأیید سیستمی» |
+| مالیات فروش کالا | مال فروشگاه (`tax.vat_payable`) | مال آمر؛ فروشگاه آن را در واسط امانت‌گذار نگه می‌دارد و با تسویه می‌پردازد ⚠ (مسئولیت پرداخت در منابع ثانویه روشن نیست) |
+| خرید از امانت‌گذار | صورتحساب مؤدیان امانت‌گذار برای مقدار فروش‌رفته از صندوق ورودی کارپوشه (D-C22 ۰۵) با صورت‌حساب تسویه تطبیق می‌شود؛ `TaxRegisterService.record_purchase` با `source_doc_type='purchase.consignment_settlement'`؛ اعتبار با همان `tax.vat.input_credit_rule` (نوع ۱، تأییدشده یا تأیید سیستمی)؛ تا رسیدن صورتحساب «در انتظار» | خریدی نیست |
+| حق‌العمل | حاشیهٔ عادی فروش است | «فاکتور حق‌العمل» فاکتور فروش عادی خدمت به آمر است (همان مسیر §۵-۷، نرخ خدمت از `TaxCalculator` ⚠)؛ دوره از `tax.consignment.agency_fee_invoice_period` (`per_settlement` پیش‌فرض تنظیم) |
+| ثبت قرارداد | — | فعال‌سازی قرارداد حق‌العملی بی `moadian_contract_uid` (شناسهٔ یکتای ثبت قرارداد در کارپوشه پس از تأیید طرف مقابل) رد می‌شود؛ الزام با `tax.consignment.agency_contract_uid_required` |
+| ماده ۱۶۹ و دفاتر الکترونیکی | فروش و خرید عادی؛ بی‌تغییر | فروش حق‌العملی در فهرست فروش آمر است ⚠ (Q-CMP-24)؛ فاکتور حق‌العمل فروش خدمت فروشگاه |
+| اظهارنامهٔ ارزش افزوده | خروجی و ورودی عادی؛ صورتحساب برگشتی/اصلاحی امانت‌گذار (تسویهٔ اعتباری) ثبت خرید با `entry_kind='return'` و `reverses_entry_id` | مالیات سطرهای حق‌العملی **بیرون** از `output_vat_registered` و پرداختنی (`tax.vat_output_split`؛ ستون `output_vat_agency`، دستهٔ تطبیق `agency_sales`؛ CSG-AT-02) تا GL (واسط ۳۱۰۶) و اظهارنامه هم‌خوان بمانند و مالیات آمر دو بار پرداخت نشود؛ اگر مشاور حق‌العمل‌کار را پرداخت‌کنندهٔ آن مالیات بداند (Q-CMP-23) مسیر GL عوض می‌شود، نه این جمع ⚠ |
+| زمان حق‌العمل | — | درآمد حق‌العمل در لحظهٔ فروش (تعهدی؛ ۰۵ CSG-AT-07)؛ مالیات خدمت حق‌العمل با فاکتور حق‌العمل (دوره `tax.consignment.agency_fee_invoice_period`)؛ زمان مشمول مالیات خدمت ⚠ (Q-CMP-25) |
+| سقف ثبت‌نام/پایانه (ThresholdService) | فروش عادی | گردش حق‌العملی: تمام فروش یا فقط حق‌العمل با `tax.consignment.agency_threshold_basis` (پیش‌فرض طراحی `commission`) ⚠ (Q-CMP-23) |
+
+**کالای ما نزد امانت‌گیر (consignment-out؛ ۰۵ §۵-۱۸ د-۹):** امانت‌گیر خریدار ماست؛ فاکتور فروش (و صورتحساب مؤدیان) به او با گزارش فروشش و به **خالص دریافتی ما** صادر می‌شود (بهای توافقی، یا قیمت فروش گزارش‌شده × (۱ − درصد حق‌العمل))، پس مالیات خروجی ما و اعتبار خرید او بر همان قیمتی است که او واقعاً می‌پردازد و هزینهٔ حق‌العمل بی صورتحساب پشتیبان نداریم (CSG-AT-12). کسری نزد امانت‌گیری که کسری با اوست با سطر «کسری» همان گزارش به او فروخته می‌شود (CSG-AT-16). لحظهٔ عرضهٔ مشمول مالیات (گزارش یا تحویل) با `tax.consignment.out_supply_point` (پیش‌فرض طراحی `report`) و همهٔ این نکته‌ها ⚠ (Q-CMP-26).
+
+کلیدهای `tax.consignment.*` در 50 فقط تعریف‌اند (بی مقدار در SQL؛ G14) و هر رقم یا قاعده با تأیید مشاور در بستهٔ `ir.tax` می‌آید. خواندن قرارداد برای `agency_contract_uid` با `SalesTaxSnapshot` است (tax به inventory وابسته نیست؛ مقدار، نه FK).
 
 ### ۵-۱۰. گزارش‌های قانونی
 
@@ -1575,6 +1600,11 @@ pipeline شبانه از مسیر خروجی داخل ایران روی سندب
 | Q-CMP-19 | رفتار مالیات بر درآمد سود/زیان تسعیر تحقق‌نیافته (D3-4) | بیرون از v1 (اظهارنامهٔ عملکرد v2)؛ این بخش در v1 روی تسعیر اثری ندارد | مشاور مالیاتی |
 | Q-CMP-20 | قاعدهٔ انتخاب نوع صورتحساب برای خریدار شناخته‌شدهٔ نقدی (اجبار نوع ۱ یا اختیار نوع ۲) (RV-X2-16) | قاعدهٔ تاریخ‌دار `tax.moadian.invoice_type_rule` (⚠)؛ مقدار v1 «نوع ۱» با اطمینان متوسط | مشاور مالیاتی |
 | Q-CMP-21 | سقف واقعی نرخ درخواست API حسابفا (RV-MG-23) | `migration.hesabfa.max_rps` = ۱ با اطمینان پایین (منبع: «۶۰ یا ۱۲۰ در دقیقه») | آزمون با حساب واقعی |
+| Q-CMP-22 | فروش امانی (D4-3): مدل پیش‌فرض قرارداد امانی «خرید مشروط» (فروشگاه به نام خود می‌فروشد و امانت‌گذار برای فروش‌رفته‌ها به فروشگاه صورتحساب می‌دهد) از نظر مالیات بر ارزش افزوده و مؤدیان درست است؟ صورتحساب امانت‌گذار در کدام لحظه باید صادر شود (هر فروش یا دوره‌ای)؟ | `tax.consignment.default_model` = `principal` (پیش‌فرض طراحی)؛ اعتبار خرید با رسیدن صورتحساب نوع ۱ تأییدشدهٔ امانت‌گذار؛ دوره = دورهٔ تسویهٔ قرارداد | مشاور مالیاتی |
+| Q-CMP-23 | حق‌العمل‌کاری در مؤدیان: صورتحساب فروش «به نام خریدار و به طرفیت آمر» است یا «به نام آمر»؟ مالیات فروش کالا را چه کسی می‌پردازد؟ مهلت تأیید آمر (گزارش‌شده ۳۰ روز) و تأیید سیستمی؟ نام فیلد شناسهٔ قرارداد در صورتحساب؟ مالیات سطر حق‌العملی در اظهارنامهٔ کدام طرف است و گردش سقف ثبت‌نام حق‌العمل‌کار تمام فروش است یا فقط حق‌العمل؟ | `agency_contract_uid` روی سطر؛ مالیات سطر حق‌العملی بیرون از خروجی اظهارنامهٔ فروشگاه (`tax.vat_output_split`)؛ گردش سقف با `tax.consignment.agency_threshold_basis` = `commission`؛ مالیات فروش در واسط امانت‌گذار؛ `tax.consignment.agency_reaction_days`؛ حق‌العملی فقط با شناسهٔ ثبت‌شده | مشاور مالیاتی |
+| Q-CMP-24 | فروش حق‌العملی در فهرست ماده ۱۶۹ و دفاتر الکترونیکی کدام طرف است؟ | پیش‌فرض: فروش آمر؛ فاکتور حق‌العمل فروش خدمت فروشگاه | مشاور مالیاتی |
+| Q-CMP-25 | نرخ ارزش افزودهٔ خدمت حق‌العمل (عمومی یا ویژهٔ صنف) و دورهٔ صدور فاکتور حق‌العمل؛ کسری کالای امانی که فروشگاه می‌پردازد «خرید» است یا «خسارت»؟ زمان مشمول مالیات خدمت حق‌العمل وقتی درآمد آن در لحظهٔ فروش شناسایی می‌شود (۰۵ CSG-AT-07) و فاکتور دوره‌ای است؟ | نرخ از `TaxCalculator` و قاعدهٔ تاریخ‌دار؛ دوره `tax.consignment.agency_fee_invoice_period`؛ کسری = بدهی به امانت‌گذار به ارزش تسویه، بی صورتحساب خرید تا پاسخ | مشاور مالیاتی و حسابدار رسمی |
+| Q-CMP-26 | کالای ما نزد امانت‌گیر (consignment-out، D4-3): تحویل به امانت‌گیر عرضهٔ مشمول مالیات است یا فروش گزارش‌شدهٔ او؟ قیمت صورتحساب به امانت‌گیر خالص پس از حق‌العمل است یا قیمت فروش او با صورتحساب خدمت حق‌العمل جدا؟ کسری نزد امانت‌گیر فروش است یا خسارت؟ | `tax.consignment.out_supply_point` = `report`؛ صورتحساب به خالص دریافتی ما؛ کسری با سطر «کسری» گزارش (فروش) ⚠ (۰۵ §۵-۱۸ د-۹؛ CSG-AT-12، CSG-AT-16) | مشاور مالیاتی |
 
 ## ۱۲. کلیدهای خارجی بین‌ماژولی
 
@@ -1694,3 +1724,7 @@ FKهای درون همین فایل به `core` (مانند `tax.taxpayer_branch
 | **CR-CMP-31** | core (بخش ۰۲) | دستهٔ اعلان اجباری `rules.package_expiring` در 50 ثبت شد (۳۰ روز پیش از `covers_to`؛ درون‌برنامه و ایمیل، مستقل از اعتبار پیامک D3-5)؛ core فقط آن را در فهرست دسته‌های مستند بیاورد؛ و وظیفه‌های تنظیم `tax.mapping.*`، `payroll.mapping.*`، `assets.mapping.*` در `ModuleSpec.readiness_checks` (D3-7) |
 
 **آشتی نهایی (rc1):** CR-CMP-28 انجام شد (CHECK `petty_line_vat_credit` با `vendor_party_id` در 40، آزمون T37؛ FK سه‌ستونی «همان سطر» در 99، آزمون C8)؛ CR-CMP-29 در قرارداد `SalesTaxSnapshot` (§۵) و `PosTaxData` بخش ۰۶ آمد؛ CR-CMP-30: `platform.release.legal_only` و معافیت آن از `updates_until` در ۰۹ (آزمون T20) و قاعدهٔ `min_engine_version` در D-CMP-30، پس Q-CMP-16 بسته شد؛ CR-CMP-31 در ۰۲ §۴ و §۵.۲۱ مستند شد. از ۰۵: CR-C26 (قرارداد `withdraw` در §۵ و تأیید کلید `tax.moadian.instruction_version`).
+
+**دور چهارم (فروش امانی، تصمیم مالک D4-3؛ مالک طراحی: ۰۵ §۵-۱۸):** در 50 ستون `tax.invoice_issue_line.agency_contract_uid` (CHECK `line_agency_contract_uid`؛ ارتقای امن و idempotent) و چهار کلید تاریخ‌دار بی‌مقدار `tax.consignment.default_model`، `.agency_contract_uid_required`، `.agency_reaction_days`، `.agency_fee_invoice_period` افزوده شد (آزمون G14)؛ `TaxRegisterService.record_purchase` منبع `purchase.consignment_settlement` را می‌پذیرد (CHECK موجود `purchase_entry_source_shape` بی‌تغییر؛ 99 C9). پرسش‌های مشاور Q-CMP-22..25 (§۱۱-۳) و §۵-۹-ب.
+
+**بازبینی امانی (۷ آذر ۱۴۰۵؛ CSG-AT-02، CSG-AT-07، CSG-AT-12، CSG-AT-16، FLOW-09، FLOW-11):** تابع `tax.vat_output_split(company, from, to)` خروجی ثبت‌شدهٔ فروشگاه را از مالیات آمر (سطرهای دارای `agency_contract_uid`) جدا می‌کند و `VatReturnService.compute` فقط سهم فروشگاه را در `output_vat_registered` و پرداختنی می‌آورد (ستون گزارشی `output_vat_agency`، دستهٔ تطبیق تازهٔ `agency_sales` در CHECK `vat_return_line_reconciliation`)؛ دو کلید تاریخ‌دار بی‌مقدار `tax.consignment.agency_threshold_basis` و `tax.consignment.out_supply_point` (۶ کلید `tax.consignment.*`)؛ پرسش تازهٔ مشاور Q-CMP-26 (جهت خروجی) و تکمیل Q-CMP-23/25؛ آزمون G15 و G14 (شمار کلیدها).

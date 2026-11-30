@@ -1,0 +1,25 @@
+{
+  "name": "@hk/money",
+  "version": "2026.11.0",
+  "private": true,
+  "description": "مبلغ دهدهی دقیق (Amount برنددار روی BigInt): parse، format با ارقام فارسی، ریال/تومان، گرد و قطع",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "lint": "eslint . && prettier --check --ignore-path ../../.prettierignore --ignore-path ../../.gitignore .",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --coverage"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@vitest/coverage-v8": "catalog:",
+    "eslint": "catalog:",
+    "fast-check": "catalog:",
+    "prettier": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

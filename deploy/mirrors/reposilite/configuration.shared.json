@@ -1,0 +1,11 @@
+{
+  "_comment": "حساب‌کتاب — Reposilite 3 (میرور Maven Central، Google Maven و Gradle Plugin Portal؛ ۰۱ §۵-۱۵-۱). هیچ proxy بیرونی: مخزن‌ها hosted و از ایستگاه واردات پر می‌شوند. وارد کردن: Reposilite → Settings → Shared configuration.",
+  "maven": {
+    "repositories": [
+      { "id": "releases", "visibility": "PUBLIC", "redeployment": false, "preserveSnapshots": false, "proxied": [] },
+      { "id": "google", "visibility": "PUBLIC", "redeployment": false, "preserveSnapshots": false, "proxied": [] },
+      { "id": "gradle-plugins", "visibility": "PUBLIC", "redeployment": false, "preserveSnapshots": false, "proxied": [] }
+    ]
+  },
+  "web": { "title": "hesabketab maven mirror", "id": "hk-maven", "forwardedIp": "X-Forwarded-For" }
+}
