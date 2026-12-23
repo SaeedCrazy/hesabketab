@@ -36,7 +36,7 @@
 # استفاده:
 #   PREFIX=hk_it docs/design/sql/run_all.sh                 # همه
 #   PREFIX=hk_it docs/design/sql/run_all.sh core ledger     # فقط این بخش‌ها
-#   PREFIX=hk_it docs/design/sql/run_all.sh mutation         # جهش نگهبان MUT_SECTIONS (core و treasury_pos)
+#   PREFIX=hk_it docs/design/sql/run_all.sh mutation         # جهش نگهبان MUT_SECTIONS (core، treasury_pos و commerce)
 #   گام‌های قابل انتخاب: core ledger masterdata commerce treasury_pos compliance migration
 #                        platform assistant integrated order2 idempotency mutation mutation:<بخش>
 #   (idempotency به integrated نیاز دارد و با آن اجرا می‌شود. mutation هرگز جزء اجرای بی‌آرگومان نیست.)
@@ -94,12 +94,12 @@ if [[ -f "$SQL_DIR/55_reports.sql" ]]; then
 fi
 
 # ---------- جهش نگهبان (گام f) ----------
-MUT_SECTIONS=(core treasury_pos)
+MUT_SECTIONS=(core treasury_pos commerce)
 MUTATION_JOBS="${MUTATION_JOBS:-4}"
 # بازماندهٔ مجاز: "بخش|کلید جهش|دلیل" — فقط با اثبات دسترس‌ناپذیری یا لایهٔ دوم همان کد (R-QUALITY؛ ۰۲ §۹.۱).
 # کلید = <کد خطا>#<شمارهٔ رخداد آن کد در فایل>؛ با جابه‌جایی سطرها ثابت می‌ماند، با افزودن رخداد تازهٔ همان کد پیش از آن نه.
 MUT_ALLOW=(
-  # ۰۲ §۹.۱ (RV-CORE-10): ۱۷۹ از ۱۸۷ کشته؛ این ۸ بازمانده یا دسترس‌ناپذیرند یا لایهٔ دوم همان کد را می‌دهد
+  # ۰۲ §۹.۱ (RV-CORE-10): ۱۸۸ از ۱۹۶ کشته؛ این ۸ بازمانده یا دسترس‌ناپذیرند یا لایهٔ دوم همان کد را می‌دهد
   "core|HK_APPROVAL_INVALID#7|snapshot را خود پایگاه داده از گام‌های دارای CHECK نوع تأییدکننده می‌سازد"
   "core|HK_NUM_RESERVATION#1|number_close_reservation: تریگر number_reservation_guard همان کد را می‌دهد"
   "core|HK_SCHEDULE_NEXT#1|schedule_fire: تریگر job_schedule_guard همان کد را می‌دهد"

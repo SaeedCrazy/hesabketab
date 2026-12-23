@@ -469,6 +469,7 @@ BEGIN
   r.channel := coalesce(p->>'channel', 'invoice'); r.gl_mode := coalesce(p->>'gl_mode', 'per_document'); r.gl_batch_id := (p->>'batch')::uuid;
   IF p ? 'device' THEN r.number_source := 'device'; r.device_id := (p->>'device')::uuid; r.pos_ticket_id := (p->>'ticket')::uuid; END IF;
   IF p ? 'currency' THEN r.currency := p->>'currency'; r.currency_minor := coalesce((p->>'minor')::smallint, 2); END IF;
+  r.exchange_rate := coalesce((p->>'rate')::numeric, 1);
   r.custom := '{}'; r.created_at := now(); r.updated_at := now(); r.row_version := 1;
   -- ستون تولیدی approval_subject_type (RV-CORE-26) مقدار نمی‌پذیرد؛ درج با فهرست ستون‌های غیرتولیدی
   EXECUTE (SELECT format('INSERT INTO sales.invoice (%1$s) SELECT %1$s FROM jsonb_populate_record(NULL::sales.invoice, $1)',
@@ -518,7 +519,7 @@ LANGUAGE sql AS $$
      SET gross_amount = t.g + p_adjust, line_discount_total = t.ld,
          invoice_discount_mode = CASE WHEN t.ia > 0 THEN 'amount' ELSE 'none' END, invoice_discount_amount = t.ia,
          net_amount = t.g + p_adjust - t.ld - t.ia, vat_amount = t.v, other_tax_amount = t.ot,
-         total_amount = t.tot + p_adjust, total_base = t.tot + p_adjust,
+         total_amount = t.tot + p_adjust, total_base = round((t.tot + p_adjust) * i.exchange_rate, 0),
          credit_amount = CASE WHEN i.settlement_method = 'mixed' THEN t.tot + p_adjust - t.v - t.ot - i.cash_amount ELSE i.credit_amount END
     FROM (SELECT coalesce(sum(gross_amount), 0) g, coalesce(sum(line_discount_amount), 0) ld, coalesce(sum(invoice_discount_alloc), 0) ia,
                  coalesce(sum(vat_amount), 0) v, coalesce(sum(other_tax_amount), 0) ot, coalesce(sum(line_total), 0) tot
@@ -3301,13 +3302,15 @@ LANGUAGE sql STABLE AS $$
 $$;
 
 -- سند امانی: {"ag","type","date","wh","to_wh","origin","post","count_session","lines":[{"sku","qty","dir","serials":[..],"line_id"}],
---   گزینه‌های منفی: "qty_off" (حرکت بیشتر)، "skip_moves"، "no_entry"، "no_recovery"، "entry_off"، "gl_off"، "no_gl", "other_agreement"}
+--   گزینهٔ سطر: "moves":[..] (شکستن مقدار سطر در چند حرکت)، "batch". گزینه‌های منفی: "qty_off" (حرکت بیشتر)، "skip_moves"، "no_entry"، "no_recovery"،
+--   "entry_off"، "gl_off"، "no_gl", "other_agreement", "move_date"، "recover_line" (سطر قرارداد نادرست بازیافت)}
 CREATE OR REPLACE FUNCTION public.cs_doc(p jsonb) RETURNS uuid
 LANGUAGE plpgsql AS $$
 DECLARE d uuid := uuidv7(); l jsonb; v_line uuid; ln int := 0; v_type text := p->>'type'; v_date date := (p->>'date')::date;
         v_wh uuid := coalesce((p->>'wh')::uuid, public.k('W1')); v_to uuid := (p->>'to_wh')::uuid; v_ag uuid := public.k(p->>'ag');
         v_mag uuid; v_dir text; v_q numeric; v_m uuid; s text; v_serial uuid; v_n uuid; v_j uuid; a inventory.consignment_agreement;
-        v_exp jsonb;
+        v_exp jsonb; v_parts numeric[]; v_open numeric; v_done numeric; v_sg int; v_swh uuid;
+        v_rec jsonb := '{}';     -- بازیافت‌شده تا اینجا در همین سند به تفکیک SKU
 BEGIN
   SELECT * INTO a FROM inventory.consignment_agreement WHERE id = v_ag;
   v_mag := CASE WHEN p ? 'other_agreement' THEN public.k(p->>'other_agreement') ELSE v_ag END;
@@ -3318,22 +3321,31 @@ BEGIN
   FOR l IN SELECT * FROM jsonb_array_elements(p->'lines') LOOP
     ln := ln + 1; v_line := coalesce((l->>'line_id')::uuid, uuidv7());
     v_dir := coalesce(l->>'dir', CASE v_type WHEN 'receipt' THEN 'in' ELSE 'out' END);
-    INSERT INTO inventory.consignment_doc_line (tenant_id, id, doc_id, line_no, item_id, variant_id, uom_id, qty, qty_base, direction)
+    INSERT INTO inventory.consignment_doc_line (tenant_id, id, doc_id, line_no, item_id, variant_id, uom_id, qty, qty_base, direction, batch_id)
     VALUES (core.current_tenant_id(), v_line, d, ln, public.k('I.' || (l->>'sku')), public.k('V.' || (l->>'sku')), public.k('PCS'),
-            (l->>'qty')::numeric, (l->>'qty')::numeric, v_dir);
+            (l->>'qty')::numeric, (l->>'qty')::numeric, v_dir, public.k(l->>'batch'));
     IF NOT p ? 'post' OR p ? 'skip_moves' THEN CONTINUE; END IF;
     v_q := (l->>'qty')::numeric + coalesce((p->>'qty_off')::numeric, 0);
-    FOR v_m, s IN
+    -- اضافی بیش از کسری باز (FLOW-02): حرکت بازیافت (با ردیف) و حرکت مازاد (بی ردیف) جدا هستند
+    v_parts := ARRAY[v_q]; v_open := 0; v_done := coalesce((v_rec->>(l->>'sku'))::numeric, 0);
+    IF v_type = 'adjustment' AND v_dir = 'in' AND a.shrinkage_bearer = 'holder' AND NOT p ? 'no_recovery' THEN
+      SELECT o.qty INTO v_open FROM inventory.consignment_shrinkage_open(v_ag, public.k('V.' || (l->>'sku')), ARRAY[d]) o;
+      IF v_open - v_done > 0 AND v_open - v_done < v_q THEN v_parts := ARRAY[v_open - v_done, v_q - v_open + v_done]; END IF;
+    END IF;
+    IF l ? 'moves' THEN v_parts := ARRAY(SELECT (z #>> '{}')::numeric FROM jsonb_array_elements(l->'moves') z); END IF;
+    FOR v_m, s, v_q, v_sg, v_swh IN
       SELECT public.c_move(jsonb_build_object('company', public.k('CA'), 'wh', x.wh, 'item', public.k('I.' || (l->>'sku')),
-               'variant', public.k('V.' || (l->>'sku')), 'kind', x.kind, 'qty', x.sg * v_q, 'date', v_date, 'rule', 'none',
-               'agreement', v_mag, 'no_acct', true, 'module', 'inventory', 'doc_type', 'inventory.consignment_doc', 'doc', d, 'line', v_line,
-               'origin', CASE WHEN p->>'origin' = 'migration' THEN 'migration' ELSE 'online' END)), x.kind
-        FROM (SELECT * FROM (VALUES
+               'variant', public.k('V.' || (l->>'sku')), 'kind', x.kind, 'qty', x.sg * w.q, 'date', coalesce((p->>'move_date')::date, v_date),
+               'rule', 'none',
+               'agreement', v_mag, 'batch', public.k(l->>'batch'), 'no_acct', true, 'module', 'inventory', 'doc_type', 'inventory.consignment_doc', 'doc', d, 'line', v_line,
+               'origin', CASE WHEN p->>'origin' = 'migration' THEN 'migration' ELSE 'online' END)), x.kind, w.q, x.sg, x.wh
+        FROM unnest(v_parts) WITH ORDINALITY w(q, ord) CROSS JOIN (SELECT * FROM (VALUES
                 (v_wh, CASE v_type WHEN 'receipt' THEN 'consign_receipt' WHEN 'return' THEN 'consign_return' WHEN 'transfer' THEN 'transfer_out'
                                    ELSE CASE v_dir WHEN 'in' THEN 'adjust_in' ELSE 'adjust_out' END END,
                  CASE WHEN v_type = 'receipt' OR (v_type = 'adjustment' AND v_dir = 'in') THEN 1 ELSE -1 END),
                 (v_to, 'transfer_in', 1)) y(wh, kind, sg)
                WHERE y.kind <> 'transfer_in' OR v_type = 'transfer') x
+       ORDER BY w.ord, x.kind DESC
     LOOP
       IF l ? 'serials' THEN
         FOR s IN SELECT jsonb_array_elements_text(l->'serials') LOOP
@@ -3344,20 +3356,18 @@ BEGIN
               (core.current_tenant_id(), v_serial, public.k('I.' || (l->>'sku')), public.k('V.' || (l->>'sku')), s);
           END IF;
           INSERT INTO inventory.serial_move (tenant_id, company_id, move_id, serial_id, qty_sign, warehouse_id)
-          VALUES (core.current_tenant_id(), public.k('CA'), v_m, v_serial, 1, v_wh);
+          VALUES (core.current_tenant_id(), public.k('CA'), v_m, v_serial, v_sg, v_swh);
         END LOOP;
       END IF;
-      -- بازیافت کسری (FLOW-02): اضافیِ قرارداد holder تا کسری بازیافت‌نشده ردیف shrinkage منفی به سطر و ارزش آخرین کسری
-      IF v_type = 'adjustment' AND v_dir = 'in' AND a.shrinkage_bearer = 'holder' AND NOT p ? 'no_recovery'
-         AND inventory.consignment_shrinkage_outstanding(v_ag, public.k('V.' || (l->>'sku')), d) > 0 THEN
+      -- بازیافت کسری (FLOW-02، RA-06): حرکت‌های اضافیِ قرارداد holder تا کسری باز، به ترتیب، ردیف shrinkage منفی به ارزش قدیمی‌ترین کسری‌ها
+      IF v_done < v_open THEN
         INSERT INTO inventory.consignment_entry (tenant_id, agreement_id, agreement_line_id, party_id, entry_kind, move_id, entry_date, qty_base,
                                                  liability_base, source_module, source_doc_type, source_doc_id)
-        SELECT core.current_tenant_id(), v_ag, al.id, a.party_id, 'shrinkage', v_m, v_date, 1,
-               -round(least(v_q, inventory.consignment_shrinkage_outstanding(v_ag, public.k('V.' || (l->>'sku')), d))
-                      * inventory.consignment_settle_unit(al), 0),
-               'inventory', 'inventory.consignment_doc', d
-          FROM inventory.consignment_agreement_line al
-         WHERE al.id = inventory.consignment_shrinkage_line(v_ag, public.k('V.' || (l->>'sku')), d);
+        SELECT core.current_tenant_id(), v_ag, coalesce(public.k(p->>'recover_line'), b.next_line_id), a.party_id, 'shrinkage', v_m, v_date, 1,
+               n.value - b.value + coalesce((p->>'entry_off')::numeric, 0), 'inventory', 'inventory.consignment_doc', d
+          FROM inventory.consignment_shrinkage_open(v_ag, public.k('V.' || (l->>'sku')), ARRAY[d], v_done) b,
+               inventory.consignment_shrinkage_open(v_ag, public.k('V.' || (l->>'sku')), ARRAY[d], v_done + v_q) n;
+        v_done := v_done + v_q; v_rec := v_rec || jsonb_build_object(l->>'sku', v_done);
       END IF;
       -- کسری به عهدهٔ نگه‌دارنده: ردیف تعهد به ارزش تسویهٔ سطر مؤثر
       IF v_type = 'adjustment' AND v_dir = 'out' AND a.shrinkage_bearer = 'holder' AND NOT p ? 'no_entry' THEN
@@ -3385,26 +3395,28 @@ END $$;
 
 -- فروش/برگشت با تخصیص مالکیت: {"kind":"invoice|return","date","original","wh","customer","lines":[{"sku","qty","price","ag" (مالکیت
 --   اعلام‌شدهٔ سطر)،"orig" (سطر اصلی برگشت)،"alloc":[{"ag": null|key, "qty"}]}],
---   گزینه‌های منفی: "no_entry"، "entry_off"، "no_consign_gl"، "agency_as_revenue"، "agency_no_accrual"، "consign_gl_off"}
+--   "hold": فقط سند پیش‌نویس، حرکت‌ها و ردیف‌ها (ثبت با cs_sale_post در همان تراکنش؛ آزمون همروندی)؛ "hdr": کلیدهای بیشتر c_inv (ارز، منشأ آفلاین) و سطر "ld" (تخفیف سطر)؛ "move_date".
+--   گزینه‌های منفی: "no_entry"، "entry_off"، "commission_off"، "no_consign_gl"، "agency_as_revenue"، "agency_no_accrual"، "agency_gl_off"،
+--   "consign_gl_off"}
 CREATE OR REPLACE FUNCTION public.cs_sale(p jsonb) RETURNS uuid
 LANGUAGE plpgsql AS $$
 DECLARE v_inv uuid; l jsonb; al jsonb; v_lid uuid; ln int := 0; h sales.invoice; v_kind text := coalesce(p->>'kind', 'invoice');
         v_date date := coalesce((p->>'date')::date, DATE '2026-06-10'); v_m uuid; v_src uuid; x sales.invoice_line; v_ag uuid;
-        e record; n uuid; j uuid; sj uuid; v_sl jsonb; v_exp jsonb; v_cparty uuid; sg int;
 BEGIN
   v_inv := public.c_inv(jsonb_build_object('kind', v_kind, 'date', v_date, 'original', p->>'original', 'supersedes', p->>'supersedes',
-                                           'customer', coalesce(p->>'customer', public.k('C2')::text))
+                                           'customer', coalesce(p->>'customer', public.k('C2')::text)) || coalesce(p->'hdr', '{}'::jsonb)
                         || CASE WHEN v_kind = 'correction' THEN '{}'::jsonb ELSE jsonb_build_object('wh', coalesce(p->>'wh', public.k('W1')::text)) END);
   FOR l IN SELECT * FROM jsonb_array_elements(p->'lines') LOOP
     ln := ln + 1;
     v_lid := public.c_line(v_inv, ln, l->>'sku', (l->>'qty')::numeric, (l->>'price')::numeric,
-                           CASE WHEN l ? 'orig' THEN jsonb_build_object('orig', l->>'orig') ELSE '{}'::jsonb END);
+                           CASE WHEN l ? 'orig' THEN jsonb_build_object('orig', l->>'orig') ELSE '{}'::jsonb END
+                           || CASE WHEN l ? 'ld' THEN jsonb_build_object('ld', l->'ld') ELSE '{}'::jsonb END
+                           || CASE WHEN p->'hdr' ? 'currency' THEN '{"minor":2}'::jsonb ELSE '{}'::jsonb END);
     IF l ? 'ag' THEN UPDATE sales.invoice_line SET consignment_agreement_id = public.k(l->>'ag') WHERE id = v_lid; END IF;
     INSERT INTO public.c_key VALUES (coalesce(l->>'key', 'cs.line.' || v_lid), v_lid) ON CONFLICT (name) DO UPDATE SET id = EXCLUDED.id;
   END LOOP;
   PERFORM public.c_totals(v_inv);
   SELECT * INTO h FROM sales.invoice WHERE id = v_inv;
-  sg := CASE WHEN v_kind = 'return' THEN -1 ELSE 1 END;
   ln := 0;
   FOR l IN SELECT * FROM jsonb_array_elements(p->'lines') LOOP
     ln := ln + 1;
@@ -3425,54 +3437,62 @@ BEGIN
       ELSE
         v_m := public.c_move(jsonb_build_object('company', h.company_id, 'wh', h.warehouse_id, 'item', x.item_id, 'variant', x.variant_id,
                  'kind', CASE v_kind WHEN 'return' THEN 'sale_return' ELSE 'sale_issue' END,
-                 'qty', (al->>'qty')::numeric * CASE v_kind WHEN 'return' THEN 1 ELSE -1 END, 'date', v_date, 'rule', 'none',
+                 'qty', (al->>'qty')::numeric * CASE v_kind WHEN 'return' THEN 1 ELSE -1 END,
+                 'date', coalesce((p->>'move_date')::date, v_date), 'rule', 'none', 'origin', coalesce(p->'hdr'->>'origin', 'online'),
+                 'batch', public.k(al->>'batch'),
                  'agreement', v_ag, 'no_acct', true, 'module', 'sales', 'doc_type', 'sales.' || v_kind, 'doc', v_inv, 'line', x.id,
                  'party', h.customer_party_id));
-        IF NOT p ? 'no_entry' THEN
-          -- مبالغ ردیف = همان فرمول sales.consignment_verify (سرویس)؛ برگشت با سطر قرارداد فروش اصلی
-          WITH q AS (SELECT (al->>'qty')::numeric AS q),
-          ln_ AS (SELECT CASE WHEN v_kind = 'return'
-                              THEN (SELECT o.agreement_line_id FROM inventory.consignment_entry o WHERE o.source_line_id = x.original_line_id
-                                       AND o.agreement_id = v_ag AND o.entry_kind = 'sale' AND o.reversal_of_entry_id IS NULL
-                                     ORDER BY o.entry_date, o.created_at LIMIT 1)
-                              ELSE (inventory.consignment_line_on(v_ag, x.variant_id, v_date)).id END AS id),
-          b AS (SELECT l2.*, q.q,
-                       sg * CASE WHEN q.q = x.qty_base THEN round(x.net_amount, 0) ELSE round(x.net_amount * q.q / x.qty_base, 0) END AS net,
-                       sg * CASE WHEN q.q = x.qty_base THEN round(x.vat_amount + x.other_tax_amount + x.other_levy_amount, 0)
-                                 ELSE round((x.vat_amount + x.other_tax_amount + x.other_levy_amount) * q.q / x.qty_base, 0) END AS tax
-                  FROM q, ln_ JOIN inventory.consignment_agreement_line l2 ON l2.id = ln_.id)
-          INSERT INTO inventory.consignment_entry (tenant_id, agreement_id, agreement_line_id, party_id, entry_kind, move_id, entry_date, qty_base,
-                                                   sale_net_base, sale_tax_base, commission_base, liability_base, source_module, source_doc_type,
-                                                   source_doc_id)
-          SELECT core.current_tenant_id(), v_ag, b.id, (SELECT party_id FROM inventory.consignment_agreement WHERE id = v_ag),
-                 CASE v_kind WHEN 'return' THEN 'sale_return' ELSE 'sale' END, v_m, v_date, 1, b.net, b.tax,
-                 CASE WHEN b.pricing_basis = 'commission' THEN round(b.net * b.commission_percent / 100, 0) ELSE 0 END,
-                 CASE WHEN sales.is_agency_line(v_ag) THEN b.net + b.tax
-                      WHEN b.pricing_basis = 'commission' THEN b.net - round(b.net * b.commission_percent / 100, 0)
-                      ELSE sg * round(b.agreed_unit_cost * b.q, 0) END + coalesce((p->>'entry_off')::numeric, 0),
-                 'sales', 'sales.' || v_kind, v_inv
-            FROM b;
-        END IF;
       END IF;
     END LOOP;
   END LOOP;
-  n := public.c_num(h.company_id, 'sales.' || v_kind, v_inv);
+  IF NOT p ? 'no_entry' THEN
+    -- مبالغ ردیف = قاعدهٔ یگانهٔ سرور (sales.consignment_entry_rule)؛ انتظارهای عددی آزمون‌ها دستی حساب شده‌اند، نه با همین تابع
+    INSERT INTO inventory.consignment_entry (tenant_id, agreement_id, agreement_line_id, party_id, entry_kind, move_id, entry_date, qty_base,
+                                             sale_net_base, sale_tax_base, commission_base, liability_base, source_module, source_doc_type,
+                                             source_doc_id)
+    SELECT core.current_tenant_id(), m.consignment_agreement_id, r.agreement_line_id,
+           (SELECT party_id FROM inventory.consignment_agreement WHERE id = m.consignment_agreement_id),
+           CASE v_kind WHEN 'return' THEN 'sale_return' ELSE 'sale' END, m.id, v_date, 1, r.sale_net_base, r.sale_tax_base,
+           r.commission_base + coalesce((p->>'commission_off')::numeric, 0), r.liability_base + coalesce((p->>'entry_off')::numeric, 0),
+           'sales', 'sales.' || v_kind, v_inv
+      FROM sales.consignment_entry_rule(v_inv) r JOIN inventory.stock_move m ON m.id = r.move_id
+     WHERE r.agreement_line_id IS NOT NULL ORDER BY m.posting_seq;
+  END IF;
+  IF NOT p ? 'hold' THEN PERFORM public.cs_sale_post(v_inv, p); END IF;
+  RETURN v_inv;
+END $$;
+-- ثبت فاکتور/برگشت امانی: شماره، سند فروش و سند موجودی، وضعیت (گزینه‌ها همان cs_sale)
+CREATE OR REPLACE FUNCTION public.cs_sale_post(v_inv uuid, p jsonb DEFAULT '{}') RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE h sales.invoice; v_kind text; v_date date; n uuid; j uuid; sj uuid; v_sl jsonb; v_exp jsonb; v_cparty uuid; v_aparty uuid; v_res numeric;
+BEGIN
+  SELECT * INTO h FROM sales.invoice WHERE id = v_inv;
+  v_kind := h.doc_kind; v_date := h.doc_date;
+  -- فروش صندوق (hdr: channel، device، ticket): شمارهٔ همان دستگاه؛ وگرنه شمارهٔ سرور
+  n := CASE WHEN h.number_source = 'device' THEN core.number_record_external(public.k('NS.TICKET'), 'all', (p->>'ticket_no')::bigint, 'D1-' || (p->>'ticket_no'),
+                                                                          'pos.ticket', h.pos_ticket_id, h.device_id)
+            ELSE public.c_num(h.company_id, 'sales.' || v_kind, v_inv) END;
   -- سند فروش (سرویس از همان قاعدهٔ کلیدها؛ «agency_as_revenue» = سند قدیمی که سطر حق‌العملی را درآمد می‌گیرد)
+  SELECT inventory.canonical_party(a.tenant_id, a.party_id) INTO v_aparty FROM inventory.consignment_agreement a
+   WHERE a.tax_model = 'agency' AND a.id IN (SELECT m.consignment_agreement_id FROM inventory.stock_move m WHERE m.source_doc_id = v_inv) LIMIT 1;
+  v_aparty := coalesce(v_aparty, public.k('CS2'));
   IF p ? 'agency_as_revenue' THEN
     j := public.c_sales_jr(v_inv);
   ELSE
     SELECT coalesce(jsonb_agg(jsonb_build_object('key', z.key, 'dr', (z.value)::numeric)
              || CASE z.key WHEN 'sales.receivable' THEN jsonb_build_object('party', h.customer_party_id)
-                           WHEN 'sales.consignment_agency_clearing' THEN jsonb_build_object('party', public.k('CS2')) ELSE '{}'::jsonb END), '[]')
+                           WHEN 'sales.consignment_agency_clearing' THEN jsonb_build_object('party', v_aparty) ELSE '{}'::jsonb END), '[]')
       INTO v_sl FROM jsonb_each_text(CASE WHEN p ? 'agency_no_accrual'
                                         THEN sales.invoice_gl_expected(h) - 'sales.consignment_commission_income'
                                              || jsonb_build_object('sales.consignment_agency_clearing', -h.total_base)
                                         ELSE sales.invoice_gl_expected(h) END) z WHERE (z.value)::numeric <> 0;
-    -- اصلاحی سطر حق‌العملی (فقط کاوش منفی): تفاوت دریافتنی به واسط امانت‌گذار تا سند تراز و فقط نگهبان امانی داور باشد
-    IF v_kind = 'correction' THEN
-      v_sl := v_sl || jsonb_build_array(jsonb_build_object('key', 'sales.consignment_agency_clearing', 'party', public.k('CS2'),
-                'dr', -(SELECT coalesce(sum((z.value)::numeric), 0) FROM jsonb_each_text(sales.invoice_gl_expected(h)) z)));
-    END IF;
+    -- تفاوت گرد کردن ارز، کاوش agency_gl_off روی واسط، و اصلاحی سطر حق‌العملی (کاوش منفی) به کلید ledger.rounding تا سند تراز بماند
+    SELECT coalesce(sum((z.value)::numeric), 0) INTO v_res FROM jsonb_each_text(sales.invoice_gl_expected(h)) z;
+    IF p ? 'agency_no_accrual' THEN v_res := 0; END IF;
+    v_sl := v_sl || CASE WHEN p ? 'agency_gl_off' THEN jsonb_build_array(jsonb_build_object('key', 'sales.consignment_agency_clearing', 'party', v_aparty,
+              'dr', (p->>'agency_gl_off')::numeric)) ELSE '[]'::jsonb END;
+    v_res := v_res + coalesce((p->>'agency_gl_off')::numeric, 0);
+    IF v_res <> 0 THEN v_sl := v_sl || jsonb_build_array(jsonb_build_object('key', 'ledger.rounding', 'dr', -v_res)); END IF;
     j := public.c_jr(h.company_id, v_date, 'sales', 'sales.' || v_kind, v_inv, 'post', v_sl);
   END IF;
   -- سند موجودی: ارزش حرکت‌های خود فروشگاه + تعهد و انتظامی امانی (طرف = امانت‌گذار قرارداد)
@@ -3492,7 +3512,6 @@ BEGIN
   END IF;
   UPDATE sales.invoice SET status = 'posted', number_issued_id = n, doc_no = public.c_no(n), issued_at = now(), posted_at = now(),
          gl_journal_id = j, stock_journal_id = sj WHERE id = v_inv;
-  RETURN v_inv;
 END $$;
 
 -- ابطال فاکتور/برگشت امانی: برگشت حرکت‌ها (با همان قرارداد)، ردیف‌های تعهد قرینه، برگشت هر دو سند GL. گزینه: no_entry_rev، bad_rev
@@ -3526,12 +3545,13 @@ CREATE OR REPLACE FUNCTION public.cs_settle(p jsonb) RETURNS uuid
 LANGUAGE plpgsql AS $$
 DECLARE s uuid := uuidv7(); a inventory.consignment_agreement; v_to date := (p->>'period_to')::date; v_date date := (p->>'date')::date;
         t record; v_vat numeric := coalesce((p->>'vat_input')::numeric, 0);
-        v_pay numeric; n uuid; j uuid; v_off numeric := coalesce((p->>'gl_off')::numeric, 0);
+        v_pay numeric; n uuid; j uuid; v_off numeric := coalesce((p->>'gl_off')::numeric, 0); v_party uuid;
 BEGIN
   SELECT * INTO a FROM inventory.consignment_agreement WHERE id = public.k(p->>'ag');
+  v_party := coalesce(public.k(p->>'party'), a.party_id);
   INSERT INTO purchase.consignment_settlement (tenant_id, id, company_id, branch_id, agreement_id, party_id, tax_model, doc_date, period_to,
                                                currency, currency_minor, created_by)
-  VALUES (core.current_tenant_id(), s, a.company_id, public.k('BA'), a.id, coalesce(public.k(p->>'party'), a.party_id),
+  VALUES (core.current_tenant_id(), s, a.company_id, public.k('BA'), a.id, v_party,
           coalesce(p->>'model', a.tax_model), v_date, v_to, 'IRR', 0, public.k('U1'));
   INSERT INTO purchase.consignment_settlement_line (tenant_id, settlement_id, entry_id)
   SELECT core.current_tenant_id(), s, e.id FROM inventory.consignment_entry e
@@ -3550,17 +3570,21 @@ BEGIN
          payable_amount = v_pay + coalesce((p->>'totals_off')::numeric, 0) WHERE id = s;
   IF p ? 'post' THEN
     n := public.c_num(a.company_id, 'purchase.consignment_settlement', s);
-    j := public.c_jr(a.company_id, v_date, 'purchase', 'purchase.consignment_settlement', s, 'post', jsonb_build_array(
-           jsonb_build_object('key', 'inventory.consignment_accrued', 'dr', t.acc + coalesce((p->>'totals_off')::numeric, 0) + v_off, 'party', a.party_id),
-           jsonb_build_object('key', 'sales.consignment_agency_clearing', 'dr', t.ag, 'party', a.party_id),
-           jsonb_build_object('key', 'tax.vat_receivable', 'dr', v_vat),
-           jsonb_build_object('key', 'purchase.payable', 'cr', v_pay + coalesce((p->>'totals_off')::numeric, 0) + v_off, 'party', a.party_id)));
+    -- تسویهٔ صفر (فروش و برگشت کامل در یک دوره) سند حسابداری ندارد؛ طرف سند = طرف تسویه (پس از ادغام: شخص برنده)
+    IF NOT (t.acc = 0 AND t.ag = 0 AND v_vat = 0 AND NOT p ? 'totals_off' AND v_off = 0) THEN
+      j := public.c_jr(a.company_id, v_date, 'purchase', 'purchase.consignment_settlement', s, 'post', jsonb_build_array(
+             jsonb_build_object('key', 'inventory.consignment_accrued', 'dr', t.acc + coalesce((p->>'totals_off')::numeric, 0) + v_off, 'party', v_party),
+             jsonb_build_object('key', 'sales.consignment_agency_clearing', 'dr', t.ag, 'party', v_party),
+             jsonb_build_object('key', 'tax.vat_receivable', 'dr', v_vat),
+             jsonb_build_object('key', 'purchase.payable', 'cr', v_pay + coalesce((p->>'totals_off')::numeric, 0) + v_off, 'party', v_party)));
+    END IF;
     UPDATE purchase.consignment_settlement SET status = 'posted', number_issued_id = n, doc_no = public.c_no(n), posted_at = now(),
            posted_by = public.k('U1'), gl_journal_id = j, due_date = v_date + a.payment_days WHERE id = s;
   END IF;
   RETURN s;
 END $$;
 GRANT EXECUTE ON FUNCTION public.cs_party_key(text), public.cs_lines(jsonb, uuid, numeric), public.cs_doc(jsonb), public.cs_sale(jsonb),
+  public.cs_sale_post(uuid, jsonb),
   public.cs_cancel(uuid, jsonb), public.cs_settle(jsonb) TO hk_app;
 GRANT INSERT, UPDATE ON public.c_key TO hk_app;   -- کلیدهای اسناد امانی ساخته‌شده در آزمون
 SET ROLE hk_app;
@@ -3833,7 +3857,7 @@ END $$;
 RESET ROLE;
 -- فاکتور حق‌العمل به امانت‌گذار (شبیه سرویس ConsignmentFeeService): سطر خدمت SRV با نوع consignment_fee زیر قرارداد حق‌العملی، پیوند
 -- ردیف‌های تعهد، ثبت با سند GL از sales.invoice_gl_expected. p: {"ag","date","entries":[..] (پیش‌فرض: ردیف‌های فروش/برگشت مطالبه‌نشدهٔ
--- قرارداد)، "customer"، "price_off"، "sku"، "no_ag"، "kind"}
+-- قرارداد)، "customer"، "price_off"، "sku"، "no_ag"، "kind"، "gross"/"ld" (ناخالص و تخفیف سطر)، "supersedes"/"original" (اصلاحی)}
 CREATE OR REPLACE FUNCTION public.cs_fee(p jsonb) RETURNS uuid
 LANGUAGE plpgsql AS $$
 DECLARE v_inv uuid; v_lid uuid; a inventory.consignment_agreement; h sales.invoice; n uuid; j uuid; v_com numeric; v_sl jsonb;
@@ -3850,19 +3874,21 @@ BEGIN
                                     WHERE f.entry_id = e.id) END;
   SELECT coalesce(sum(e.commission_base), 0) INTO v_com FROM inventory.consignment_entry e WHERE e.id IN (SELECT entry_id FROM cs_fee_pick);
   v_inv := public.c_inv(jsonb_build_object('kind', coalesce(p->>'kind', 'invoice'), 'date', v_date,
-                                           'customer', coalesce(public.k(p->>'customer'), a.party_id)::text, 'wh', public.k('W1')::text));
-  v_lid := public.c_line(v_inv, 1, coalesce(p->>'sku', 'SRV'), 1, v_com + coalesce((p->>'price_off')::numeric, 0),
-                         jsonb_build_object('line_kind', 'consignment_fee') || CASE WHEN p ? 'no_ag' THEN '{}'::jsonb ELSE jsonb_build_object('ag', a.id) END);
+                                           'customer', coalesce(public.k(p->>'customer'), a.party_id)::text, 'wh', public.k('W1')::text,
+                                           'supersedes', p->>'supersedes', 'original', p->>'original'));
+  v_lid := public.c_line(v_inv, 1, coalesce(p->>'sku', 'SRV'), 1, v_com + coalesce((p->>'price_off')::numeric, 0) + coalesce((p->>'ld')::numeric, 0),
+                         jsonb_build_object('line_kind', 'consignment_fee', 'ld', coalesce(p->>'ld', '0'))
+                         || CASE WHEN p ? 'supersedes' THEN jsonb_build_object('orig', (SELECT id FROM sales.invoice_line WHERE invoice_id = (p->>'original')::uuid)) ELSE '{}'::jsonb END || CASE WHEN p ? 'no_ag' THEN '{}'::jsonb ELSE jsonb_build_object('ag', a.id) END);
   INSERT INTO sales.consignment_fee_entry (tenant_id, invoice_id, invoice_line_id, entry_id)
   SELECT core.current_tenant_id(), v_inv, v_lid, entry_id FROM cs_fee_pick;
   PERFORM public.c_totals(v_inv);
   SELECT * INTO h FROM sales.invoice WHERE id = v_inv;
-  n := public.c_num(h.company_id, 'sales.invoice', v_inv);
+  n := public.c_num(h.company_id, 'sales.' || h.doc_kind, v_inv);
   SELECT coalesce(jsonb_agg(jsonb_build_object('key', z.key, 'dr', (z.value)::numeric)
            || CASE WHEN z.key IN ('sales.receivable','sales.consignment_agency_clearing') THEN jsonb_build_object('party', h.customer_party_id)
                    ELSE '{}'::jsonb END), '[]')
     INTO v_sl FROM jsonb_each_text(sales.invoice_gl_expected(h)) z WHERE (z.value)::numeric <> 0;
-  j := public.c_jr(h.company_id, v_date, 'sales', 'sales.invoice', v_inv, 'post', v_sl);
+  j := public.c_jr(h.company_id, v_date, 'sales', 'sales.' || h.doc_kind, v_inv, 'post', v_sl);
   UPDATE sales.invoice SET status = 'posted', number_issued_id = n, doc_no = public.c_no(n), issued_at = now(), posted_at = now(),
          gl_journal_id = j WHERE id = v_inv;
   RETURN v_inv;
@@ -3996,6 +4022,15 @@ BEGIN
                        cancel_journal_id = gl_journal_id WHERE id = k('CSD.ADJ')$q$, 'HK_INV_CONSIGN_DOC_CANCEL',
                 'T102 cancelling a consignment document needs every move reversed');
 END $$;
+-- همان در تراکنش بعدی: دیگر حرکت تازه‌ای در صف راستی‌آزمایی حرکت امانی نیست و فقط نگهبان خود سند آن را می‌گیرد
+DO $$
+BEGIN
+  PERFORM c_ctx('A');
+  PERFORM c_err($q$UPDATE inventory.consignment_doc SET status = 'cancelled', cancelled_at = now(), cancel_reason = 'آزمون',
+                       cancel_journal_id = gl_journal_id WHERE id = k('CSD.ADJ')$q$,
+                'HK_INV_CONSIGN_DOC_CANCEL: every stock move of a cancelled consignment document',
+                'T102 cancelling a document of an earlier transaction needs every move reversed');
+END $$;
 
 -- ---------- T103 (INV-CSG-12..14): صورت‌حساب تسویهٔ امانی ----------
 DO $$
@@ -4046,8 +4081,8 @@ END $$;
 -- ---------- T104 (INV-CSG-15، INV-CSG-16): کالای ما نزد امانت‌گیر و گزارش فروش او ----------
 RESET ROLE;
 -- فاکتور فروش از انبار امانت‌گیر WC و گزارش امانت‌گیر AGO (شبیه سرویس ConsigneeReportService، در یک تراکنش):
--- {"customer","date","lines":[{"sku","qty","price","reported","commission","kind","unreported"}],"no_report","no_post","with_journal",
---  "commission_total"} — گزینه‌ها کاوش منفی‌اند؛ خروجی = شناسهٔ گزارش (یا فاکتور اگر no_report)
+-- {"ag","party","customer","date","report_date","lines":[{"sku","qty","price","ld","reported","commission","kind","unreported"}],"no_report",
+--  "no_post","with_journal","commission_total"} — گزینه‌ها کاوش منفی‌اند؛ خروجی = شناسهٔ گزارش (یا فاکتور اگر no_report)
 CREATE OR REPLACE FUNCTION public.cs_creport(p jsonb) RETURNS uuid
 LANGUAGE plpgsql AS $$
 DECLARE i uuid; r uuid := uuidv7(); l jsonb; ln int := 0; v_l uuid; v_d date := coalesce((p->>'date')::date, DATE '2026-06-27');
@@ -4056,13 +4091,14 @@ BEGIN
                                        'date', v_d));
   FOR l IN SELECT * FROM jsonb_array_elements(p->'lines') LOOP
     ln := ln + 1;
-    PERFORM public.c_line(i, ln, l->>'sku', (l->>'qty')::numeric, (l->>'price')::numeric);
+    PERFORM public.c_line(i, ln, l->>'sku', (l->>'qty')::numeric, (l->>'price')::numeric, jsonb_build_object('ld', coalesce(l->>'ld', '0')));
   END LOOP;
   PERFORM public.c_post(i);
   IF p ? 'no_report' THEN RETURN i; END IF;
   INSERT INTO sales.consignee_report (tenant_id, id, company_id, branch_id, agreement_id, party_id, doc_date, period_from, period_to, sales_invoice_id,
                                       commission_total)
-  VALUES (core.current_tenant_id(), r, public.k('CA'), public.k('BA'), public.k('AGO'), public.k('CE1'), v_d, DATE '2026-06-01', v_d, i,
+  VALUES (core.current_tenant_id(), r, public.k('CA'), public.k('BA'), coalesce(public.k(p->>'ag'), public.k('AGO')),
+          coalesce(public.k(p->>'party'), public.k('CE1')), coalesce((p->>'report_date')::date, v_d), DATE '2026-06-01', v_d, i,
           coalesce((p->>'commission_total')::numeric,
                    (SELECT coalesce(sum((x->>'commission')::numeric), 0) FROM jsonb_array_elements(p->'lines') x)));
   ln := 0;
@@ -4369,56 +4405,96 @@ BEGIN
   RETURN d;
 END $$;
 
--- شمارش با بُعد مالکیت (شبیه InventoryCountService؛ D-C10 + INV-CSG-19): {"wh","date","sku","counted","order","post"} — تصویر مالکیت‌ها از
--- inventory.count_owner_snapshot و سهم‌ها از inventory.count_variance_allocate؛ سهم خود فروشگاه سند تعدیل (stock_doc) و سهم هر قرارداد سند
--- امانی adjustment با همان count_session_id. گزینه‌های منفی: "own_absorbs" (همهٔ اختلاف روی کالای خود فروشگاه)، "skip_consigned_owner"
+-- شمارش با بُعد مالکیت (شبیه InventoryCountService؛ D-C10 + INV-CSG-19): {"wh","date","order","post"} و یک سطر ("sku","counted") یا چند سطر
+-- "lines":[{"sku","counted","batch","out":[سریال گم‌شده],"in":[سریال پیداشده]}] — تصویر مالکیت‌ها از inventory.count_owner_snapshot و سهم‌ها از
+-- inventory.count_variance_allocate؛ سهم خود فروشگاه یک سند تعدیل (stock_doc) و سهم هر قرارداد یک سند امانی adjustment با همان
+-- count_session_id. گزینه‌های منفی: "own_absorbs" (همهٔ اختلاف روی کالای خود فروشگاه)، "skip_consigned_owner"، "skip_docs" (بی سند تعدیل)
 CREATE OR REPLACE FUNCTION public.cs_count(p jsonb) RETURNS uuid
 LANGUAGE plpgsql AS $$
-DECLARE s uuid := uuidv7(); l uuid := uuidv7(); v_wh uuid := public.k(p->>'wh'); v_date date := (p->>'date')::date; v_sku text := p->>'sku';
-        v_sys numeric; r record; v_sd uuid; v_sl uuid; v_n uuid; v_own numeric;
+DECLARE s uuid := uuidv7(); v_wh uuid := public.k(p->>'wh'); v_date date := (p->>'date')::date; v_lines jsonb; x jsonb; ln int := 0; l uuid;
+        v_sys numeric; r record; v_sd uuid; v_sl uuid; v_n uuid; v_m uuid; v_serial boolean; v_out uuid[]; v_in uuid[];
 BEGIN
+  v_lines := coalesce(p->'lines', jsonb_build_array(jsonb_build_object('sku', p->>'sku', 'counted', p->>'counted')));
+  CREATE TEMP TABLE IF NOT EXISTS cs_count_part (ln int, sku text, batch text, ag uuid, dir text, qty numeric, serials jsonb) ON COMMIT DROP;
+  DELETE FROM cs_count_part;
   INSERT INTO inventory.count_session (tenant_id, id, company_id, branch_id, warehouse_id, count_date, rounds)
   VALUES (core.current_tenant_id(), s, public.k('CA'), public.k('BA'), v_wh, v_date, 1);
-  INSERT INTO inventory.count_line (tenant_id, id, session_id, line_no, item_id, variant_id, uom_id)
-  VALUES (core.current_tenant_id(), l, s, 1, public.k('I.' || v_sku), public.k('V.' || v_sku), public.k('PCS'));
+  FOR x IN SELECT * FROM jsonb_array_elements(v_lines) LOOP
+    ln := ln + 1;
+    INSERT INTO inventory.count_line (tenant_id, id, session_id, line_no, item_id, variant_id, uom_id, batch_id)
+    VALUES (core.current_tenant_id(), uuidv7(), s, ln, public.k('I.' || (x->>'sku')), public.k('V.' || (x->>'sku')), public.k('PCS'), public.k(x->>'batch'));
+  END LOOP;
   UPDATE inventory.count_session SET status = 'counting', started_at = now() WHERE id = s;
   UPDATE inventory.count_session SET status = 'reviewing', reviewed_at = now() WHERE id = s;
-  INSERT INTO inventory.count_line_owner (tenant_id, line_id, consignment_agreement_id, system_qty_base)
-  SELECT core.current_tenant_id(), l, x.consignment_agreement_id, x.qty FROM inventory.count_owner_snapshot(l) x
-   WHERE NOT (p ? 'skip_consigned_owner' AND x.consignment_agreement_id IS NOT NULL);
-  SELECT sum(system_qty_base) INTO v_sys FROM inventory.count_line_owner WHERE line_id = l;
-  UPDATE inventory.count_line SET system_qty_base = v_sys, counted_qty_base = (p->>'counted')::numeric WHERE id = l;
-  IF p ? 'own_absorbs' THEN
-    UPDATE inventory.count_line_owner SET adjust_qty_base = (p->>'counted')::numeric - v_sys WHERE line_id = l AND consignment_agreement_id IS NULL;
-  ELSE
-    -- سهم‌ها؛ مالکیتی که در تصویر نبود (بازیافت کسری) ردیف تازه با تصویر صفر می‌گیرد
-    INSERT INTO inventory.count_line_owner AS o (tenant_id, line_id, consignment_agreement_id, system_qty_base, adjust_qty_base)
-    SELECT core.current_tenant_id(), l, x.consignment_agreement_id, 0, x.adjust_qty FROM inventory.count_variance_allocate(l, p->>'order') x
-    ON CONFLICT (tenant_id, line_id, consignment_agreement_id) DO UPDATE SET adjust_qty_base = EXCLUDED.adjust_qty_base;
-  END IF;
+  FOR x, ln IN SELECT e, ord FROM jsonb_array_elements(v_lines) WITH ORDINALITY z(e, ord) LOOP
+    SELECT id INTO l FROM inventory.count_line WHERE session_id = s AND line_no = ln;
+    SELECT track_serial INTO v_serial FROM catalog.v_sku WHERE variant_id = public.k('V.' || (x->>'sku'));
+    INSERT INTO inventory.count_line_owner (tenant_id, line_id, consignment_agreement_id, system_qty_base)
+    SELECT core.current_tenant_id(), l, z.consignment_agreement_id, z.qty FROM inventory.count_owner_snapshot(l) z
+     WHERE NOT (p ? 'skip_consigned_owner' AND z.consignment_agreement_id IS NOT NULL);
+    SELECT sum(system_qty_base) INTO v_sys FROM inventory.count_line_owner WHERE line_id = l;
+    UPDATE inventory.count_line SET system_qty_base = v_sys, counted_qty_base = (x->>'counted')::numeric WHERE id = l;
+    IF p ? 'own_absorbs' THEN
+      UPDATE inventory.count_line_owner SET adjust_qty_base = (x->>'counted')::numeric - v_sys WHERE line_id = l AND consignment_agreement_id IS NULL;
+      INSERT INTO cs_count_part SELECT ln, x->>'sku', x->>'batch', NULL, CASE WHEN o.adjust_qty_base > 0 THEN 'in' ELSE 'out' END, abs(o.adjust_qty_base), NULL
+        FROM inventory.count_line_owner o WHERE o.line_id = l AND o.adjust_qty_base <> 0;
+      CONTINUE;
+    END IF;
+    IF v_serial THEN
+      -- سریال پیداشدهٔ تازه پیش از سند شناسه می‌گیرد
+      INSERT INTO inventory.serial (tenant_id, id, item_id, variant_id, serial_no)
+      SELECT core.current_tenant_id(), uuidv7(), public.k('I.' || (x->>'sku')), public.k('V.' || (x->>'sku')), y
+        FROM jsonb_array_elements_text(coalesce(x->'in', '[]')) y
+       WHERE NOT EXISTS (SELECT 1 FROM inventory.serial z WHERE z.item_id = public.k('I.' || (x->>'sku')) AND z.serial_no = y);
+      v_out := ARRAY(SELECT z.id FROM inventory.serial z WHERE z.item_id = public.k('I.' || (x->>'sku')) AND z.serial_no IN (SELECT jsonb_array_elements_text(x->'out')));
+      v_in := ARRAY(SELECT z.id FROM inventory.serial z WHERE z.item_id = public.k('I.' || (x->>'sku')) AND z.serial_no IN (SELECT jsonb_array_elements_text(x->'in')));
+      INSERT INTO inventory.count_line_owner AS o (tenant_id, line_id, consignment_agreement_id, system_qty_base, adjust_qty_base)
+      SELECT core.current_tenant_id(), l, z.consignment_agreement_id, 0, z.adjust_qty FROM inventory.count_variance_allocate(l, p->>'order', v_out, v_in) z
+      ON CONFLICT (tenant_id, line_id, consignment_agreement_id) DO UPDATE SET adjust_qty_base = EXCLUDED.adjust_qty_base;
+      INSERT INTO cs_count_part
+      SELECT ln, x->>'sku', x->>'batch', z.ag, z.dir, count(*), jsonb_agg(z.sn)
+        FROM (SELECT inventory.serial_owner(i) AS ag, 'out' AS dir, (SELECT q.serial_no FROM inventory.serial q WHERE q.id = i) AS sn FROM unnest(v_out) i
+              UNION ALL
+              SELECT (SELECT a.id FROM inventory.consignment_agreement a WHERE a.id = inventory.serial_owner(i) AND a.status IN ('active','suspended')),
+                     'in', (SELECT q.serial_no FROM inventory.serial q WHERE q.id = i) FROM unnest(v_in) i) z
+       GROUP BY z.ag, z.dir;
+    ELSE
+      -- سهم‌ها؛ مالکیتی که در تصویر نبود (بازیافت کسری) ردیف تازه با تصویر صفر می‌گیرد
+      INSERT INTO inventory.count_line_owner AS o (tenant_id, line_id, consignment_agreement_id, system_qty_base, adjust_qty_base)
+      SELECT core.current_tenant_id(), l, z.consignment_agreement_id, 0, z.adjust_qty FROM inventory.count_variance_allocate(l, p->>'order') z
+      ON CONFLICT (tenant_id, line_id, consignment_agreement_id) DO UPDATE SET adjust_qty_base = EXCLUDED.adjust_qty_base;
+      INSERT INTO cs_count_part SELECT ln, x->>'sku', x->>'batch', o.consignment_agreement_id, CASE WHEN o.adjust_qty_base > 0 THEN 'in' ELSE 'out' END,
+             abs(o.adjust_qty_base), NULL
+        FROM inventory.count_line_owner o WHERE o.line_id = l AND o.adjust_qty_base <> 0;
+    END IF;
+  END LOOP;
+  IF p ? 'skip_docs' THEN DELETE FROM cs_count_part; END IF;
   -- سهم خود فروشگاه: سند تعدیل عادی
-  SELECT adjust_qty_base INTO v_own FROM inventory.count_line_owner WHERE line_id = l AND consignment_agreement_id IS NULL;
-  IF coalesce(v_own, 0) <> 0 THEN
-    v_sd := uuidv7(); v_sl := uuidv7();
+  IF EXISTS (SELECT 1 FROM cs_count_part WHERE ag IS NULL) THEN
+    v_sd := uuidv7();
     INSERT INTO inventory.stock_doc (tenant_id, id, company_id, branch_id, doc_type, doc_date, warehouse_id, reason_code, count_session_id)
     VALUES (core.current_tenant_id(), v_sd, public.k('CA'), public.k('BA'), 'adjustment', v_date, v_wh, 'count', s);
-    INSERT INTO inventory.stock_doc_line (tenant_id, id, doc_id, line_no, item_id, variant_id, uom_id, qty, qty_base, direction, reason_code)
-    VALUES (core.current_tenant_id(), v_sl, v_sd, 1, public.k('I.' || v_sku), public.k('V.' || v_sku), public.k('PCS'), abs(v_own), abs(v_own),
-            CASE WHEN v_own > 0 THEN 'in' ELSE 'out' END, 'count');
-    PERFORM public.c_mv('CA', p->>'wh', v_sku, CASE WHEN v_own > 0 THEN 'adjust_in' ELSE 'adjust_out' END, v_own, v_date,
-                        jsonb_build_object('doc', v_sd, 'line', v_sl, 'doc_type', 'inventory.adjustment')
-                        || CASE WHEN v_own > 0 THEN '{"rule":"pool_in"}'::jsonb ELSE '{}'::jsonb END);
+    ln := 0;
+    FOR r IN SELECT * FROM cs_count_part WHERE ag IS NULL ORDER BY cs_count_part.ln, dir LOOP
+      ln := ln + 1; v_sl := uuidv7();
+      INSERT INTO inventory.stock_doc_line (tenant_id, id, doc_id, line_no, item_id, variant_id, uom_id, qty, qty_base, direction, reason_code, batch_id)
+      VALUES (core.current_tenant_id(), v_sl, v_sd, ln, public.k('I.' || r.sku), public.k('V.' || r.sku), public.k('PCS'), r.qty, r.qty, r.dir, 'count', public.k(r.batch));
+      v_m := public.c_mv('CA', p->>'wh', r.sku, 'adjust_' || r.dir, CASE r.dir WHEN 'in' THEN r.qty ELSE -r.qty END, v_date,
+                         jsonb_build_object('doc', v_sd, 'line', v_sl, 'doc_type', 'inventory.adjustment', 'batch', public.k(r.batch))
+                         || CASE r.dir WHEN 'in' THEN '{"rule":"pool_in"}'::jsonb ELSE '{}'::jsonb END);
+      INSERT INTO inventory.serial_move (tenant_id, company_id, move_id, serial_id, qty_sign, warehouse_id)
+      SELECT core.current_tenant_id(), public.k('CA'), v_m, z.id, CASE r.dir WHEN 'in' THEN 1 ELSE -1 END, v_wh
+        FROM inventory.serial z WHERE z.item_id = public.k('I.' || r.sku) AND z.serial_no IN (SELECT jsonb_array_elements_text(r.serials));
+    END LOOP;
     v_n := public.c_num(public.k('CA'), 'inventory.adjustment', v_sd);
     UPDATE inventory.stock_doc SET status = 'posted', posted_at = now(), number_issued_id = v_n, doc_no = public.c_no(v_n), gl_status = 'posted',
            gl_journal_id = public.c_stock_jr(public.k('CA'), v_date, 'inventory.adjustment', v_sd, ARRAY[v_sd]) WHERE id = v_sd;
   END IF;
   -- سهم هر قرارداد: سند امانی adjustment با همان شمارش
-  FOR r IN SELECT o.consignment_agreement_id AS ag, o.adjust_qty_base AS q, a.code FROM inventory.count_line_owner o
-             JOIN inventory.consignment_agreement a ON a.id = o.consignment_agreement_id
-            WHERE o.line_id = l AND o.adjust_qty_base <> 0 LOOP
-    PERFORM public.cs_doc(jsonb_build_object('ag', r.code, 'type', 'adjustment', 'date', v_date, 'wh', v_wh, 'post', true, 'count_session', s,
-                                             'lines', jsonb_build_array(jsonb_build_object('sku', v_sku, 'qty', abs(r.q),
-                                                                                           'dir', CASE WHEN r.q > 0 THEN 'in' ELSE 'out' END))));
+  FOR r IN SELECT a.code, jsonb_agg(jsonb_build_object('sku', c.sku, 'qty', c.qty, 'dir', c.dir, 'batch', c.batch)
+                                    || CASE WHEN c.serials IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('serials', c.serials) END ORDER BY c.ln, c.dir) AS ls
+             FROM cs_count_part c JOIN inventory.consignment_agreement a ON a.id = c.ag GROUP BY a.code, a.activated_at ORDER BY a.activated_at, a.code LOOP
+    PERFORM public.cs_doc(jsonb_build_object('ag', r.code, 'type', 'adjustment', 'date', v_date, 'wh', v_wh, 'post', true, 'count_session', s, 'lines', r.ls));
   END LOOP;
   IF p ? 'post' THEN
     v_n := public.c_num(public.k('CA'), 'inventory.count', s);
@@ -4567,14 +4643,14 @@ DECLARE d uuid; s uuid;
 BEGIN
   PERFORM c_ctx('A');
   -- AGP کسری بازیافت‌نشده دارد (T102): واحد پیداشده اول کسری را برمی‌گرداند
-  PERFORM c_ok(inventory.consignment_shrinkage_outstanding(k('AGP'), k('V.SH')) = 1, 'T111 fixture: one unrecovered holder-borne shortage on AGP');
+  PERFORM c_ok((SELECT o.qty FROM inventory.consignment_shrinkage_open(k('AGP'), k('V.SH')) o) = 1, 'T111 fixture: one unrecovered holder-borne shortage on AGP');
   PERFORM c_err($q$SELECT cs_doc('{"ag":"AGP","type":"adjustment","date":"2026-07-20","post":true,"no_recovery":true,"lines":[{"sku":"SH","qty":1,"dir":"in"}]}')$q$,
                 'HK_INV_CONSIGN_SHRINKAGE', 'T111 FLOW-02 a found unit recovers the paid shortage');
   d := cs_doc('{"ag":"AGP","type":"adjustment","date":"2026-07-20","post":true,"lines":[{"sku":"SH","qty":1,"dir":"in"}]}');
   PERFORM c_ok((SELECT entry_kind = 'shrinkage' AND qty_base = -1 AND liability_base = -600000 FROM inventory.consignment_entry WHERE source_doc_id = d)
                AND (SELECT sum(credit_base) FROM ledger.v_journal_line WHERE journal_id = (SELECT gl_journal_id FROM inventory.consignment_doc WHERE id = d)
                       AND posting_key = 'inventory.consignment_shrinkage') = 600000
-               AND inventory.consignment_shrinkage_outstanding(k('AGP'), k('V.SH')) = 0,
+               AND (SELECT o.qty FROM inventory.consignment_shrinkage_open(k('AGP'), k('V.SH')) o) = 0,
                'T111 FLOW-02 recovery entry reverses the shortage liability (the unit is paid once when later sold)');
   -- انبارگردانی W9: خود فروشگاه ۲ + AGP ۱ روی یک قفسه؛ شمارش ۰ → کسری ۳: owned_first ← خود −۲، AGP −۱ (کسری با نگه‌دارنده)
   PERFORM c_mv('CA','W9','SH','receipt',2,'2026-07-25','{"value":800000}');
@@ -4729,7 +4805,8 @@ BEGIN
      WHERE e.source_doc_id = public.k('CS.INV1') AND m.source_doc_id = public.k('CSD.R1') AND m.variant_id = public.k('V.SH') LIMIT 1;
     SET LOCAL session_replication_role = origin;
     SELECT string_agg(DISTINCT problem, ',' ORDER BY problem) INTO v FROM inventory.consignment_verify_all(public.k('CA'));
-    PERFORM public.c_ok(v = 'entry_move_mismatch,entry_settled_twice',
+    -- ردیف ساختگی بدهی ۱ ریالی بی سند GL هم دارد، پس ۳۱۰۵ دیگر با ردیف‌ها نمی‌خواند (RB-07)
+    PERFORM public.c_ok(v = 'accrued_unreconciled,entry_move_mismatch,entry_settled_twice',
                         'T113 D4R-DB-13 the import hook catches an entry settled twice and an entry that does not mirror its move: ' || coalesce(v, '-'));
     RAISE EXCEPTION 'T113_PROBE_ROLLBACK';
   EXCEPTION WHEN raise_exception THEN
@@ -4787,10 +4864,18 @@ BEGIN
   PERFORM c_err($q$INSERT INTO purchase.consignment_settlement (tenant_id, id, company_id, branch_id, agreement_id, party_id, tax_model, doc_date,
                                                                 period_to, currency, currency_minor)
                    VALUES (k('A'), '30a00000-0000-7000-8000-0000000c5e71', k('CA'), k('BA'), k('AGP'), k('CS1'), 'principal', '2026-07-01', '2026-07-01', 'IRR', 0);
+                   UPDATE purchase.consignment_settlement SET status = 'posted', posted_at = now(),
+                          number_issued_id = c_num(k('CA'), 'purchase.consignment_settlement', '30a00000-0000-7000-8000-0000000c5e71')
+                    WHERE id = '30a00000-0000-7000-8000-0000000c5e71'$q$,
+                'csettle_number', 'T114 a posted settlement has its number');
+  PERFORM c_err($q$INSERT INTO purchase.consignment_settlement (tenant_id, id, company_id, branch_id, agreement_id, party_id, tax_model, doc_date,
+                                                                period_to, currency, currency_minor, accrued_total, payable_amount)
+                   VALUES (k('A'), '30a00000-0000-7000-8000-0000000c5e71', k('CA'), k('BA'), k('AGP'), k('CS1'), 'principal', '2026-07-01', '2026-07-01', 'IRR', 0,
+                           1000, 1000);
                    UPDATE purchase.consignment_settlement SET status = 'posted', posted_at = now(), doc_no = 'X',
                           number_issued_id = c_num(k('CA'), 'purchase.consignment_settlement', '30a00000-0000-7000-8000-0000000c5e71')
                     WHERE id = '30a00000-0000-7000-8000-0000000c5e71'$q$,
-                'csettle_number', 'T114 a posted settlement has its journal');
+                'csettle_journal', 'T114 a posted settlement with an amount has its journal');
   PERFORM c_err($q$INSERT INTO sales.consignee_report (tenant_id, company_id, branch_id, agreement_id, party_id, doc_date, period_from, period_to)
                    VALUES (k('A'), k('CA'), k('BA'), k('AGO'), k('CE1'), '2026-07-01', '2026-07-05', '2026-07-01')$q$, 'creport_period',
                 'T114 a consignee report period is a range up to its date');
@@ -4950,6 +5035,884 @@ BEGIN
   PERFORM public.c_ok(v ~ 'HK_INV_CONSIGN_LINE', 'T115 D4R-DB-04 the second agency line is refused after the first commits: ' || coalesce(v, '-'));
   PERFORM t94.dblink_exec('lb', 'ROLLBACK');
   PERFORM t94.dblink_disconnect('la'); PERFORM t94.dblink_disconnect('lb');
+END $$;
+
+-- =====================================================================
+-- بخش ۵: یافته‌های بازبینی دور چهارم (۰۵ §۱۳-۴؛ RA-xx و RB-xx): T117..T127
+--   fixture جدا تا آزمون‌های پیشین دست‌نخورده بمانند: انبار W7؛ کالاهای R1 و R2 (بهای توافقی)، RS (سریالی)، RB (بچ‌دار)، RC (فقط امانی،
+--   حق‌العملی)، RK (فقط امانی، کمیسیونی خرید-فروش)، RM (بهای کسری‌دار؛ انتظامی)، RO (فقط امانی، شرایط دیرتر)، RX و RY (کالای خودمان نزد
+--   امانت‌گیر)؛ امانت‌گذار RP1 و RN1، امانت‌گیر RE1.
+-- =====================================================================
+RESET ROLE;
+CREATE OR REPLACE FUNCTION public.c117_sku(p_code text, p_policy text, p_serial boolean DEFAULT false, p_batch boolean DEFAULT false) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE i uuid := uuidv7(); v uuid := uuidv7(); t uuid := core.current_tenant_id();
+BEGIN
+  INSERT INTO catalog.item (tenant_id, id, code, name, item_type, base_uom_id, posting_group_id, sstid, sstid_kind, track_serial, track_batch)
+  VALUES (t, i, p_code, 'کالای آزمون ' || p_code, 'stock', public.k('PCS'), '30a00000-0000-7000-8000-00000000c041', '2710000138624', 'general', p_serial, p_batch);
+  INSERT INTO catalog.item_uom (tenant_id, item_id, uom_id, factor, is_base) VALUES (t, i, public.k('PCS'), 1, true);
+  INSERT INTO catalog.item_variant (tenant_id, id, item_id, code, is_default, consignment_policy) VALUES (t, v, i, p_code, true, p_policy);
+  INSERT INTO public.c_key VALUES ('I.' || p_code, i), ('V.' || p_code, v);
+END $$;
+CREATE OR REPLACE FUNCTION public.c117_party(p_code text, p_roles text[]) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE p uuid := uuidv7(); t uuid := core.current_tenant_id();
+BEGIN
+  INSERT INTO parties.party (tenant_id, id, code, person_type, name) VALUES (t, p, p_code, 'legal', 'طرف آزمون ' || p_code);
+  INSERT INTO parties.party_role (tenant_id, party_id, role) SELECT t, p, r FROM unnest(p_roles) r;
+  INSERT INTO ledger.dimension_value (tenant_id, dimension_type_id, slot, code, name, source_module, source_entity_id)
+  SELECT t, dt.id, dt.slot, p_code, 'طرف آزمون ' || p_code, 'parties', p FROM ledger.dimension_type dt WHERE dt.code = 'party' AND dt.tenant_id = t;
+  INSERT INTO public.c_key VALUES (p_code, p);
+END $$;
+CREATE OR REPLACE FUNCTION public.c117_wh(p_code text, p_consignee text DEFAULT NULL) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE w uuid := uuidv7();
+BEGIN
+  INSERT INTO inventory.warehouse (tenant_id, id, company_id, branch_id, code, name, kind, negative_policy, consignee_party_id)
+  VALUES (core.current_tenant_id(), w, public.k('CA'), public.k('BA'), p_code, 'انبار آزمون ' || p_code,
+          CASE WHEN p_consignee IS NULL THEN 'standard' ELSE 'consignee' END, 'block', public.k(p_consignee));
+  INSERT INTO public.c_key VALUES (p_code, w);
+END $$;
+-- قرارداد: {"party","model","basis","pct","bearer","memo","wh" (خروجی),"from","draft","lines":[{"sku","from","cost","pct","ref"}]}
+CREATE OR REPLACE FUNCTION public.c117_ag(p_code text, p jsonb) RETURNS uuid
+LANGUAGE plpgsql AS $$
+DECLARE a uuid := uuidv7(); l jsonb;
+BEGIN
+  INSERT INTO inventory.consignment_agreement (tenant_id, id, company_id, direction, party_id, code, valid_from, currency, tax_model, pricing_basis,
+                                               commission_percent, shrinkage_bearer, memo_tracking, warehouse_id, moadian_contract_uid)
+  VALUES (core.current_tenant_id(), a, public.k('CA'), CASE WHEN p ? 'wh' THEN 'out' ELSE 'in' END, public.k(p->>'party'), p_code,
+          coalesce((p->>'from')::date, DATE '2026-03-21'), 'IRR', coalesce(p->>'model', 'principal'), coalesce(p->>'basis', 'agreed_cost'),
+          (p->>'pct')::numeric, coalesce(p->>'bearer', 'holder'), p ? 'memo', public.k(p->>'wh'),
+          CASE WHEN p->>'model' = 'agency' THEN 'CONTRACT-' || p_code END);
+  FOR l IN SELECT * FROM jsonb_array_elements(p->'lines') LOOP
+    INSERT INTO inventory.consignment_agreement_line (tenant_id, agreement_id, item_id, variant_id, effective_from, pricing_basis, agreed_unit_cost,
+                                                      commission_percent, reference_price)
+    VALUES (core.current_tenant_id(), a, public.k('I.' || (l->>'sku')), public.k('V.' || (l->>'sku')),
+            coalesce((l->>'from')::date, (p->>'from')::date, DATE '2026-03-21'), CASE WHEN l ? 'pct' THEN 'commission' ELSE 'agreed_cost' END,
+            (l->>'cost')::numeric, (l->>'pct')::numeric, (l->>'ref')::numeric);
+  END LOOP;
+  IF NOT p ? 'draft' THEN
+    UPDATE inventory.consignment_agreement SET status = 'active', activated_at = now(), activated_by = public.k('U1') WHERE id = a;
+  END IF;
+  INSERT INTO public.c_key VALUES (p_code, a) ON CONFLICT (name) DO UPDATE SET id = EXCLUDED.id;
+  RETURN a;
+END $$;
+-- ابطال سند امانی: قرینهٔ حرکت‌ها و ردیف‌های تعهد و سند GL
+CREATE OR REPLACE FUNCTION public.c117_doc_cancel(p_doc uuid) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE h inventory.consignment_doc; m inventory.stock_move; o inventory.consignment_entry; v_r uuid;
+BEGIN
+  SELECT * INTO h FROM inventory.consignment_doc WHERE id = p_doc;
+  FOR m IN SELECT * FROM inventory.stock_move WHERE source_doc_id = p_doc AND reversal_of_move_id IS NULL ORDER BY posting_seq DESC LOOP
+    v_r := public.c_move(jsonb_build_object('company', m.company_id, 'wh', m.warehouse_id, 'item', m.item_id, 'variant', m.variant_id, 'batch', m.batch_id,
+             'kind', m.move_kind, 'qty', -m.qty_base, 'date', m.move_date, 'rev', m.id, 'module', 'inventory', 'doc_type', m.source_doc_type,
+             'doc', m.source_doc_id, 'line', m.source_line_id, 'agreement', m.consignment_agreement_id));
+    SELECT * INTO o FROM inventory.consignment_entry WHERE move_id = m.id;
+    IF o.id IS NOT NULL THEN
+      INSERT INTO inventory.consignment_entry (tenant_id, agreement_id, agreement_line_id, party_id, entry_kind, move_id, reversal_of_entry_id,
+                                               entry_date, qty_base, liability_base, source_module, source_doc_type, source_doc_id)
+      VALUES (core.current_tenant_id(), o.agreement_id, o.agreement_line_id, o.party_id, o.entry_kind, v_r, o.id, o.entry_date, 1, -o.liability_base,
+              o.source_module, o.source_doc_type, o.source_doc_id);
+    END IF;
+  END LOOP;
+  UPDATE inventory.consignment_doc SET status = 'cancelled', cancelled_at = now(), cancel_reason = 'ابطال آزمون',
+         cancel_journal_id = public.c_rev_jr(h.gl_journal_id, h.doc_date) WHERE id = p_doc;
+  SET CONSTRAINTS ALL IMMEDIATE;
+  SET CONSTRAINTS ALL DEFERRED;
+END $$;
+-- انتقال کالای خودمان: {"sku","qty","from","to","date"} (به انبار امانت‌گیر با حساب consigned_out)
+CREATE OR REPLACE FUNCTION public.c117_transfer(p jsonb) RETURNS uuid
+LANGUAGE plpgsql AS $$
+DECLARE d uuid := uuidv7(); o uuid;
+BEGIN
+  o := public.c_mv('CA', p->>'from', p->>'sku', 'transfer_out', -(p->>'qty')::numeric, (p->>'date')::date, jsonb_build_object('doc', d));
+  RETURN public.c_mv('CA', p->>'to', p->>'sku', 'transfer_in', (p->>'qty')::numeric, (p->>'date')::date, jsonb_build_object('doc', d, 'rule', 'source', 'src', o));
+END $$;
+-- پایان یک تراکنش سرویس: راستی‌آزمایی‌های deferred همان لحظه اجرا می‌شوند (هر سند در تراکنش خودش ثبت می‌شود)
+CREATE OR REPLACE FUNCTION public.c117_now() RETURNS void
+LANGUAGE plpgsql AS $$
+BEGIN
+  SET CONSTRAINTS ALL IMMEDIATE;
+  SET CONSTRAINTS ALL DEFERRED;
+END $$;
+-- سند امانی، فروش/برگشت و شمارش ثبت‌شده، هر کدام در پایان تراکنش خودش سنجیده؛ گزینه‌ها همان cs_doc، cs_sale و cs_count (انبار پیش‌فرض W7)
+CREATE OR REPLACE FUNCTION public.c117_doc(p_ag text, p_type text, p_date text, p_lines jsonb, p jsonb DEFAULT '{}') RETURNS uuid
+LANGUAGE plpgsql AS $$
+DECLARE d uuid;
+BEGIN
+  d := public.cs_doc(jsonb_build_object('ag', p_ag, 'type', p_type, 'date', p_date, 'wh', public.k('W7'), 'post', true, 'lines', p_lines) || p);
+  PERFORM public.c117_now();
+  RETURN d;
+END $$;
+CREATE OR REPLACE FUNCTION public.c117_sale(p_date text, p_lines jsonb, p jsonb DEFAULT '{}') RETURNS uuid
+LANGUAGE plpgsql AS $$
+DECLARE d uuid;
+BEGIN
+  d := public.cs_sale(jsonb_build_object('date', p_date, 'wh', public.k('W7'), 'lines', p_lines) || p);
+  PERFORM public.c117_now();
+  RETURN d;
+END $$;
+-- برگشت از سطر فروش با کلید p_line (همان SKU و قیمت سطر اصلی)؛ p_alloc: [{"ag","qty"}]
+CREATE OR REPLACE FUNCTION public.c117_return(p_date text, p_line text, p_alloc jsonb, p jsonb DEFAULT '{}') RETURNS uuid
+LANGUAGE plpgsql AS $$
+DECLARE x sales.invoice_line;
+BEGIN
+  SELECT * INTO x FROM sales.invoice_line WHERE id = public.k(p_line);
+  RETURN public.c117_sale(p_date, jsonb_build_array(jsonb_build_object('sku', (SELECT v.code FROM catalog.item_variant v WHERE v.id = x.variant_id),
+           'qty', (SELECT sum((a->>'qty')::numeric) FROM jsonb_array_elements(p_alloc) a), 'price', x.unit_price, 'orig', x.id, 'alloc', p_alloc)
+           || CASE WHEN x.consignment_agreement_id IS NULL THEN '{}'::jsonb
+                   ELSE jsonb_build_object('ag', (SELECT a.code FROM inventory.consignment_agreement a WHERE a.id = x.consignment_agreement_id)) END),
+         jsonb_build_object('kind', 'return', 'original', x.invoice_id) || p);
+END $$;
+CREATE OR REPLACE FUNCTION public.c117_count(p_date text, p_lines jsonb, p jsonb DEFAULT '{}') RETURNS uuid
+LANGUAGE plpgsql AS $$
+DECLARE d uuid;
+BEGIN
+  d := public.cs_count(jsonb_build_object('wh', 'W7', 'date', p_date, 'post', true, 'lines', p_lines) || p);
+  PERFORM public.c117_now();
+  RETURN d;
+END $$;
+-- مانده‌ها: بدهکار منهای بستانکار یک کلید برای یک طرف
+CREATE OR REPLACE FUNCTION public.c117_gl(p_key text, p_party text DEFAULT NULL) RETURNS numeric
+LANGUAGE sql STABLE AS $$
+  SELECT coalesce(sum(jl.debit_base - jl.credit_base), 0) FROM ledger.v_journal_line jl
+   WHERE jl.company_id = public.k('CA') AND jl.posting_key = p_key AND jl.status <> 'voided'
+     AND (p_party IS NULL OR jl.dim1_id IN (SELECT dv.id FROM ledger.dimension_value dv WHERE dv.party_id = public.k(p_party)))
+$$;
+CREATE OR REPLACE FUNCTION public.c117_qty(p_wh text, p_sku text, p_ag text DEFAULT NULL) RETURNS numeric
+LANGUAGE sql STABLE AS $$
+  SELECT coalesce(sum(b.qty), 0) FROM inventory.stock_balance b
+   WHERE b.warehouse_id = public.k(p_wh) AND b.variant_id = public.k('V.' || p_sku) AND b.consignment_agreement_id IS NOT DISTINCT FROM public.k(p_ag)
+$$;
+GRANT EXECUTE ON FUNCTION public.c117_ag(text, jsonb), public.c117_doc_cancel(uuid), public.c117_transfer(jsonb), public.c117_gl(text, text),
+  public.c117_qty(text, text, text), public.c117_now(), public.c117_doc(text, text, text, jsonb, jsonb), public.c117_sale(text, jsonb, jsonb),
+  public.c117_count(text, jsonb, jsonb), public.c117_return(text, text, jsonb, jsonb) TO hk_app;
+DO $$
+DECLARE b text;
+BEGIN
+  PERFORM public.c_ctx('A');
+  PERFORM public.c117_sku(s, 'allowed') FROM unnest(ARRAY['R1','R2','RM','RQ','RT','RF1','RF2','RF3','RF4']) s;
+  PERFORM public.c117_sku(s, 'consigned_only') FROM unnest(ARRAY['RC','RK','RO']) s;
+  PERFORM public.c117_sku(s, 'none') FROM unnest(ARRAY['RX','RY','RZ']) s;
+  PERFORM public.c117_sku('RS', 'allowed', true);
+  PERFORM public.c117_sku('RB', 'allowed', false, true);
+  FOREACH b IN ARRAY ARRAY['B1','B2'] LOOP
+    WITH x AS (INSERT INTO inventory.batch (tenant_id, item_id, batch_no) VALUES (public.k('A'), public.k('I.RB'), 'RB-' || b) RETURNING id)
+    INSERT INTO public.c_key SELECT 'RB.' || b, id FROM x;
+  END LOOP;
+  PERFORM public.c117_party(s, ARRAY['consignor','customer']) FROM unnest(ARRAY['RP1','RP2','RN1','RN2','RP3']) s;
+  PERFORM public.c117_party(s, ARRAY['consignee','customer']) FROM unnest(ARRAY['RE1','RE2']) s;
+  PERFORM public.c117_wh('W7'); PERFORM public.c117_wh('WE1', 'RE1'); PERFORM public.c117_wh('WE2', 'RE2');
+END $$;
+SET ROLE hk_app;
+
+-- ---------- T117 (RA-06، RB-06؛ INV-CSG-11): بازیافت کسری به ارزش خود همان کسری‌ها (FIFO)، جزئی و پس از ابطال ----------
+DO $$
+DECLARE d uuid; r uuid; r2 uuid;
+BEGIN
+  PERFORM c_ctx('A');
+  -- دو نسخهٔ قیمت: ۶۰۰٬۰۰۰ و از ۲۴ مرداد ۶۵۰٬۰۰۰؛ R2 با بهای ۳۳۳٫۵ (گرد کردن سهم لات)
+  PERFORM c117_ag('ARH', '{"party":"RP1","lines":[{"sku":"R1","cost":600000},{"sku":"R1","from":"2026-08-15","cost":650000},{"sku":"R2","cost":333.5},
+                                                  {"sku":"RS","cost":5000000},{"sku":"RB","cost":1000}]}');
+  PERFORM c117_doc('ARH', 'receipt', '2026-08-10', '[{"sku":"R1","qty":20},{"sku":"R2","qty":10}]');
+  d := c117_doc('ARH', 'adjustment', '2026-08-11', '[{"sku":"R1","qty":2}]');
+  PERFORM c117_doc('ARH', 'adjustment', '2026-08-16', '[{"sku":"R1","qty":1}]');
+  PERFORM c_ok((SELECT qty = 3 AND value = 1850000 FROM inventory.consignment_shrinkage_open(k('ARH'), k('V.R1'))),
+               'T117 fixture: 2 units short at 600,000 and one at 650,000');
+  -- یک واحد پیدا شد: قدیمی‌ترین کسری به بهای خودش برمی‌گردد، نه بهای آخرین نسخه
+  r := c117_doc('ARH', 'adjustment', '2026-08-17', '[{"sku":"R1","qty":1,"dir":"in"}]');
+  PERFORM c_ok((SELECT e.liability_base = -600000 AND l.agreed_unit_cost = 600000 FROM inventory.consignment_entry e
+                  JOIN inventory.consignment_agreement_line l ON l.id = e.agreement_line_id WHERE e.source_doc_id = r),
+               'T117 RA-06 a found unit recovers the oldest shortage at the price it was charged');
+  PERFORM c_err($q$SELECT c117_doc('ARH', 'adjustment', '2026-08-17', '[{"sku":"R1","qty":1,"dir":"in"}]', '{"entry_off":-50000}')$q$,
+                'HK_INV_CONSIGN_SHRINKAGE', 'T117 RA-06 recovering at the latest price instead of the shortage''s own price is refused');
+  PERFORM c_err($q$SELECT c117_doc('ARH', 'adjustment', '2026-08-17', '[{"sku":"R1","qty":1,"dir":"in"}]', '{"no_recovery":true}')$q$,
+                'HK_INV_CONSIGN_SHRINKAGE', 'T117 RA-06 a found unit cannot skip the open shortage');
+  -- ۳ واحد با ۲ کسری باز: دو حرکت بازیافت (هر کدام به بهای خودش) و مازاد بی ردیف
+  r2 := c117_doc('ARH', 'adjustment', '2026-08-18', '[{"sku":"R1","qty":3,"dir":"in","moves":[1,1,1]}]');
+  PERFORM c_ok((SELECT array_agg(e.liability_base::numeric ORDER BY m.posting_seq) = ARRAY[-600000,-650000]::numeric[]
+                  FROM inventory.consignment_entry e JOIN inventory.stock_move m ON m.id = e.move_id WHERE e.source_doc_id = r2)
+               AND (SELECT count(*) FROM inventory.stock_move WHERE source_doc_id = r2) = 3
+               AND (SELECT sum(liability_base) FROM inventory.consignment_entry WHERE agreement_id = k('ARH')) = 0
+               AND c117_gl('inventory.consignment_accrued', 'RP1') = 0,
+               'T117 RA-06 recovering every short unit brings the shortage liability back to exactly zero');
+  -- ابطال کسری‌ای که بعداً بازیافت شده رد می‌شود؛ اول بازیافت بعدی باطل می‌شود
+  PERFORM c_err(format('SELECT c117_doc_cancel(%L)', d), 'HK_INV_CONSIGN_DOC_CANCEL', 'T117 RA-06 a shortage is not cancelled under its later recovery');
+  PERFORM c117_doc_cancel(r2);
+  PERFORM c_ok((SELECT qty = 2 AND value = 1250000 FROM inventory.consignment_shrinkage_open(k('ARH'), k('V.R1')))
+               AND c117_gl('inventory.consignment_accrued', 'RP1') = -1250000,
+               'T117 RA-06 cancelling the recovery opens the same shortages again');
+  PERFORM c117_doc_cancel(r);
+  PERFORM c117_doc_cancel(d);
+  PERFORM c_ok((SELECT qty = 1 AND value = 650000 FROM inventory.consignment_shrinkage_open(k('ARH'), k('V.R1')))
+               AND c117_gl('inventory.consignment_accrued', 'RP1') = -650000,
+               'T117 RA-06 a cancelled shortage is no longer open');
+  -- بازیافت جزئی یک کسری گردشده: ۳ × ۳۳۳٫۵ = ۱٬۰۰۱؛ سه بازیافت یکی‌یکی ۳۳۴ + ۳۳۳ + ۳۳۴
+  PERFORM c117_doc('ARH', 'adjustment', '2026-08-12', '[{"sku":"R2","qty":3}]');
+  PERFORM c117_doc('ARH', 'adjustment', ('2026-08-' || x)::text, '[{"sku":"R2","qty":1,"dir":"in"}]') FROM generate_series(13, 15) x;
+  PERFORM c_ok((SELECT array_agg(e.liability_base::numeric ORDER BY m.posting_seq) = ARRAY[1001,-334,-333,-334]::numeric[]
+                  FROM inventory.consignment_entry e JOIN inventory.stock_move m ON m.id = e.move_id WHERE m.variant_id = k('V.R2')),
+               'T117 RA-06 a partly recovered shortage keeps no rounding residue');
+END $$;
+
+-- ---------- T118 (RA-01، RA-03؛ INV-CSG-19): شمارش — کسری پیداشده و کالای سریالی با دو مالکیت ----------
+DO $$
+DECLARE s uuid;
+BEGIN
+  PERFORM c_ctx('A');
+  -- RA-01: کسری باز R1 = ۱ (از T117)؛ یک R1 مال خود فروشگاه هم هست (بهای استخر)
+  PERFORM c_mv('CA','W7','R1','receipt',1,'2026-08-10','{"value":400000}');
+  PERFORM c_mv('CA','W7','RB','receipt',1,'2026-08-10', jsonb_build_object('value', 800, 'batch', k('RB.B1')));
+  s := c117_count('2026-08-20', jsonb_build_array(jsonb_build_object('sku', 'R1', 'counted', c117_qty('W7','R1','ARH') + 2)));
+  PERFORM c_ok((SELECT status FROM inventory.count_session WHERE id = s) = 'posted'
+               AND (SELECT adjust_qty_base FROM inventory.count_line_owner o JOIN inventory.count_line l ON l.id = o.line_id
+                     WHERE l.session_id = s AND o.consignment_agreement_id = k('ARH')) = 1
+               AND (SELECT qty FROM inventory.consignment_shrinkage_open(k('ARH'), k('V.R1'))) = 0,
+               'T118 RA-01 a count that finds exactly the missing unit posts and recovers the shortage');
+  -- کسری ۲، سپس اضافی ۳: دو واحد به امانت‌گذار، یکی مال فروشگاه
+  PERFORM c117_doc('ARH', 'adjustment', '2026-08-21', '[{"sku":"R1","qty":2}]');
+  s := c117_count('2026-08-22', jsonb_build_array(jsonb_build_object('sku', 'R1', 'counted', c117_qty('W7','R1','ARH') + 4)));
+  PERFORM c_ok((SELECT adjust_qty_base FROM inventory.count_line_owner o JOIN inventory.count_line l ON l.id = o.line_id
+                 WHERE l.session_id = s AND o.consignment_agreement_id = k('ARH')) = 2
+               AND c117_qty('W7','R1') = 2
+               AND (SELECT sum(liability_base) FROM inventory.consignment_entry e JOIN inventory.stock_move m ON m.id = e.move_id
+                     WHERE e.agreement_id = k('ARH') AND m.variant_id = k('V.R1')) = 0,
+               'T118 RA-01 a count that finds more than the missing units posts: the shortage first, the rest is own stock');
+  -- دو سطر بچ یک کالا در یک شمارش: یک کسری باز فقط یک بار بازیافت می‌شود
+  PERFORM c117_doc('ARH', 'receipt', '2026-08-10', '[{"sku":"RB","qty":5,"batch":"RB.B1"},{"sku":"RB","qty":5,"batch":"RB.B2"}]');
+  PERFORM c117_doc('ARH', 'adjustment', '2026-08-21', '[{"sku":"RB","qty":1,"batch":"RB.B1"}]');
+  s := c117_count('2026-08-22', '[{"sku":"RB","batch":"RB.B1","counted":6},{"sku":"RB","batch":"RB.B2","counted":6}]');
+  PERFORM c_ok((SELECT array_agg(coalesce(o.adjust_qty_base, 0)::numeric ORDER BY l.line_no) = ARRAY[1,0]::numeric[] FROM inventory.count_line l
+                  LEFT JOIN inventory.count_line_owner o ON o.line_id = l.id AND o.consignment_agreement_id = k('ARH') WHERE l.session_id = s)
+               AND c117_qty('W7','RB') = 2
+               AND (SELECT sum(liability_base) FROM inventory.consignment_entry e JOIN inventory.stock_move m ON m.id = e.move_id
+                     WHERE m.variant_id = k('V.RB')) = 0,
+               'T118 RA-01 two batch lines of one count recover one shortage once');
+END $$;
+DO $$
+DECLARE s uuid; v_own uuid := uuidv7(); m uuid;
+BEGIN
+  PERFORM c_ctx('A');
+  -- RA-03: سه گوشی در W7: RS-O مال فروشگاه، RS-C1 و RS-C2 مال ARH
+  m := c_mv('CA','W7','RS','receipt',1,'2026-08-10','{"value":4000000}');
+  INSERT INTO inventory.serial (tenant_id, id, item_id, variant_id, serial_no) VALUES (k('A'), v_own, k('I.RS'), k('V.RS'), 'RS-O');
+  INSERT INTO inventory.serial_move (tenant_id, company_id, move_id, serial_id, qty_sign, warehouse_id) VALUES (k('A'), k('CA'), m, v_own, 1, k('W7'));
+  PERFORM c117_doc('ARH', 'receipt', '2026-08-10', '[{"sku":"RS","qty":2,"serials":["RS-C1","RS-C2"]}]');
+  -- گوشی گم‌شده مال امانت‌گذار است، هر چند ترتیب مصرف «اول کالای خود» باشد
+  s := c117_count('2026-08-20', '[{"sku":"RS","counted":2,"out":["RS-C1"]}]');
+  PERFORM c_ok((SELECT adjust_qty_base FROM inventory.count_line_owner o JOIN inventory.count_line l ON l.id = o.line_id
+                 WHERE l.session_id = s AND o.consignment_agreement_id = k('ARH')) = -1
+               AND c117_qty('W7','RS') = 1 AND c117_qty('W7','RS','ARH') = 1
+               AND (SELECT liability_base FROM inventory.consignment_entry e JOIN inventory.stock_move x ON x.id = e.move_id WHERE x.variant_id = k('V.RS')) = 5000000,
+               'T118 RA-03 a missing consigned serial is the consignor''s shortage, whatever the consume order says');
+  -- جابه‌جایی: RS-C1 پیدا شد و RS-O گم؛ اختلاف صفر ولی مالکیت‌ها عوض می‌شوند
+  s := c117_count('2026-08-21', '[{"sku":"RS","counted":2,"out":["RS-O"],"in":["RS-C1"]}]');
+  PERFORM c_ok((SELECT status FROM inventory.count_session WHERE id = s) = 'posted'
+               AND c117_qty('W7','RS') = 0 AND c117_qty('W7','RS','ARH') = 2
+               AND (SELECT sum(e.liability_base) FROM inventory.consignment_entry e JOIN inventory.stock_move x ON x.id = e.move_id WHERE x.variant_id = k('V.RS')) = 0,
+               'T118 RA-03 a zero-variance count with one found and one missing serial moves each serial''s own ownership');
+  -- سریال ناشناختهٔ پیداشده مال فروشگاه است
+  s := c117_count('2026-08-22', '[{"sku":"RS","counted":3,"in":["RS-NEW"]}]');
+  PERFORM c_ok(c117_qty('W7','RS') = 1 AND c117_qty('W7','RS','ARH') = 2, 'T118 RA-03 a found serial nobody knew is own stock');
+  PERFORM c_err($q$SELECT c117_count('2026-08-23', '[{"sku":"RS","counted":2}]')$q$, 'HK_INV_CONSIGN_ALLOCATE',
+                'T118 RA-03 a serial-tracked variance is split only by its serials');
+  PERFORM c_err($q$SELECT c117_count('2026-08-23', '[{"sku":"RS","counted":2,"out":["RS-C2"]}]', '{"skip_docs":true}')$q$,
+                'HK_INV_COUNT_OWNERSHIP', 'T118 RA-03 a missing serial leaves stock through the adjustment documents of its count');
+END $$;
+
+-- ---------- T119 (RA-02، RA-07؛ INV-CSG-05، INV-CSG-09): سطر خدمت با برچسب قرارداد و تخفیف روی سطر حق‌العمل ----------
+DO $$
+DECLARE f uuid; h uuid;
+BEGIN
+  PERFORM c_ctx('A');
+  PERFORM c117_ag('ARG', '{"party":"RN1","model":"agency","basis":"commission","pct":15,"lines":[{"sku":"RC","pct":15,"ref":30000}]}');
+  -- سطر خدمت (یا کالای بی‌حرکت) که قرارداد حق‌العملی را نام می‌برد نه درآمد می‌ساخت و نه تعهد؛ حالا همان لحظهٔ درج رد می‌شود
+  h := c_inv(jsonb_build_object('date', '2026-08-11'));
+  PERFORM c_err(format($q$SELECT c_line(%L, 1, 'SRV', 1, 500000, jsonb_build_object('ag', k('ARG')))$q$, h), 'HK_SALES_CONSIGN_LINE',
+                'T119 RA-02 a service line never names a consignment agreement (only a commission fee line does)');
+  PERFORM c_err(format($q$SELECT c_line(%L, 1, 'SRV', 1, 500000, jsonb_build_object('ag', k('AGD')))$q$, h), 'HK_SALES_CONSIGN_LINE',
+                'T119 RA-02 not even a closed or principal agreement');
+  -- RA-07: تخفیف سطر حق‌العمل: خالص سطر = Σ حق‌العمل؛ ناخالص و تخفیف درآمد یا تخفیف فروش نمی‌سازند
+  PERFORM c117_doc('ARG', 'receipt', '2026-08-10', '[{"sku":"RC","qty":50}]');
+  PERFORM c117_sale('2026-08-11', '[{"sku":"RC","qty":1,"price":2000000,"ag":"ARG","alloc":[{"ag":"ARG","qty":1}]}]');
+  f := cs_fee('{"ag":"ARG","date":"2026-08-12","ld":50000}');
+  PERFORM c117_now();
+  PERFORM c_ok((SELECT gross_amount = 350000 AND discount_amount = 50000 AND net_amount = 300000 AND vat_amount = 30000
+                  FROM sales.invoice_line WHERE invoice_id = f)
+               AND (SELECT sum(credit_base) FROM ledger.v_journal_line WHERE journal_id = (SELECT gl_journal_id FROM sales.invoice WHERE id = f)
+                      AND posting_key = 'sales.consignment_agency_clearing') = 300000
+               AND NOT EXISTS (SELECT 1 FROM ledger.v_journal_line WHERE journal_id = (SELECT gl_journal_id FROM sales.invoice WHERE id = f)
+                                  AND posting_key IN ('sales.discount','sales.revenue','sales.consignment_commission_income')),
+               'T119 RA-07 a discounted fee line posts: the consignor pays the net commission, no discount or income is booked twice');
+  PERFORM c_err($q$SELECT cs_fee('{"ag":"ARG","date":"2026-08-12","ld":50000,"price_off":50000}')$q$, 'HK_SALES_CONSIGN_FEE:',
+                'T119 RA-07 the net (not the gross) of a fee line equals the commission');
+END $$;
+
+-- ---------- T120 (RA-05، RA-09، RB-09؛ INV-CSG-07، INV-CSG-09): گرد کردن تجمعی، برگشت پس از فاکتور حق‌العمل، فاکتور ارزی ----------
+DO $$
+DECLARE i uuid; r uuid; f1 uuid; f2 uuid; f3 uuid; e0 uuid; v_ids jsonb;
+BEGIN
+  PERFORM c_ctx('A');
+  -- RA-09: یک سطر ۲ عددی با دو حرکت (دو بچ یا دو جعبه): خالص ۲٬۰۰۱ و مالیات ۲۰۰؛ سهم حرکت‌ها دقیقاً همان سطر است
+  i := c117_sale('2026-08-13', '[{"sku":"RC","qty":2,"price":1001,"ld":1,"ag":"ARG","alloc":[{"ag":"ARG","qty":1},{"ag":"ARG","qty":1}]}]');
+  PERFORM c_ok((SELECT array_agg(e.sale_net_base::numeric ORDER BY m.posting_seq) = ARRAY[1001,1000]::numeric[] AND sum(e.sale_tax_base) = 200
+                       AND array_agg(e.commission_base::numeric ORDER BY m.posting_seq) = ARRAY[150,150]::numeric[] AND sum(e.liability_base) = 2201
+                  FROM inventory.consignment_entry e JOIN inventory.stock_move m ON m.id = e.move_id WHERE e.source_doc_id = i)
+               AND (SELECT sum(credit_base) FROM ledger.v_journal_line WHERE journal_id = (SELECT gl_journal_id FROM sales.invoice WHERE id = i)
+                      AND posting_key = 'sales.consignment_agency_clearing') = 1901,
+               'T120 RA-09 the entries of a line that leaves in two moves add up to the line, and the clearing equals the entries');
+  PERFORM c_err($q$SELECT c117_sale('2026-08-13', '[{"sku":"RC","qty":1,"price":2000,"ag":"ARG","alloc":[{"ag":"ARG","qty":1}]}]', '{"commission_off":1}')$q$,
+                'HK_SALES_CONSIGN_ENTRY', 'T120 the commission of an entry follows the rule');
+  -- RA-05: فروش ۳ × ۱۰٬۰۰۳: حق‌العمل ۴٬۵۰۱؛ سه برگشت یکی‌یکی: ۱٬۵۰۰ + ۱٬۵۰۱ + ۱٬۵۰۰
+  i := c117_sale('2026-08-14', '[{"sku":"RC","qty":3,"price":10003,"ag":"ARG","key":"CS.RG.L","alloc":[{"ag":"ARG","qty":3}]}]');
+  SELECT id INTO e0 FROM inventory.consignment_entry WHERE source_doc_id = i;
+  f1 := cs_fee(jsonb_build_object('ag', 'ARG', 'date', '2026-08-14', 'entries', jsonb_build_array(e0)));
+  PERFORM c117_now();
+  r := c117_return('2026-08-15', 'CS.RG.L', '[{"ag":"ARG","qty":1}]');
+  PERFORM c_ok((SELECT commission_base = -1500 FROM inventory.consignment_entry WHERE source_doc_id = r), 'T120 RA-05 first return takes back its share');
+  -- برگشت پس از فاکتور حق‌العمل: اصلاحی همان فاکتور همهٔ ردیف‌های پیشین و ردیف برگشت را نام می‌برد
+  v_ids := (SELECT jsonb_agg(id) FROM inventory.consignment_entry WHERE source_doc_id IN (i, r));
+  PERFORM c_err(format($q$SELECT cs_fee(jsonb_build_object('ag','ARG','date','2026-08-16','kind','correction','original',%1$L,'supersedes',%1$L,
+                          'price_off',3001 + 1500,'entries',%2$L::jsonb))$q$, f1, (SELECT jsonb_agg(id) FROM inventory.consignment_entry WHERE source_doc_id = r)),
+                'HK_SALES_CONSIGN_FEE:.*names every entry', 'T120 RA-05 the correction of a fee invoice never drops an entry already billed');
+  f2 := cs_fee(jsonb_build_object('ag','ARG','date','2026-08-16','kind','correction','original',f1,'supersedes',f1,'entries',v_ids));
+  PERFORM c117_now();
+  PERFORM c_ok((SELECT net_amount FROM sales.invoice WHERE id = f2) = 3001
+               AND (SELECT bool_and(fee_invoice_id = f2) AND count(*) = 2 FROM sales.v_consignment_fee_status WHERE entry_id IN (SELECT id FROM inventory.consignment_entry WHERE source_doc_id IN (i, r)))
+               AND (SELECT sum(debit_base) - sum(credit_base) FROM ledger.v_journal_line WHERE journal_id = (SELECT gl_journal_id FROM sales.invoice WHERE id = f2)
+                      AND posting_key = 'sales.consignment_agency_clearing') = 1500,
+               'T120 RA-05 a return after the fee invoice is billed as a negative commission by correcting that invoice');
+  PERFORM c_err(format($q$SELECT cs_fee('{"ag":"ARG","date":"2026-08-16","entries":["%s"]}')$q$, e0), 'HK_SALES_CONSIGN_FEE:',
+                'T120 RA-05 an entry billed by the current version is not billed again by another fee invoice');
+  PERFORM c117_return('2026-08-17', 'CS.RG.L', '[{"ag":"ARG","qty":1}]');
+  PERFORM c117_return('2026-08-18', 'CS.RG.L', '[{"ag":"ARG","qty":1}]');
+  PERFORM c_ok((SELECT sum(e.commission_base) = 0 AND sum(e.liability_base) = 0 AND sum(e.sale_net_base) = 0 AND sum(e.sale_tax_base) = 0
+                       AND array_agg(e.commission_base::numeric ORDER BY m.posting_seq) = ARRAY[4501,-1500,-1501,-1500]::numeric[]
+                  FROM inventory.consignment_entry e JOIN inventory.stock_move m ON m.id = e.move_id JOIN sales.invoice_line l ON l.id = e.source_line_id
+                 WHERE k('CS.RG.L') IN (l.id, l.original_line_id)),
+               'T120 RA-05 the whole sale returned one by one nets commission and liability to exactly zero');
+  v_ids := (SELECT jsonb_agg(e.id) FROM inventory.consignment_entry e JOIN sales.invoice_line l ON l.id = e.source_line_id WHERE k('CS.RG.L') IN (l.id, l.original_line_id));
+  f3 := cs_fee(jsonb_build_object('ag','ARG','date','2026-08-19','kind','correction','original',f1,'supersedes',f2,'entries',v_ids));
+  PERFORM c117_now();
+  PERFORM c_ok((SELECT net_amount = 0 AND total_amount = 0 AND status = 'posted' FROM sales.invoice WHERE id = f3), 'T120 RA-05 the last correction brings the fee to zero');
+END $$;
+-- RA-05: ابطال برگشت میانی. برگشت‌های ۱٬۵۰۰ و ۱٬۵۰۱؛ اولی باطل می‌شود؛ برگشت بعدی از «آنچه واقعاً برگشته» (۱٬۵۰۱) می‌شمارد، نه از گرد کردن ۱ از ۳
+DO $$
+DECLARE r1 uuid;
+BEGIN
+  PERFORM c_ctx('A');
+  PERFORM c117_sale('2026-08-14', '[{"sku":"RC","qty":3,"price":10003,"ag":"ARG","key":"CS.RM.L","alloc":[{"ag":"ARG","qty":3}]}]');
+  r1 := c117_return('2026-08-15', 'CS.RM.L', '[{"ag":"ARG","qty":1}]');
+  PERFORM c117_return('2026-08-15', 'CS.RM.L', '[{"ag":"ARG","qty":1}]');
+  PERFORM cs_cancel(r1);
+  PERFORM c117_now();
+  PERFORM c117_return('2026-08-16', 'CS.RM.L', '[{"ag":"ARG","qty":1}]');
+  PERFORM c117_return('2026-08-17', 'CS.RM.L', '[{"ag":"ARG","qty":1}]');
+  PERFORM c_ok((SELECT sum(e.commission_base) = 0 AND sum(e.liability_base) = 0
+                       AND array_agg(e.commission_base::numeric ORDER BY m.posting_seq) = ARRAY[4501,-1500,-1501,1500,-1500,-1500]::numeric[]
+                  FROM inventory.consignment_entry e JOIN inventory.stock_move m ON m.id = e.move_id JOIN sales.invoice_line l ON l.id = e.source_line_id
+                 WHERE k('CS.RM.L') IN (l.id, l.original_line_id)),
+               'T120 RA-05 a cancelled return between other returns still lets the sale net to exactly zero');
+END $$;
+DO $$
+DECLARE i uuid; r uuid;
+BEGIN
+  PERFORM c_ctx('A');
+  -- قرارداد خرید-فروش کمیسیونی: بدهی هم با همان قاعدهٔ تجمعی صفر می‌شود
+  PERFORM c117_ag('ARK', '{"party":"RP1","basis":"commission","pct":15,"lines":[{"sku":"RK","pct":15,"ref":30000}]}');
+  PERFORM c117_doc('ARK', 'receipt', '2026-08-10', '[{"sku":"RK","qty":10}]');
+  PERFORM c117_sale('2026-08-14', '[{"sku":"RK","qty":3,"price":10003,"key":"CS.RK.L","alloc":[{"ag":"ARK","qty":3}]}]');
+  PERFORM c117_return('2026-08-15', 'CS.RK.L', '[{"ag":"ARK","qty":1}]');
+  PERFORM c117_return('2026-08-16', 'CS.RK.L', '[{"ag":"ARK","qty":2}]');
+  PERFORM c_ok((SELECT sum(e.commission_base) = 0 AND sum(e.liability_base) = 0 AND min(e.liability_base) < 0 FROM inventory.consignment_entry e
+                 WHERE e.agreement_id = k('ARK')),
+               'T120 RA-05 a commission-basis principal sale returned in parts nets its liability to zero');
+  -- فاکتور ارزی: واسط امانت‌گذار بی رواداری = ردیف‌ها؛ تفاوت گرد کردن در ledger.rounding
+  i := c117_sale('2026-08-21', '[{"sku":"RC","qty":1,"price":330,"ag":"ARG","alloc":[{"ag":"ARG","qty":1}]}]', '{"hdr":{"currency":"USD","minor":2,"moadian":false,"rate":61234.02}}');
+  PERFORM c_ok((SELECT status FROM sales.invoice WHERE id = i) = 'posted'
+               AND (SELECT sum(e.commission_base - e.liability_base) FROM inventory.consignment_entry e WHERE e.source_doc_id = i)
+                   = (SELECT sum(debit_base - credit_base) FROM ledger.v_journal_line WHERE journal_id = (SELECT gl_journal_id FROM sales.invoice WHERE id = i)
+                        AND posting_key = 'sales.consignment_agency_clearing'),
+               'T120 RA-09 a foreign-currency agency sale posts the clearing exactly as its entries');
+  PERFORM c_err($q$SELECT c117_sale('2026-08-21', '[{"sku":"RC","qty":1,"price":330,"ag":"ARG","alloc":[{"ag":"ARG","qty":1}]}]',
+                                    '{"hdr":{"currency":"USD","minor":2,"moadian":false,"rate":61234.02},"agency_gl_off":1}')$q$, 'HK_COMMERCE_GL_AMOUNT',
+                'T120 RA-09 the currency tolerance never hides a difference in the consignor clearing');
+END $$;
+
+-- ---------- T121 (RA-10، RA-11، RB-07؛ INV-CSG-22): حرکت امانی بی سند، افزوده به سند ثبت‌شده، یا با تاریخ دیگر ----------
+DO $$
+DECLARE d uuid; i uuid; c uuid;
+BEGIN
+  PERFORM c_ctx('A');
+  PERFORM c_err($q$SELECT c_mv('CA','W7','R1','consign_receipt',5,'2026-08-24', jsonb_build_object('rule','none','agreement',k('ARH'),'no_acct',true,
+                                                                                              'doc_type','inventory.consignment_doc'))$q$,
+                'HK_INV_CONSIGN_MOVE_DOC', 'T121 RA-10 a consigned receipt without its document changes nothing');
+  PERFORM c_err($q$SELECT c_mv('CA','W7','R1','sale_issue',-1,'2026-08-24', jsonb_build_object('rule','none','agreement',k('ARH'),'no_acct',true,
+                                                                                          'module','sales','doc_type','sales.invoice'))$q$,
+                'HK_INV_CONSIGN_MOVE_DOC', 'T121 RA-10 a consigned sale move without its invoice is refused');
+  PERFORM c_err($q$SELECT cs_doc(jsonb_build_object('ag','ARH','type','receipt','date','2026-08-24','wh',k('W7'),'lines','[{"sku":"R1","qty":1}]'::jsonb));
+                   SELECT c_mv('CA','W7','R1','consign_receipt',1,'2026-08-24', jsonb_build_object('rule','none','agreement',k('ARH'),'no_acct',true,
+                          'doc_type','inventory.consignment_doc','doc',(SELECT id FROM inventory.consignment_doc WHERE status = 'draft' ORDER BY id DESC LIMIT 1)))$q$,
+                'HK_INV_CONSIGN_MOVE_DOC', 'T121 RA-10 a draft document moves no consigned stock');
+  -- حرکت دوم روی سند ثبت‌شده در تراکنشی دیگر
+  d := c117_doc('ARH', 'receipt', '2026-08-24', '[{"sku":"R1","qty":3}]');
+  PERFORM c_err(format($q$SELECT c_mv('CA','W7','R1','consign_receipt',7,'2026-08-24', jsonb_build_object('rule','none','agreement',k('ARH'),'no_acct',true,
+                            'doc_type','inventory.consignment_doc','doc',%L::uuid,'line',(SELECT id FROM inventory.consignment_doc_line WHERE doc_id = %L)))$q$, d, d),
+                'HK_INV_CONSIGN_DOC_LINK', 'T121 RA-10 a posted receipt takes no second move');
+  i := c117_sale('2026-08-24', '[{"sku":"R1","qty":1,"price":900000,"alloc":[{"ag":"ARH","qty":1}]}]');
+  PERFORM c_err(format($q$SELECT c_mv('CA','W7','R1','sale_issue',-1,'2026-08-24', jsonb_build_object('rule','none','agreement',k('ARH'),'no_acct',true,
+                            'module','sales','doc_type','sales.invoice','doc',%L::uuid,'line',(SELECT id FROM sales.invoice_line WHERE invoice_id = %L)))$q$, i, i),
+                'HK_SALES_STOCK_LINK', 'T121 RA-10 a posted invoice takes no second consigned move');
+  PERFORM c_err(format($q$SELECT c_mv('CA','W7','R1','sale_issue',1,'2026-08-24', jsonb_build_object('rev',m.id,'agreement',k('ARH'),'module','sales',
+                            'doc_type','sales.invoice','doc',%L::uuid,'line',m.source_line_id)) FROM inventory.stock_move m WHERE m.source_doc_id = %L$q$, i, i),
+                'HK_INV_CONSIGN_MOVE_DOC', 'T121 RA-10 a move is reversed only when its document is cancelled');
+  -- حرکت تازه روی سند باطل‌شده
+  c := c117_doc('ARH', 'receipt', '2026-08-24', '[{"sku":"R1","qty":2}]');
+  PERFORM c117_doc_cancel(c);
+  PERFORM c_err(format($q$SELECT c_mv('CA','W7','R1','consign_receipt',2,'2026-08-24', jsonb_build_object('rule','none','agreement',k('ARH'),'no_acct',true,
+                            'doc_type','inventory.consignment_doc','doc',%L::uuid,'line',(SELECT id FROM inventory.consignment_doc_line WHERE doc_id = %L)))$q$, c, c),
+                'HK_INV_CONSIGN_DOC_CANCEL', 'T121 RA-10 a cancelled document takes no new move');
+  -- RA-11: تاریخ حرکت = تاریخ سند (وگرنه نسخهٔ قیمت و دورهٔ تسویهٔ دیگری می‌گیرد)
+  PERFORM c_err($q$SELECT c117_doc('ARH', 'receipt', '2026-08-24', '[{"sku":"R1","qty":1}]', '{"move_date":"2026-08-23"}')$q$, 'HK_INV_CONSIGN_MOVE_DOC',
+                'T121 RA-11 a consigned receipt moves on its document date');
+  PERFORM c_err($q$SELECT c117_sale('2026-08-24', '[{"sku":"R1","qty":1,"price":900000,"alloc":[{"ag":"ARH","qty":1}]}]', '{"move_date":"2026-08-14"}')$q$,
+                'HK_INV_CONSIGN_MOVE_DOC', 'T121 RA-11 a consigned sale is priced on its invoice date, not on an earlier move date');
+END $$;
+
+-- ---------- T122 (RA-08، RA-12، RB-03، RB-04، RB-08؛ INV-CSG-02، INV-CSG-15، INV-CSG-16): کالای ما نزد امانت‌گیر ----------
+DO $$
+DECLARE r uuid; m uuid;
+BEGIN
+  PERFORM c_ctx('A');
+  PERFORM c117_ag('ARO', '{"party":"RE1","wh":"WE1","lines":[{"sku":"RX","cost":250000}]}');
+  PERFORM c117_ag('ARP', '{"party":"RE1","wh":"WE1","basis":"commission","pct":10,"lines":[{"sku":"RY","pct":10,"ref":1999995}]}');
+  PERFORM c_mv('CA','W7','RX','receipt',10,'2026-08-10','{"value":1000000}');
+  PERFORM c_mv('CA','W7','RY','receipt',10,'2026-08-10','{"value":5000000}');
+  PERFORM c117_transfer('{"sku":"RX","qty":4,"from":"W7","to":"WE1","date":"2026-08-11"}');
+  PERFORM c117_transfer('{"sku":"RY","qty":4,"from":"W7","to":"WE1","date":"2026-08-11"}');
+  -- RB-04: ۱۰٪ از قیمت ۱٬۹۹۹٬۹۹۵ = ۱۹۹٬۹۹۹٫۵؛ قیمت فاکتور به ریال گرد می‌شود (۱٬۷۹۹٬۹۹۶) و حق‌العمل باقی قیمت گزارش است (۱۹۹٬۹۹۹)
+  r := cs_creport('{"ag":"ARP","party":"RE1","customer":"RE1","wh":"WE1","date":"2026-08-12","lines":[{"sku":"RY","qty":2,"price":1799996,"reported":1999995,"commission":399998}]}');
+  PERFORM c117_now();
+  PERFORM c_ok((SELECT status = 'posted' AND commission_total = 399998 FROM sales.consignee_report WHERE id = r)
+               AND (SELECT net_amount FROM sales.invoice WHERE id = (SELECT sales_invoice_id FROM sales.consignee_report WHERE id = r)) + 399998 = 2 * 1999995,
+               'T122 RB-04 a report whose net price is not a whole rial posts; invoice + commission = reported sales');
+  PERFORM c_err($q$SELECT cs_creport('{"ag":"ARP","party":"RE1","customer":"RE1","wh":"WE1","date":"2026-08-12","lines":[{"sku":"RY","qty":1,"price":1799995,"reported":1999995,"commission":200000}]}')$q$,
+                'HK_SALES_CONSIGNEE_REPORT_LINE', 'T122 RB-04 the net price is rounded half up, not down');
+  r := cs_creport('{"ag":"ARP","party":"RE1","customer":"RE1","wh":"WE1","date":"2026-08-12","lines":[{"sku":"RY","qty":1,"price":1799996,"kind":"shortage"}]}');
+  PERFORM c117_now();
+  PERFORM c_ok((SELECT status FROM sales.consignee_report WHERE id = r) = 'posted', 'T122 RB-04 a shortage at the reference price rounds the same way');
+  -- RA-08: تخفیف پنهان روی فاکتور گزارش
+  PERFORM c_err($q$SELECT cs_creport('{"ag":"ARO","party":"RE1","customer":"RE1","wh":"WE1","date":"2026-08-12","lines":[{"sku":"RX","qty":1,"price":250000,"ld":100000}]}')$q$,
+                'HK_SALES_CONSIGNEE_REPORT_LINE', 'T122 RA-08 a consignee report invoice carries no discount');
+  -- RB-08: تاریخ گزارش = تاریخ فاکتور
+  PERFORM c_err($q$SELECT cs_creport('{"ag":"ARO","party":"RE1","customer":"RE1","wh":"WE1","date":"2026-08-12","report_date":"2026-08-13","lines":[{"sku":"RX","qty":1,"price":250000}]}')$q$,
+                'HK_SALES_CONSIGNEE_REPORT_INVOICE', 'T122 RB-08 the report and its invoice have the same date');
+  -- RA-12: بستن قرارداد خروجی با کالای ما نزد امانت‌گیر
+  PERFORM c_err($q$UPDATE inventory.consignment_agreement SET status = 'closed', closed_at = now() WHERE id = k('ARO')$q$, 'HK_INV_CONSIGN_AGREEMENT_CLOSE',
+                'T122 RA-12 an outbound agreement with goods at the consignee is not closed');
+  PERFORM c117_ag('ARO2', '{"party":"RE1","wh":"WE1","draft":true,"lines":[{"sku":"RX","cost":260000}]}');
+  UPDATE inventory.consignment_agreement SET status = 'closed', closed_at = now() WHERE id = k('ARO2');   -- پیش‌نویس کالایی نگه نمی‌دارد
+  PERFORM c117_ag('ARO3', '{"party":"RE1","wh":"WE1","bearer":"owner","from":"2026-08-13","lines":[{"sku":"RX","cost":260000}]}');
+  -- هر دو قرارداد زنده: قرارداد مؤثر تاریخ (تازه‌تر) می‌گوید کسری با کیست
+  UPDATE inventory.consignment_agreement SET status = 'closed', closed_at = now() WHERE id = k('ARO');
+  PERFORM c_ok((SELECT status FROM inventory.consignment_agreement WHERE id = k('ARO')) = 'closed',
+               'T122 RA-12 the agreement closes when a successor of the same warehouse covers the goods');
+  -- قرارداد بستهٔ «کسری با امانت‌گیر» دیگر جلو ثبت کسری ما را نمی‌گیرد؛ قرارداد زنده (کسری با مالک) داور است
+  m := c_mv('CA','WE1','RX','adjust_out',-1,'2026-08-14');
+  PERFORM c_ok(c117_qty('WE1','RX') = 3, 'T122 RA-12 a closed holder-borne agreement no longer blocks our write-off at the consignee');
+  -- حتی در تاریخی که فقط بازهٔ قرارداد بسته آن را می‌پوشاند (پیش از شروع جانشین): قرارداد بسته داور نیست
+  m := c_mv('CA','WE1','RX','adjust_out',-1,'2026-08-12');
+  PERFORM c_ok(c117_qty('WE1','RX') = 2, 'T122 RA-12 a closed agreement never decides who bears a shortage, not even on a date only it covers');
+  PERFORM c_err($q$SELECT c_mv('CA','WE1','RY','adjust_out',-1,'2026-08-14')$q$, 'HK_INV_CONSIGNEE_SHORTAGE',
+                'T122 RA-12 the live holder-borne agreement of the item still bills its shortage');
+  PERFORM c_err($q$UPDATE inventory.consignment_agreement SET status = 'closed', closed_at = now() WHERE id = k('ARO3')$q$, 'HK_INV_CONSIGN_AGREEMENT_CLOSE',
+                'T122 RA-12 the successor in turn stays open while it holds goods');
+  -- کالا برگردد، سپس همه بسته شوند؛ انبار بی قرارداد زنده کالای تازه نمی‌گیرد
+  PERFORM c117_transfer('{"sku":"RX","qty":2,"from":"WE1","to":"W7","date":"2026-08-15"}');
+  PERFORM c117_transfer('{"sku":"RY","qty":1,"from":"WE1","to":"W7","date":"2026-08-15"}');
+  UPDATE inventory.consignment_agreement SET status = 'closed', closed_at = now() WHERE id IN (k('ARO3'), k('ARP'));
+  PERFORM c_err($q$SELECT c117_transfer('{"sku":"RX","qty":1,"from":"W7","to":"WE1","date":"2026-08-16"}')$q$, 'HK_INV_CONSIGN_WAREHOUSE',
+                'T122 RA-12 goods go to a consignee warehouse only under a live outbound agreement');
+  PERFORM c_ok(c117_qty('W7','RX') = 8 AND c117_qty('WE1','RY') = 0, 'T122 fixture: the goods are back');
+END $$;
+
+-- ---------- T123 (RA-04، RB-02؛ INV-CSG-23): ادغام یا غیرفعال‌شدن نقش طرف، قرارداد زنده را قفل نمی‌کند ----------
+DO $$
+DECLARE i uuid; f uuid; s uuid;
+BEGIN
+  PERFORM c_ctx('A');
+  -- امانت‌گذار RN2 (حق‌العملی) و RP2 (خرید-فروش) و امانت‌گیر RE2 هر کدام قرارداد زنده دارند، سپس در RN1، RP1 و RE1 ادغام می‌شوند
+  UPDATE inventory.consignment_agreement SET status = 'suspended' WHERE id = k('ARG');   -- «فقط امانی» حق‌العملی مال یک قرارداد زنده است
+  PERFORM c117_ag('ARM', '{"party":"RP2","lines":[{"sku":"R1","cost":500000}]}');
+  PERFORM c117_ag('ARD', '{"party":"RP2","draft":true,"lines":[{"sku":"R1","cost":500000}]}');
+  PERFORM c117_ag('ARD2', '{"party":"RP2","draft":true,"lines":[{"sku":"R1","cost":500000}]}');
+  PERFORM c117_ag('ARN', '{"party":"RN2","model":"agency","basis":"commission","pct":10,"lines":[{"sku":"RO","pct":10,"ref":1000000}]}');
+  PERFORM c117_ag('ARE', '{"party":"RE2","wh":"WE2","lines":[{"sku":"RX","cost":250000}]}');
+  PERFORM c117_doc('ARM', 'receipt', '2026-08-10', '[{"sku":"R1","qty":5}]');
+  PERFORM c117_doc('ARN', 'receipt', '2026-08-10', '[{"sku":"RO","qty":5}]');
+  PERFORM c117_transfer('{"sku":"RX","qty":2,"from":"W7","to":"WE2","date":"2026-08-16"}');
+  PERFORM c117_sale('2026-08-17', '[{"sku":"R1","qty":1,"price":900000,"alloc":[{"ag":"ARM","qty":1}]}]');
+  PERFORM c117_sale('2026-08-17', '[{"sku":"RO","qty":1,"price":1000000,"ag":"ARN","alloc":[{"ag":"ARN","qty":1}]}]');
+  -- پیش‌نویس تسویه پیش از ادغام
+  s := cs_settle('{"ag":"ARM","date":"2026-08-18","period_to":"2026-08-18"}');
+  INSERT INTO public.c_key VALUES ('CS.SETD', s);
+  PERFORM c117_now();
+  PERFORM parties.merge_parties(k('RP1'), k('RP2'), 'امانت‌گذار تکراری است', k('U1'));
+  PERFORM parties.merge_parties(k('RN1'), k('RN2'), 'امانت‌گذار تکراری است', k('U1'));
+  PERFORM parties.merge_parties(k('RE1'), k('RE2'), 'امانت‌گیر تکراری است', k('U1'));
+  -- سند تازه یا پیش‌نویس با شخص بازنده رد می‌شود
+  PERFORM c_err($q$SELECT c117_ag('ARZ', '{"party":"RP2","draft":true,"lines":[]}')$q$, 'HK_PARTY_MERGED', 'T123 RA-04 a new agreement never names a merged party');
+  PERFORM c_err($q$UPDATE inventory.consignment_agreement SET status = 'active', activated_at = now() WHERE id = k('ARD')$q$, 'HK_PARTY_MERGED',
+                'T123 RA-04 a draft agreement of a merged party is re-pointed before activation');
+  UPDATE inventory.consignment_agreement SET status = 'closed', closed_at = now() WHERE id = k('ARD');
+  UPDATE inventory.consignment_agreement SET party_id = k('RP1') WHERE id = k('ARD2');
+  UPDATE inventory.consignment_agreement SET status = 'closed', closed_at = now() WHERE id = k('ARD2');
+  PERFORM c_err($q$SELECT cs_settle('{"ag":"ARM","party":"RP2","date":"2026-08-18","period_to":"2026-08-18"}')$q$, 'HK_PARTY_MERGED',
+                'T123 RA-04 a new settlement names the surviving party');
+  PERFORM c_err($q$UPDATE purchase.consignment_settlement SET notes = 'پیش‌نویس' WHERE id = k('CS.SETD')$q$, 'HK_PARTY_MERGED',
+                'T123 RA-04 a draft settlement of a merged party is re-pointed first');
+  PERFORM c_err($q$INSERT INTO inventory.warehouse (tenant_id, company_id, branch_id, code, name, kind, negative_policy, consignee_party_id)
+                   VALUES (k('A'), k('CA'), k('BA'), 'WEZ', 'انبار امانت‌گیر بازنده', 'consignee', 'block', k('RE2'))$q$, 'HK_PARTY_MERGED',
+                'T123 RA-04 a new consignee warehouse names the surviving party');
+  -- خرید-فروش: تسویهٔ قرارداد طرف بازنده با شخص برنده
+  UPDATE purchase.consignment_settlement SET party_id = k('RP1') WHERE id = k('CS.SETD');
+  PERFORM c_err($q$SELECT cs_settle('{"ag":"ARM","party":"RN1","date":"2026-08-18","period_to":"2026-08-18","post":true}')$q$, 'HK_PUR_CONSIGN_SETTLEMENT',
+                'T123 the settlement still belongs to the consignor of its agreement');
+  s := cs_settle('{"ag":"ARM","party":"RP1","date":"2026-08-18","period_to":"2026-08-18","post":true}');
+  PERFORM c117_now();
+  PERFORM c_ok((SELECT status = 'posted' AND payable_amount = 500000 FROM purchase.consignment_settlement WHERE id = s),
+               'T123 RA-04 the agreement of a merged consignor is settled with the surviving party');
+  -- حق‌العملی: فروش، فاکتور حق‌العمل و تسویه پس از ادغام
+  i := c117_sale('2026-08-18', '[{"sku":"RO","qty":1,"price":1000000,"ag":"ARN","alloc":[{"ag":"ARN","qty":1}]}]');
+  PERFORM c_err($q$SELECT cs_fee('{"ag":"ARN","customer":"RP1","date":"2026-08-19"}')$q$, 'HK_SALES_CONSIGN_FEE:',
+                'T123 another party is still refused');
+  f := cs_fee('{"ag":"ARN","customer":"RN1","date":"2026-08-19"}');
+  PERFORM c117_now();
+  PERFORM c_ok((SELECT net_amount FROM sales.invoice WHERE id = f) = 200000, 'T123 RA-04 the fee invoice of a merged consignor bills the surviving party');
+  s := cs_settle('{"ag":"ARN","party":"RN1","date":"2026-08-19","period_to":"2026-08-19","post":true}');
+  PERFORM c117_now();
+  -- بیرونی: گزارش امانت‌گیر بازنده با شخص برنده
+  i := cs_creport('{"ag":"ARE","party":"RE1","customer":"RE1","wh":"WE2","date":"2026-08-19","lines":[{"sku":"RX","qty":2,"price":250000}]}');
+  PERFORM c117_now();
+  PERFORM c_ok((SELECT status FROM sales.consignee_report WHERE id = i) = 'posted', 'T123 RA-04 the report of a merged consignee names the surviving party');
+  -- تعلیق و بستن بی مانع؛ فعال‌سازی دوباره نقش فعال می‌خواهد
+  PERFORM c117_doc('ARM', 'return', '2026-08-20', '[{"sku":"R1","qty":4}]');
+  UPDATE inventory.consignment_agreement SET status = 'suspended' WHERE id IN (k('ARM'), k('ARE'), k('ARN'));
+  UPDATE inventory.consignment_agreement SET status = 'closed', closed_at = now() WHERE id IN (k('ARM'), k('ARE'));
+  PERFORM c_ok((SELECT bool_and(status = 'closed') FROM inventory.consignment_agreement WHERE id IN (k('ARM'), k('ARE'))),
+               'T123 RA-04 an agreement of a merged party is suspended and closed');
+  UPDATE inventory.consignment_agreement SET status = 'active' WHERE id = k('ARN');
+  PERFORM c_ok((SELECT status FROM inventory.consignment_agreement WHERE id = k('ARN')) = 'active',
+               'T123 RA-04 the surviving party''s role carries a merged party''s agreement');
+  -- نقش غیرفعال: تعلیق آزاد، فعال‌سازی دوباره رد
+  UPDATE parties.party_role SET is_active = false WHERE party_id = k('RN1') AND role = 'consignor';
+  UPDATE inventory.consignment_agreement SET status = 'suspended' WHERE id = k('ARN');
+  PERFORM c_err($q$UPDATE inventory.consignment_agreement SET status = 'active' WHERE id = k('ARN')$q$, 'HK_INV_CONSIGN_PARTY_ROLE',
+                'T123 RA-04 a suspended agreement is resumed only with an active consignor role');
+  PERFORM c117_doc('ARN', 'return', '2026-08-20', '[{"sku":"RO","qty":3}]');
+  UPDATE inventory.consignment_agreement SET status = 'closed', closed_at = now() WHERE id = k('ARN');
+  PERFORM c_ok((SELECT status FROM inventory.consignment_agreement WHERE id = k('ARN')) = 'closed', 'T123 RA-04 a consignor without the role can be closed out');
+  UPDATE parties.party_role SET is_active = true WHERE party_id = k('RN1') AND role = 'consignor';
+  UPDATE inventory.consignment_agreement SET status = 'active' WHERE id = k('ARG');
+  DELETE FROM purchase.consignment_settlement WHERE id = k('CS.SETD');
+END $$;
+
+-- ---------- T124 (RA-14، RA-15، RA-16): گرد کردن انتظامی، فروش آفلاین پیش از شرایط قرارداد، تسویهٔ صفر ----------
+DO $$
+DECLARE v_memo numeric; i uuid; s uuid; r uuid;
+BEGIN
+  PERFORM c_ctx('A');
+  v_memo := c117_gl('inventory.consigned_in_memo');
+  -- RA-14: بهای ۳۳۳ ریال، رسید ۱ و دو فروش ۰٫۵؛ ۱۶۶ + ۱۶۷ = ۳۳۳ (نه ۱۶۷ + ۱۶۷)
+  PERFORM c117_ag('ARI', '{"party":"RP3","memo":true,"lines":[{"sku":"RM","cost":333}]}');
+  PERFORM c117_doc('ARI', 'receipt', '2026-08-10', '[{"sku":"RM","qty":1}]');
+  PERFORM c_ok(c117_gl('inventory.consigned_in_memo') - v_memo = 333, 'T124 fixture: one unit is in the memorandum');
+  PERFORM c117_sale('2026-08-11', '[{"sku":"RM","qty":0.5,"price":1000,"alloc":[{"ag":"ARI","qty":0.5}]}]');
+  PERFORM c117_sale('2026-08-12', '[{"sku":"RM","qty":0.5,"price":1000,"alloc":[{"ag":"ARI","qty":0.5}]}]');
+  PERFORM c_ok(c117_qty('W7','RM','ARI') = 0 AND c117_gl('inventory.consigned_in_memo') = v_memo
+               AND (SELECT array_agg(memo_value::numeric ORDER BY posting_seq) = ARRAY[333,-166,-167]::numeric[] FROM inventory.stock_move
+                     WHERE consignment_agreement_id = k('ARI')),
+               'T124 RA-14 the memorandum returns to zero with the stock');
+  -- RA-15: قرارداد «فقط امانی» از ۲۰۲۶-۰۸-۱۰؛ صندوق آفلاین با ساعت عقب، فروشی با تاریخ یک روز پیش از آن آورده است
+  PERFORM c117_ag('ART', '{"party":"RP3","from":"2026-08-10","lines":[{"sku":"RT","cost":70000}]}');
+  PERFORM c117_doc('ART', 'receipt', '2026-08-10', '[{"sku":"RT","qty":5}]');
+  PERFORM c_err($q$SELECT c117_sale('2026-08-09', '[{"sku":"RT","qty":1,"price":100000,"alloc":[{"ag":"ART","qty":1}]}]')$q$, 'HK_INV_CONSIGN_',
+                'T124 RA-15 an online sale before the agreement terms is refused');
+  i := c117_sale('2026-08-09', '[{"sku":"RT","qty":1,"price":100000,"alloc":[{"ag":"ART","qty":1}]}]', jsonb_build_object('ticket_no', 9101, 'hdr', jsonb_build_object('origin', 'offline_device', 'channel', 'pos',
+                  'device', k('DEV1'), 'ticket', uuidv7(), 'setm', 'cash', 'inty', 2)));
+  PERFORM c_ok((SELECT status FROM sales.invoice WHERE id = i) = 'posted'
+               AND (SELECT liability_base FROM inventory.consignment_entry WHERE source_doc_id = i) = 70000
+               AND (SELECT count(*) FROM inventory.stock_exception x JOIN inventory.stock_move m ON m.id = x.move_id
+                     WHERE m.source_doc_id = i AND x.kind = 'consignment_terms' AND x.status = 'open') = 1,
+               'T124 RA-15 an offline sale before the agreement terms is accepted on the first terms and raised as an exception');
+  -- RA-16: فروش و برگشت کامل در یک دوره
+  PERFORM c117_ag('ARQ', '{"party":"RP3","lines":[{"sku":"RQ","cost":80000}]}');
+  PERFORM c117_doc('ARQ', 'receipt', '2026-08-10', '[{"sku":"RQ","qty":2}]');
+  PERFORM c117_sale('2026-08-11', '[{"sku":"RQ","qty":1,"price":100000,"key":"CS.RQ.L","alloc":[{"ag":"ARQ","qty":1}]}]');
+  r := c117_return('2026-08-12', 'CS.RQ.L', '[{"ag":"ARQ","qty":1}]');
+  s := cs_settle('{"ag":"ARQ","date":"2026-08-13","period_to":"2026-08-13","post":true}');
+  PERFORM c117_now();
+  PERFORM c_ok((SELECT status = 'posted' AND gl_journal_id IS NULL AND payable_amount = 0 AND qty_total = 0 FROM purchase.consignment_settlement WHERE id = s),
+               'T124 RA-16 a settlement of a sale returned in the same period nets to zero and needs no journal');
+  UPDATE purchase.consignment_settlement SET status = 'cancelled', cancelled_at = now(), cancel_reason = 'آزمون' WHERE id = s;
+  PERFORM c117_now();
+  PERFORM c_ok((SELECT status = 'cancelled' AND cancel_journal_id IS NULL FROM purchase.consignment_settlement WHERE id = s),
+               'T124 RA-16 a zero settlement is cancelled without a reversal journal');
+  s := cs_settle('{"ag":"ARQ","date":"2026-08-13","period_to":"2026-08-13","post":true}');
+  PERFORM c117_doc('ARQ', 'return', '2026-08-14', '[{"sku":"RQ","qty":2}]');
+  UPDATE inventory.consignment_agreement SET status = 'closed', closed_at = now() WHERE id = k('ARQ');
+  PERFORM c_ok((SELECT status FROM inventory.consignment_agreement WHERE id = k('ARQ')) = 'closed', 'T124 RA-16 the agreement closes after the zero settlement');
+  -- مبلغ ناصفر بی سند نمی‌ماند
+  PERFORM c117_sale('2026-08-14', '[{"sku":"RT","qty":1,"price":100000,"alloc":[{"ag":"ART","qty":1}]}]');
+  s := cs_settle('{"ag":"ART","date":"2026-08-14","period_to":"2026-08-14"}');
+  PERFORM c_err(format($q$UPDATE purchase.consignment_settlement SET status = 'posted', number_issued_id = c_num(company_id, 'purchase.consignment_settlement', id),
+                            doc_no = 'X', posted_at = now(), due_date = doc_date WHERE id = %L$q$, s), 'csettle_journal|HK_PUR_CONSIGN_',
+                'T124 RA-16 a settlement with money always has its journal');
+  DELETE FROM purchase.consignment_settlement WHERE id = s;
+END $$;
+
+-- ---------- T125 (RA-13، RA-05، RA-06، RA-12): همروندی واقعی (dblink؛ در نبود افزونه SKIP) ----------
+RESET ROLE;
+-- دو نشست: اولی p_first را اجرا می‌کند و باز می‌ماند؛ دومی p_second را می‌فرستد و باید منتظر بماند؛ پس از commit اولی نتیجهٔ دومی برمی‌گردد
+CREATE OR REPLACE FUNCTION public.c125_race(p_first text, p_second text, p_label text) RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE pid integer; v text;
+BEGIN
+  PERFORM public.c115_open('r1'); pid := public.c115_open('r2');
+  PERFORM 1 FROM t94.dblink('r1', p_first) AS x(v text);
+  PERFORM t94.dblink_send_query('r2', p_second);
+  PERFORM public.c_ok(public.c115_blocked(pid), p_label || ' (the second session waits)');
+  PERFORM t94.dblink_exec('r1', 'COMMIT');
+  v := public.c115_finish('r2');
+  PERFORM t94.dblink_exec('r2', 'ROLLBACK');
+  PERFORM t94.dblink_disconnect('r1'); PERFORM t94.dblink_disconnect('r2');
+  RETURN v;
+END $$;
+DO $$
+BEGIN
+  IF to_regnamespace('t94') IS NULL THEN RAISE NOTICE 'SKIP T125 races: dblink is not available'; END IF;
+  PERFORM public.c_ctx('A');
+  PERFORM public.c117_ag('ARF', '{"party":"RP3","draft":true,"lines":[]}');
+  PERFORM public.c117_ag('ARW', '{"party":"RE1","wh":"WE2","lines":[{"sku":"RX","cost":250000}]}');
+  PERFORM public.c117_ag('ARV', '{"party":"RP3","lines":[{"sku":"RF4","cost":40000}]}');
+  PERFORM public.c117_doc('ARV', 'receipt', '2026-08-20', '[{"sku":"RF4","qty":5}]');
+  PERFORM public.c117_doc('ARV', 'adjustment', '2026-08-21', '[{"sku":"RF4","qty":2,"dir":"out"}]');
+  PERFORM public.c117_doc('ARV', 'adjustment', '2026-08-21', '[{"sku":"RF4","qty":1,"dir":"in"}]');   -- یکی از دو کسری پیدا شد
+END $$;
+-- RA-13: پذیرش variant ↔ سطر قرارداد
+DO $$
+DECLARE v text;
+BEGIN
+  IF to_regnamespace('t94') IS NULL THEN RETURN; END IF;
+  v := public.c125_race($q$UPDATE catalog.item_variant SET consignment_policy = 'none' WHERE id = k('V.RF1') RETURNING code$q$,
+         $q$INSERT INTO inventory.consignment_agreement_line (tenant_id, agreement_id, item_id, variant_id, effective_from, pricing_basis, agreed_unit_cost)
+            VALUES (k('A'), k('ARF'), k('I.RF1'), k('V.RF1'), '2026-03-21', 'agreed_cost', 1000) RETURNING id::text$q$, 'T125 RA-13 policy to none, then a line');
+  PERFORM public.c_ok(v ~ 'HK_INV_CONSIGN_LINE', 'T125 RA-13 no agreement line lands on a variant that just left consignment: ' || coalesce(v, '-'));
+  v := public.c125_race($q$INSERT INTO inventory.consignment_agreement_line (tenant_id, agreement_id, item_id, variant_id, effective_from, pricing_basis, agreed_unit_cost)
+            VALUES (k('A'), k('ARF'), k('I.RF2'), k('V.RF2'), '2026-03-21', 'agreed_cost', 1000) RETURNING id::text$q$,
+         $q$UPDATE catalog.item_variant SET consignment_policy = 'none' WHERE id = k('V.RF2') RETURNING code$q$, 'T125 RA-13 a line, then policy to none');
+  PERFORM public.c_ok(v ~ 'HK_INV_CONSIGN_POLICY', 'T125 RA-13 a variant that just got an agreement line stays eligible: ' || coalesce(v, '-'));
+END $$;
+-- RA-13: «فقط امانی» ↔ سطر BOM
+DO $$
+DECLARE v text; b text := $q$WITH b AS (INSERT INTO catalog.bom (tenant_id, item_id, kind, version_no, yield_qty, yield_uom_id)
+                                        VALUES (k('A'), k('I.LATTE'), 'recipe', %s, 1, k('CUP')) RETURNING id)
+                             INSERT INTO catalog.bom_line (tenant_id, bom_id, line_no, component_item_id, qty, uom_id)
+                             SELECT k('A'), b.id, 1, k('I.%s'), 1, k('PCS') FROM b RETURNING id::text$q$;
+BEGIN
+  IF to_regnamespace('t94') IS NULL THEN RETURN; END IF;
+  v := public.c125_race($q$UPDATE catalog.item_variant SET consignment_policy = 'consigned_only' WHERE id = k('V.RF1') RETURNING code$q$, format(b, 21, 'RF1'),
+                        'T125 RA-13 consigned-only, then a BOM line');
+  PERFORM public.c_ok(v ~ 'HK_INV_CONSIGN_BOM', 'T125 RA-13 a variant that just became consigned-only is no component: ' || coalesce(v, '-'));
+  v := public.c125_race(format(b, 22, 'RF3'), $q$UPDATE catalog.item_variant SET consignment_policy = 'consigned_only' WHERE id = k('V.RF3') RETURNING code$q$,
+                        'T125 RA-13 a BOM line, then consigned-only');
+  PERFORM public.c_ok(v ~ 'HK_INV_CONSIGN_BOM', 'T125 RA-13 a component that was just added is not made consigned-only: ' || coalesce(v, '-'));
+END $$;
+-- RA-12: بستن قرارداد خروجی ↔ انتقال کالا به انبار امانت‌گیر
+DO $$
+DECLARE v text;
+BEGIN
+  IF to_regnamespace('t94') IS NULL THEN RETURN; END IF;
+  v := public.c125_race($q$UPDATE inventory.consignment_agreement SET status = 'closed', closed_at = now() WHERE id = k('ARW') RETURNING code$q$,
+                        $q$SELECT c117_transfer('{"sku":"RX","qty":1,"from":"W7","to":"WE2","date":"2026-08-22"}')::text$q$, 'T125 RA-12 close, then transfer');
+  PERFORM public.c_ok(v ~ 'HK_INV_CONSIGN_WAREHOUSE', 'T125 RA-12 no goods land in the warehouse of an agreement that just closed: ' || coalesce(v, '-'));
+END $$;
+-- RA-06: دو سند پیداشدن هم‌زمان یک کسری (در دو انبار، پس قفل ماندهٔ انبار آن‌ها را سریال نمی‌کند)
+DO $$
+DECLARE v text;
+BEGIN
+  IF to_regnamespace('t94') IS NULL THEN RETURN; END IF;
+  v := public.c125_race($q$SELECT c117_doc('ARV', 'adjustment', '2026-08-22', '[{"sku":"RF4","qty":1,"dir":"in"}]')::text$q$,
+                        $q$SELECT c117_doc('ARV', 'adjustment', '2026-08-22', '[{"sku":"RF4","qty":1,"dir":"in"}]', jsonb_build_object('wh', k('W1')))::text$q$,
+                        'T125 RA-06 two recoveries of one shortage');
+  PERFORM public.c_ok(v ~ 'HK_INV_CONSIGN_SHRINKAGE|HK_INV_CONSIGN_DOC_ENTRY', 'T125 RA-06 one shortage is recovered once: ' || coalesce(v, '-'));
+END $$;
+-- RA-05: دو برگشت آخر که همدیگر را ندیده‌اند (دو انبار): هر کدام سهم «باقیمانده» را برداشته است؛ دومی رد می‌شود و سرویس دوباره حساب می‌کند
+DO $$
+DECLARE v text; r uuid;
+BEGIN
+  IF to_regnamespace('t94') IS NULL THEN RETURN; END IF;
+  PERFORM public.c_ctx('A');
+  PERFORM public.c117_sale('2026-08-20', '[{"sku":"RC","qty":3,"price":10003,"ag":"ARG","key":"CS.RJ.L","alloc":[{"ag":"ARG","qty":3}]}]');
+  PERFORM public.c117_return('2026-08-21', 'CS.RJ.L', '[{"ag":"ARG","qty":1}]');
+END $$;
+DO $$
+DECLARE v text; r uuid;
+BEGIN
+  IF to_regnamespace('t94') IS NULL THEN RETURN; END IF;
+  PERFORM public.c_ctx('A');
+  PERFORM public.c115_open('r1');
+  SELECT x.v INTO r FROM t94.dblink('r1', $q$SELECT cs_sale(jsonb_build_object('kind','return','date','2026-08-22','wh',k('W7'),'hold',true,
+              'original',(SELECT invoice_id FROM sales.invoice_line WHERE id = k('CS.RJ.L')),
+              'lines',jsonb_build_array(jsonb_build_object('sku','RC','qty',1,'price',10003,'orig',k('CS.RJ.L'),'ag','ARG','alloc','[{"ag":"ARG","qty":1}]'::jsonb))))$q$) AS x(v uuid);
+  PERFORM public.c117_return('2026-08-22', 'CS.RJ.L', '[{"ag":"ARG","qty":1}]', jsonb_build_object('wh', public.k('W1')));
+  PERFORM set_config('hk.t125_ret', r::text, false);
+END $$;
+DO $$
+DECLARE v text;
+BEGIN
+  IF to_regnamespace('t94') IS NULL THEN RETURN; END IF;
+  PERFORM t94.dblink_send_query('r1', format($q$SELECT 'ok' FROM (SELECT cs_sale_post(%L), c117_now()) x$q$, current_setting('hk.t125_ret')));
+  v := public.c115_finish('r1');
+  PERFORM public.c_ok(v ~ 'HK_SALES_CONSIGN_RETURN.*commission left', 'T125 RA-05 the last of two concurrent returns leaves no commission behind: ' || coalesce(v, '-'));
+  PERFORM t94.dblink_exec('r1', 'ROLLBACK');
+  PERFORM t94.dblink_disconnect('r1');
+  PERFORM public.c_ctx('A');
+  PERFORM public.c117_return('2026-08-22', 'CS.RJ.L', '[{"ag":"ARG","qty":1}]');
+  PERFORM public.c_ok((SELECT sum(e.commission_base) = 0 FROM inventory.consignment_entry e JOIN sales.invoice_line l ON l.id = e.source_line_id
+                        WHERE public.k('CS.RJ.L') IN (l.id, l.original_line_id)), 'T125 RA-05 the retried return brings the commission to zero');
+END $$;
+
+-- ---------- T126 (RB-10؛ ۰۸ §۵-۴): مهاجرت کالای خودمان نزد امانت‌گیر — افتتاحیه در انبار خودمان و انتقال در همان تاریخ ----------
+DO $$
+DECLARE op uuid := uuidv7(); tr uuid := uuidv7(); ol uuid; tl uuid; n uuid; o uuid; m uuid; v uuid;
+BEGIN
+  PERFORM c_ctx('A');
+  PERFORM c117_sku('MG1', 'none'); PERFORM c117_wh('WM0'); PERFORM c117_wh('WM1', 'RE1');
+  -- انبار امانت‌گیر و قرارداد خروجی را T04b می‌سازد؛ T12: ۴ عدد در انبار خودمان و ۶ عدد نزد امانت‌گیر، هر کدام ۵۰۰٬۰۰۰
+  PERFORM c117_ag('AGMG', '{"party":"RE1","wh":"WM1","lines":[{"sku":"MG1","cost":700000}]}');
+  PERFORM c_err($q$SELECT c_mv('CA','WM1','MG1','opening',6,'2026-03-21','{"value":3000000,"origin":"migration"}')$q$, 'HK_INV_CONSIGNEE_KIND',
+                'T126 RB-10 no opening goes straight into a consignee warehouse');
+  -- (۱) سند افتتاحیه، بی سند حسابداری: جمع هر دو ردیف T12 در انبار خودمان
+  INSERT INTO inventory.stock_doc (tenant_id, id, company_id, branch_id, doc_type, doc_date, warehouse_id, amount_unit, origin)
+  VALUES (k('A'), op, k('CA'), k('BA'), 'opening', '2026-03-21', k('WM0'), 'IRR', 'migration');
+  INSERT INTO inventory.stock_doc_line (tenant_id, id, doc_id, line_no, item_id, variant_id, uom_id, qty, qty_base, direction, input_value)
+  VALUES (k('A'), uuidv7(), op, 1, k('I.MG1'), k('V.MG1'), k('PCS'), 10, 10, 'in', 5000000) RETURNING id INTO ol;
+  PERFORM c_mv('CA','WM0','MG1','opening',10,'2026-03-21', jsonb_build_object('value', 5000000, 'origin', 'migration', 'doc', op, 'line', ol,
+                                                                              'doc_type', 'inventory.opening'));
+  n := c_num(k('CA'), 'inventory.opening', op);
+  UPDATE inventory.stock_doc SET status = 'posted', posted_at = now(), number_issued_id = n, doc_no = c_no(n), gl_status = 'not_required' WHERE id = op;
+  PERFORM c117_now();
+  -- (۲) انتقال یک‌مرحله‌ای همان تاریخ به انبار امانت‌گیر، با سند حسابداری ۱۴۰۳ در برابر ۱۴۰۱
+  INSERT INTO inventory.stock_doc (tenant_id, id, company_id, branch_id, doc_type, doc_date, warehouse_id, to_warehouse_id, origin)
+  VALUES (k('A'), tr, k('CA'), k('BA'), 'transfer', '2026-03-21', k('WM0'), k('WM1'), 'migration');
+  INSERT INTO inventory.stock_doc_line (tenant_id, id, doc_id, line_no, item_id, variant_id, uom_id, qty, qty_base, direction)
+  VALUES (k('A'), uuidv7(), tr, 1, k('I.MG1'), k('V.MG1'), k('PCS'), 6, 6, 'out') RETURNING id INTO tl;
+  o := c_mv('CA','WM0','MG1','transfer_out',-6,'2026-03-21', jsonb_build_object('doc', tr, 'line', tl, 'doc_type', 'inventory.transfer', 'origin', 'migration'));
+  m := c_mv('CA','WM1','MG1','transfer_in',6,'2026-03-21', jsonb_build_object('rule', 'source', 'src', o, 'doc', tr, 'line', tl,
+                                                                             'doc_type', 'inventory.transfer', 'origin', 'migration'));
+  n := c_num(k('CA'), 'inventory.transfer', tr);
+  PERFORM c_err(format($q$UPDATE inventory.stock_doc SET status = 'posted', posted_at = now(), number_issued_id = %L, doc_no = 'T', gl_status = 'not_required'
+                           WHERE id = %L$q$, n, tr), 'HK_COMMERCE_STOCK_GL_MISSING',
+                'T126 RB-10 the transfer moves value to the consigned-out account, so it has a journal even in a migration');
+  UPDATE inventory.stock_doc SET status = 'posted', posted_at = now(), number_issued_id = n, doc_no = c_no(n), gl_status = 'posted',
+         gl_journal_id = c_stock_jr(k('CA'), '2026-03-21', 'inventory.transfer', tr, ARRAY[tr]) WHERE id = tr;
+  PERFORM c117_now();
+  PERFORM c_ok((SELECT s.qty = 4 FROM inventory.stock_balance s WHERE s.warehouse_id = k('WM0') AND s.variant_id = k('V.MG1'))
+               AND (SELECT s.qty = 6 FROM inventory.stock_balance s WHERE s.warehouse_id = k('WM1') AND s.variant_id = k('V.MG1')),
+               'T126 RB-10 opening in our own warehouse plus a transfer on the cutover date gives both balances');
+  PERFORM c_ok(c_mval(m) = 3000000
+               AND (SELECT sum(l.debit_base - l.credit_base) = 3000000 FROM ledger.journal_line l WHERE l.journal_id = (SELECT gl_journal_id FROM inventory.stock_doc WHERE id = tr)
+                      AND l.account_id = (SELECT asset_account_id FROM inventory.stock_move WHERE id = m)),
+               'T126 RB-10 the goods at the consignee keep their cost, on the consigned-out account');
+  -- ابطال کار مهاجرت: اول انتقال، سپس افتتاحیه
+  PERFORM c_err(format($q$SELECT c_mv('CA','WM0','MG1','opening',-10,'2026-03-21', jsonb_build_object('rev', (SELECT id FROM inventory.stock_move WHERE source_doc_id = %L)))$q$, op),
+                'HK_INV_NEGATIVE_STOCK', 'T126 RB-10 the opening is not undone while the consignee still holds its goods');
+END $$;
+
+-- ---------- T127 (RA-10، RB-07، RA-05، RA-14؛ INV-CSG-22..24): راستی‌آزمایی کامل پس از همهٔ آزمون‌ها، و گرفتن هر خرابی یک بستهٔ درون‌ریزی ----------
+DO $$
+DECLARE v text;
+BEGIN
+  PERFORM public.c_ctx('A');
+  SELECT string_agg(problem || ' ' || coalesce(detail, ''), '; ') INTO v FROM inventory.consignment_verify_all(public.k('CA'));
+  PERFORM public.c_ok(v IS NULL, 'T127 moves, entries, settlements and the ledger reconcile after the whole suite: ' || coalesce(v, '-'));
+END $$;
+-- هر خرابی با تریگرهای خاموش (session_replication_role = replica، مثل درون‌ریزی) ساخته، سنجیده و برگردانده می‌شود
+CREATE OR REPLACE FUNCTION public.c127_probe(p_sql text, p_expected text, p_label text) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE v text; n integer;
+BEGIN
+  BEGIN
+    SET LOCAL session_replication_role = replica;
+    EXECUTE p_sql;
+    GET DIAGNOSTICS n = ROW_COUNT;
+    SET LOCAL session_replication_role = origin;
+    SELECT string_agg(DISTINCT problem, ',' ORDER BY problem) INTO v FROM inventory.consignment_verify_all(public.k('CA'));
+    RAISE EXCEPTION 'T127_PROBE_ROLLBACK';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 'T127_PROBE_ROLLBACK' THEN RAISE; END IF;
+  END;
+  PERFORM public.c_ok(n = 1, p_label || ' — the probe changes one row: ' || coalesce(n, -1));
+  PERFORM public.c_ok(v = p_expected, p_label || ' — found: ' || coalesce(v, '-'));
+END $$;
+DO $$
+BEGIN
+  PERFORM public.c_ctx('A');
+  PERFORM public.c127_probe($q$UPDATE inventory.stock_move SET move_date = move_date - 1 WHERE id = (SELECT m.id FROM inventory.stock_move m
+                                 WHERE m.consignment_agreement_id = k('ART') AND m.move_kind = 'consign_receipt')$q$,
+                            'consigned_move_undocumented', 'T127 RA-10 a move that does not match its document');
+  PERFORM public.c127_probe($q$DELETE FROM inventory.consignment_entry WHERE id = (SELECT e.id FROM inventory.consignment_entry e
+                                 WHERE e.agreement_id = k('ART') AND e.entry_kind = 'sale' ORDER BY e.id DESC LIMIT 1)$q$,
+                            'accrued_unreconciled,consigned_move_without_entry', 'T127 RB-07 a sale whose liability entry is missing');
+  PERFORM public.c127_probe($q$DELETE FROM inventory.consignment_entry WHERE agreement_id = k('ARV') AND entry_kind = 'shrinkage' AND qty_base > 0$q$,
+                            'accrued_unreconciled,consigned_move_without_entry,shrinkage_unbalanced', 'T127 RB-07 a shortage whose liability entry is missing');
+  PERFORM public.c127_probe($q$UPDATE inventory.consignment_entry SET liability_base = liability_base + 1 WHERE id = (SELECT e.id FROM inventory.consignment_entry e
+                                 WHERE e.agreement_id = k('ART') AND e.entry_kind = 'sale' ORDER BY e.id DESC LIMIT 1)$q$,
+                            'accrued_unreconciled,entry_amount_mismatch', 'T127 RB-07 a sale entry with another amount');
+  PERFORM public.c127_probe($q$UPDATE inventory.consignment_entry SET commission_base = commission_base + 1 WHERE id = (SELECT e.id FROM inventory.consignment_entry e
+                                 WHERE e.agreement_id = k('ARG') AND e.entry_kind = 'sale_return' ORDER BY e.id DESC LIMIT 1)$q$,
+                            'agency_clearing_unreconciled,entry_amount_mismatch', 'T127 RA-05 a return entry with another commission');
+  PERFORM public.c127_probe($q$UPDATE inventory.consignment_entry SET liability_base = liability_base + 1
+                                WHERE agreement_id = k('ARV') AND entry_kind = 'shrinkage' AND qty_base > 0$q$,
+                            'accrued_unreconciled,entry_amount_mismatch,shrinkage_unbalanced', 'T127 RA-06 a shortage entry with another amount');
+  PERFORM public.c127_probe($q$UPDATE inventory.consignment_entry SET liability_base = liability_base + 1 WHERE id = (SELECT e.id FROM inventory.consignment_entry e
+                                 WHERE e.agreement_id = k('ARV') AND e.entry_kind = 'shrinkage' AND e.qty_base < 0 ORDER BY e.id LIMIT 1)$q$,
+                            'accrued_unreconciled,shrinkage_unbalanced', 'T127 RA-06 a recovery that does not mirror its shortage');
+  PERFORM public.c127_probe($q$UPDATE ledger.journal_line SET credit_base = credit_base + 1 WHERE (journal_id, line_no) = (SELECT l.journal_id, l.line_no FROM ledger.v_journal_line l
+                                 WHERE l.company_id = k('CA') AND l.posting_key = 'inventory.consignment_accrued' AND l.credit_base > 0 AND l.status <> 'voided' LIMIT 1)$q$,
+                            'accrued_unreconciled', 'T127 RB-07 a ledger balance of the accrued liability that no entry explains');
+  PERFORM public.c127_probe($q$UPDATE ledger.journal_line SET credit_base = credit_base + 1 WHERE (journal_id, line_no) = (SELECT l.journal_id, l.line_no FROM ledger.v_journal_line l
+                                 WHERE l.company_id = k('CA') AND l.posting_key = 'sales.consignment_agency_clearing' AND l.credit_base > 0 AND l.status <> 'voided' LIMIT 1)$q$,
+                            'agency_clearing_unreconciled', 'T127 RB-07 a ledger balance of the consignor clearing that no entry explains');
+  PERFORM public.c127_probe($q$UPDATE ledger.journal_line SET debit_base = debit_base + 1 WHERE (journal_id, line_no) = (SELECT l.journal_id, l.line_no FROM ledger.v_journal_line l
+                                 WHERE l.company_id = k('CA') AND l.posting_key = 'inventory.consigned_in_memo' AND l.debit_base > 0 AND l.status <> 'voided' LIMIT 1)$q$,
+                            'memo_unreconciled', 'T127 RB-07 a memorandum balance that no stock explains');
+  PERFORM public.c127_probe($q$UPDATE inventory.stock_move SET memo_value = memo_value + 1 WHERE id = (SELECT m.id FROM inventory.stock_move m
+                                 WHERE m.consignment_agreement_id = k('ARI') ORDER BY m.posting_seq DESC LIMIT 1)$q$,
+                            'memo_unreconciled,memo_value_mismatch', 'T127 RA-14 a memorandum value outside the rounding rule');
+  PERFORM public.c127_probe($q$UPDATE inventory.consignment_entry SET sale_tax_base = sale_tax_base + 1 WHERE id = (SELECT e.id FROM inventory.consignment_entry e
+                                 WHERE e.company_id = k('CA') AND e.reversal_of_entry_id IS NOT NULL AND e.entry_kind = 'sale' LIMIT 1)$q$,
+                            'reversal_not_mirrored', 'T127 a reversal entry mirrors the tax of the sale too');
+  PERFORM public.c127_probe($q$INSERT INTO sales.consignment_fee_entry (tenant_id, invoice_id, invoice_line_id, entry_id)
+                               SELECT f.tenant_id, x.invoice_id, x.invoice_line_id, f.entry_id
+                                 FROM (SELECT f0.* FROM sales.consignment_fee_entry f0 JOIN inventory.consignment_entry e ON e.id = f0.entry_id
+                                        WHERE sales.is_current_version(f0.invoice_id) AND e.agreement_id = k('ARN') LIMIT 1) f,
+                                      (SELECT f0.* FROM sales.consignment_fee_entry f0 JOIN inventory.consignment_entry e ON e.id = f0.entry_id
+                                        WHERE sales.is_current_version(f0.invoice_id) AND e.agreement_id = k('ARG') LIMIT 1) x$q$,
+                            'commission_billed_twice', 'T127 RA-05 an entry billed by two live fee invoices');
+  PERFORM public.c127_probe($q$UPDATE inventory.stock_balance SET qty = -1 WHERE id = (SELECT b.id FROM inventory.stock_balance b
+                                 WHERE b.consignment_agreement_id = k('ARV') ORDER BY b.id LIMIT 1)$q$,
+                            'consigned_balance_negative', 'T127 a negative consigned balance that no offline sale explains');
+  PERFORM public.c127_probe($q$INSERT INTO inventory.valuation_layer (tenant_id, company_id, pool_id, move_id, layer_kind, is_derived, reason, value, cost_status, gl_date)
+                               SELECT m.tenant_id, m.company_id, (SELECT p.id FROM inventory.cost_pool p WHERE p.company_id = m.company_id ORDER BY p.id LIMIT 1), m.id,
+                                      'initial', false, 'move', 1, 'known', m.move_date
+                                 FROM inventory.stock_move m WHERE m.consignment_agreement_id = k('ART') AND m.move_kind = 'consign_receipt'
+                                ORDER BY m.posting_seq LIMIT 1$q$,
+                            'consigned_move_valued', 'T127 a consigned move never carries a value');
+  PERFORM public.c127_probe($q$INSERT INTO inventory.consignment_agreement_line (tenant_id, agreement_id, item_id, variant_id, effective_from, pricing_basis, agreed_unit_cost)
+                               VALUES (k('A'), k('ART'), k('I.RC'), k('V.RC'), DATE '2026-03-21', 'agreed_cost', 1)$q$,
+                            'agency_variant_shared', 'T127 a consigned-only item of an agency agreement belongs to one live agreement');
 END $$;
 
 -- ---------- T116 (بازماندهٔ جهش mutation:commerce): پیوند سند مؤدیان با جدول خُرد tax.invoice (فقط زنجیرهٔ مستقل؛ پایگاه یکپارچه را 99 C7 می‌سنجد) ----------

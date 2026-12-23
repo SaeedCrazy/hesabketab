@@ -63,7 +63,7 @@ $$;
 -- نام اپراتور قابل نمایش و بدون نویسهٔ مبهم (کنترل، tab، فاصله‌های یونیکد غیر ASCII، bidi، zero-width به‌جز ZWNJ)
 CREATE OR REPLACE FUNCTION assistant.is_clean_operator(p text) RETURNS boolean
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
-  SELECT p !~ '[\u0001-\u001F\u007F-   -​‍-‏ -  -⁯　﻿]'
+  SELECT p !~ '[\u0001-\u001F\u007F-\u00A0\u1680\u2000-\u200B\u200D-\u200F\u2028-\u202F\u205F-\u206F\u3000\uFEFF]'
 $$;
 
 -- اثرانگشت مقصد داده، نسخهٔ hkllm2 (RV-AST-16): اپراتور + میزبان + محل داده + مدل.
@@ -82,7 +82,7 @@ $$;
 -- عمداً نرمال‌سازی fa-norm-v1 نیست: پاسخ همان رشتهٔ stream‌شده است (فاصله، ارقام و تورفتگی Markdown دست نمی‌خورند).
 CREATE OR REPLACE FUNCTION assistant.is_safe_text(p text) RETURNS boolean
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
-  SELECT p !~ '[\u0001-\u0008\u000B\u000C\u000E-\u001F\u007F​‍⁠‪-‮⁦-⁩﻿]'
+  SELECT p !~ '[\u0001-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B\u200D\u2060\u202A-\u202E\u2066-\u2069\uFEFF]'
 $$;
 
 -- تبدیل متن به واحد مبلغ برای ستون‌های تولیدی (ورودی enum در PostgreSQL STABLE است؛ برچسب‌های این enum ثابت‌اند)

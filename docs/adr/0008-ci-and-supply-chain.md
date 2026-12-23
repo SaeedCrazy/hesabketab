@@ -34,7 +34,7 @@
   | `secrets` | `secrets` | `gitleaks git` (کل تاریخچه) و `gitleaks dir` روی فایل‌های ردیابی‌شده و نادیده‌گرفته‌نشده |
   | `ci-self` | — | ruff، mypy، pytest روی `deploy/ci`؛ actionlint روی workflowها؛ `bash -n` و shellcheck |
   | `sql-harness` | `db-py` (هارنس) | `run_all.sh` (۷۸ گام) روی snapshot |
-  | `sql-mutation` | `mutation-sql` | `run_all.sh mutation` (core و treasury_pos)؛ فقط با `--mutation` یا نام صریح |
+  | `sql-mutation` | `mutation-sql` | `run_all.sh mutation` (core، treasury_pos و commerce)؛ فقط با `--mutation` یا نام صریح |
   | `lint-py`، `type-py`، `arch-py` | همان‌ها | ruff، mypy --strict، `lint-imports` و `hk lint arch` (DAG §۵-۱) |
   | `test-py` | `unit-py`، `db-py[direct]`، `db-py[pgbouncer]` | pytest بی‌پایگاه موازی با دروازهٔ پوشش `kernel` ≥ ۸۵٪ (ADR 0004 §۱)، سپس آزمون‌های پایگاه‌دار روی PostgreSQL 18 و از راه PgBouncer محلی (R-07) |
   | `lint-fe`، `type-fe`، `unit-fe` | همان‌ها و `golden` | `pnpm -r lint/typecheck/test`؛ برابری تصادفی SQL در `packages/text` روی همان snapshot |
@@ -80,8 +80,8 @@
   نمی‌شود:** uv و pnpm مثل ابزار باینری با sha256 قفل از `install-tools.sh` می‌آیند (نه `pipx` و `npm -g`)، و مخزن
   apt.postgresql.org فقط با اثر انگشت کامل کلید `[apt.pgdg]` پذیرفته می‌شود (`tools/ci/install-pgdg.sh`) که PgBouncer را هم با
   نسخهٔ `[runtime]` نصب می‌کند.
-- **nightly:** پروفایل Hypothesis «nightly»، جهش همهٔ بخش‌ها (core و treasury_pos دروازه؛ بقیه گزارشی با
-  `continue-on-error` تا بازمانده‌هایشان تعیین تکلیف شود)، build آفلاین و زنجیرهٔ تأمین با پایگاه OSV تازه.
+- **nightly:** پروفایل Hypothesis «nightly»، جهش همهٔ بخش‌ها (core، treasury_pos و commerce دروازه، همان `MUT_SECTIONS`
+  هارنس؛ بقیه گزارشی با `continue-on-error` تا بازمانده‌هایشان تعیین تکلیف شود)، build آفلاین و زنجیرهٔ تأمین با پایگاه OSV تازه.
 - **پین actionها:** هر `uses:` با SHA کامل commit (`actions/checkout` v4.2.2، `actions/setup-node` v4.4.0،
   `actions/upload-artifact` v4.6.2)؛ `lock_check.py` تگ یا شاخه را رد می‌کند. این بررسی درخت YAML را می‌خواند، نه سطرها
   را: `uses` با نقل‌قول، سبک flow یا anchor، action محلی، `docker://` و هر `image` و `container` (با پیشوند رجیستری
@@ -184,8 +184,9 @@
 ### ۹. ابزار Python خود CI (`deploy/ci/pyproject.toml`)
 
 پروژهٔ uv جدا (`package = false`؛ همان قاعدهٔ پین ADR 0004 و `exclude-newer`): cyclonedx-bom 7.3.0،
-cyclonedx-python-lib 11.7.0 (با اعتبارسنج JSON)، PyYAML؛ dev: pytest، ruff، mypy. ۱۴۸ آزمون (دروازهٔ مجوز، SBOM pnpm،
-تجمیع، waiver، هم‌خوانی قفل با جهش ساختگی، پیکربندی gitleaks، رفتار `run-local.sh` و اسکریپت‌های نصب) در job `ci-self`.
+cyclonedx-python-lib 11.7.0 (با اعتبارسنج JSON)، PyYAML؛ dev: pytest، ruff، mypy. ۱۵۰ آزمون (دروازهٔ مجوز، SBOM pnpm،
+تجمیع، waiver، هم‌خوانی قفل با جهش ساختگی، پیکربندی gitleaks، رفتار `run-local.sh`، اسکریپت‌های نصب، و هم‌خوانی بخش‌های جهش nightly با هارنس) در job
+`ci-self`.
 
 ## پیامدها
 

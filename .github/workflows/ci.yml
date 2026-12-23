@@ -95,7 +95,7 @@ jobs:
           retention-days: 14
 
   sql-mutation:
-    # جهش نگهبان core و treasury_pos (R-QUALITY): job جدا، روی PR و main
+    # جهش نگهبان core، treasury_pos و commerce (R-QUALITY): job جدا، روی PR و main
     if: github.event_name != 'workflow_dispatch' || inputs.mutation
     runs-on: ubuntu-24.04
     timeout-minutes: 90

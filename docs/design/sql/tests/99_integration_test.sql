@@ -219,6 +219,10 @@ BEGIN
     ('migration.template_column', 'کاتالوگ'), ('migration.issue_code', 'کاتالوگ'), ('migration.partition_rule', 'کاتالوگ'),
     ('assistant.data_class', 'کاتالوگ'), ('assistant.purpose', 'کاتالوگ'), ('assistant.proposal_kind', 'کاتالوگ'),
     ('assistant.tool', 'کاتالوگ'), ('assistant.tool_permission', 'کاتالوگ'), ('assistant.prompt_suggestion', 'کاتالوگ');
+  -- فقط در پایگاه ساختهٔ «hk migrate» هست (01:C-14؛ ADR 0003). ردیف شرطی است تا نبودن هر جدول دیگر این فهرست هنوز خطا باشد.
+  INSERT INTO it_nontenant_allow
+  SELECT 'core.alembic_version', 'D-14: جدول نسخهٔ Alembic؛ مالک hk_migrator؛ بی GRANT نقش زمان اجرا'
+   WHERE to_regclass('core.alembic_version') IS NOT NULL;
   SELECT string_agg(c.oid::regclass::text, ', ' ORDER BY 1) INTO v
     FROM pg_class c JOIN public.it_dp_schemas() s ON s.oid = c.relnamespace
    WHERE c.relkind IN ('r','p') AND s.nspname <> 'ref'
@@ -1855,7 +1859,7 @@ BEGIN
                                    'inventory.consignment_agreement.closed','inventory.consignment_agreement.line_changed',
                                    'inventory.consignment_doc.posted','inventory.consignment_doc.cancelled',
                                    'purchase.consignment_settlement.posted','purchase.consignment_settlement.cancelled',
-                                   'sales.consignee_report.posted']),
+                                   'sales.consignee_report.posted','sales.consignee_report.cancelled']),
     ('06 §6 رویدادها', ARRAY['pos.order.line_wasted','pos.terminal.provisioned','pos.terminal.updated']),
     ('07 §5', ARRAY['rules.package.activated','tax.invoice.registered']),
     ('08 §6 رویدادها', ARRAY['migration.job.status_changed','migration.job.committed','migration.job.live','migration.job.rolled_back',

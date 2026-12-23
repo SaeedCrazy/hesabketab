@@ -9,7 +9,7 @@
 # استفاده:
 #   tools/ci/run-local.sh                      همهٔ jobها (بی جهش)؛ SQL روی snapshot از HEAD
 #   tools/ci/run-local.sh backend sql-harness  فقط این jobها یا گروه‌ها
-#   tools/ci/run-local.sh --mutation           به‌اضافهٔ جهش نگهبان (core و treasury_pos)
+#   tools/ci/run-local.sh --mutation           به‌اضافهٔ جهش نگهبان (core، treasury_pos و commerce)
 #   tools/ci/run-local.sh --list               فهرست jobها
 # گزینه‌ها:
 #   --sql-ref REF     snapshot فایل‌های SQL طراحی (و deploy/ci) از این commit (پیش‌فرض HEAD)
@@ -22,7 +22,7 @@
 #   --keep-dbs        پایگاه‌های ساخته‌شده حذف نشوند (اشکال‌زدایی)
 # محیط: PGHOST PGPORT PGUSER PGPASSWORD (پیش‌فرض localhost:5433، postgres)، HK_CI_OUT (پیش‌فرض out/ci)،
 #       HK_CI_TOOLS_DIR (ابزارهای tools/ci/install-tools.sh)، HK_OSV_DB_DIR (پایگاه OSV آفلاین)، MUTATION_JOBS،
-#       HK_MUTATION_SECTIONS (پیش‌فرض «mutation»؛ مثلاً «mutation:commerce mutation:ledger» در nightly).
+#       HK_MUTATION_SECTIONS (پیش‌فرض «mutation»؛ مثلاً «mutation:ledger mutation:compliance»؛ nightly هر بخش را جدا).
 # =====================================================================
 # jobها با نام (job_<name>) غیرمستقیم فراخوانده می‌شوند
 # shellcheck disable=SC2317
@@ -45,7 +45,7 @@ declare -A DESC=(
   [secrets]="gitleaks: git history + working tree (tracked and unignored files)"
   [ci-self]="deploy/ci python (ruff, mypy, pytest), actionlint on workflows, bash -n"
   [sql-harness]="docs/design/sql/run_all.sh (78 steps) on the SQL snapshot"
-  [sql-mutation]="run_all.sh mutation (core + treasury_pos guard mutants)"
+  [sql-mutation]="run_all.sh mutation (core + treasury_pos + commerce guard mutants)"
   [lint-py]="ruff check + ruff format --check (backend)"
   [type-py]="mypy --strict (backend)"
   [arch-py]="lint-imports + hk lint arch (module DAG)"
@@ -238,7 +238,7 @@ job_sql-mutation() {
   need_pg || return 1
   local root; root="$(sql_root)" || return 1
   log "SQL root: $root"
-  # پیش‌فرض: «mutation» = core و treasury_pos (MUT_SECTIONS هارنس)؛ nightly بخش‌های دیگر را با HK_MUTATION_SECTIONS می‌دهد
+  # پیش‌فرض: «mutation» = core، treasury_pos و commerce (MUT_SECTIONS هارنس)؛ nightly بخش‌های دیگر را با HK_MUTATION_SECTIONS می‌دهد
   local -a sections
   read -r -a sections <<< "${HK_MUTATION_SECTIONS:-mutation}"
   (cd "$root" && PREFIX="${DB_PREFIX}mut_" LOG_ROOT="$OUT/harness" MUTATION_JOBS="${MUTATION_JOBS:-4}" \

@@ -49,7 +49,7 @@
     - WebView قدیمی کارتخوان‌های اندرویدی در برابر کمینهٔ مرورگر Tailwind 4 (Chrome 111+). پاسخ: یک build سازگار و کمینهٔ Chromium 88، که با بررسی دستگاه‌های پایلوت نهایی می‌شود (پرسش باز OQ-ARCH-01؛ §۱۱).
     - احتمالاً نتوان گواهی امضای کد Authenticode را با تحریم‌ها تهیه کرد.
     - تمدید گواهی TLS در قطعی اینترنت بین‌الملل.
-    - نسخه‌های پین‌شدهٔ پیش از ۲۰۲۶-۰۶-۰۱ (۱۱ خرداد ۱۴۰۵) که بعداً CVE گرفته‌اند. طبق C-06 (پذیرفته) کف‌ها اکنون PostgreSQL 18.7 و PgBouncer 1.26.1 است و وصلهٔ امنیتی بعدی همیشه اجباری است. منبع اجرایی همهٔ پین‌ها `deploy/versions.lock.toml` است.
+    - نسخه‌های پین‌شدهٔ پیش از ۲۰۲۶-۰۶-۰۱ (۱۱ خرداد ۱۴۰۵) که بعداً CVE گرفته‌اند. طبق C-06 (پذیرفته) کف‌ها اکنون PostgreSQL 18.7 و PgBouncer 1.26.2 است و وصلهٔ امنیتی بعدی همیشه اجباری است. منبع اجرایی همهٔ پین‌ها `deploy/versions.lock.toml` است.
 12. این سند **۳۵ تصمیم** (D-01 تا D-35) و **۶۷ ناوردا** (INV-ARCH، INV-API، INV-OPS، INV-SEC، INV-FE، INV-DEV، INV-EDGE) دارد. هر ناوردا محل اجرا و آزمون نام‌دار دارد. بخش ۹-۹ نگاشت OWASP ASVS 5.0.0 را دروازهٔ انتشار می‌کند.
 
 ---
@@ -436,7 +436,7 @@
 - **تصمیم:**
   - Python: `Decimal` با دامنهٔ `core.amount`.
   - JSON: رشته با الگوی `^-?\d{1,20}(\.\d{1,4})?$`.
-  - TypeScript: نوع برنددار `Amount` روی `decimal.js`. قاعدهٔ lint عملگر حسابی روی `Amount` را ممنوع می‌کند.
+  - TypeScript: نوع برنددار `Amount` (رشتهٔ دهدهی، محاسبه با BigInt؛ ADR 0007 §۳). قاعدهٔ lint عملگر حسابی روی `Amount` را ممنوع می‌کند.
   - هر ورودی مبلغ واحد صریح دارد (`IRR`، `IRT` یا `IRR_NEW`).
   - محاسبهٔ صندوق آفلاین و سرور با «بردارهای طلایی» مشترک (`testdata/`) در هر دو زبان آزموده می‌شود.
 - **ردشده:** `number` در JS (ONE CAFE: `Math.round(rial / 10)`)؛ مبلغ عددی در JSON (در JS از ۲^۵۳ به بعد دقت از دست می‌رود).
@@ -447,10 +447,10 @@
   - i18n با vue-i18n 11 (Composition API، پیام‌های ICU) و کلیدهایی به شکل `<module>.<screen>.<element>`.
   - lint متن خام را رد می‌کند.
   - فقط utilityهای منطقی (`ms-*`، `ps-*`، `start-*` و مانند آن) مجازند.
-  - نمایش جلالی با dayjs و jalaliday؛ ذخیره ISO میلادی.
+  - نمایش جلالی با `@hk/jalali` (پیاده‌سازی خودمان؛ ADR 0007 §۳)؛ ذخیره ISO میلادی.
   - ارقام فارسی برای نمایش (قابل‌تنظیم برای هر کاربر). ورودی هر سه نوع رقم را می‌پذیرد.
   - شناسه‌ها، IBAN و شماره‌ها در جزیرهٔ `dir="ltr"` قرار می‌گیرند.
-  - هم‌خوانی `jdatetime` و `jalaliday` برای تک‌تک روزهای ۱۳۰۰ تا ۱۴۹۹ آزموده می‌شود.
+  - هم‌خوانی `jdatetime` و `@hk/jalali` برای تک‌تک روزهای ۱۳۰۰ تا ۱۴۹۹ آزموده می‌شود.
 - **مرجع:** [۰۲ §۴.۷](../research/02-migration-enterprise-and-generic.md#۴۷-کاراکتر-رقم-تاریخ-و-واحد-پول)
 
 ### D-31 — Rust تنها زبان بومی
@@ -512,7 +512,7 @@
 - تاریخ‌ها از PyPI، npm، crates.io، proxy.golang.org، Docker Hub، ftp.postgresql.org، pgbouncer.org، pgbackrest.org، nodejs.org، static.rust-lang.org و codeberg.org در ۲۰۲۶-۱۱-۱۷ خوانده شده‌اند.
 - استثناهای آگاهانه (نسخهٔ قدیمی‌تر برای پایداری) علامت ◆ دارند.
 - منبع اجرایی این جدول فایل‌های `backend/uv.lock`، `frontend/pnpm-lock.yaml`، `Cargo.lock`، `gradle/verification-metadata.xml` و `deploy/versions.lock.toml` است.
-- **نسخهٔ جدیدترِ وصلهٔ امنیتی همیشه مجاز و اجباری است** (بخش ۱۳، بند C-06).
+- **نسخهٔ جدیدترِ وصلهٔ امنیتی همیشه مجاز و اجباری است** (بخش ۱۳، بند C-06). ردیف‌هایی که یادداشت «وصلهٔ C-06» دارند در فاز ۰ بالا رفته‌اند (آخرین بار ۲ دی ۱۴۰۵؛ دلیل هر کدام: [ADR 0004](../adr/0004-toolchain-and-dev-infra.md) و [ADR 0007](../adr/0007-frontend-workspace.md)). هر جا این جدول با `deploy/versions.lock.toml` نخواند، فایل قفل مقدم است.
 
 #### Backend (Python)
 
@@ -520,7 +520,7 @@
 |---|---|---|---|---|
 | Python (CPython) | 3.13.13 | 2026-04-07 | PSF-2.0 | ایمیج پایه `python:3.13.13-slim-trixie` با digest پین‌شده |
 | FastAPI | 0.136.3 | 2026-05-23 | MIT | Starlette از lock |
-| Pydantic / pydantic-settings | 2.13.4 / 2.14.1 | 2026-05 | MIT | |
+| Pydantic / pydantic-settings | 2.13.4 / 2.14.2 | — | MIT | pydantic-settings: وصلهٔ C-06 (از 2.14.1) |
 | SQLAlchemy (async) | 2.0.50 | 2026-05-24 | MIT | |
 | psycopg[binary,pool] / psycopg-pool | 3.3.4 / 3.3.1 | 2026-05-01 | LGPL-3.0-only | استثنای مجوز ثبت‌شده (۵-۱۵-۳) |
 | Alembic | 1.18.4 | 2026-02-10 | MIT | |
@@ -550,17 +550,17 @@
 |---|---|---|---|---|
 | Node.js (فقط بیلد) | 24.16.0 LTS | 2026-05-21 | MIT | |
 | pnpm | 10.34.1 ◆ | 2026-05-27 | MIT | pnpm 11.0 در 2026-04-28 آمد و هنوز جا نیفتاده است |
-| Vue | 3.5.35 | 2026-05-27 | MIT | |
+| Vue | 3.5.42 | — | MIT | وصلهٔ C-06 (از 3.5.35) |
 | vue-router | 4.6.4 ◆ | 2025-12-11 | MIT | 5.x از 2026-01 آمده؛ هم‌خوان با کد ONE CAFE |
 | Pinia | 3.0.4 | 2025-11-05 | MIT | 4.0 پس از مهلت منتشر شد |
-| Vite / @vitejs/plugin-vue / @vitejs/plugin-legacy | 8.0.14 / 6.0.7 / 8.0.2 | 2026-05 | MIT | Vite 8 با Rolldown، هم‌خوان با `rolldownOptions` در ONE CAFE |
+| Vite / @vitejs/plugin-vue / @vitejs/plugin-legacy | 8.1.7 / 6.0.7 / 8.0.2 | — | MIT | Vite 8 با Rolldown، هم‌خوان با `rolldownOptions` در ONE CAFE؛ Vite: وصلهٔ C-06 (از 8.0.14) |
 | Tailwind CSS / @tailwindcss/vite | 4.3.0 | 2026-05-08 | MIT | |
 | lightningcss / @csstools/postcss-cascade-layers | 1.32.0 / 6.0.0 | | MPL-2.0 / MIT-0 | فقط بیلد ردهٔ B |
 | TypeScript | 5.9.3 ◆ | 2025-09-30 | Apache-2.0 | 6.0 نسخهٔ گذار است؛ ارتقا در v2 |
 | vue-tsc | 3.3.3 | 2026-05-30 | MIT | |
-| vue-i18n | 11.4.4 | 2026-05-18 | MIT | |
-| dayjs / jalaliday | 1.11.21 / 3.1.1 | | MIT | |
-| decimal.js | 10.6.0 | 2025-07-06 | MIT | |
+| vue-i18n | 11.4.22 | — | MIT | وصلهٔ C-06 (از 11.4.4) |
+| dayjs / jalaliday | 1.11.21 / 3.1.1 | | MIT | به کار نرفتند: `@hk/jalali` الگوریتم خودش را دارد، چون jalaliday در ۲٬۹۴۰ روز یک روز خطا داشت ([ADR 0007](../adr/0007-frontend-workspace.md) §۳) |
+| decimal.js | 10.6.0 | 2025-07-06 | MIT | به کار نرفت: `@hk/money` روی BigInt است ([ADR 0007](../adr/0007-frontend-workspace.md) §۳) |
 | @tanstack/vue-query / vue-table / vue-virtual | 5.100.14 / 8.21.3 / 3.13.26 | | MIT | |
 | @vueuse/core | 14.3.0 | 2026-05-01 | MIT | |
 | echarts / vue-echarts | 6.1.0 / 8.0.1 | | Apache-2.0 / MIT | |
@@ -571,7 +571,7 @@
 | @noble/curves | 2.2.0 | 2026-04-12 | MIT | راستی‌آزمایی امضا در کلاینت |
 | @sentry/vue (به سمت GlitchTip) | 10.55.0 | 2026-05-28 | MIT | |
 | Vazirmatn (فایل‌های woff2 پروژهٔ ONE CAFE) | 33.0.3 | 2022-06-22 | OFL-1.1 | فقط ۴ وزن: 400، 500، 700 و 800 |
-| vitest / @vitest/coverage-v8 / @vue/test-utils / happy-dom / fast-check | 4.1.7 / 4.1.7 / 2.4.10 / 20.9.0 / 4.8.0 | | MIT | |
+| vitest / @vitest/coverage-v8 / @vue/test-utils / happy-dom / fast-check | 4.1.12 / 4.1.12 / 2.4.10 / 21.0.4 / 4.8.0 | | MIT | vitest، coverage-v8 و happy-dom: وصلهٔ C-06 |
 | @playwright/test / @axe-core/playwright | 1.60.0 / 4.11.3 | | Apache-2.0 / MPL-2.0 | مرورگرهای Playwright از خزانهٔ ابزار (`PLAYWRIGHT_DOWNLOAD_HOST`) |
 | eslint / eslint-plugin-vue / typescript-eslint / @intlify/eslint-plugin-vue-i18n / prettier | 10.4.1 / 10.9.1 / 8.60.0 / 4.5.0 / 3.8.3 | | MIT | |
 | size-limit / @lhci/cli / @cyclonedx/cyclonedx-npm / license-checker-rseidelsohn | 12.1.0 / 0.15.1 / 4.2.1 / 5.0.1 | | MIT/Apache/Apache/BSD-3 | |
@@ -596,7 +596,7 @@
 | جزء | نسخه | انتشار | مجوز | محل |
 |---|---|---|---|---|
 | PostgreSQL | 18.7 (کف؛ وصلهٔ امنیتی C-06) | پس از 2026-06 | PostgreSQL | همه |
-| PgBouncer | 1.26.1 (کف؛ 1.25.2 به‌خاطر CVE کنار گذاشته شد، C-06) | 2026-10 | ISC | SaaS |
+| PgBouncer | 1.26.2 (کف؛ 1.25.2 و 1.26.1 به‌خاطر CVE کنار گذاشته شدند، C-06) | 2026-12-15 | ISC | SaaS |
 | pgBackRest | 2.58.0 | 2026-01-19 | MIT | SaaS و On-prem لینوکس |
 | Patroni / etcd | 4.1.3 / 3.6.11 | 2026-05 | MIT / Apache-2.0 | SaaS |
 | Valkey | 8.1.7 | 2026-05-06 | BSD-3 | SaaS (On-prem اختیاری) |
@@ -1465,7 +1465,7 @@ reaper (کار سیستمی ops.reap_leases هر ۳۰ ثانیه، core.job_reap
 | subscriber | `uplink` | write | `read_only`، `suspended`، `exporting` | مصرف و سلامتِ رویدادهای commitشده باید به صفحهٔ کنترل برسد، از جمله برای تسویهٔ بدهی. فقط `core.outbox_delivery` را می‌نویسد که صادر نمی‌شود |
 | subscriber | `core.webhooks`، `platform_link.audit_anchor`، `core.authz.cache_invalidate` | write | `read_only`، `suspended` | تحویل رویدادهای commitشدهٔ پیش از تعلیق |
 | route | `core.export.request`، `core.billing.portal_claim` | write | `read_only`، `suspended` | درخواست صدور و ورود به پرتال پرداخت اشتراک |
-| route | `core.impersonation.start` | write | `read_only`، `suspended` | پشتیبانی با رضایت فعال مالک به مستأجر بدهکار یا معلق کمک می‌کند (پرداخت، صدور، عیب‌یابی). تراکنش همین مسیر فقط نشست، ممیزی و رویداد را می‌نویسد؛ درخواست‌های بعدی نشست مسیرهای عادی‌اند و حصار نوشتنشان را رد می‌کند (تصمیم آشتی نهایی؛ ۰۲ §۱۱؛ آزمون `T30 impersonation start …`) |
+| route | `core.impersonation.start` | write | `read_only`، `suspended` | پشتیبانی با رضایت فعال مالک و فقط در نشست فقط‌خواندنی به مستأجر بدهکار یا معلق کمک می‌کند (راهنمایی پرداخت، عیب‌یابی)؛ نه سندی صادر یا ثبت می‌کند و نه داده‌ای خروجی می‌گیرد؛ هر ورود در ممیزی ثبت و به مشتری نشان داده می‌شود؛ هرگز برای مستأجر `exporting` (D4-2). تراکنش همین مسیر فقط نشست، ممیزی و رویداد را می‌نویسد؛ درخواست‌های بعدی نشست مسیرهای عادی‌اند و حصار نوشتنشان را رد می‌کند (تصمیم آشتی نهایی؛ ۰۲ §۱۱؛ آزمون `T30 impersonation start …`) |
 | job | `reports.%.export`، `ledger.report.%` | read | `read_only`، `suspended` | گزارش و خروجی Excel یا PDF؛ مستأجر بدهکار هم باید بتواند داده‌اش را ببیند |
 
 - مسیر `POST /api/v1/pos/sync/push` و کار `pos.command.process` در `exporting` و `archived` مجاز **نیستند**: پاسخ `423 core.tenant.read_only` است و دستگاه فرمان را نگه می‌دارد (فرمان فقط پس از ack ابر پاک می‌شود؛ INV-DEV-04). پس هیچ فروش امضاشده‌ای از بین نمی‌رود.
@@ -2067,7 +2067,7 @@ licenses = ["AGPL-3.0-only", "AGPL-3.0-or-later", "GPL-3.0-or-later"]
 | | `unit-fe` | `vitest run --coverage` (fast-check) | پوشش ≥ ۸۰٪ در `packages/*` |
 | | `golden` | اجرای `testdata/**` در pytest و vitest | هر اختلاف |
 | | `rust-test` | `cargo test` | |
-| db | `db-py[direct]` و `db-py[pgbouncer]` | سرویس‌های `postgres:18.7` و `pgbouncer:1.26.1` از Harbor (نسخه از `versions.lock.toml`؛ job `lock-check` ناهماهنگی را رد می‌کند). foundation و `hk migrate`، سپس `pytest -m db -n 4` با نقش `hk_app` (شامل `tests/security`) | هر شکست |
+| db | `db-py[direct]` و `db-py[pgbouncer]` | سرویس‌های `postgres:18.7` و `pgbouncer:1.26.2` از Harbor (نسخه از `versions.lock.toml`؛ job `lock-check` ناهماهنگی را رد می‌کند). foundation و `hk migrate`، سپس `pytest -m db -n 4` با نقش `hk_app` (شامل `tests/security`) | هر شکست |
 | | `mutation-sql` | آزمون جهش همهٔ فایل‌های SQL: هر محل `raise_hk` و هر CHECK یکی‌یکی بی‌اثر و آزمون همان بخش اجرا می‌شود؛ اجرای موازی روی پایگاه قالب پس از `00_foundation`، با جداسازی `ALTER ROLE` از جهش (R-QUALITY، 03:C-L19، 09:CR-PLT-14) | هر جهش زنده بی‌اثبات دسترس‌ناپذیری |
 | | `migration-upgrade` | بازیابی snapshot انتشار قبلی (اسکیما و داده)، ارتقا به head، مقادیر کنترلی، برابری اسکیمای «نصب تازه» و «ارتقایافته»، آزمون‌های انتشار قبل روی اسکیمای جدید | هر شکست |
 | contract | `api-contract` | Compose برای `ci.yml` و سپس `schemathesis run` (problem+json، idempotency، صفحه‌بندی) | هر شکست |
@@ -2480,8 +2480,8 @@ errors:
 | `ui` | توکن‌ها (`tokens.css`، `@theme` در Tailwind 4، تم تیره و روشن و پرکنتراست)، کامپوننت‌های `Hk*` (۵-۲۳-۱۱)، `HkDataGrid` (TanStack Table و Virtual، ناوبری صفحه‌کلید، RTL، ذخیرهٔ چیدمان ستون)، `HkChart` (ECharts tree-shaken با تم ONE CAFE) و آیکون‌ها از `@lucide/vue` |
 | `api-client` و `api-client-platform` | تولیدشده از OpenAPI؛ `createHkClient`؛ `HkApiError` |
 | `i18n` | راه‌اندازی vue-i18n، بارگذاری تنبل پیام‌ها، `useHkI18n`، پیام‌های کاتالوگ خطا |
-| `money` | `Amount` (decimal.js)، `parseAmount`، `formatAmount`، `convertUnit(IRR↔IRT↔IRR_NEW)`، `amountToWordsFa`، `roundPerCurrency(minor_unit)`، `truncate` |
-| `jalali` | dayjs و jalaliday، `toJalali`، `fromJalali`، `formatJalali`، `parseJalaliInput` (هر سه نوع رقم و جداکنندهٔ `/`، `-` و `.`)، `fiscalPeriodOf` |
+| `money` | `Amount` (BigInt؛ بی `decimal.js`)، `parseAmount`، `formatAmount`، `convertUnit(IRR↔IRT↔IRR_NEW)`، `amountToWordsFa`، `roundPerCurrency(minor_unit)`، `truncate` |
+| `jalali` | الگوریتم Borkowski (بی dayjs و jalaliday)، `toJalali`، `fromJalali`، `formatJalali`، `parseJalaliInput` (هر سه نوع رقم و جداکنندهٔ `/`، `-` و `.`)، `fiscalPeriodOf` |
 | `text` | `normalizeFa(s, mode)` هم‌ارز نسخهٔ Python؛ تبدیل رقم؛ ZWNJ حفظ می‌شود؛ بردارهای طلایی مشترک |
 | `offline` | `LocalStore` و سه آداپتر آن (۵-۲۳-۵) |
 | `sync` | صف فرمان، زنجیرهٔ hash، امضا، push و pull، backoff، کلاینت لبه (معنای فرمان‌ها مال بخش صندوق است) |
@@ -2644,7 +2644,7 @@ export interface DeviceKeyStore {
 | `ReceiptPaper.vue` و کلاس‌های `.paper-slip`، `.receipt-row` و `@media print` | **بازاستفاده** به نام `HkReceiptPreview` | پیش‌نمایش همان رستری که چاپ می‌شود (۵-۲۴-۶) |
 | `lib/charts.js` (`CHART_THEME`، `TOOLTIP_STYLE` با `direction:rtl`، ثبت tree-shaken) | **بازاستفاده** در `HkChart` | پالت برای تم روشن هم ساخته می‌شود. فرمت محور از `formatAmount` می‌آید |
 | `lib/format.js` | **فقط الگو** | `Intl.NumberFormat('fa-IR')` و `parseJalaliInput` الگو هستند. `toToman` و `formatMoney` با `Math.round` روی `number` **رد می‌شوند** و `packages/money` جایشان را می‌گیرد |
-| `lib/dayjs.js` (jalaliday) | **بازاستفاده** در `packages/jalali` | |
+| `lib/dayjs.js` (jalaliday) | **بازنویسی** در `packages/jalali` | خطای یک‌روزهٔ jalaliday (ADR 0007 §۳) |
 | `lib/motion.js` → `liteMode` (reduced-motion، CPU ضعیف، saveData، پوستهٔ بومی) | **بازاستفاده** | در `pos` و ردهٔ B همیشه `true` است |
 | `lib/viewTransitions.js` | **بازاستفاده** در `web` | فقط وقتی `liteMode` خاموش است |
 | `lib/sound.js` | **اختیاری** | خاموش به‌طور پیش‌فرض. در صندوق فقط بوق اسکن و خطا |
@@ -2814,7 +2814,7 @@ hesabketab/
 │       ├── unit/  property/  db/  security/  integration/  contract/  migration/  perf/
 │       └── golden -> ../../testdata
 ├── frontend/
-│   ├── package.json  pnpm-workspace.yaml  pnpm-lock.yaml  tsconfig.base.json  eslint.config.ts  .size-limit.json
+│   ├── package.json  pnpm-workspace.yaml  pnpm-lock.yaml  tsconfig.base.json  eslint.config.ts  .size-limit.ts
 │   ├── apps/
 │   │   ├── web/                 # vite.config.ts، src/{main.ts,router/,modules/<module>/,layouts/}، public/
 │   │   ├── pos/                 # vite.config.ts (+ compat)، capacitor.config.ts، src/…
@@ -2823,7 +2823,7 @@ hesabketab/
 │   ├── packages/
 │   │   ├── ui/  api-client/  api-client-platform/  i18n/  money/  jalali/  text/  offline/  sync/
 │   │   ├── devices/  auth/  print/  test-utils/  config-eslint/  config-ts/
-│   ├── native/
+│   ├── native/                  # هنوز نیست: bridge فاز ۴، desktop و android فاز ۱۰، hkctl فاز ۱۱ (ADR 0007 §۱)
 │   │   ├── desktop/             # پروژهٔ Tauri: src-tauri/{Cargo.toml,Cargo.lock,tauri.conf.json,capabilities/,src/}
 │   │   ├── android/             # پروژهٔ Capacitor: app/ (flavorها)، plugins/hk-*/، gradle/verification-metadata.xml
 │   │   ├── bridge/              # Cargo workspace: hk-bridge-core، hk-bridge-service، psp-sidecars/<vendor>/ (.NET 4.8)
@@ -2975,7 +2975,7 @@ hesabketab/
 | **INV-FE-01** | هیچ متن کاربری خامی در کد نیست و همهٔ کلیدها در `fa` وجود دارند | eslint `@intlify/vue-i18n/no-raw-text` و `no-missing-keys` | job `lint-fe` |
 | **INV-FE-02** | `parse(format(x)) == x` برای هر مبلغ دامنه. هیچ حساب `number` روی `Amount` نیست | `packages/money`؛ قاعدهٔ `hk/no-amount-arithmetic` | `frontend/packages/money/test/money.property.spec.ts` (fast-check) |
 | **INV-FE-03** | `normalizeFa` در TS و Python روی بردارهای طلایی و ورودی‌های تصادفی یک خروجی می‌دهند | `testdata/text-normalization` | `frontend/packages/text/test/vectors.spec.ts`، `backend/tests/golden/test_text_vectors.py` |
-| **INV-FE-04** | تبدیل جلالی در TS (jalaliday) و Python (jdatetime) برای هر روز از ۱۳۰۰/۰۱/۰۱ تا ۱۴۹۹/۱۲/پایان برابر است | `testdata/jalali` | `frontend/packages/jalali/test/exhaustive.spec.ts`، `backend/tests/golden/test_jalali_exhaustive.py` |
+| **INV-FE-04** | تبدیل جلالی در TS (`@hk/jalali`) و Python (jdatetime) برای هر روز از ۱۳۰۰/۰۱/۰۱ تا ۱۴۹۹/۱۲/پایان برابر است | `testdata/jalali` | `frontend/packages/jalali/test/exhaustive.spec.ts`، `backend/tests/golden/test_jalali_exhaustive.py` |
 | **INV-FE-05** | جمع‌های محاسبه‌شده در صندوق آفلاین با محاسبهٔ سرور روی بردارهای مشترک برابرند (سازوکار این‌جا؛ بردارها مال فروش و صندوق) | `testdata/pricing` | `frontend/packages/money/test/pricing.vectors.spec.ts`، `backend/tests/golden/test_pricing_vectors.py` |
 | **INV-FE-06** | بودجه‌های کارایی ۵-۲۳-۹ رعایت می‌شوند | size-limit و Lighthouse CI | jobهای `build-fe` و `lighthouse` |
 | **INV-FE-07** | صفحه‌های اصلی تخلف axe جدی یا بحرانی ندارند و کنتراست توکن‌های متنی ≥ ۴٫۵:۱ است | axe؛ اسکریپت کنتراست | `frontend/e2e/specs/web/a11y.spec.ts`، `frontend/packages/ui/test/tokens-contrast.spec.ts` |
@@ -3280,7 +3280,7 @@ hesabketab/
 | R-02 | الزام امضا یا توزیع از کانال PSP | پرسش از هر PSP. flavor جدا. زمان‌بندی انتشار مستقل |
 | R-03 | گواهی Authenticode زیر تحریم | بررسی حقوقی و تجاری. در نبودِ آن: hash عمومی، ارسال به آنتی‌ویروس‌های داخلی، استقرار سازمانی با گواهی داخلی سازمان |
 | R-04 | دسترسی به CA عمومی و کوتاه شدن عمر گواهی | دو CA، تمدید از نیمهٔ عمر، runbook ورود دستی، پایش |
-| R-05 | نسخه‌های پین‌شده با CVE بعدی (PgBouncer 1.25.2 → 1.26.1؛ PostgreSQL 18.4 → 18.7) | سیاست C-06 اعمال شد: همهٔ پین‌های این سند، Compose، CI، تمرین بازیابی و testcontainers روی کف تازه‌اند |
+| R-05 | نسخه‌های پین‌شده با CVE بعدی (PgBouncer 1.25.2 → 1.26.2؛ PostgreSQL 18.4 → 18.7) | سیاست C-06 اعمال شد: همهٔ پین‌های این سند، Compose، CI، تمرین بازیابی و testcontainers روی کف تازه‌اند |
 | R-06 | انتخاب ارائه‌دهندهٔ ابری ایرانی (پرسش ۱۱ پژوهش) | معماری IaaS-agnostic: VM، S3 و L4 |
 | R-07 | psycopg، prepared statement و PgBouncer؛ کیفیت طرح کش‌شده روی مستأجر بزرگ (RV-X4-07) | `db/test_pgbouncer.py` و `perf/test_skewed_tenant_plans.py` در فاز ۰. `plan_cache_mode = force_custom_plan` برای `hk_app` و `hk_reports`. پشتیبان: `prepare_threshold=None` برای مسیرهای گزارش و دفتر کل |
 | R-08 | سازگاری cosign (KMS URI) و cert-manager (issuer از نوع Vault) با OpenBao | spike در فاز ۰. پشتیبان cosign: کلید فایل‌دار در راز CI. پشتیبان cert-manager: issuer از نوع CA با intermediate صادرشده از OpenBao |
@@ -3317,15 +3317,15 @@ hesabketab/
 | C-03 | policy مربوط به `core.tenant` فقط `id = current_tenant_id()` است | افزودن `CREATE POLICY dispatcher_read ON core.tenant FOR SELECT TO hk_dispatcher USING (true)` و grant ستونی `(id, slug, status)` | پذیرفته | انجام‌شده (10_core) |
 | C-04 | `GRANT SELECT ON ALL TABLES IN SCHEMA ref` فقط جدول‌های موجود در آن لحظه را می‌گیرد | افزودن `ALTER DEFAULT PRIVILEGES FOR ROLE hk_migrator IN SCHEMA ref GRANT SELECT ON TABLES TO hk_app, hk_readonly`. برای اسکیماهای تجاری فقط `SELECT` به‌عنوان پیش‌فرض، و هر فایل grant نوشتن را صریح بدهد | فقط برای `ref` پذیرفته؛ بخش اسکیماهای تجاری **رد** (R-GRANT، تعارض با 02:۱۳.۶) | پیروی: هر فایل GRANT صریح می‌دهد؛ پیش‌فرض فقط روی `ref` |
 | C-05 | «ref برای برنامه فقط‌خواندنی است»، ولی snapshot کاتالوگ `sstid` و فهرست بانک‌ها در زمان اجرا به‌روز می‌شوند | به‌روزرسانی `ref` فقط از راه migration داده یا بستهٔ امضاشدهٔ `.hkrules` یا `ref` باشد. اعمال با فرایند `migrate` (`hk_migrator`) انجام شود، نه با `hk_app`. برای On-prem، `hkctl rules apply` | پذیرفته (R-REF) | انجام‌شده |
-| C-06 | قاعدهٔ «فقط نسخه‌های پیش از ۲۰۲۶-۰۶» با وصلهٔ امنیتی تعارض دارد. PgBouncer 1.25.2 در برابر CVEهایی که 1.26.1 (۲۰۲۶-۱۰) رفع کرده آسیب‌پذیر است. PostgreSQL 18.4 به 18.7 رسیده است | جدول ۳-ب «کف» است. **نسخهٔ patch یا minor امنیتی بعدی همیشه مجاز و اجباری است** و از راه پیشنهاد ماهانهٔ وابستگی و دروازهٔ آسیب‌پذیری اعمال می‌شود. major و minor غیرامنیتی جدید فقط با ADR | پذیرفته؛ کف PostgreSQL 18.7 و PgBouncer 1.26.1 | انجام‌شده در این دور: همهٔ پین‌های ۳-ب، Compose، CI، تمرین و آزمون (RV-ARCH-23) |
+| C-06 | قاعدهٔ «فقط نسخه‌های پیش از ۲۰۲۶-۰۶» با وصلهٔ امنیتی تعارض دارد. PgBouncer 1.25.2 در برابر CVEهایی که 1.26.1 (۲۰۲۶-۱۰) رفع کرده آسیب‌پذیر است. PostgreSQL 18.4 به 18.7 رسیده است | جدول ۳-ب «کف» است. **نسخهٔ patch یا minor امنیتی بعدی همیشه مجاز و اجباری است** و از راه پیشنهاد ماهانهٔ وابستگی و دروازهٔ آسیب‌پذیری اعمال می‌شود. major و minor غیرامنیتی جدید فقط با ADR | پذیرفته؛ کف PostgreSQL 18.7 و PgBouncer 1.26.2 (۲ دی ۱۴۰۵؛ ده CVE دیگر) | انجام‌شده در این دور: همهٔ پین‌های ۳-ب، Compose، CI، تمرین و آزمون (RV-ARCH-23) |
 | C-07 | چند قالب فایل امضاشده در پژوهش‌ها و بخش‌های دیگر هست (`.hkx`، `.hku`، `.hkrules`، `.lic`) | همه HKSB v1 باشند (D-13): یک قالب، یک راستی‌آزما و زنجیرهٔ کلید با ریشهٔ آفلاین. بخش‌های پلتفرم مالک، انطباق و مهاجرت فقط `payload` و نوع خود را تعریف کنند | پذیرفته (قاعده) | انجام‌شده؛ تکمیل با امضاکنندهٔ نصب (09:CR-PLT-03) و نوع `hif` (08:CR-MG06) در D-13 |
 | C-08 | قرارداد «ماژول‌ها سند دفتر کل را فقط با PostingRequest می‌سازند» | **استثنای صریح** لازم است برای «وارد کردن بستهٔ صادراتی راستی‌آزمایی‌شدهٔ همان مستأجر» (بازیابی و جابه‌جایی، ۵-۱۸-۴). این وارد کردن سند جدید نمی‌سازد و دادهٔ موجود را با تریگرهای روشن و برابری مقادیر کنترلی بازمی‌گرداند. مهاجرت از نرم‌افزار قبلی همچنان باید از PostingRequest برود | **رد برای مسیر درون‌ریزی**؛ روش replica و قلاب‌های اجباری برگزیده شد (R-IMPORT). اصل «بی‌سند تازه، برابری کنترل» پذیرفته | پیروی: ۵-۱۸-۴ بازنویسی شد (RV-ARCH-05)؛ ادعای «BYPASSRLS به کار نمی‌رود / تریگرها روشن» حذف شد |
 | C-09 | پیشنهاد پژوهش ۰۷ برای نقش `hk_platform BYPASSRLS` که پنل مالک با آن پایگاه دادهٔ مستأجر را بخواند | رد شد (D-06، D-09). بخش پلتفرم مالک نباید دسترسی مستقیم به پایگاه دادهٔ صفحهٔ داده فرض کند. تحلیل درآمد و مصرف از uplink و پشتیبانی از «ورود به‌جای کاربر با رضایت» در API معمولی می‌آید | پذیرفته | انجام‌شده (۰۹) |
 | C-10 | ماژول `integrations` در فهرست اسکیماها نیست | تأیید: `integrations` **بی‌حالت** است و اسکیما ندارد. پیکربندی و لاگ هر درگاه در ماژول صدازننده است: پیکربندی درگاه پرداخت در `treasury`، شناسهٔ حافظه و تنظیم ارسال در `tax`، و پیکربندی و لاگ پیامک در `core`. اگر بخشی جدول برای `integrations` لازم داشت، باید درخواست اسکیمای جدید بدهد | پذیرفته | انجام‌شده؛ `integrations.llm` افزوده شد (R-AI) |
-| C-11 | «زبان طراحی ONE CAFE» در قرارداد | کد ONE CAFE بی‌تغییر قابل استفاده نیست: کنتراست زیر AA (۳٫۶۳:۱ و ۳٫۲۹:۱)، فقط تم تیره، `formatMoney` با `Math.round` روی float، RPC به سبک Frappe، متن سخت‌کد و Modal بدون ARIA. زبان بصری حفظ می‌شود و اصلاحات ۵-۲۳-۱۱ الزامی‌اند | پذیرفته | باز تا پیاده‌سازی بستهٔ UI؛ اصلاحات ۵-۲۳-۱۱ الزامی‌اند |
-| C-12 | «یک کد Vue برای همهٔ کلاینت‌ها» در برابر کمینهٔ مرورگر Tailwind 4 (Chrome 111+) | یک کد می‌ماند، ولی `apps/pos` یک **build دوم** ردهٔ B دارد. دستگاه زیر کمینه پشتیبانی نمی‌شود و حالت همراه دارد | پذیرفته | باز (۰۱/۰۶): build دوم ردهٔ B |
+| C-11 | «زبان طراحی ONE CAFE» در قرارداد | کد ONE CAFE بی‌تغییر قابل استفاده نیست: کنتراست زیر AA (۳٫۶۳:۱ و ۳٫۲۹:۱)، فقط تم تیره، `formatMoney` با `Math.round` روی float، RPC به سبک Frappe، متن سخت‌کد و Modal بدون ARIA. زبان بصری حفظ می‌شود و اصلاحات ۵-۲۳-۱۱ الزامی‌اند | پذیرفته | انجام‌شده در فاز ۰: `frontend/packages/ui` با همان اصلاحات (ADR 0007) |
+| C-12 | «یک کد Vue برای همهٔ کلاینت‌ها» در برابر کمینهٔ مرورگر Tailwind 4 (Chrome 111+) | یک کد می‌ماند، ولی `apps/pos` یک **build دوم** ردهٔ B دارد. دستگاه زیر کمینه پشتیبانی نمی‌شود و حالت همراه دارد | پذیرفته | انجام‌شده در فاز ۰: build سازگار و اسکنر Chromium 88 (ADR 0005)؛ آزمون روی دستگاه واقعی منتظر OQ-ARCH-01 |
 | C-13 | «Valkey فقط برای کش، محدودیت نرخ و قفل گذرا» | تفسیر این بخش: pub/sub و Stream کوتاه‌عمر Valkey برای fan-out اعلان SSE «گذرا» حساب می‌شود، چون هیچ تحویل پایداری به آن وابسته نیست. اگر قرارداد سخت‌گیرانه‌تر است، SSE در SaaS هم درون‌فرایندی می‌شود و کلاینت‌های پاد دیگر poll می‌کنند | پذیرفته | انجام‌شده |
-| C-14 | جای جدول نسخهٔ Alembic | `core.alembic_version` (با `version_table_schema='core'`)، بدون `tenant_id` و RLS. lint RLS آن را نادیده می‌گیرد، چون ستون `tenant_id` ندارد | پذیرفته | باز تا نخستین migration Alembic؛ lint جدول بی‌`tenant_id` را نادیده می‌گیرد |
+| C-14 | جای جدول نسخهٔ Alembic | `core.alembic_version` (با `version_table_schema='core'`)، بدون `tenant_id` و RLS. lint RLS آن را نادیده می‌گیرد، چون ستون `tenant_id` ندارد | پذیرفته | انجام‌شده در فاز ۰ (ADR 0003)؛ آزمون یکپارچه A1 همین یک جدول را با دلیل می‌پذیرد |
 | C-15 | `core.tenant.deployment` مقدار `edge` ندارد | تغییر لازم نیست. «لبه» ویژگی نصب است، نه مستأجر، و در `core.deployment_info.profile` ثبت می‌شود (۴-۵). بخش هسته این جدول را بسازد | پذیرفته | انجام‌شده (`core.deployment_info.profile`) |
 | C-16 | جدول‌های قرارداد بخش ۴ (`idempotency_key`، `outbox_*`، `job*`، `webhook_*`، `system_task_run`، `deployment_info`، `backfill_progress`) | درخواست از بخش هسته: این‌ها را با همین ستون‌ها، قیدها، تریگرها، policyها و grantها در فایل SQL خود بسازد، و آزمون‌های `db/test_contracts_ddl.py` را بپذیرد | پذیرفته | انجام‌شده؛ 10_core ابرمجموعه را ساخت (02:۱۳.۱۶) |
 | C-17 | پیشنهاد کتابخانه در پژوهش‌ها: asyncpg، و Valkey برای صف کار | قرارداد مشترک (psycopg 3، صف روی PostgreSQL) معتبر است. پرسش باز ۱۸ پژوهش ۰۷ دربارهٔ PgBouncer با آزمون‌های `db/test_pgbouncer.py` برای **psycopg** پاسخ داده می‌شود | پذیرفته | انجام‌شده |

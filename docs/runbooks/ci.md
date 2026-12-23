@@ -16,7 +16,7 @@ bash tools/ci/run-local.sh            # همهٔ jobها جز جهش؛ SQL رو�
 | گزینه | معنا |
 |---|---|
 | `<job> …` یا `<group>` | فقط این‌ها؛ گروه‌ها: `backend`، `frontend`، `sql`، `supply-chain` (`--list` همه را نشان می‌دهد) |
-| `--mutation` | job `sql-mutation` (جهش نگهبان core و treasury_pos؛ چند ده دقیقه) را هم اجرا کن |
+| `--mutation` | job `sql-mutation` (جهش نگهبان core، treasury_pos و commerce؛ حدود ۱۲ تا ۱۶ دقیقه روی ۴ هسته) را هم اجرا کن |
 | `--sql-ref <commit>` / `--sql-in-place` | snapshot فایل‌های SQL طراحی از commit دیگر / درخت کاری بی snapshot |
 | `--db-prefix p_` | پیشوند پایگاه‌های آزمون (پیش‌فرض `hkci_`؛ پایگاه‌های jobهای همین اجرا در پایان حذف می‌شوند: `<p>sql_`، `<p>mut_`، `<p>py_`، `<p>fe_`)؛ `--keep-dbs` برای اشکال‌زدایی |
 | `--offline` | بی هیچ شبکه (`UV_OFFLINE=1`، `pnpm --offline`) از cache گرم |

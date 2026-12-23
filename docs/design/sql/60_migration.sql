@@ -2269,7 +2269,15 @@ BEGIN
       END IF;
       -- D-MG10 / INV-MIG-38 (RV-MG-07): فقط تراز افتتاحیه، سند مبدأ و سند بازسازی‌شده اثر GL دارند؛
       -- موقعیت زیردفترها و دادهٔ پایه همیشه بی‌GL‌اند
-      IF NEW.gl_effect = 'posted' AND v_entity NOT IN ('opening_balance_line','voucher','invoice_history','receipt_payment') THEN
+      -- استثنا (RB-10؛ D4-3): کالای خودمان نزد امانت‌گیر در انبار خودمان افتتاح و در تاریخ D به انبار امانت‌گیر منتقل می‌شود. سند همان انتقال
+      -- (۱۴۰۳ در برابر ۱۴۰۱) فقط ارزش را میان حساب‌های موجودی جابه‌جا می‌کند، پس افتتاحیه را دوباره ثبت نمی‌کند
+      IF NEW.gl_effect = 'posted' AND v_entity = 'stock_opening' AND NEW.target_module = 'inventory' AND NEW.target_doc_type = 'inventory.transfer' THEN
+        IF EXISTS (SELECT 1 FROM ledger.journal_line l JOIN ledger.account a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
+                    WHERE l.tenant_id = NEW.tenant_id AND l.journal_id = NEW.journal_id AND a.subledger_kind IS DISTINCT FROM 'inventory'
+                    GROUP BY l.account_id HAVING sum(l.debit_base) <> sum(l.credit_base)) THEN
+          PERFORM migration.raise_error('HK_MIG_DOUBLE_POSTING', 'the transfer of opening goods to a consignee moves value between inventory accounts only');
+        END IF;
+      ELSIF NEW.gl_effect = 'posted' AND v_entity NOT IN ('opening_balance_line','voucher','invoice_history','receipt_payment') THEN
         PERFORM migration.raise_error('HK_MIG_DOUBLE_POSTING', format('%s rows never post to the GL; sub-ledger positions and master data are GL-free', v_entity));
       END IF;
       -- RV-MG-07: سند بازسازی‌شده با GL فقط وقتی کلاسش در این کار regenerate است؛ وگرنه سند GL مبدأ (history_gl) همان را ثبت کرده است
@@ -3126,6 +3134,7 @@ INSERT INTO migration.template_column (template_version, sheet_code, sheet_entit
   (1,'T04b','consignment_agreement_line','agreed_unit_cost',14,false,'rate',NULL,'mig.t04b.agreed_unit_cost'),
   (1,'T04b','consignment_agreement_line','commission_percent',15,false,'decimal',NULL,'mig.t04b.commission_percent'),
   (1,'T04b','consignment_agreement_line','reference_price',16,false,'rate',NULL,'mig.t04b.reference_price'),
+  -- انبار امانت‌گیر در T05 لازم نیست: نرمال‌سازی آن را از قرارداد خروجی T04b می‌سازد (kind='consignee' و شخص همان قرارداد؛ RB-10)
   (1,'T05','warehouse','code',1,true,'code',NULL,'mig.t05.code'),
   (1,'T05','warehouse','name',2,true,'text',NULL,'mig.t05.name'),
   (1,'T05','warehouse','branch',3,false,'code',NULL,'mig.t05.branch'),

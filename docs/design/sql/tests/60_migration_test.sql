@@ -1829,6 +1829,71 @@ BEGIN
   PERFORM public.mg_assert((SELECT count(*) FROM migration.job_event WHERE job_id = j2 AND note = 'consent:' || c_new) = 1, 'T23 consent switch logged');
 END $$;
 
+-- T08d (RB-10؛ D4-3، ۰۸ §۵-۴ و D-MG10): کالای خودمان نزد امانت‌گیر — قرارداد خروجی، انبار امانت‌گیر، افتتاحیه و انتقال
+-- fixture (postgres): سندهای انبار شرکت C2: انتقال ۱۴۰۳/۱۴۰۱ (با واسط کالای در راه)، و همان با طرف هزینه
+RESET ROLE;
+DO $$
+DECLARE t uuid := '60a00000-0000-7000-8000-000000000001'; c uuid := '60a00000-0000-7000-8000-0000000000c2'; p2 uuid; r record; n int := 0;
+BEGIN
+  PERFORM set_config('session_replication_role', 'replica', true);
+  PERFORM set_config('app.tenant_id', t::text, true);
+  SELECT id INTO p2 FROM ledger.fiscal_period WHERE fiscal_year_id = '60a00000-0000-7000-8000-0000000000f2' AND DATE '2026-09-01' BETWEEN start_date AND end_date;
+  INSERT INTO ledger.journal (tenant_id, id, company_id, fiscal_year_id, period_id, journal_date, journal_type, entry_class, class_rank, status,
+                              reference_no, reference_text, source_module, source_doc_type, source_doc_id, base_currency, line_count, total_debit_base, total_credit_base)
+  SELECT t, x.id::uuid, c, '60a00000-0000-7000-8000-0000000000f2', p2, '2026-09-01', 'module', 'regular', 1, 'temporary', x.ref, 'tr-' || x.ref, 'inventory',
+         'inventory.transfer', x.doc::uuid, 'IRR', 4, 60, 60
+    FROM (VALUES ('60a00000-0000-7000-8000-0000000001b1', 9101, '60a00000-0000-7000-8000-0000000005b1'),
+                 ('60a00000-0000-7000-8000-0000000001b2', 9102, '60a00000-0000-7000-8000-0000000005b2')) x(id, ref, doc);
+  FOR r IN SELECT * FROM (VALUES ('1b1','1403',30,0),('1b1','1402',0,30),('1b1','1402',30,0),('1b1','1401',0,30),
+                                 ('1b2','1403',30,0),('1b2','7102',0,30)) x(j, code, dr, cr) LOOP
+    n := n + 1;
+    INSERT INTO ledger.journal_line (tenant_id, journal_id, line_no, company_id, fiscal_year_id, period_id, journal_date, entry_class, account_id, currency,
+                                     exchange_rate, debit_txn, credit_txn, debit_base, credit_base, posting_key)
+    SELECT t, ('60a00000-0000-7000-8000-000000000' || r.j)::uuid, n, c, '60a00000-0000-7000-8000-0000000000f2', p2, '2026-09-01', 'regular', a.id, 'IRR', 1,
+           r.dr, r.cr, r.dr, r.cr, 'inventory.asset' FROM ledger.account a WHERE a.company_id = c AND a.code = r.code;
+  END LOOP;
+END $$;
+SET ROLE hk_app;
+DO $$
+DECLARE t uuid := '60a00000-0000-7000-8000-000000000001'; j uuid := current_setting('test.j2')::uuid; s uuid; n int;
+        q text := $q$INSERT INTO migration.posting (tenant_id, job_id, chunk_no, staged_record_id, source_system, source_db, source_table, source_key,
+                       target_module, target_doc_type, target_doc_id, journal_id, gl_effect)
+                     SELECT tenant_id, job_id, 1, id, source_system, source_db, source_table, source_key, 'inventory', %L, %L, %L, 'posted'
+                       FROM migration.staged_record WHERE id = %L$q$;
+BEGIN
+  PERFORM public.mg_ctx(t, '60a00000-0000-7000-8000-0000000000a2');
+  SELECT count(*) INTO n FROM ledger.journal_line WHERE journal_id = '60a00000-0000-7000-8000-0000000001b1';
+  PERFORM public.mg_assert(n = 4, 'T08d the transfer journal of the fixture has its four lines');
+  -- قرارداد خروجی و کد انبار امانت‌گیر در T04b؛ انبار از همان ساخته می‌شود
+  PERFORM public.mg_assert((SELECT enum_values = '{in,out}' FROM migration.template_column WHERE template_version = 1 AND sheet_code = 'T04b' AND column_key = 'direction')
+                           AND EXISTS (SELECT 1 FROM migration.template_column WHERE template_version = 1 AND sheet_code = 'T04b'
+                                          AND column_key = 'consignee_warehouse_code' AND NOT is_required),
+                           'T08d RB-10 sheet T04b describes an outbound agreement and its consignee warehouse');
+  SELECT id INTO s FROM migration.staged_record WHERE job_id = j AND entity = 'stock_opening' AND source_key = 'S3';
+  BEGIN
+    -- برنامهٔ commit: یک ردیف T12 ← سند افتتاحیهٔ بی‌GL در انبار خودمان + سند انتقال با GL (دو نوع مقصد برای همان مبدأ)
+    INSERT INTO migration.posting (tenant_id, job_id, chunk_no, staged_record_id, source_system, source_db, source_table, source_key,
+                                   target_module, target_doc_type, target_doc_id, gl_effect)
+    SELECT tenant_id, job_id, 1, id, source_system, source_db, source_table, source_key, 'inventory', 'inventory.opening', uuidv7(), 'none'
+      FROM migration.staged_record WHERE id = s;
+    PERFORM public.mg_expect_error('T08d RB-10 an opening itself never posts to the GL',
+      format(q, 'inventory.opening_doc', '60a00000-0000-7000-8000-0000000005b1', '60a00000-0000-7000-8000-0000000001b1', s),
+      'HK_MIG_DOUBLE_POSTING: stock_opening rows never post');
+    PERFORM public.mg_expect_error('T08d RB-10 the consignee transfer of a migration touches inventory accounts only',
+      format(q, 'inventory.transfer', '60a00000-0000-7000-8000-0000000005b2', '60a00000-0000-7000-8000-0000000001b2', s),
+      'HK_MIG_DOUBLE_POSTING: the transfer of opening goods');
+    PERFORM public.mg_expect_error('T08d RB-10 the transfer journal belongs to the transfer document',
+      format(q, 'inventory.transfer', uuidv7(), '60a00000-0000-7000-8000-0000000001b1', s), 'HK_MIG_JOURNAL_SOURCE');
+    EXECUTE format(q, 'inventory.transfer', '60a00000-0000-7000-8000-0000000005b1', '60a00000-0000-7000-8000-0000000001b1', s);
+    PERFORM public.mg_assert((SELECT count(*) FROM migration.posting WHERE job_id = j AND source_key = 'S3' AND state = 'live'
+                                AND target_doc_type IN ('inventory.opening','inventory.transfer')) = 2,
+                             'T08d RB-10 one stock row of a consignee warehouse carries its opening and its transfer');
+    RAISE EXCEPTION 'T08D_PROBE_ROLLBACK';     -- آزمون‌های بعدی همان کار را بی اثر ثبت‌شده می‌خواهند
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 'T08D_PROBE_ROLLBACK' THEN RAISE; END IF;
+  END;
+END $$;
+
 -- T24: آرشیو فقط با کار آرشیو در حال ثبت؛ فقط‌افزودنی
 DO $$
 DECLARE t uuid := '60a00000-0000-7000-8000-000000000001'; j3 uuid := current_setting('test.j3')::uuid; j2 uuid := current_setting('test.j2')::uuid; a uuid;

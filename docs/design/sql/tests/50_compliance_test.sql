@@ -3547,4 +3547,85 @@ BEGIN
                            'INV-TAX-03 D4-3 FLOW-09 the VAT return explains agency VAT as agency_sales and reports it outside payable');
 END $$;
 
+-- ---------- G16 (RB-01؛ INV-TAX-14): سهم اصلاحی، برگشت و ابطال در مالیات خروجی = خودش منهای مرجعش ----------
+-- صورتحساب ثبت‌شدهٔ منتقل‌شده. p_ref = سند مرجع؛ p_lines = [{am, fee, uid?}] با نرخ ۱۰٪
+CREATE FUNCTION pg_temp.g16(p_id text, p_serial int, p_at timestamptz, p_subject int, p_ref text, p_lines jsonb) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE t uuid := 'c5a00000-0000-7000-8000-000000000001'; c uuid := 'c5a00000-0000-7000-8000-0000000000c1';
+        m2 uuid := 'c5a00000-0000-7000-8000-000000006002'; ind bigint := public.cp_ms(p_at); v_inv uuid; v_ref tax.invoice; v_iss uuid := uuidv7();
+        v_tax text; v_irt text; n numeric; v numeric; k int;
+BEGIN
+  v_inv := ('c5a00000-0000-7000-8000-00000000' || p_id)::uuid;
+  v_tax := tax.taxid_build('A2HP31', (ind / 86400000)::int, p_serial);
+  SELECT * INTO v_ref FROM tax.invoice WHERE id = ('c5a00000-0000-7000-8000-00000000' || p_ref)::uuid;
+  SELECT taxid INTO v_irt FROM tax.invoice_issue WHERE id = v_ref.registered_issue_id;
+  SELECT sum((x->>'am')::numeric * (x->>'fee')::numeric), count(*) INTO n, k FROM jsonb_array_elements(p_lines) x;
+  v := n / 10;
+  INSERT INTO tax.invoice (tenant_id, id, company_id, memory_ref, source_kind, subject, inv_type, pattern, instruction_version, ref_invoice_id, root_invoice_id)
+  VALUES (t, v_inv, c, m2, 'migration', p_subject, 2, 1, 'RC_IITP.IS-7.8', v_ref.id, coalesce(v_ref.root_invoice_id, v_ref.id));
+  INSERT INTO tax.invoice_issue (tenant_id, id, company_id, invoice_id, issue_no, memory_ref, memory_id, serial, allocation, indatim_ms, issue_date, taxid,
+              irtaxid, subject, inv_type, pattern, setm, tprdis, tdis, tadis, tvam, todam, tolam, tbill, seller_tin, payload, payload_sha256, rule_snapshot_id,
+              send_deadline_at, status, success_at, success_reference_number)
+  VALUES (t, v_iss, c, v_inv, 1, m2, 'A2HP31', p_serial, 'migration', ind, (p_at AT TIME ZONE 'Asia/Tehran')::date, v_tax,
+          v_irt, p_subject, 2, 1, 1, n, 0, n, v, 0, 0, n + v, '14003778990',
+          jsonb_build_object('header', jsonb_strip_nulls(jsonb_build_object('taxid', v_tax, 'indatim', ind, 'inno', substr(v_tax, 12, 10), 'inty', 2, 'inp', 1,
+                                                          'ins', p_subject, 'irtaxid', v_irt, 'tbill', n + v, 'tvam', v, 'setm', 1)),
+                             'body', (SELECT jsonb_agg(jsonb_build_object('sstid', '2710000138624')) FROM generate_series(1, k))),
+          sha256(convert_to(p_id, 'UTF8')), 'c5a00000-0000-7000-8000-000000005004', now() + interval '1 day', 'success', now(), 'OLD-' || p_serial);
+  INSERT INTO tax.invoice_issue_line (tenant_id, issue_id, line_no, sstid, sstt, mu, am, fee, amount_scale, prdis, dis, adis, vra, vam, tsstam, rate_source,
+                                      agency_contract_uid)
+  SELECT t, v_iss, x.o, '2710000138624', 'منتقل‌شده', '1627', (x.l->>'am')::numeric, (x.l->>'fee')::numeric, 0, a.n, 0, a.n, 10, a.n / 10, a.n * 1.1,
+         'migration', x.l->>'uid'
+    FROM jsonb_array_elements(p_lines) WITH ORDINALITY x(l, o), LATERAL (SELECT (x.l->>'am')::numeric * (x.l->>'fee')::numeric AS n) a;
+  PERFORM public.cp_flush();
+END $$;
+-- جمع دوره منهای جمع پیش از سناریو: shop / agency / shop_docs / agency_docs
+CREATE FUNCTION pg_temp.g16_sum(p_from date, p_to date) RETURNS numeric[] LANGUAGE sql AS $$
+  SELECT ARRAY[shop_vat, agency_vat, shop_docs, agency_docs]
+    FROM tax.vat_output_split('c5a00000-0000-7000-8000-0000000000c1', p_from, p_to)
+$$;
+DO $$
+DECLARE t uuid := 'c5a00000-0000-7000-8000-000000000001'; b numeric[]; b2 numeric[]; a numeric[]; r record;
+        q1 date := '2025-06-22'; q2 date := '2025-09-22'; h1 date := '2025-09-23'; h2 date := '2025-12-21';
+BEGIN
+  PERFORM set_config('app.tenant_id', t::text, true);
+  b := pg_temp.g16_sum(q1, q2); b2 := pg_temp.g16_sum(h1, h2);
+  PERFORM public.cp_assert(b = ARRAY[0, 0, 0, 0]::numeric[] AND b2 = b, 'INV-TAX-14 RB-01 the two quarters of the scenario start empty');
+  -- الف) فروش ۱۷٬۵۵۰ (مالیات ۱٬۷۵۵) که به ۱۶٬۲۰۰ (۱٬۶۲۰) اصلاح شد، به‌علاوهٔ یک فروش دیگر با مالیات ۱٬۷۵۵
+  PERFORM pg_temp.g16('a730', 460, '2025-07-01 08:00+00', 1, NULL, '[{"am":39,"fee":450}]');
+  PERFORM pg_temp.g16('a731', 461, '2025-07-02 08:00+00', 1, NULL, '[{"am":39,"fee":450}]');
+  PERFORM public.cp_assert(pg_temp.g16_sum(q1, q2) = ARRAY[3510, 0, 2, 0]::numeric[], 'INV-TAX-14 RB-01 two registered sales add their VAT');
+  PERFORM pg_temp.g16('a732', 462, '2025-07-03 08:00+00', 2, 'a730', '[{"am":36,"fee":450}]');
+  a := pg_temp.g16_sum(q1, q2);
+  PERFORM public.cp_assert(a[1] = 3375, format('INV-TAX-14 RB-01 a corrective invoice replaces its reference in the output VAT (3375, got %s)', a[1]));
+  -- ب) برگشت‌های زنجیره‌ای: بدنه = اقلام باقی‌مانده. باقی‌ماندهٔ ۳۰ (۱٬۳۵۰) و سپس ۲۰ (۹۰۰)
+  PERFORM pg_temp.g16('a733', 463, '2025-07-04 08:00+00', 4, 'a731', '[{"am":30,"fee":450}]');
+  a := pg_temp.g16_sum(q1, q2);
+  PERFORM public.cp_assert(a[1] = 1620 + 1350, format('INV-TAX-14 RB-01 a return leaves the VAT of the remaining goods (2970, got %s)', a[1]));
+  PERFORM pg_temp.g16('a734', 464, '2025-07-05 08:00+00', 4, 'a733', '[{"am":20,"fee":450}]');
+  a := pg_temp.g16_sum(q1, q2);
+  PERFORM public.cp_assert(a[1] = 1620 + 900, format('INV-TAX-14 RB-01 a second return replaces the first one (2520, got %s)', a[1]));
+  -- پ) ابطال پس از برگشت: بدنه اقلام مرجع را تکرار می‌کند و سهم زنجیره صفر می‌شود
+  PERFORM pg_temp.g16('a735', 465, '2025-07-06 08:00+00', 3, 'a734', '[{"am":20,"fee":450}]');
+  a := pg_temp.g16_sum(q1, q2);
+  PERFORM public.cp_assert(a[1] = 1620, format('INV-TAX-14 RB-01 a cancellation after returns takes out only what was left (1620, got %s)', a[1]));
+  -- ت) اصلاحی در فصل بعد: فصل فروش دست‌نخورده و فقط اختلاف در فصل تاریخ صدور اصلاحی
+  PERFORM pg_temp.g16('a736', 466, '2025-10-01 08:00+00', 2, 'a732', '[{"am":40,"fee":450}]');
+  a := pg_temp.g16_sum(q1, q2); b2 := pg_temp.g16_sum(h1, h2);
+  PERFORM public.cp_assert(a[1] = 1620 AND b2[1] = 1800 - 1620,
+                           format('INV-TAX-14 RB-01 a later correction moves only the difference, in its own quarter (1620/180, got %s/%s)', a[1], b2[1]));
+  -- ث) سهم فروشگاه و آمر جدا: فروش ۱۰ خودی + ۲۰ حق‌العملی، سپس برگشت همهٔ حق‌العملی و ۴ خودی
+  PERFORM pg_temp.g16('a737', 467, '2025-10-02 08:00+00', 1, NULL, '[{"am":10,"fee":450},{"am":20,"fee":300,"uid":"CTR-0001"}]');
+  PERFORM public.cp_assert(pg_temp.g16_sum(h1, h2) = ARRAY[180 + 450, 600, 2, 1]::numeric[], 'INV-TAX-03 RB-01 a mixed sale splits shop and agency VAT');
+  PERFORM pg_temp.g16('a738', 468, '2025-10-03 08:00+00', 4, 'a737', '[{"am":6,"fee":450}]');
+  b2 := pg_temp.g16_sum(h1, h2);
+  PERFORM public.cp_assert(b2 = ARRAY[180 + 270, 0, 3, 2]::numeric[],
+                           format('INV-TAX-03 RB-01 a return without agency lines still takes the principal''s VAT back (450/0, got %s)', b2));
+  -- ج) سهم هر سند برای سقف‌ها (ThresholdService): خالص بدون مالیات، با همان قاعده
+  SELECT * INTO r FROM tax.issue_contribution((SELECT registered_issue_id FROM tax.invoice WHERE id = 'c5a00000-0000-7000-8000-00000000a732')) WHERE NOT agency;
+  PERFORM public.cp_assert((r.net_amount, r.vat_amount) = (-1350::numeric, -135::numeric), 'INV-TAX-18 RB-01 a correction counts only its difference for the thresholds');
+  SELECT * INTO r FROM tax.issue_contribution((SELECT registered_issue_id FROM tax.invoice WHERE id = 'c5a00000-0000-7000-8000-00000000a735')) WHERE NOT agency;
+  PERFORM public.cp_assert((r.net_amount, r.vat_amount) = (-9000::numeric, -900::numeric), 'INV-TAX-18 RB-01 a cancellation counts the amount of its reference');
+END $$;
+
 \echo 'ALL 50_compliance TESTS PASSED'

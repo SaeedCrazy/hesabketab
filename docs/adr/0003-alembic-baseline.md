@@ -69,12 +69,9 @@
 - **تا نخستین انتشار** baseline با فایل‌های طراحی هم‌گام می‌ماند (هر تغییر SQL طراحی در baseline دیده می‌شود). **از نخستین
   انتشار** baseline یخ می‌زند: هر تغییر اسکیما revision تازه با `phase` و `online_safe` است و فایل‌های طراحی یا به
   revisionهای جدا شکسته می‌شوند یا baseline با hash پین می‌شود. این تصمیم پیش از نخستین نصب پایلوت گرفته و ADR می‌شود.
-- **درخواست تغییر به یکپارچه‌ساز (بیرون از دامنهٔ این ADR):** آزمون یکپارچهٔ `docs/design/sql/tests/99_integration_test.sql`
-  روی پایگاهی که با Alembic ساخته شود فقط یک بررسی را قرمز می‌کند: `A1.non_tenant_tables_allowlisted` برای
-  `core.alembic_version` (جدول بی `tenant_id` بیرون از `ref`). پیشنهاد: افزودن ردیف
-  `('core.alembic_version', 'D-14: جدول نسخهٔ Alembic صفحهٔ داده؛ مالک hk_migrator؛ بی GRANT زمان اجرا')` به
-  `it_nontenant_allow`. تا آن زمان `test_design_suite.py` فقط و فقط همین یک یافته، با همین متن، را می‌پذیرد؛ هر یافتهٔ
-  دیگر شکست است و با آمدن ردیف در فایل SQL، خود آزمون بی‌تغییر سخت‌گیر می‌شود. هارنس `run_all.sh` (psql) اثری نمی‌پذیرد.
+- **فهرست مجاز آزمون 99:** `core.alembic_version` بیرون از `ref` است و `tenant_id` ندارد؛ پس ردیف آن در
+  `it_nontenant_allow` آزمون یکپارچه (`docs/design/sql/tests/99_integration_test.sql`، بررسی A1) آمده است. ردیف فقط وقتی
+  درج می‌شود که جدول باشد، چون پایگاه هارنس psql آن را ندارد. آزمون 99 روی پایگاه `hk migrate` هیچ استثنای دیگری ندارد.
 
 ## گزینه‌های ردشده
 

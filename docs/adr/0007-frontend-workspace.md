@@ -162,10 +162,8 @@ jobهای `lint-rust`، `rust-test`، `android` و `desktop-win` با همان �
 
 ## پیامدها و کارهای باز
 
-- §۳-ب و §۵-۲۳-۲ طراحی هنوز `decimal.js` و `dayjs`/`jalaliday` را نام می‌برند؛ این ADR مرجع تا ویرایش سند است.
-- جدول §۳-ب هنوز `vue` 3.5.35، `vue-i18n` 11.4.4، `vite` 8.0.14 و `vitest` 4.1.7 را نام می‌برد؛ طبق C-06 نسخه‌های
-  وصله‌شدهٔ §۲ جایگزین‌اند (`deploy/versions.lock.toml` [npm] هم‌خوان است و `lock-check` آن را می‌سنجد؛ ویرایش جدول با مالک
-  سند طراحی است).
+- §۳-ب و §۵-۲۳-۲ طراحی با این ADR هم‌خوان شدند: نسخه‌های وصله‌شدهٔ §۲ و نبودن `decimal.js`، `dayjs` و `jalaliday`. منبع
+  اجرایی نسخه‌ها `deploy/versions.lock.toml` است و `lock-check` آن را با catalog می‌سنجد.
 - Lighthouse CI، `HkDataGrid` (TanStack Table و Virtual) و کلاینت OpenAPI در فاز ۱ می‌آیند؛ PWA صندوق و
   `vite-plugin-pwa` در **فاز ۴** با صندوق آفلاین (نقشهٔ راه، فاز ۴).
 - Playwright 1.60 مرورگر خودش (chromium-1223) را از خزانهٔ ابزار می‌خواهد؛ بی آن `HK_E2E_CHROMIUM` یا Chromium

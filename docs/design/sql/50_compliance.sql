@@ -2307,7 +2307,7 @@ CREATE TABLE IF NOT EXISTS tax.vat_return (
   version                 smallint NOT NULL DEFAULT 1 CHECK (version BETWEEN 1 AND 50),
   status                  text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','computed','filed','superseded')),
   rule_snapshot_id        uuid,
-  output_vat_registered   core.amount,          -- Σ tvam صورتحساب‌های ثبت‌شده (با علامت ابطالی/برگشت)
+  output_vat_registered   core.amount,          -- Σ سهم صورتحساب‌های ثبت‌شده (اصلاحی/برگشت/ابطال: خودش منهای مرجعش؛ tax.issue_contribution)
   output_vat_unregistered core.amount,          -- فروش‌های دوره که هنوز ثبت نشده‌اند (ریسک)
   output_vat_gl           core.amount,          -- گردش حساب‌های کلید tax.vat_payable در دوره
   input_vat_eligible      core.amount,
@@ -5246,18 +5246,36 @@ ON CONFLICT (key) DO NOTHING;
 -- پرداختنی اظهارنامه) را فقط از سطرهای بی agency_contract_uid می‌گیرد؛ مالیات سطرهای حق‌العملی مال آمر است (در دفتر کل واسط ۳۱۰۶ و با تسویه
 -- به او پرداخت می‌شود) و جدا در output_vat_agency و سطر output با دستهٔ agency:principal و سطر تطبیق agency_sales گزارش می‌شود؛ وگرنه فروشگاه
 -- همان مالیات را هم به اداره و هم به آمر می‌پرداخت. ⚠ اگر مشاور حق‌العمل‌کار را پرداخت‌کنندهٔ مالیات بداند (Q-CMP-23)، مسیر GL عوض می‌شود، نه این جمع.
--- علامت: ins=1,2 مثبت، ins=3,4 منفی (همان قاعدهٔ §۵-۹ ۰۷).
+-- مبلغ یک صورتحساب ثبت‌شده در جمع دوره = سهم خودش منهای سهم سند مرجعش (RB-01؛ INV-TAX-14): بدنهٔ اصلاحی (ins=2) کل فاکتور تازه و بدنهٔ
+-- برگشت (ins=4) کالای باقی‌مانده است، نه مقدار برگشتی؛ پس جای مرجع را می‌گیرد، نه اینکه با آن جمع یا از آن کم شود. ابطال (ins=3) اقلام
+-- مرجع را تکرار می‌کند و سهم خودش صفر است. جمع هر زنجیره همیشه = آخرین نسخهٔ زنده، و تغییر در دورهٔ تاریخ صدور همان سند می‌نشیند (همان
+-- دورهٔ سند حسابداری آن). هر دو بخش فروشگاه و آمر جدا حساب می‌شوند. ThresholdService هم همین را می‌خواند (§۵-۹ ۰۷).
+CREATE OR REPLACE FUNCTION tax.issue_contribution(p_issue_id uuid)
+RETURNS TABLE (agency boolean, net_amount numeric, vat_amount numeric)
+LANGUAGE sql STABLE AS $$
+  SELECT x.agency, sum(x.sg * x.adis), sum(x.sg * x.vam)
+    FROM (SELECT il.agency_contract_uid IS NOT NULL AS agency, 1 AS sg, il.adis, il.vam
+            FROM tax.invoice_issue i
+            JOIN tax.invoice_issue_line il ON il.tenant_id = i.tenant_id AND il.issue_id = i.id
+           WHERE i.id = p_issue_id AND i.subject <> 3
+          UNION ALL
+          SELECT rl.agency_contract_uid IS NOT NULL, -1, rl.adis, rl.vam
+            FROM tax.invoice_issue i
+            JOIN tax.invoice t ON t.tenant_id = i.tenant_id AND t.id = i.invoice_id
+            JOIN tax.invoice r ON r.tenant_id = t.tenant_id AND r.id = t.ref_invoice_id
+            JOIN tax.invoice_issue_line rl ON rl.tenant_id = r.tenant_id AND rl.issue_id = r.registered_issue_id
+           WHERE i.id = p_issue_id AND i.subject <> 1) x
+   GROUP BY x.agency
+$$;
 CREATE OR REPLACE FUNCTION tax.vat_output_split(p_company_id uuid, p_from date, p_to date)
 RETURNS TABLE (shop_vat numeric, agency_vat numeric, shop_docs bigint, agency_docs bigint)
 LANGUAGE sql STABLE AS $$
-  WITH l AS (
-    SELECT i.id AS issue_id, CASE WHEN i.subject IN (3,4) THEN -1 ELSE 1 END AS sg, il.vam, il.agency_contract_uid IS NOT NULL AS agency
-      FROM tax.invoice_issue i JOIN tax.invoice_issue_line il ON il.tenant_id = i.tenant_id AND il.issue_id = i.id
-     WHERE i.company_id = p_company_id AND i.status = 'success' AND i.issue_date BETWEEN p_from AND p_to)
-  SELECT coalesce(sum(l.sg * l.vam) FILTER (WHERE NOT l.agency), 0), coalesce(sum(l.sg * l.vam) FILTER (WHERE l.agency), 0),
-         count(DISTINCT l.issue_id) FILTER (WHERE NOT l.agency), count(DISTINCT l.issue_id) FILTER (WHERE l.agency)
-    FROM l
+  SELECT coalesce(sum(c.vat_amount) FILTER (WHERE NOT c.agency), 0), coalesce(sum(c.vat_amount) FILTER (WHERE c.agency), 0),
+         count(*) FILTER (WHERE NOT c.agency), count(*) FILTER (WHERE c.agency)
+    FROM tax.invoice_issue i CROSS JOIN LATERAL tax.issue_contribution(i.id) c
+   WHERE i.company_id = p_company_id AND i.status = 'success' AND i.issue_date BETWEEN p_from AND p_to
 $$;
+GRANT EXECUTE ON FUNCTION tax.issue_contribution(uuid) TO hk_app, hk_readonly;
 GRANT EXECUTE ON FUNCTION tax.vat_output_split(uuid, date, date) TO hk_app, hk_readonly;
 
 -- مالیات آمر در اظهارنامه فقط گزارشی است (بیرون از payable_amount)

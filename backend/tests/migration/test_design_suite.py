@@ -107,24 +107,5 @@ def test_section_test_passes_on_migrated_database(test_file: str, migrated_copy:
     _assert_passed(_psql_file(migrated_copy, design_sql_dir() / "tests" / f"{test_file}.sql"))
 
 
-# جدول نسخهٔ Alembic در پایگاه هارنس نیست، پس فهرست مجاز 99 آن را نمی‌شناسد (01:C-14؛ ADR 0003). تا افزودن آن ردیف به
-# فایل آزمون، تنها همین یک یافته و تنها برای همین یک جدول پذیرفته است؛ با آمدن ردیف، آزمون بی هیچ استثنا باید سبز باشد.
-_PENDING_ALLOWLIST_ROW = (
-    "A1.non_tenant_tables_allowlisted",
-    "tables without tenant_id outside ref and not allowlisted: core.alembic_version",
-)
-
-
 def test_integration_test_passes_on_migrated_database(migrated_copy: str) -> None:
-    path = design_sql_dir() / "tests" / "99_integration_test.sql"
-    done = _psql_file(migrated_copy, path)
-    if "('core.alembic_version'" in path.read_text(encoding="utf-8"):
-        _assert_passed(done)
-        return
-    with psycopg.connect(migrated_copy) as conn:
-        failed = conn.execute("SELECT check_id, detail FROM public.it_result WHERE NOT ok").fetchall()
-    assert failed == [_PENDING_ALLOWLIST_ROW], (done.stdout + done.stderr)[-3000:]
-    # آزمون تا گزارش پایانی رسیده است: تنها خطا همان حکم «یک بررسی شکست» است
-    errors = [line for line in done.stderr.splitlines() if "ERROR:" in line]
-    assert len(errors) == 1
-    assert re.search(r"TEST FAILED: 1 of \d+ integration checks failed: A1\.non_tenant_tables_allowlisted$", errors[0])
+    _assert_passed(_psql_file(migrated_copy, design_sql_dir() / "tests" / "99_integration_test.sql"))
