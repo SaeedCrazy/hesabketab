@@ -2,8 +2,10 @@
 
 ورودی: خروجی JSON از `osv-scanner scan source --format json` و `vuln-waivers.toml`. قاعده: هر یافتهٔ Critical یا High
 (CVSS ≥ ۷ یا برچسب پایگاه HIGH/CRITICAL) که نسخهٔ اصلاح‌شده دارد شکست است، مگر waiver معتبر (همان شناسه یا یکی از
-نام‌های مستعار، همان بسته و اکوسیستم، نسخهٔ پوشش‌داده‌شده، تاریخ امروز ≤ انقضا). waiver بی‌استفاده هشدار است و waiver
-منقضی یا با بازهٔ بیش از `max_days` شکست. کد خروج: ۰ سبز، ۱ شکست، ۲ ورودی نامعتبر.
+نام‌های مستعار، همان بسته و اکوسیستم، نسخهٔ پوشش‌داده‌شده، تاریخ امروز ≤ انقضا). یافته‌ای که شدتش معلوم نیست (نه CVSS
+و نه برچسب شناخته) و اصلاح دارد مثل High است. بستهٔ مخرب (`MAL-*`) همیشه شکست است، حتی بی اصلاح، و waiver نمی‌پذیرد.
+waiver بی‌استفاده هشدار است و waiver منقضی یا با بازهٔ بیش از `max_days` شکست. کد خروج: ۰ سبز، ۱ شکست، ۲ ورودی
+نامعتبر (از جمله گزارشی که کلید `results` ندارد: خروجی osv-scanner نیست).
 """
 
 from __future__ import annotations
@@ -58,9 +60,16 @@ class Finding:
     summary: str
 
     @property
+    def malicious(self) -> bool:
+        """گزارش بستهٔ مخرب OSV (شناسه یا نام مستعار `MAL-*`)؛ معمولاً نه شدت دارد و نه نسخهٔ اصلاح‌شده."""
+        return any(i.upper().startswith("MAL-") for i in self.ids)
+
+    @property
     def blocking(self) -> bool:
-        high = (self.score is not None and self.score >= 7.0) or SEVERITY_RANK.get(self.severity, 0) >= 3
-        return high and bool(self.fixed)
+        rank = SEVERITY_RANK.get(self.severity, 0)
+        unknown = self.score is None and rank == 0
+        high = (self.score is not None and self.score >= 7.0) or rank >= 3
+        return self.malicious or ((high or unknown) and bool(self.fixed))
 
     @property
     def label(self) -> str:
@@ -127,10 +136,12 @@ def _fixed_versions(vuln: Mapping[str, Any], package: str) -> set[str]:
     return fixed
 
 
-def parse_osv(report: Mapping[str, Any]) -> list[Finding]:
+def parse_osv(report: Any) -> list[Finding]:
     """یک یافته برای هر گروه OSV (شناسه‌های هم‌ارز یک آسیب‌پذیری) در هر بسته."""
+    if not isinstance(report, Mapping) or not isinstance(report.get("results"), list):
+        raise GateError("not an osv-scanner report: key 'results' (list) is missing")
     findings: list[Finding] = []
-    for result in report.get("results", []) or []:
+    for result in report["results"]:
         source = str((result.get("source") or {}).get("path", ""))
         for pkg in result.get("packages", []) or []:
             meta = pkg.get("package") or {}
@@ -172,7 +183,7 @@ def gate(findings: Sequence[Finding], waivers: Sequence[Waiver]) -> tuple[list[F
         if not f.blocking:
             continue
         hit = next((i for i, w in enumerate(waivers) if w.covers(f.ids, f.package, f.ecosystem, f.version)), None)
-        if hit is None:
+        if hit is None or f.malicious:
             failing.append(f)
         else:
             used.add(hit)
@@ -207,12 +218,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     lines = [
         "### Vulnerability gate",
         "",
-        f"findings: {len(findings)}; blocking (High/Critical with a fix): "
+        f"findings: {len(findings)}; blocking (High/Critical or unknown severity with a fix, malicious packages): "
         f"{sum(1 for f in findings if f.blocking)}; failing after waivers: {len(failing)}",
         "",
     ]
     lines += [
-        f"- FAIL {f.label} [{f.severity} {f.score or ''}] fixed in {', '.join(f.fixed)} — {f.summary}" for f in failing
+        f"- FAIL {f.label} [{'MALICIOUS' if f.malicious else f.severity} {f.score or ''}] "
+        f"fixed in {', '.join(f.fixed) or 'no version: remove the package'} — {f.summary}"
+        for f in failing
     ]
     lines += [f"- {n}" for n in notes]
     lines += [f"- warning: waiver {w.id} ({w.package}) matched nothing; remove it" for w in unused]

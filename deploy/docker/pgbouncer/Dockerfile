@@ -3,7 +3,7 @@
 # لازم نیست و میرور aptly همان منبع را آینه می‌کند. نسخه و digest: deploy/versions.lock.toml.
 FROM docker.io/library/postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
 
-ARG PGBOUNCER_VERSION=1.26.1
+ARG PGBOUNCER_VERSION=1.26.2
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends "pgbouncer=${PGBOUNCER_VERSION}-*"; \

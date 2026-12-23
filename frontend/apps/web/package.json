@@ -29,6 +29,7 @@
     "@types/node": "catalog:",
     "@vitejs/plugin-vue": "catalog:",
     "@vue/test-utils": "catalog:",
+    "acorn": "catalog:",
     "eslint": "catalog:",
     "happy-dom": "catalog:",
     "prettier": "catalog:",

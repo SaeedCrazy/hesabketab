@@ -1,0 +1,167 @@
+"""رفتار شکست و SKIP در tools/ci/run-local.sh: وابستگی گم‌شده در --ci شکست است و build ناموفق پنهان نمی‌ماند.
+
+ابزارها با stub جایگزین می‌شوند (نه PostgreSQL، نه شبکه)؛ ابزار «پنهان» در PATH هیچ اجرایی نیست.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import tomllib
+from collections.abc import Mapping
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[3]
+OK = "exit 0"
+
+
+def sandbox_path(folder: Path, stubs: Mapping[str, str], hidden: frozenset[str]) -> str:
+    """stubها جلوتر از PATH خود ماشین؛ فقط پوشه‌ای که ابزار پنهان را دارد با پیوند به بقیهٔ ابزارهایش جایگزین می‌شود."""
+    stub_dir = folder / "stubs"
+    stub_dir.mkdir(parents=True)
+    for name, body in stubs.items():
+        stub = stub_dir / name
+        stub.write_text(f'#!/bin/bash\necho "{name} $*" >> "$STUB_LOG"\n{body}\n', encoding="utf-8")
+        stub.chmod(0o755)
+    path = [str(stub_dir)]
+    for index, entry in enumerate(os.environ["PATH"].split(os.pathsep)):
+        directory = Path(entry)
+        if not any((directory / name).exists() for name in hidden):
+            path.append(entry)
+            continue
+        replacement = folder / f"path{index}"
+        replacement.mkdir()
+        for tool in directory.iterdir():
+            if tool.name not in hidden:
+                (replacement / tool.name).symlink_to(tool)
+        path.append(str(replacement))
+    return os.pathsep.join(path)
+
+
+def run_local(
+    tmp_path: Path, *args: str, stubs: Mapping[str, str], hidden: frozenset[str] = frozenset(), repo: Path = REPO
+) -> tuple[int, str, list[str]]:
+    calls = tmp_path / "calls.log"
+    calls.touch()
+    env = {
+        **{k: v for k, v in os.environ.items() if not k.startswith(("HK_", "PG", "GITHUB_"))},
+        "PATH": sandbox_path(tmp_path / "bin", {"id": "echo 1000", **stubs}, hidden),
+        "STUB_LOG": str(calls),
+        "HK_CI_OUT": str(tmp_path / "out"),
+        "HK_CI_TOOLS_DIR": str(tmp_path / "no-tools"),
+        "PGPORT": "5999",
+    }
+    proc = subprocess.run(
+        [str(repo / "tools/ci/run-local.sh"), "--sql-in-place", "--db-prefix", "selftest_", *args],
+        env=env, capture_output=True, text=True, check=False, timeout=60,
+    )  # fmt: skip
+    return proc.returncode, proc.stdout + proc.stderr, calls.read_text(encoding="utf-8").splitlines()
+
+
+# ---------------------------------------------------------------- وابستگی گم‌شده
+def test_ci_fails_when_pgbouncer_is_missing(tmp_path: Path) -> None:
+    code, out, calls = run_local(
+        tmp_path, "--ci", "test-py", stubs={"psql": OK, "uv": OK}, hidden=frozenset({"pgbouncer"})
+    )
+    assert code == 1, out
+    assert "MISSING: pgbouncer" in out
+    assert "PASS=0 FAIL=1 SKIP=0" in out
+    assert not [c for c in calls if c.startswith("uv ")]
+
+
+def test_local_run_without_pgbouncer_is_skip_after_the_other_tests(tmp_path: Path) -> None:
+    code, out, calls = run_local(tmp_path, "test-py", stubs={"psql": OK, "uv": OK}, hidden=frozenset({"pgbouncer"}))
+    assert code == 0, out
+    assert "PASS=0 FAIL=0 SKIP=1" in out
+    assert "MISSING: pgbouncer" in out
+    assert len([c for c in calls if "pytest" in c]) == 2
+
+
+def test_ci_passes_test_py_when_everything_is_there(tmp_path: Path) -> None:
+    code, out, calls = run_local(tmp_path, "--ci", "test-py", stubs={"psql": OK, "uv": OK, "pgbouncer": OK})
+    assert code == 0, out
+    assert "PASS=1 FAIL=0 SKIP=0" in out
+    assert len([c for c in calls if "pytest" in c]) == 2
+
+
+def test_failing_pytest_is_a_failure_even_without_pgbouncer(tmp_path: Path) -> None:
+    stubs = {"psql": OK, "uv": 'case "$*" in *"not db"*) exit 1 ;; esac'}
+    code, out, _ = run_local(tmp_path, "test-py", stubs=stubs, hidden=frozenset({"pgbouncer"}))
+    assert code == 1, out
+
+
+def test_pgbouncer_probe_logs_in_as_hk_app_with_its_own_password(tmp_path: Path) -> None:
+    psql = 'case "$*" in *"-h 127.0.0.1"*"-U hk_app"*) [[ "$PGPASSWORD" == hk_app ]] || exit 2 ;; esac'
+    code, out, _ = run_local(tmp_path, "--ci", "test-py", stubs={"psql": psql, "uv": OK, "pgbouncer": OK, "sleep": OK})
+    assert code == 0, out
+
+
+def test_kernel_coverage_below_the_floor_fails_test_py(tmp_path: Path) -> None:
+    stubs = {"psql": OK, "pgbouncer": OK, "uv": 'case "$*" in *"coverage report"*) exit 2 ;; esac'}
+    code, out, calls = run_local(tmp_path, "--ci", "test-py", stubs=stubs)
+    assert code == 1, out
+    steps = [c.split("coverage ")[1].split()[0] for c in calls if "coverage " in c]
+    assert steps == ["erase", "run", "combine", "report"]
+
+
+def test_kernel_coverage_floor_is_the_one_in_the_design() -> None:
+    """۰۱ §۵-۱۶: پوشش kernel ≥ ۸۵٪؛ دامنه نباید کوچک و بخش‌ها نباید کنار گذاشته شوند."""
+    config = tomllib.loads((REPO / "backend/pyproject.toml").read_text(encoding="utf-8"))["tool"]["coverage"]
+    assert config["report"]["fail_under"] >= 85
+    assert config["run"]["source_pkgs"] == ["hesabketab.kernel"]
+    assert config["run"]["branch"] is True
+    assert not {"omit", "include"} & (config["run"].keys() | config["report"].keys())
+    assert "exclude_lines" not in config["report"]
+
+
+def test_pgbouncer_that_never_answers_is_a_failure(tmp_path: Path) -> None:
+    stubs = {
+        "psql": 'case "$*" in *"-h 127.0.0.1"*) exit 2 ;; esac',
+        "uv": OK,
+        "pgbouncer": OK,
+        "sleep": OK,
+    }
+    code, out, _ = run_local(tmp_path, "test-py", stubs=stubs)
+    assert code == 1, out
+    assert "pgbouncer does not answer" in out
+
+
+def test_ci_fails_when_postgresql_is_missing_for_unit_fe(tmp_path: Path) -> None:
+    code, out, calls = run_local(tmp_path, "--ci", "unit-fe", stubs={"psql": "exit 2", "pnpm": OK})
+    assert code == 1, out
+    assert "MISSING: PostgreSQL at localhost:5999" in out
+    assert not [c for c in calls if c.startswith("pnpm ")]
+
+
+def test_local_unit_fe_without_postgresql_is_skip(tmp_path: Path) -> None:
+    code, out, calls = run_local(tmp_path, "unit-fe", stubs={"psql": "exit 2", "pnpm": OK})
+    assert code == 0, out
+    assert "PASS=0 FAIL=0 SKIP=1" in out
+    assert [c for c in calls if c.startswith("pnpm ")]
+
+
+# ---------------------------------------------------------------- build ناموفق (set -e درون شرط خاموش است)
+@pytest.fixture
+def bare_repo(tmp_path: Path) -> Path:
+    """درختی بی dist: job «e2e» باید اول build کند."""
+    repo = tmp_path / "repo"
+    (repo / "tools/ci").mkdir(parents=True)
+    shutil.copy2(REPO / "tools/ci/run-local.sh", repo / "tools/ci/run-local.sh")
+    return repo
+
+
+@pytest.mark.parametrize("job", ["e2e", "build-fe"])
+def test_failing_build_is_not_hidden(tmp_path: Path, bare_repo: Path, job: str) -> None:
+    pnpm = 'case "$*" in *build*) exit 1 ;; esac'
+    code, out, calls = run_local(tmp_path, job, stubs={"psql": OK, "pnpm": pnpm}, repo=bare_repo)
+    assert code == 1, out
+    assert calls[-1].endswith("build") or not [c for c in calls if c.endswith((" size", " e2e"))]
+
+
+def test_e2e_builds_first_when_dist_is_missing(tmp_path: Path, bare_repo: Path) -> None:
+    code, out, calls = run_local(tmp_path, "e2e", stubs={"psql": OK, "pnpm": OK}, repo=bare_repo)
+    assert code == 0, out
+    assert [c.split()[-1] for c in calls if c.startswith("pnpm ")] == ["build", "size", "e2e"]

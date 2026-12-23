@@ -25,7 +25,7 @@ pnpm -r lint                     # ESLint (vue، i18n، hk/*) + prettier --check
 pnpm -r typecheck                # vue-tsc / tsc
 pnpm -r test                     # vitest با پوشش (بردارهای طلایی docs/design/sql/tests/*.json)
 pnpm -r build                    # web: dist/؛ pos: dist/ (Chromium 88) + dist-modern/ + اسکنر سازگاری
-pnpm size                        # بودجهٔ ۰۱ §۵-۲۳-۹ با size-limit روی dist
+pnpm size                        # بودجهٔ ۰۱ §۵-۲۳-۹ روی dist؛ هر chunk تازه خودکار بودجه دارد (.size-limit.ts)
 pnpm e2e                         # Playwright: static، web، pos-compat، pos-modern (پیش‌شرط: build)
 pnpm audit --audit-level high    # کد خروج ۰: هیچ High/Critical (C-06؛ ADR 0007 §۲)
 ```
@@ -47,8 +47,11 @@ pnpm audit --audit-level high    # کد خروج ۰: هیچ High/Critical (C-06�
 
 - **وصلهٔ امنیتی (C-06):** وقتی `pnpm audit` یا osv-scanner یافتهٔ High/Critical دارد، برای وابستگی مستقیم نسخهٔ catalog
   و برای وابستگی گذرا یک کلید `overrides` با بازهٔ آسیب‌پذیر (`'pkg@<x.y.z': x.y.z`) در `pnpm-workspace.yaml` بنویسید؛
-  کمینهٔ نسخهٔ وصله‌شده در همان major با دست‌کم دو هفته عمر. سپس `pnpm install`، `pnpm dedupe`، `pnpm audit --audit-level high`
+  کمینهٔ نسخهٔ وصله‌شده در همان major با دست‌کم دو هفته عمر؛ رفتن به major بعدی فقط با آزمونی که مسیر مصرف آن بسته را
+  بسنجد (نمونه: `packages/config-eslint/test/i18n-rules.spec.ts`). سپس `pnpm install`، `pnpm dedupe`، `pnpm audit --audit-level high`
   و همهٔ فرمان‌های بالا، و ثبت در جدول ADR 0007 §۲.
+- **دادهٔ سازگاری مرورگر:** نسخهٔ `@mdn/browser-compat-data` را در catalog و `[npm]` بالا ببرید تا اسکنر Chromium 88 APIهای
+  تازه‌تر را بشناسد؛ یافتهٔ تازه در build یعنی کاری که باید بررسی شود، نه خرابی داده (ADR 0005).
 - **فونت:** `pnpm --filter @hk/ui fonts:subset` پس از به‌روزرسانی `vazirmatn`، سپس `fonts:verify` (بازتولید
   بایت‌به‌بایت و `tnum`؛ ADR 0006) و commit هم‌زمان `src/fonts/*.woff2` و `fonts.lock.json`.
 - **بردار جلالی:** `uvx --from 'jdatetime==5.3.0' python scripts/gen_vectors.py > test/vectors/jalali_years_1300_1499.json`
@@ -71,4 +74,5 @@ pnpm audit --audit-level high    # کد خروج ۰: هیچ High/Critical (C-06�
 | `chrome88 compat scan: unsupported=N` و شکست `build` | قابلیت پس از ۸۸ وارد شده است؛ گزارش JSON را ببینید: polyfill در `apps/pos/compat/polyfills.ts`، جایگزین CSS، یا ورودی `ALLOWED` با دلیل (ADR 0005) |
 | `token usage policy` قرمز | رنگ خام، رنگ دلخواه یا پسوند شفافیت `/NN`؛ از توکن معنایی استفاده کنید (`packages/ui/README.md`) |
 | E2E: `Executable doesn't exist` | مرورگر Playwright نصب نیست؛ `HK_E2E_CHROMIUM` را تنظیم کنید |
+| `size-limit`: `expected one first-route chunk` یا `no entry script` | ساختار build عوض شده است؛ `apps/web/scripts/size-budget.ts` را هم‌گام کنید (بی ورودی، بودجه‌ای سنجیده نمی‌شود) |
 | E2E: پورت 41730/41740/41741 گرفته است | یک `vite preview` دیگر باز مانده است؛ آن را ببندید |

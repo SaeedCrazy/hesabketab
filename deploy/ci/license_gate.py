@@ -12,6 +12,9 @@ SBOM خودش سنجیده می‌شود. جزء می‌تواند با خاصی
 4. `[review]` ← `review` (بی exception رد)
 5. هر چیز دیگر ← `unknown` (با `unknown = "deny"` رد)
 
+مجوز اعلام‌شده‌ای که به SPDX نگاشت نمی‌شود (classifier یا متن آزاد) «ناشناخته» است و کنار مجوز روشن هم نادیده گرفته
+نمی‌شود؛ تنها استثنا فهرست کوتاه `HARMLESS_VAGUE` است.
+
 `OR` بهترین شاخه و `AND` (و چند مجوز اعلام‌شده برای یک جزء) بدترین شاخه را برمی‌گزیند. خروجی: کد ۰ اگر همه
 مجازند، ۱ اگر دست‌کم یک رد هست، ۲ برای ورودی یا سیاست نامعتبر.
 """
@@ -109,7 +112,8 @@ DEPRECATED: dict[str, str] = {
 }
 
 CLASSIFIER_PREFIX = "License :: "
-# پایان classifier (پس از «OSI Approved :: ») ← SPDX؛ بقیه مبهم‌اند
+# پایان classifier (پس از «OSI Approved :: ») ← SPDX؛ بقیه ناشناخته‌اند.
+# GPL و LGPL بی نسخه یعنی «هر نسخه» (بند ۹ متن GPL نسخهٔ ۲)
 CLASSIFIERS: dict[str, str] = {
     "MIT License": "MIT",
     "MIT No Attribution License (MIT-0)": "MIT-0",
@@ -120,16 +124,23 @@ CLASSIFIERS: dict[str, str] = {
     "zlib/libpng License": "Zlib",
     "Boost Software License 1.0 (BSL-1.0)": "BSL-1.0",
     "The Unlicense (Unlicense)": "Unlicense",
+    "GNU Library or Lesser General Public License (LGPL)": "LGPL-2.0-or-later",
+    "GNU Lesser General Public License v2 (LGPLv2)": "LGPL-2.0-only",
     "GNU Lesser General Public License v2 or later (LGPLv2+)": "LGPL-2.0-or-later",
     "GNU Lesser General Public License v3 (LGPLv3)": "LGPL-3.0-only",
     "GNU Lesser General Public License v3 or later (LGPLv3+)": "LGPL-3.0-or-later",
+    "GNU General Public License (GPL)": "GPL-1.0-or-later",
     "GNU General Public License v2 (GPLv2)": "GPL-2.0-only",
     "GNU General Public License v2 or later (GPLv2+)": "GPL-2.0-or-later",
     "GNU General Public License v3 (GPLv3)": "GPL-3.0-only",
     "GNU General Public License v3 or later (GPLv3+)": "GPL-3.0-or-later",
+    "GNU Affero General Public License": "AGPL-1.0-or-later",
     "GNU Affero General Public License v3": "AGPL-3.0-only",
     "GNU Affero General Public License v3 or later (AGPLv3+)": "AGPL-3.0-or-later",
 }
+# مبهم ولی بی‌زیان: فقط شمار بندهای BSD را نمی‌گوید. کنار مجوز روشن نادیده گرفته می‌شود و به‌تنهایی ناشناخته است.
+# هر افزوده باید مجوزی باشد که همهٔ معناهایش در [allow] است؛ جای دیگر [[clarifications]] است.
+HARMLESS_VAGUE = frozenset({"BSD License"})
 
 
 # ---------------------------------------------------------------- عبارت SPDX
@@ -514,35 +525,48 @@ class Finding:
         }
 
 
-def _classifier(name: str) -> str | None:
-    """نگاشت classifier پایتون؛ None یعنی classifier مبهم است."""
-    tail = name.removeprefix(CLASSIFIER_PREFIX).removeprefix("OSI Approved :: ")
-    return CLASSIFIERS.get(tail)
+def _tail(raw: str) -> str:
+    return raw.strip().removeprefix(CLASSIFIER_PREFIX).removeprefix("OSI Approved :: ")
+
+
+def _mapped(raw: str) -> Expr | None:
+    """مجوز اعلام‌شده (classifier پایتون یا عبارت SPDX)؛ None یعنی به SPDX نگاشت نمی‌شود."""
+    if raw.startswith(CLASSIFIER_PREFIX):
+        spdx = CLASSIFIERS.get(_tail(raw))
+        return Leaf(spdx) if spdx else None
+    try:
+        return parse_expression(raw)
+    except PolicyError:
+        return None
 
 
 def component_expression(comp: Component, policy: Policy) -> tuple[Expr | None, str]:
-    """عبارت مؤثر مجوز یک جزء: clarification، وگرنه AND همهٔ مجوزهای اعلام‌شده (classifier مبهم کنار SPDX نادیده)."""
+    """عبارت مؤثر مجوز یک جزء: clarification، وگرنه AND همهٔ مجوزهای اعلام‌شده.
+
+    فقط `HARMLESS_VAGUE` کنار مجوز روشن نادیده گرفته می‌شود؛ هر اعلام دیگری که نگاشت ندارد با همان متن خودش در عبارت
+    می‌ماند و در داوری «ناشناخته» (رد) است، وگرنه «MIT + Other/Proprietary License» سبز می‌شد.
+    """
     clar = policy.clarify(comp.ecosystem, comp.name, comp.version)
     if clar is not None:
         return parse_expression(clar.license), f"clarified: {clar.reason}"
-    precise: list[Expr] = []
-    vague: list[str] = []
+    known: list[Expr] = []
+    unknown: list[str] = []
+    harmless: list[str] = []
     for raw in comp.declared:
-        if raw.startswith(CLASSIFIER_PREFIX):
-            mapped = _classifier(raw)
-            if mapped is None:
-                vague.append(raw)
-            else:
-                precise.append(Leaf(mapped))
+        if _tail(raw) in HARMLESS_VAGUE:
+            harmless.append(raw)
             continue
-        try:
-            precise.append(parse_expression(raw))
-        except PolicyError:
-            vague.append(raw)
-    if not precise:
+        expr = _mapped(raw)
+        if expr is None:
+            unknown.append(raw)
+        else:
+            known.append(expr)
+    if not known:
+        vague = [*unknown, *harmless]
         return None, ("ambiguous: " + "; ".join(vague)) if vague else "no licence declared"
-    note = ("ignored ambiguous: " + "; ".join(vague)) if vague else ""
-    return (precise[0] if len(precise) == 1 else Op("AND", tuple(precise))), note
+    args = [*known, *(Leaf(" ".join(raw.split())[:120]) for raw in unknown)]
+    note = ("ignored ambiguous: " + "; ".join(harmless)) if harmless else ""
+    return (args[0] if len(args) == 1 else Op("AND", tuple(args))), note
 
 
 def evaluate(expr: Expr, comp: Component, scope: str, policy: Policy) -> tuple[Verdict, list[str]]:

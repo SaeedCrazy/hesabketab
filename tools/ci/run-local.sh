@@ -49,7 +49,7 @@ declare -A DESC=(
   [lint-py]="ruff check + ruff format --check (backend)"
   [type-py]="mypy --strict (backend)"
   [arch-py]="lint-imports + hk lint arch (module DAG)"
-  [test-py]="pytest on PostgreSQL 18 (HYPOTHESIS_PROFILE=ci, -n auto)"
+  [test-py]="pytest: unit tests with -n auto, then DB tests on PostgreSQL 18 one by one (HYPOTHESIS_PROFILE=ci)"
   [lint-fe]="pnpm -r lint (eslint + prettier --check)"
   [type-fe]="pnpm -r typecheck (vue-tsc / tsc)"
   [unit-fe]="pnpm -r test (vitest + coverage; SQL parity on PostgreSQL)"
@@ -190,7 +190,7 @@ job_secrets() {
   have gitleaks || { skip_or_fail "gitleaks (tools/ci/install-tools.sh gitleaks)"; return; }
   run gitleaks version
   # تاریخچهٔ commitشده (CI: checkout با fetch-depth 0)
-  run gitleaks git --config .gitleaks.toml --redact --no-banner --exit-code 1 \
+  run gitleaks git --config .gitleaks.toml --redact --no-banner --ignore-gitleaks-allow --exit-code 1 \
     --report-format json --report-path "$OUT/gitleaks-git.json" .
   # درخت کاری: فقط فایل‌های ردیابی‌شده و ردیابی‌نشدهٔ نادیده‌گرفته‌نشده (نه node_modules، cache یا خروجی build)
   local tree="$OUT/.gitleaks-tree"
@@ -199,7 +199,7 @@ job_secrets() {
     if [[ -f "$f" && ! -L "$f" ]]; then printf '%s\0' "$f"; fi
   done | xargs -0 -r cp --parents -t "$tree"
   local rc=0
-  (cd "$tree" && run gitleaks dir --config "$ROOT/.gitleaks.toml" --redact --no-banner --exit-code 1 \
+  (cd "$tree" && run gitleaks dir --config "$ROOT/.gitleaks.toml" --redact --no-banner --ignore-gitleaks-allow --exit-code 1 \
      --report-format json --report-path "$OUT/gitleaks-tree.json" .) || rc=$?
   rm -rf "$tree"
   return $rc
@@ -280,26 +280,30 @@ prepare_dev_roles() {
 }
 
 # PgBouncer محلی در حالت transaction برای آزمون‌های R-07 (job «db-py[pgbouncer]» در ۰۱ §۵-۱۶)؛ همان
-# deploy/postgres/pgbouncer.ini با نشانی خوشهٔ آزمون. بی باینری pgbouncer آزمون‌های نشانه‌دار skip می‌شوند.
+# deploy/postgres/pgbouncer.ini با نشانی خوشهٔ آزمون. بی باینری pgbouncer: در --ci شکست؛ محلی بقیهٔ آزمون‌ها اجرا و job
+# با نتیجهٔ SKIP تمام می‌شود، نه PASS.
 PGB_DIR=""
 start_pgbouncer() {
   local port="${HK_CI_PGBOUNCER_PORT:-6439}"
   # با root، PgBouncer با کاربر postgres اجرا می‌شود و باید به پوشه دسترسی داشته باشد؛ پس /tmp، نه out/
   PGB_DIR="$(mktemp -d /tmp/hk-pgbouncer.XXXXXX)"; chmod 755 "$PGB_DIR"
   local dir="$PGB_DIR"
-  sed -e "s#^\* = host=postgres port=5432#* = host=${PGHOST} port=${PGPORT}#" \
+  { sed -e "s#^\* = host=postgres port=5432#* = host=${PGHOST} port=${PGPORT}#" \
       -e "s#^listen_addr = .*#listen_addr = 127.0.0.1#" -e "s#^listen_port = .*#listen_port = ${port}#" \
-      -e "s#^auth_file = .*#auth_file = ${dir}/userlist.txt#" deploy/postgres/pgbouncer.ini > "$dir/pgbouncer.ini"
-  printf 'pidfile = %s/pgbouncer.pid\nlogfile = %s/pgbouncer.log\n' "$dir" "$dir" >> "$dir/pgbouncer.ini"
-  cp deploy/compose/pgbouncer/userlist.txt "$dir/userlist.txt"
+      -e "s#^auth_file = .*#auth_file = ${dir}/userlist.txt#" deploy/postgres/pgbouncer.ini > "$dir/pgbouncer.ini" &&
+    printf 'pidfile = %s/pgbouncer.pid\nlogfile = %s/pgbouncer.log\n' "$dir" "$dir" >> "$dir/pgbouncer.ini" &&
+    cp deploy/compose/pgbouncer/userlist.txt "$dir/userlist.txt"; } || return 1
   local as=()
   if [[ $(id -u) -eq 0 ]]; then chown -R postgres: "$dir" && as=(-u postgres); fi  # PgBouncer با root اجرا نمی‌شود
   pgbouncer -d "${as[@]}" "$dir/pgbouncer.ini" || return 1
-  local i
+  local i ready=0
   for i in $(seq 1 50); do
-    psql -X -q -h 127.0.0.1 -p "$port" -U hk_app -d postgres -c 'SELECT 1' >/dev/null 2>&1 && break
+    # رمز خود hk_app، نه PGPASSWORD ابرکاربر
+    PGPASSWORD=hk_app psql -X -q -h 127.0.0.1 -p "$port" -U hk_app -d postgres -c 'SELECT 1' >/dev/null 2>&1 &&
+      { ready=1; break; }
     sleep 0.2
   done
+  [[ $ready -eq 1 ]] || { log "pgbouncer does not answer on 127.0.0.1:$port"; cat "$dir/pgbouncer.log"; return 1; }
   export HK_TEST_PGBOUNCER_DSN="postgresql://hk_app:hk_app@127.0.0.1:${port}/postgres"
   log "pgbouncer $(pgbouncer --version | head -1) on 127.0.0.1:$port (transaction mode)"
 }
@@ -314,46 +318,60 @@ job_test-py() {
   need_pg || return 1
   [[ "${HK_UV_MIRROR:-0}" == 1 ]] && ensure_py backend --package
   local root; root="$(sql_root)" || return 1
+  local missing=""
+  if ! have pgbouncer; then
+    missing="pgbouncer (apt-get install pgbouncer): R-07 tests (marker pgbouncer) not run"
+    [[ $CI_MODE -eq 0 ]] || { skip_or_fail "$missing"; return; }
+    log "$missing; running the rest"
+  fi
   prepare_dev_roles "$root" || return 1
-  if have pgbouncer; then
+  if [[ -z "$missing" ]]; then
     PGPASSWORD=hk_app psql -X -q -h "$PGHOST" -p "$PGPORT" -U hk_app -d postgres -c 'SELECT 1' >/dev/null 2>&1 ||
       psql -X -q -d postgres -c "ALTER ROLE hk_app LOGIN PASSWORD 'hk_app'" >/dev/null 2>&1 || true
     start_pgbouncer || { stop_pgbouncer; return 1; }
     trap stop_pgbouncer EXIT
-  else
-    log "pgbouncer not found: R-07 tests (marker pgbouncer) will be skipped"
   fi
   local env_py=(HK_DESIGN_SQL_DIR="$root/docs/design/sql" HK_TEST_DB_PREFIX="${DB_PREFIX}py_")
   # بی پایگاه: موازی (unit-py)؛ پایگاه‌دار: پیش‌فرض ترتیبی چون هر آزمون کل SQL طراحی را در یک تراکنش اعمال می‌کند و
-  # روی خوشهٔ مشترک جدول قفل (max_locks_per_transaction) و GRANT هم‌زمان نقش‌ها برخورد می‌کنند (ADR 0008 §۹)
-  (cd backend && run env "${env_py[@]}" uv run --frozen pytest -p no:cacheprovider -m "not db" -n auto)
+  # روی خوشهٔ مشترک جدول قفل (max_locks_per_transaction) و GRANT هم‌زمان نقش‌ها برخورد می‌کنند (ADR 0008 §۱)
+  # بخش بی‌پایگاه پوشش kernel را هم می‌سنجد: کمینه و دامنه در [tool.coverage] از backend/pyproject.toml (۰۱ §۵-۱۶)
+  mkdir -p "$OUT/coverage" || return 1
+  (cd backend && export COVERAGE_FILE="$OUT/coverage/kernel" && run uv run --frozen coverage erase &&
+    run env "${env_py[@]}" uv run --frozen coverage run -m pytest -p no:cacheprovider -m "not db" -n auto &&
+    run uv run --frozen coverage combine -q && run uv run --frozen coverage report)
   local workers=()
   [[ "${HK_CI_PYTEST_DB_WORKERS:-0}" != 0 ]] && workers=(-n "$HK_CI_PYTEST_DB_WORKERS")
   (cd backend && run env "${env_py[@]}" uv run --frozen pytest -p no:cacheprovider -m db "${workers[@]}")
+  if [[ -n "$missing" ]]; then skip_or_fail "$missing"; fi
 }
 
 job_lint-fe() { run pnpm --dir frontend -r lint; }
 job_type-fe() { run pnpm --dir frontend -r typecheck; }
 
 job_unit-fe() {
-  local env_db=()
+  local env_db=() missing=""
   if pg_ready; then
     local root; root="$(sql_root)" || return 1
     env_db=(HK_DESIGN_SQL_DIR="$root/docs/design/sql" HK_TEST_DB_PREFIX="${DB_PREFIX}fe_")
   else
-    log "PostgreSQL not reachable: SQL parity test (packages/text) will be skipped by vitest"
+    missing="PostgreSQL at $PGHOST:$PGPORT: SQL parity test (packages/text) not run"
+    [[ $CI_MODE -eq 0 ]] || { skip_or_fail "$missing"; return; }
+    log "$missing; running the rest"
     unset HK_TEST_PG_DSN
   fi
   run env "${env_db[@]}" pnpm --dir frontend -r test
+  if [[ -n "$missing" ]]; then skip_or_fail "$missing"; fi
 }
 
+# «&&» و نه تکیه بر set -e: bash در تابعی که درون شرط (||، &&، if) صدا زده شود set -e را خاموش می‌کند
 job_build-fe() {
-  run pnpm --dir frontend -r build
-  run pnpm --dir frontend size
+  run pnpm --dir frontend -r build && run pnpm --dir frontend size
 }
 
 job_e2e() {
-  [[ -f frontend/apps/web/dist/index.html && -f frontend/apps/pos/dist/index.html ]] || job_build-fe || return 1
+  if [[ ! -f frontend/apps/web/dist/index.html || ! -f frontend/apps/pos/dist/index.html ]]; then
+    job_build-fe || return 1
+  fi
   run pnpm --dir frontend e2e
 }
 

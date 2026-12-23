@@ -108,6 +108,9 @@ def data_plane_db() -> Iterator[tuple[str, str]]:
     dsn = create_database(name)
     try:
         upgrade(Plane.DATA, dsn, deployment="test")
+        # بی آمار (تا autovacuum برسد) آزمون دفتر کل روی کپی همین پایگاه به‌جای چند ثانیه چند دقیقه طول می‌کشد
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            conn.execute("ANALYZE")
         yield name, dsn
     finally:
         drop_database(name)

@@ -11,7 +11,13 @@ export interface ParseAmountOptions {
 }
 
 const BIDI = /[\u{200E}\u{200F}\u{202A}-\u{202E}\u{2066}-\u{2069}\u{061C}]/gu
-const GROUPING = /[,\u{066C}\u{060C}\u{2019}'_ \u{00A0}\u{202F}\u{2009}]/gu
+/**
+ * بخش صحیح: رقم‌های پیوسته، یا گروه‌های سه‌رقمی با **یک** نوع جداکننده. جداکننده در جای دیگر حذف نمی‌شود، رد می‌شود:
+ * «۱,۵» و «۱۲،۵۰» اعشار کاربر دیگری است و خواندنش به شکل ۱۵ و ۱۲۵۰ مبلغ را ده یا صد برابر می‌کند. `0,125` هم به همین
+ * دلیل رد می‌شود. فاصله‌های دیگر (U+00A0، U+202F، U+2009) را NFKC پیش‌تر به فاصلهٔ ساده تبدیل کرده است.
+ */
+const AMOUNT = /^(?:\d+|[1-9]\d{0,2}(?:([,\u{066C}\u{060C}\u{2019}'_ ])\d{3})(?:\1\d{3})*)(?:[.\u{066B}]\d+)?$/u
+const GROUPING = /[,\u{066C}\u{060C}\u{2019}'_ ]/gu
 const MINUS = /^[-\u{2212}\u{2010}\u{2011}\u{2013}]/u
 const TRAILING_MINUS = /[-\u{2212}]$/u
 
@@ -24,7 +30,8 @@ function latinDigits(s: string): string {
 
 /**
  * ورودی کاربر را به Amount ریالی تبدیل می‌کند (۰۱ §۵-۲۳-۸ و HkAmountInput):
- * هر سه نوع رقم، جداکنندهٔ هزارگان (`٬`، `,`، فاصله)، اعشار `٫` یا `.`، منفی با `-`، `−`، منهای پایانی یا پرانتز.
+ * هر سه نوع رقم، جداکنندهٔ هزارگان (`٬`، `,`، `،`، فاصله) فقط میان گروه‌های سه‌رقمی، اعشار `٫` یا `.`، منفی با `-`، `−`،
+ * منهای پایانی یا پرانتز.
  * تومان دقیقاً ×۱۰ می‌شود. دقت بیشتر از minor_unit **رد** می‌شود (MoneyError('precision'))، نه گرد.
  */
 export function parseAmount(input: string, options: ParseAmountOptions = {}): Amount {
@@ -46,9 +53,8 @@ export function parseAmount(input: string, options: ParseAmountOptions = {}): Am
     negative = !negative
     s = s.slice(0, -1).trim()
   }
-  s = s.replace(GROUPING, '').replace('\u{066B}', '.')
-  if (!/^\d+(?:\.\d+)?$/u.test(s)) throw new MoneyError('invalid', `not an amount: ${JSON.stringify(input)}`)
-  const parsed = parseDec(s)
+  if (!AMOUNT.test(s)) throw new MoneyError('invalid', `not an amount: ${JSON.stringify(input)}`)
+  const parsed = parseDec(s.replace(GROUPING, '').replace('\u{066B}', '.'))
   if (!parsed) throw new MoneyError('invalid', `not an amount: ${JSON.stringify(input)}`)
   let value: Dec = negative ? { n: -parsed.n, s: parsed.s } : parsed
   if (unit === 'IRT') value = decMul(value, { n: 10n, s: 0 })

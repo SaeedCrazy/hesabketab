@@ -67,7 +67,7 @@ def waiver(wid: str = "CVE-2026-54283", *, granted: str = "2026-11-28", expires:
     )
 
 
-def gate(tmp_path: Path, rep: dict[str, Any], waivers: str = "", today: dt.date = TODAY) -> int:
+def gate(tmp_path: Path, rep: Any, waivers: str = "", today: dt.date = TODAY) -> int:
     path = tmp_path / "osv.json"
     path.write_text(json.dumps(rep), encoding="utf-8")
     return vg.main(["--waivers", str(waivers_file(tmp_path, waivers)), "--today", today.isoformat(), str(path)])
@@ -90,6 +90,41 @@ def test_only_high_or_critical_with_fix_blocks() -> None:
 def test_high_with_fix_fails_without_waiver(tmp_path: Path) -> None:
     assert gate(tmp_path, report(HIGH_WITH_FIX)) == 1
     assert gate(tmp_path, report(MODERATE, HIGH_NO_FIX)) == 0
+
+
+def test_malicious_package_blocks_without_severity_or_fix(tmp_path: Path) -> None:
+    by_id = package("evil", "1.0", [vuln("MAL-2026-1", "", None, "evil")], [{"ids": ["MAL-2026-1"]}])
+    by_alias = package(
+        "evil", "1.0", [vuln("GHSA-mal1", "LOW", None, "evil")], [{"ids": ["GHSA-mal1"], "aliases": ["MAL-2026-2"]}]
+    )
+    assert gate(tmp_path, report(by_id)) == 1
+    assert gate(tmp_path, report(by_alias)) == 1
+
+
+def test_malicious_package_cannot_be_waived(tmp_path: Path) -> None:
+    mal = package("starlette", "1.2.1", [vuln("MAL-2026-1", "", "1.3.1")], [{"ids": ["MAL-2026-1"]}])
+    assert gate(tmp_path, report(mal), waiver("MAL-2026-1")) == 1
+
+
+def test_unknown_severity_with_fix_blocks_until_waived(tmp_path: Path) -> None:
+    unknown = package(
+        "starlette", "1.2.1", [vuln("PYSEC-2026-1", "", "1.3.1")], [{"ids": ["PYSEC-2026-1"], "max_severity": ""}]
+    )
+    assert gate(tmp_path, report(unknown)) == 1
+    assert gate(tmp_path, report(unknown), waiver("PYSEC-2026-1")) == 0
+    no_fix = package("starlette", "1.2.1", [vuln("PYSEC-2026-1", "", None)], [{"ids": ["PYSEC-2026-1"]}])
+    assert gate(tmp_path, report(no_fix)) == 0
+    # شدت معلومِ پایین‌تر از High با برچسب ناشناختهٔ پایگاه، ناشناخته نیست
+    scored = package(
+        "starlette", "1.2.1", [vuln("PYSEC-2026-1", "", "1.3.1")], [{"ids": ["PYSEC-2026-1"], "max_severity": "5.3"}]
+    )
+    assert gate(tmp_path, report(scored)) == 0
+
+
+@pytest.mark.parametrize("broken", [{}, {"results": None}, {"error": "database missing"}, []])
+def test_report_without_results_is_exit_2(tmp_path: Path, broken: Any) -> None:
+    assert gate(tmp_path, broken) == 2
+    assert gate(tmp_path, {"results": []}) == 0
 
 
 def test_waiver_by_alias_passes(tmp_path: Path) -> None:

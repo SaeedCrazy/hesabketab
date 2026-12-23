@@ -55,16 +55,17 @@ deploy/mirrors/import/tools.sh             # خزانهٔ ابزار با sha256
 (۱۰ سال؛ ۰۱ §۵-۱۵-۱).
 
 **آزموده‌شده این‌جا:** `pypi.sh` (۸۴ wheel برای backend و `deploy/ci` به‌اضافهٔ `uv_build`، گزارش ۸۴ ردیفی) و `tools.sh`
-(چهار ابزار با sha256؛ ۹ ابزار هنوز «TODO-pin»)؛ `install-tools.sh` از همان خزانه با `file://` نصب کرد و فایل دست‌کاری‌شده
-را رد کرد. `npm.sh` و `images.sh` به Verdaccio و Harbor نیاز دارند و فقط از نظر نحو (shellcheck) سنجیده شدند.
+(هفت ابزار با sha256، از جمله uv، pnpm و Node؛ ۹ ابزار هنوز «TODO-pin»)؛ `install-tools.sh` از همان خزانه با `file://` نصب کرد و
+فایل دست‌کاری‌شده را رد کرد. `npm.sh` و `images.sh` به Verdaccio و Harbor نیاز دارند و فقط از نظر نحو (shellcheck) سنجیده شدند.
 
 ## ۵. Forgejo و runner
 
 - **Forgejo** (`app.ini`): `[actions] ENABLED = true`، `DEFAULT_ACTIONS_URL = self`؛ مخزن‌های `actions/checkout`،
   `actions/upload-artifact` در سازمان `actions` همان Forgejo mirror می‌شوند (همان SHA پین‌شده در workflowها).
 - **runner:** `deploy/mirrors/forgejo-runner/config.yml` (برچسب `hk-linux`، volumeهای cache uv و store pnpm و پایگاه
-  OSV) و ایمیج `forgejo-runner/Dockerfile` (پایهٔ Python پین‌شده، بسته‌ها از snapshot aptly، Node و uv از خزانه با sha256،
-  ابزار CI با `install-tools.sh`). digest ایمیج پس از امضا در `config.yml` و `versions.lock.toml` ثبت می‌شود.
+  OSV) و ایمیج `forgejo-runner/Dockerfile` (پایهٔ Python پین‌شده، بسته‌ها از snapshot aptly، Node، uv، pnpm و
+  ابزار CI همه با `install-tools.sh` از خزانه و با sha256 همان قفل). digest ایمیج پس از امضا در `config.yml` و
+  `versions.lock.toml` ثبت می‌شود.
 - **متغیرهای سازمان:** `HK_HARBOR`، `HK_DEVPI_URL`، `HK_VERDACCIO_URL`، `HK_TOOL_VAULT`، `HK_OSV_DB_DIR`.
 
 ## ۶. build کاملاً آفلاین چطور کار می‌کند

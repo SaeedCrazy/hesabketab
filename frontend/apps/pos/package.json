@@ -25,6 +25,7 @@
   },
   "devDependencies": {
     "@csstools/postcss-cascade-layers": "catalog:",
+    "@mdn/browser-compat-data": "catalog:",
     "@tailwindcss/vite": "catalog:",
     "@types/node": "catalog:",
     "@vitejs/plugin-legacy": "catalog:",

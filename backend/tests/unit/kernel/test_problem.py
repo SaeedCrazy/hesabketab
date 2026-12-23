@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from decimal import Decimal
+from http import HTTPStatus
 from uuid import UUID
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from httpx2 import Response
 from pydantic import BaseModel
@@ -42,7 +43,11 @@ def _app(monkeypatch: pytest.MonkeyPatch) -> FastAPI:
     async def validated(body: _Body) -> dict[str, str]:
         return {"amount": str(body.amount)}
 
+    async def raise_status(status: int) -> None:
+        raise HTTPException(status, detail="raised detail", headers={"X-HK-Test": "kept"})
+
     app.add_api_route("/t/boom", boom, methods=["GET"])
+    app.add_api_route("/t/http/{status}", raise_status, methods=["GET"])
     app.add_api_route("/t/problem", conflict, methods=["GET"])
     app.add_api_route("/t/validated", validated, methods=["POST"])
     return app
@@ -87,6 +92,40 @@ def test_accept_language_en(client: TestClient) -> None:
     body = _assert_problem(client.get("/api/v1/nope", headers={"Accept-Language": "en-US,en;q=0.9"}),
                            ErrorCode.RESOURCE_NOT_FOUND)  # fmt: skip
     assert body["title"] == "Not found"
+
+
+_ERROR_STATUSES = [s for s in HTTPStatus if s >= HTTPStatus.BAD_REQUEST]
+_DEDICATED = {
+    401: ErrorCode.AUTH_UNAUTHENTICATED,
+    403: ErrorCode.AUTH_FORBIDDEN,
+    409: ErrorCode.REQUEST_CONFLICT,
+    412: ErrorCode.CONCURRENCY_STALE,
+    415: ErrorCode.REQUEST_UNSUPPORTED_MEDIA_TYPE,
+    429: ErrorCode.RATE_LIMIT_EXCEEDED,
+    503: ErrorCode.SERVICE_UNAVAILABLE,
+}
+
+
+@pytest.mark.parametrize("status", _ERROR_STATUSES, ids=lambda s: str(int(s)))
+def test_http_exception_keeps_its_status(client: TestClient, status: HTTPStatus) -> None:
+    """`HTTPException(401)` پیش‌تر 400 و `HTTPException(502)` پیش‌تر 500 می‌شد."""
+    resp = client.get(f"/t/http/{int(status)}")
+    assert resp.headers["content-type"] == PROBLEM_MEDIA_TYPE
+    body = resp.json()
+    assert resp.status_code == status == body["status"]
+    assert resp.headers["x-hk-test"] == "kept"
+    assert "raised detail" not in resp.text
+    code = ErrorCode(body["code"])
+    if status in _DEDICATED:
+        assert code is _DEDICATED[status]
+    if CATALOG[code].status != status:  # وضعیت بی کد اختصاصی: کد عمومی دستهٔ خودش
+        assert code is (ErrorCode.INTERNAL_UNEXPECTED if status >= 500 else ErrorCode.REQUEST_INVALID)
+
+
+def test_http_exception_below_400_is_not_an_error(client: TestClient) -> None:
+    resp = client.get("/t/http/304")
+    assert resp.status_code == 304
+    assert resp.content == b""
 
 
 def test_method_not_allowed(client: TestClient) -> None:

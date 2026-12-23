@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import traceback
 from pathlib import Path
 from typing import Any
 
@@ -204,14 +205,78 @@ def test_reject_insecure_db_tls_in_saas(tmp_path: Path) -> None:
         ("postgresql://hk_app@localhost/hk", True),
         ("postgresql://hk_app@db.example.ir/hk", False),
         ("postgresql://hk_app@10.0.0.5/hk", False),
+        # RC-13: libpq به hostaddr وصل می‌شود، نه به host
+        ("host=localhost hostaddr=127.0.0.1 dbname=hk", True),
+        ("host=postgres hostaddr=::1 dbname=hk", True),
+        ("host=localhost hostaddr=203.0.113.9 dbname=hk", False),
+        ("postgresql://localhost/hk?hostaddr=203.0.113.9", False),
+        ("host=localhost,localhost hostaddr=127.0.0.1,203.0.113.9 dbname=hk", False),
+        ("hostaddr=203.0.113.9 dbname=hk", False),
+        ("service=prod", False),
+        ("host=localhost service=prod dbname=hk", False),
+        ("dbname=hk user=hk_app", False),  # بی host: مقصد از PGHOST می‌آید
+        ("postgresql:///hk", False),
+        ("host=localhost,db.example.ir dbname=hk", False),
+        ("host=167772165 dbname=hk", False),  # 10.0.0.5 به شکل عدد
+        ("host=0x0a000005 dbname=hk", False),
     ],
 )
-def test_onprem_db_only_local_or_internal(dsn: str, *, ok: bool) -> None:
+@pytest.mark.parametrize("deployment", ["onprem", "edge"])
+def test_onprem_db_only_local_or_internal(deployment: str, dsn: str, *, ok: bool) -> None:
     if ok:
-        check_dsn_transport(dsn, "onprem")
+        check_dsn_transport(dsn, deployment)
     else:
         with pytest.raises(InsecureDatabaseConnectionError):
-            check_dsn_transport(dsn, "onprem")
+            check_dsn_transport(dsn, deployment)
+
+
+@pytest.mark.parametrize("name", ["PGHOSTADDR", "PGSERVICE"])
+def test_onprem_refuses_environment_that_redirects_libpq(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    monkeypatch.setenv(name, "203.0.113.9")
+    with pytest.raises(InsecureDatabaseConnectionError, match=name):
+        check_dsn_transport("host=localhost dbname=hk", "onprem")
+    check_dsn_transport("host=localhost dbname=hk", "dev")
+
+
+_PASSWORD_WITH_AT = "Sup3r@S3cret.Pw"  # libpq رمز را تا نخستین «@» می‌خواند؛ بقیه‌اش جزو میزبان می‌شود
+
+
+@pytest.mark.parametrize(
+    "dsn",
+    [f"postgresql://hk_app:{_PASSWORD_WITH_AT}@db/hk", "postgresql://hk_app:Sup3rS3cret@db/hk?bogus=1", "Sup3rS3cret"],
+)
+def test_transport_errors_never_repeat_the_dsn(dsn: str) -> None:
+    with pytest.raises(InsecureDatabaseConnectionError) as caught:
+        check_dsn_transport(dsn, "onprem")
+    assert "S3cret" not in "".join(traceback.format_exception(caught.value))
+
+
+_SECRET_FIELDS = ["db.url_primary", "db.url_replica", "db.url_direct", "valkey_url", "glitchtip_dsn"]
+
+
+@pytest.mark.parametrize("field", _SECRET_FIELDS)
+@pytest.mark.parametrize("literal", ["postgresql://hk_app:Sup3rS3cretPw@db/hk", "Sup3rS3cretPw", "Sup3rS3cretPw://x"])
+def test_validation_error_text_never_has_the_literal_secret(field: str, literal: str) -> None:
+    values: dict[str, Any] = {"db": {"url_primary": "env://HK_T_DSN"}}
+    section, _, name = field.partition(".")
+    if name:
+        values["db"][name] = literal
+    else:
+        values[section] = literal
+    with pytest.raises(ValidationError) as caught:
+        Settings(deployment="dev", role=Role.API, **values)
+    assert "Sup3rS3cretPw" not in str(caught.value)
+    assert field in str(caught.value)
+    if name:
+        with pytest.raises(ValidationError) as nested:
+            DbSettings.model_validate(values["db"])
+        assert "Sup3rS3cretPw" not in str(nested.value)
+
+
+def test_every_secret_field_is_covered_by_the_leak_test() -> None:
+    found = {f"db.{n}" for n, f in DbSettings.model_fields.items() if "SecretRef" in str(f.annotation)}
+    found |= {n for n, f in Settings.model_fields.items() if "SecretRef" in str(f.annotation)}
+    assert found == set(_SECRET_FIELDS)
 
 
 def test_migrate_never_goes_through_pgbouncer(monkeypatch: pytest.MonkeyPatch) -> None:

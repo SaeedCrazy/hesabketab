@@ -2,6 +2,7 @@
 
 - **وضعیت:** پذیرفته (فاز ۰)
 - **تاریخ:** ۷ آذر ۱۴۰۵ (2026-11-28)
+- **آخرین ویرایش:** ۲ دی ۱۴۰۵ (2026-12-23)
 - **دامنه:** `frontend/` (فضای کاری pnpm)
 - **مرجع‌ها:** [۰۱ معماری](../design/01-architecture.md): D-22، D-23، D-29، D-30، §۳-ب (پشتهٔ پین‌شده)، §۵-۱۵
   (زنجیرهٔ تأمین)، §۵-۱۶ (CI)، §۵-۲۳ (فرانت)، §۵-۲۵ (درخت monorepo)، §۹-۱ و §۹-۲ (آزمون)؛ ADR 0004 (پین backend)،
@@ -12,10 +13,16 @@
 ### ۱. چیدمان
 
 `frontend/` طبق §۵-۲۵: `package.json`، `pnpm-workspace.yaml`، `pnpm-lock.yaml`، `tsconfig.base.json`،
-`eslint.config.ts`، `.size-limit.json`؛ برنامه‌های `apps/web` (ردهٔ A) و `apps/pos` (ردهٔ B)؛ بسته‌های `ui`، `money`،
+`eslint.config.ts`، `.size-limit.ts`؛ برنامه‌های `apps/web` (ردهٔ A) و `apps/pos` (ردهٔ B)؛ بسته‌های `ui`، `money`،
 `jalali`، `i18n`، `text`، `config-ts`، `config-eslint`؛ و `e2e/` (Playwright). بسته‌های دیگر §۵-۲۳-۲ (`api-client`،
 `offline`، `sync`، `devices`، `auth`، `print`، `test-utils`) و برنامه‌های `admin` و `partner` با فاز خودشان می‌آیند.
 بسته‌ها سورس TypeScript را مستقیم export می‌کنند (`exports: ./src/index.ts`)؛ build فقط مال برنامه‌هاست.
+
+**موکول‌شده: `frontend/native/*`** (`bridge`، `desktop`، `android`، `hkctl`). نقشهٔ راه این پوشه را در محدودهٔ فاز ۰ نام
+می‌برد، ولی فاز ۰ برای آن نه کد دارد و نه آزمون: `bridge` (پل سخت‌افزار) در **فاز ۴** با نخستین چاپگر و کشوی پایلوت،
+`desktop` و `android` در **فاز ۱۰**، و `hkctl` در **فاز ۱۱** ساخته می‌شوند. ساختن پوشهٔ خالی یا پروژهٔ نمونه حالا یعنی قفل
+Cargo و Gradle، میرور و وصلهٔ امنیتی برای کدی که اجرا نمی‌شود. نسخه‌ها از پیش در `[native]` از `versions.lock.toml` پین‌اند و
+jobهای `lint-rust`، `rust-test`، `android` و `desktop-win` با همان فازها می‌آیند.
 
 ### ۲. pnpm و پین نسخه‌ها
 
@@ -23,39 +30,52 @@
 - **تنها جای نسخه `catalog` در `pnpm-workspace.yaml` است** و هر بسته `"x": "catalog:"` می‌نویسد؛ همهٔ نسخه‌ها دقیق‌اند
   (`savePrefix: ""`) و همان جدول §۳-ب، جز وصله‌های امنیتی بند بعد.
 - **وابستگی گذرا:** `resolutionMode: time-based` (هم‌ارز `exclude-newer` backend، ADR 0004): زیروابستگی‌ها به نسخهٔ
-  منتشرشده پیش از انتشار جدیدترین وابستگی مستقیم حل می‌شوند. سنجش روی lockfile: از ۴۷۹ بستهٔ resolveشده، **۴۱۲ بسته
-  پیش از 2026-06-01** منتشر شده‌اند و ۶۷ بستهٔ دیگر فقط وصله‌های امنیتی زیر و وابستگی‌های خودشان‌اند (همه تا 2026-10-20،
-  یعنی دست‌کم پنج هفته پیش از تاریخ این ADR).
+  منتشرشده پیش از انتشار جدیدترین وابستگی مستقیم حل می‌شوند. در تاریخ نخست این ADR از ۴۷۹ بستهٔ resolveشده ۴۱۲ بسته پیش
+  از 2026-06-01 منتشر شده بودند و ۶۷ بستهٔ دیگر فقط وصله‌های امنیتی و وابستگی‌های خودشان بودند. پس از ارتقای ۲ دی، قفل ۴۵۶
+  بسته دارد و جدیدترین وصلهٔ آن در 2026-11-30 منتشر شده است (بیش از سه هفته پیش از ارتقا).
 - **وصلهٔ امنیتی (C-06، §۵-۱۵):** `pnpm audit` روی درخت پین‌شدهٔ پیش از مهلت ۵۵ آسیب‌پذیری (۳۱ High) نشان داد، از جمله
   XSS در `vue-i18n` که در bundle تحویلی هست. وصله همیشه اجباری است؛ کمینهٔ نسخهٔ وصله‌شده در همان major (یا minor)
-  انتخاب شد:
+  انتخاب شد (ستون «از» نسخهٔ طراحی یا پیش از نخستین وصله است):
 
   | بسته | از | به | آسیب‌پذیری | جا |
   |---|---|---|---|---|
   | `vue` (و `@vue/*`) | 3.5.35 | 3.5.42 | XSS در `@vue/server-renderer` | catalog |
-  | `vue-i18n` (و `@intlify/*`) | 11.4.4 | 11.4.14 | XSS در `escapeParameter` | catalog + `overrides` برای نسخهٔ درون افزونهٔ ESLint |
-  | `vite` | 8.0.14 | 8.1.6 | `server.fs` و launch-editor | catalog |
+  | `vue-i18n` (و `@intlify/*`) | 11.4.4 | 11.4.22 | XSS در `escapeParameter` و `sanitizeTranslatedHtml` (GHSA-7356-3q55-jvxm، GHSA-9qc3-h48f-7h96، GHSA-786j-gfwp-vhm5) | catalog + `overrides` برای نسخهٔ درون افزونهٔ ESLint |
+  | `vite` | 8.0.14 | 8.1.7 | `server.fs`، launch-editor و اجرای کد از راه dev server روی شبکه (GHSA-p4f5-76q4-ffq7، Critical) | catalog |
+  | `terser` | 5.48.0 | 5.51.3 | نشت `sourcesContent` نقشهٔ ورودی (GHSA-6jpm-p5cq-9q44) | catalog |
   | `postcss` | 8.5.15 | 8.5.23 | path traversal نقشهٔ منبع | catalog |
   | `vitest`، `@vitest/coverage-v8` | 4.1.7 | 4.1.12 | `@vitest/mocker` | catalog |
   | `happy-dom` | 20.9.0 | 21.0.4 | SSRF و import alias (فقط آزمون) | catalog (major تازه؛ همهٔ آزمون‌ها بی‌تغییر سبزند) |
   | `brace-expansion` (1/2/5)، `js-yaml`، `yaml`، `browserslist`، `baseline-browser-mapping`، `source-map-js`، `postcss-selector-parser` | — | کمینهٔ وصله‌شده | DoS | `overrides` با selector بازهٔ آسیب‌پذیر |
+  | `cross-spawn` | 7.0.6 | 7.1.2 | تزریق فرمان روی ویندوز (GHSA-ghv9-86vm-4v8m، Critical) | `overrides` |
+  | `ws` | 8.21.0 | 8.23.0 | DoS حافظه (GHSA-37g9-w4hg-h9qr) | `overrides` |
+  | `semver` (6/7) | 6.3.1، 7.8.1 | 6.3.2، 7.8.6 | ReDoS (GHSA-rfgr-cjwv-66j6) | `overrides` |
+  | `parse5` | 7.3.0 | 8.1.1 | DoS (GHSA-wp8c-jm64-5g84) | `overrides`؛ **major بعدی** |
+  | `glob` | 10.5.0 | 14.0.6 | عبور از لغو (GHSA-3g3m-2fjr-6pw4) | `overrides`؛ **major بعدی** |
+  | `minimatch` (9/10) | 9.0.9، 10.2.5 | 11.0.10 | DoS (GHSA-g3hv-75wg-m249، GHSA-c859-jr93-m5j4) | `overrides`؛ **major بعدی** |
 
   `overrides` در `pnpm-workspace.yaml` فقط بازهٔ آسیب‌پذیر را بازنویسی می‌کند (`'pkg@<x.y.z': x.y.z`) و نسخه‌ها دقیق‌اند؛
-  پس از آن `pnpm dedupe`. نتیجه: `pnpm audit --audit-level high` صفر یافته؛ باقی‌مانده ۳ Moderate در ابزار توسعه
-  (`glob@10.5.0` و `minimatch@9.0.9`/`10.2.5` زیر `@vue/test-utils`→`js-beautify` و `eslint`) است که وصله‌اش فقط در major
-  بعدی است و بازنویسی آن API وابستگی را می‌شکند. طبق §۵-۱۵ فقط High/Critical دارای وصله CI را می‌شکند؛ این سه با به‌روزرسانی
-  `eslint` و `@vue/test-utils` در فاز ۱ بسته می‌شوند. **هر ارتقای بعدی:** نسخهٔ وصله‌شده با دست‌کم دو هفته عمر، سپس
+  پس از آن `pnpm dedupe`. نتیجه (۲ دی ۱۴۰۵): `pnpm audit` و osv-scanner هیچ یافته‌ای ندارند، حتی Moderate.
+- **سه override از major وابستگی می‌گذرند** (`parse5`، `glob`، `minimatch`)، چون در major خودشان وصله‌ای نیست. هر سه فقط در
+  ابزار lint و آزمون‌اند (`@intlify/eslint-plugin-vue-i18n`، `eslint`، `@vue/test-utils`) و در هیچ dist نمی‌آیند. API‌ای که آن
+  ابزارها از این بسته‌ها صدا می‌زنند بی‌تغییر مانده است؛ خطر واقعی شکست بی‌صداست (فایل زبان پیدا نشود و قاعده چیزی نبیند).
+  `packages/config-eslint/test/i18n-rules.spec.ts` همین را می‌سنجد: قاعدهٔ کلید گم‌شده فایل زبان را از راه `glob` پیدا
+  می‌کند و قاعدهٔ HTML در پیام از راه `parse5` خطا می‌دهد. با آمدن نسخهٔ والدی که خودش major تازه را بخواهد، override همان
+  بسته برداشته می‌شود.
+- **هر ارتقای بعدی:** نسخهٔ وصله‌شده با دست‌کم دو هفته عمر، سپس
   `pnpm install`، `pnpm dedupe`، `pnpm audit --audit-level high` و زنجیرهٔ کامل اعتبارسنجی (runbook).
 - `strictPeerDependencies: true`، `autoInstallPeers: false`، و **هیچ اسکریپت نصب بسته‌ای اجرا نمی‌شود**
   (`onlyBuiltDependencies: []`؛ پیام اسپانسر core-js با `ignoredBuiltDependencies` نادیده است).
 - Node: `.node-version` = 24.16.0 برای CI (§۳-ب)؛ `engines` کمینهٔ 22.12 تا توسعه روی Node 22 LTS هم ممکن باشد.
-- وابستگی‌های بیرون از جدول §۳-ب (همه آخرین نسخهٔ پیش از 2026-06-01 جز وصلهٔ امنیتی `postcss`؛ مجوز در فهرست مجاز §۵-۱۵-۲):
+- وابستگی‌های بیرون از جدول §۳-ب (همه آخرین نسخهٔ پیش از 2026-06-01، جز وصلهٔ امنیتی `postcss` و `terser` و دادهٔ MDN که
+  تازه بودنش خودش هدف است؛ مجوز در فهرست مجاز §۵-۱۵-۲):
 
   | بسته | نسخه | مجوز | چرا |
   |---|---|---|---|
   | `vazirmatn` | 33.0.3 | OFL-1.1 | منبع فونت (ADR 0006) |
   | `postcss` / `acorn` / `acorn-walk` | 8.5.23 / 8.16.0 / 8.3.5 | MIT | زنجیرهٔ CSS و اسکنر ردهٔ B (ADR 0005) |
-  | `terser` | 5.48.0 | BSD-2-Clause | peer الزامی `@vitejs/plugin-legacy` |
+  | `@mdn/browser-compat-data` | 8.1.8 | CC0-1.0 | جدول قابلیت‌های پس از Chromium 88 برای اسکنر (ADR 0005)؛ دادهٔ خام، بی کد اجرایی و بی وابستگی |
+  | `terser` | 5.51.3 | BSD-2-Clause | peer الزامی `@vitejs/plugin-legacy` |
   | `jiti` | 2.7.0 | MIT | peer `size-limit` و بارگذار `eslint.config.ts` |
   | `@size-limit/file` | 12.1.0 | MIT | سنجش gzip فایل‌های dist |
   | `@eslint/js` / `vue-eslint-parser` / `jsonc-eslint-parser` / `yaml-eslint-parser` / `eslint-config-prettier` / `globals` | 10.0.1 / 10.4.0 / 3.1.0 / 2.0.0 / 10.1.8 / 17.6.0 | MIT | پیکربندی ESLint (دو parser آخر peer الزامی افزونهٔ vue-i18n) |
@@ -68,8 +88,8 @@
    `parseAmount`/`amountToWordsFa`، و قاعدهٔ lint `hk/no-amount-arithmetic`. دلیل: همهٔ عملیات لازم دهدهی با مقیاس
    ثابت‌اند و BigInt (Chrome 67+) دقیق و بی‌وابستگی است؛ مقیاس خروجی مثل `numeric` در PostgreSQL حفظ می‌شود
    (`trunc(16.6, 2)` ← `16.60`) و همین بردارهای `pricing_returns_v1.json` و `line_math` را **بایت‌به‌بایت** برابر SQL و
-   Python می‌کند؛ و bundle صندوق ~۱۲ KB gzip سبک‌تر است. `decimal.js` در `deploy/versions.lock.toml` [npm] باید به
-   «برنامه‌ریزی‌نشده» برود (کار باز).
+   Python می‌کند؛ و bundle صندوق ~۱۲ KB gzip سبک‌تر است. `decimal.js` در `deploy/versions.lock.toml` در
+   `[npm.planned]` با یادداشت «برنامه‌ریزی‌نشده» آمده است.
 2. **`@hk/jalali` الگوریتم Borkowski را خودش پیاده می‌کند، نه dayjs و jalaliday.** آزمون برابری هر روز ۱۳۰۰ تا ۱۴۹۹
    با همتای پایتونی (`jdatetime 5.3.0`، بردار تولیدی `test/vectors/jalali_years_1300_1499.json`) نشان داد jalaliday 3.1.1
    تبدیل میلادی به جلالی را در **۲٬۹۴۰ روز از ۷۳٬۰۴۹** یک روز جابه‌جا می‌کند: همهٔ ژانویه و فوریهٔ سال‌های کبیسهٔ
@@ -110,6 +130,12 @@
   U+2007، U+202F فاصله نیستند؛ `lower('İ') = 'i'`)؛ پیاده‌سازی TS دقیقاً همان را دارد.
 - **سیاست توکن** (`packages/ui/test/token-usage.spec.ts`): کامپوننت و برنامه فقط توکن معنایی به کار می‌برند و
   `contrast.spec.ts` همهٔ جفت‌های آن را در سه تم می‌سنجد (۱۸۲ بررسی).
+- **ورودی مبلغ** (`parseAmount`): جداکننده فقط میان گروه‌های سه‌رقمی و فقط از یک نوع پذیرفته است؛ وگرنه
+  `MoneyError('invalid')`. نسخهٔ نخست جداکننده را هر جا بود حذف می‌کرد و «۱,۵» را ۱۵ و «۱۲،۵۰» را ۱۲۵۰ می‌خواند.
+- **بودجهٔ حجم** (`.size-limit.ts`، ۰۱ §۵-۲۳-۹): نام chunkها نوشته نمی‌شود. `apps/web/scripts/size-budget.ts` گراف import
+  ایستای dist را می‌خواند: ورودی = اسکریپت‌های `index.html` و مسیر `/` با همهٔ importهای ایستایشان (≤ ۲۰۰ KB)؛ هر chunk
+  دیگر، با هر نامی، با chunkهای مشترکی که فقط خودش لازم دارد ≤ ۱۲۰ KB. chunk تازه از نخستین build بودجه دارد. chunk
+  نمودار (≤ ۳۵۰ KB) وقتی ECharts آمد استثنای صریح خودش را می‌گیرد.
 
 ### ۶. امنیت فرانت
 
@@ -117,7 +143,9 @@
   زیر همان سیاست اجرا کند (fixture هر نقض CSP، خطای صفحه یا console و هر درخواست به origin دیگر را شکست می‌داند).
   سرآیند واقعی، از جمله `frame-ancestors`، کار Caddy است.
 - `e2e/specs/static/dist.spec.ts` در هر سه dist دنبال نشانی بیرونی و اسکریپت درون‌خطی می‌گردد (INV-ARCH-10)؛ تنها
-  نشانی‌های متنی مجاز با دلیل: فضای نام XML، پیوند خطای Vue، بنر مجوز Tailwind و فرادادهٔ core-js.
+  نشانی‌های متنی مجاز با دلیل: فضای نام XML، پیوند خطای Vue، بنر مجوز Tailwind و فرادادهٔ core-js. افزون بر `http(s)://`،
+  نشانی `ws(s)://` و نشانی بی طرح (`//host` در ویژگی HTML و SVG، `srcset`، `url()`، `@import` و رشتهٔ JS) هم گرفته می‌شود؛
+  هر شکل نمونهٔ آزمون خودش را دارد (`external-urls.spec.ts`).
 - نشست فاز ۰ فقط در حافظه است (`signInStub`)؛ هیچ توکن یا رمزی در storage نمی‌ماند؛ فقط ترجیح نمایشی (تم و واحد) در
   `localStorage` است.
 
@@ -134,14 +162,12 @@
 
 ## پیامدها و کارهای باز
 
-- `deploy/versions.lock.toml` [npm] باید با catalog هم‌خوان شود: `decimal.js` بیرون (یا «برنامه‌ریزی‌نشده»)، و
-  ابزارهای جدول بالا افزوده شوند؛ آزمون قرارداد `lock-check` برابری را بسنجد (بیرون از دامنهٔ این تغییر).
 - §۳-ب و §۵-۲۳-۲ طراحی هنوز `decimal.js` و `dayjs`/`jalaliday` را نام می‌برند؛ این ADR مرجع تا ویرایش سند است.
 - جدول §۳-ب هنوز `vue` 3.5.35، `vue-i18n` 11.4.4، `vite` 8.0.14 و `vitest` 4.1.7 را نام می‌برد؛ طبق C-06 نسخه‌های
-  وصله‌شدهٔ §۲ جایگزین‌اند و جدول و `deploy/versions.lock.toml` [npm] باید هم‌خوان شوند.
-- سه Moderate باقی‌مانده (`glob`، `minimatch`) با ارتقای `eslint` و `@vue/test-utils` در فاز ۱ بسته می‌شوند؛ تا آن زمان
-  اگر CI روی Moderate سخت‌گیر شود، waiver سی‌روزه در `deploy/ci/vuln-waivers.toml` لازم است.
-- Lighthouse CI، `HkDataGrid` (TanStack Table و Virtual)، PWA و `vite-plugin-pwa`، و کلاینت OpenAPI در فاز ۱ می‌آیند.
+  وصله‌شدهٔ §۲ جایگزین‌اند (`deploy/versions.lock.toml` [npm] هم‌خوان است و `lock-check` آن را می‌سنجد؛ ویرایش جدول با مالک
+  سند طراحی است).
+- Lighthouse CI، `HkDataGrid` (TanStack Table و Virtual) و کلاینت OpenAPI در فاز ۱ می‌آیند؛ PWA صندوق و
+  `vite-plugin-pwa` در **فاز ۴** با صندوق آفلاین (نقشهٔ راه، فاز ۴).
 - Playwright 1.60 مرورگر خودش (chromium-1223) را از خزانهٔ ابزار می‌خواهد؛ بی آن `HK_E2E_CHROMIUM` یا Chromium
   پیش‌نصب محیط توسعه به کار می‌رود (`e2e/playwright.config.ts`).
 

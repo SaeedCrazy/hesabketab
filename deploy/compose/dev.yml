@@ -54,7 +54,7 @@ services:
   pgbouncer:
     build:
       context: ../docker/pgbouncer
-    image: hk-pgbouncer:1.26.1-dev
+    image: hk-pgbouncer:1.26.2-dev
     volumes:
       - ../postgres/pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro
       - ./pgbouncer/userlist.txt:/etc/pgbouncer/userlist.txt:ro

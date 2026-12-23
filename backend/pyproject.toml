@@ -12,7 +12,7 @@ classifiers = ["Private :: Do Not Upload", "Programming Language :: Python :: 3.
 dependencies = [
   "fastapi==0.136.3",
   "pydantic==2.13.4",
-  "pydantic-settings==2.14.1",
+  "pydantic-settings==2.14.2",
   "sqlalchemy[asyncio]==2.0.50",
   "psycopg[binary,pool]==3.3.4",
   "psycopg-pool==3.3.1",
@@ -32,8 +32,9 @@ dev = [
   "pytest==9.0.3",
   "pytest-asyncio==1.4.0",
   "pytest-xdist==3.8.0",
+  "coverage==7.14.1",
   "hypothesis==6.155.1",
-  "httpx2==2.2.0",  # کلاینت TestClient در Starlette 1.2 (httpx منسوخ شد؛ ADR 0004)
+  "httpx2==2.12.0",  # کلاینت TestClient در Starlette ≥ 1.2 (httpx منسوخ شد؛ ADR 0004)
   "ruff==0.15.15",
   "mypy==2.1.0",
   "import-linter==2.11",
@@ -45,8 +46,21 @@ build-backend = "uv_build"
 
 [tool.uv]
 required-version = ">=0.11.17,<0.12"
+# فقط برای Pyodide (emscripten) است که هرگز هدف نیست؛ بی این سطر httpx2 آن را هم وارد قفل می‌کرد
+exclude-dependencies = ["httpx2-jsfetch"]
 # بازتولیدپذیری وابستگی‌های گذرا با همان قاعدهٔ ۰۱ §۳-ب
 exclude-newer = "2026-06-01T00:00:00Z"
+# وصله‌های امنیتی پس از مهلت (C-06). تاریخ هر بسته = روز پس از انتشار کمینهٔ نسخهٔ وصله‌شده، تا resolve همان نسخه را بدهد و
+# تکرارپذیر بماند. کف هر بسته در [python.security_floor] از deploy/versions.lock.toml ثبت است و lock_check.py برابری این
+# فهرست با آن جدول و نسخهٔ uv.lock را می‌سنجد.
+[tool.uv.exclude-newer-package]
+anyio = "2026-07-13T00:00:00Z"              # 4.14.2
+starlette = "2026-06-13T00:00:00Z"          # 1.3.1
+httpcore2 = "2026-08-19T00:00:00Z"          # 2.12.0 (httpx2 همان نسخه را پین می‌کند)
+httpx2 = "2026-08-19T00:00:00Z"             # 2.12.0
+idna = "2026-06-03T00:00:00Z"               # 3.18 (کف httpx2 2.12.0؛ خودش یافته ندارد)
+mako = "2026-09-23T00:00:00Z"               # 1.4.2 یا 1.4.3
+pydantic-settings = "2026-06-20T00:00:00Z"  # 2.14.2
 
 [tool.uv.build-backend]
 module-name = "hesabketab"
@@ -65,3 +79,16 @@ markers = [
   "slow: long-running (applies the full design SQL)",
 ]
 filterwarnings = ["error"]
+
+# پوشش kernel با آزمون‌های بی‌پایگاه (۰۱ §۵-۱۶، job «unit-py»). job «test-py» در tools/ci/run-local.sh آن را اجرا می‌کند.
+[tool.coverage.run]
+source_pkgs = ["hesabketab.kernel"]
+branch = true
+parallel = true
+patch = ["subprocess"]  # کارگرهای xdist
+
+[tool.coverage.report]
+fail_under = 85
+precision = 1
+show_missing = true
+skip_covered = true

@@ -2,6 +2,7 @@
 
 - **وضعیت:** پذیرفته (فاز ۰)
 - **تاریخ:** ۶ آذر ۱۴۰۵ (2026-11-27)
+- **آخرین ویرایش:** ۲ دی ۱۴۰۵ (2026-12-23)
 - **مرجع‌ها:** [۰۱ معماری](../design/01-architecture.md): D-06، D-14، §۵-۵-ب (نقش `migrate`)، §۵-۱۴-۱، §۵-۱۴-۳؛
   R-ORDER، R-DB و R-ROLE در [`change-requests.md`](../design/change-requests.md)؛ `docs/design/sql/run_all.sh`
 
@@ -28,7 +29,9 @@
 4. **اجرا با درایور، نه psql:** هر فایل با یک فراخوانی پروتکل سادهٔ psycopg (چند دستور) درون **یک تراکنش** migration
    اجرا می‌شود (کل baseline صفحهٔ داده حدود ۵ ثانیه). تنها فرمان psql مجاز `\set ON_ERROR_STOP …` است (به توضیح تبدیل
    می‌شود)؛ هر فرمان بک‌اسلشی دیگر (مثل `\if` در `dev_roles.sql`) خطای `PsqlMetaCommandError` می‌دهد، پس
-   `dev_roles.sql` هرگز از مسیر migration اجرا نمی‌شود.
+   `dev_roles.sql` هرگز از مسیر migration اجرا نمی‌شود. **جز همان سطرها متن فایل بایت‌به‌بایت به سرور می‌رسد:** جداکنندهٔ
+   سطر فقط `\n` است. نسخهٔ نخست با `str.splitlines` می‌شکست که U+2028 را هم پایان سطر می‌داند و آن را درون یک regex از
+   `80_assistant.sql` به `\n` تبدیل می‌کرد؛ یک CHECK در شمای migration با شمای psql فرق داشت.
 5. **حفاظ دوطرفه:** migrate صفحهٔ داده روی پایگاهی که اسکیمای `platform` دارد و migrate صفحهٔ کنترل روی پایگاهی که `core`
    یا `ledger` دارد، پیش از هر تغییری با `WrongDatabaseError` رد می‌شود (هم‌تای `HK_WRONG_DATABASE` و
    `HK_PLT_WRONG_DATABASE` خود SQL).
@@ -53,6 +56,10 @@
   نقش‌های زمان اجرای بی‌امتیاز و بی‌مالکیت) هیچ ردیفی ندارند؛ `platform.security_lint()` هم خالی است؛
 - جدول‌های نسخه، مالکیت و دسترسی آن‌ها، و ردیف `core.deployment_info`؛
 - اجرای دوباره بی‌اثر است؛ تغییر بی‌صدای profile رد می‌شود؛ downgrade رد می‌شود؛ هر صفحه پایگاه صفحهٔ دیگر را رد می‌کند؛
+- **برابری شما** (`tests/migration/test_design_suite.py`): `pg_dump --schema-only` پایگاه ساختهٔ `hk migrate` با پایگاه
+  ساختهٔ psql، برای هر دو صفحه، جز جدول نسخهٔ Alembic سطر به سطر یکی است؛
+- **آزمون‌های طراحی روی پایگاه migration** (همان فایل): آزمون همهٔ بخش‌ها و `99_integration_test.sql` روی کپی (`TEMPLATE`)
+  پایگاه `hk migrate` سبزند؛ پس چیزی که هارنس psql ثابت می‌کند دربارهٔ شمای تحویلی هم درست است؛
 - خروجی آفلاین ترتیب فایل‌ها را دارد؛ `core.xfk_dag_violations()` خالی است؛
 - readyz با `hk_app` و `hk_platform_app` پس از migrate «ready»، پیش از migrate `schema: missing` و با head دیگر
   `schema: mismatch`.
@@ -66,8 +73,8 @@
   روی پایگاهی که با Alembic ساخته شود فقط یک بررسی را قرمز می‌کند: `A1.non_tenant_tables_allowlisted` برای
   `core.alembic_version` (جدول بی `tenant_id` بیرون از `ref`). پیشنهاد: افزودن ردیف
   `('core.alembic_version', 'D-14: جدول نسخهٔ Alembic صفحهٔ داده؛ مالک hk_migrator؛ بی GRANT زمان اجرا')` به
-  `it_nontenant_allow`. تا آن زمان job CI که آزمون 99 را روی پایگاه ساخته‌شده با `hk migrate` اجرا کند قرمز است؛ هارنس
-  `run_all.sh` (psql) اثری نمی‌پذیرد.
+  `it_nontenant_allow`. تا آن زمان `test_design_suite.py` فقط و فقط همین یک یافته، با همین متن، را می‌پذیرد؛ هر یافتهٔ
+  دیگر شکست است و با آمدن ردیف در فایل SQL، خود آزمون بی‌تغییر سخت‌گیر می‌شود. هارنس `run_all.sh` (psql) اثری نمی‌پذیرد.
 
 ## گزینه‌های ردشده
 

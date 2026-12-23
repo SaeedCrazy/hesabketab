@@ -14,7 +14,7 @@ from typing import Any
 import structlog
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -35,10 +35,17 @@ log = structlog.get_logger("hesabketab.http")
 
 _STATUS_CODES: Mapping[int, ErrorCode] = {
     400: ErrorCode.REQUEST_INVALID,
+    401: ErrorCode.AUTH_UNAUTHENTICATED,
+    403: ErrorCode.AUTH_FORBIDDEN,
     404: ErrorCode.RESOURCE_NOT_FOUND,
     405: ErrorCode.REQUEST_METHOD_NOT_ALLOWED,
+    409: ErrorCode.REQUEST_CONFLICT,
+    412: ErrorCode.CONCURRENCY_STALE,
     413: ErrorCode.REQUEST_TOO_LARGE,
+    415: ErrorCode.REQUEST_UNSUPPORTED_MEDIA_TYPE,
     422: ErrorCode.VALIDATION_FAILED,
+    429: ErrorCode.RATE_LIMIT_EXCEEDED,
+    503: ErrorCode.SERVICE_UNAVAILABLE,
 }
 
 
@@ -97,14 +104,16 @@ def build_problem(
     *,
     params: Mapping[str, Any] | None = None,
     errors: Sequence[FieldError] | None = None,
+    status: int | None = None,
 ) -> Problem:
+    """`status` فقط برای وضعیت HTTP بی کد اختصاصی است (`_on_http`)؛ وگرنه وضعیت کاتالوگ."""
     definition = CATALOG[code]
     lang = negotiate_language(request)
     request_id = getattr(request.state, "hk_request_id", None)
     return Problem(
         type=_TYPE_PREFIX + code.value,
         title=definition.title(lang),
-        status=definition.status,
+        status=status if status is not None else definition.status,
         detail=definition.detail(lang),
         instance=f"urn:hk:request:{request_id}" if request_id else None,
         code=code.value,
@@ -121,8 +130,9 @@ def problem_response(
     params: Mapping[str, Any] | None = None,
     errors: Sequence[FieldError] | None = None,
     headers: Mapping[str, str] | None = None,
+    status: int | None = None,
 ) -> JSONResponse:
-    problem = build_problem(request, code, params=params, errors=errors)
+    problem = build_problem(request, code, params=params, errors=errors, status=status)
     return JSONResponse(
         problem.model_dump(mode="json", exclude_none=True),
         status_code=problem.status,
@@ -144,14 +154,16 @@ async def _on_problem(request: Request, exc: Exception) -> JSONResponse:
     return problem_response(request, exc.code, params=exc.params, errors=exc.errors, headers=exc.headers)
 
 
-async def _on_http(request: Request, exc: Exception) -> JSONResponse:
+async def _on_http(request: Request, exc: Exception) -> Response:
+    """وضعیت HTTP استثنا همیشه همان می‌ماند؛ وضعیت بی کد اختصاصی کد عمومی دستهٔ خودش (4xx یا 5xx) را می‌گیرد."""
     assert isinstance(exc, StarletteHTTPException)  # noqa: S101
-    code = _STATUS_CODES.get(exc.status_code)
-    if code is None:
-        server_error = exc.status_code >= HTTPStatus.INTERNAL_SERVER_ERROR
-        code = ErrorCode.INTERNAL_UNEXPECTED if server_error else ErrorCode.REQUEST_INVALID
     headers = dict(exc.headers or {})
-    return problem_response(request, code, headers=headers)
+    if exc.status_code < HTTPStatus.BAD_REQUEST:  # تغییر مسیر یا 304: خطا نیست و بدنه ندارد
+        return Response(status_code=exc.status_code, headers=headers)
+    server_error = exc.status_code >= HTTPStatus.INTERNAL_SERVER_ERROR
+    fallback = ErrorCode.INTERNAL_UNEXPECTED if server_error else ErrorCode.REQUEST_INVALID
+    code = _STATUS_CODES.get(exc.status_code, fallback)
+    return problem_response(request, code, headers=headers, status=exc.status_code)
 
 
 async def _on_validation(request: Request, exc: Exception) -> JSONResponse:

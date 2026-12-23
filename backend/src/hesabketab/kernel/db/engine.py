@@ -2,7 +2,8 @@
 
 اتصال‌ها با `async_creator`/`creator` از DSN خام libpq ساخته می‌شوند تا هر شکل DSN (URI یا key=value) و
 گزینه‌های psycopg (`prepare_threshold`) بی‌تبدیل به URL SQLAlchemy کار کنند. هیچ `SET` سطح نشستی فرستاده نمی‌شود؛
-context مستأجر فقط با `set_config(…, true)` در UnitOfWork فاز ۱ تنظیم می‌شود.
+context مستأجر فقط با `set_config(…, true)` در UnitOfWork فاز ۱ تنظیم می‌شود. `hide_parameters=True` در هر engine
+مقدار پارامترهای SQL (نام، شماره کارت، توکن) را از متن استثنا و لاگ SQLAlchemy بیرون نگه می‌دارد (INV-SEC-02).
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ def async_engine(
         async_creator=connect,
         pool_size=pool_size,
         max_overflow=0,
+        hide_parameters=True,
         pool_pre_ping=True,  # ۰۱ §۸ سناریوی ۲: اتصال شکسته پس از failover دور انداخته می‌شود
     )
 
@@ -57,4 +59,4 @@ def migrate_engine(dsn: str) -> Engine:
     def connect() -> psycopg.Connection[Any]:
         return psycopg.connect(dsn, prepare_threshold=None, application_name="hk-migrate")
 
-    return create_engine("postgresql+psycopg://", creator=connect, poolclass=NullPool)
+    return create_engine("postgresql+psycopg://", creator=connect, poolclass=NullPool, hide_parameters=True)

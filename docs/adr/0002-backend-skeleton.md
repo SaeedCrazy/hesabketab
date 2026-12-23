@@ -2,6 +2,7 @@
 
 - **وضعیت:** پذیرفته (فاز ۰)
 - **تاریخ:** ۶ آذر ۱۴۰۵ (2026-11-27)
+- **آخرین ویرایش:** ۲ دی ۱۴۰۵ (2026-12-23)
 - **مرجع‌ها:** [۰۱ معماری](../design/01-architecture.md): D-01، D-08، D-18، D-20، §۵-۱ تا §۵-۳، §۵-۵، §۵-۲۰، §۵-۲۲، §۵-۲۵، §۶، INV-ARCH-07، INV-ARCH-09، INV-ARCH-11، INV-API-04، INV-SEC-01؛ `core.module_registry()` در `docs/design/sql/00_foundation.sql`
 
 ## زمینه
@@ -80,6 +81,12 @@
   به زبان `Accept-Language` (پیش‌فرض `fa`). استثنای پیش‌بینی‌نشده در `RequestContextMiddleware` (نه
   `ServerErrorMiddleware` بیرونی Starlette) به ۵۰۰ تبدیل می‌شود تا پاسخ هم `X-Request-Id` داشته باشد و هرگز متن استثنا
   یا stack نداشته باشد.
+- **نگاشت وضعیت HTTP به کد:** هر `HTTPException` کدی با **همان** وضعیت می‌گیرد: ۴۰۰ `core.request.invalid`، ۴۰۱
+  `core.auth.unauthenticated`، ۴۰۳ `core.auth.forbidden`، ۴۰۴، ۴۰۵، ۴۰۹ `core.request.conflict`، ۴۱۲
+  `core.concurrency.stale`، ۴۱۳، ۴۱۵ `core.request.unsupported_media_type`، ۴۲۲، ۴۲۹ `core.rate_limit.exceeded` و ۵۰۳
+  `core.service.unavailable` (دو کد آخر `retryable`). وضعیت بی نگاشت با همان عدد و کد عمومی
+  (`core.request.invalid` برای 4xx و `core.internal.unexpected` برای 5xx) می‌رود؛ هرگز ۴۰۹ به ۴۰۰ یا ۵۰۰ تبدیل نمی‌شود.
+  وضعیت کمتر از ۴۰۰ پاسخ خطا نیست و بی problem+json برمی‌گردد. آزمون: `tests/unit/kernel/test_problem.py`.
 - **شناسهٔ درخواست:** `X-Request-Id` معتبر (`^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$`) پذیرفته و بازگردانده می‌شود، وگرنه
   UUIDv7 ساخته می‌شود؛ در contextvar structlog bind و در پایان reset می‌شود.
 
@@ -92,6 +99,13 @@
 - قواعد ۰۱ §۵-۲۰ در اعتبارسنج: SaaS ⇒ `cell_id`، `valkey_url`، `kms=openbao`، `object_store=s3`؛ On-prem و لبه ⇒
   بی PgBouncer؛ `env://` فقط در `dev` و `test`. INV-SEC-01 هنگام resolve: SaaS فقط `sslmode=verify-full`؛ On-prem و
   لبه فقط سوکت محلی یا نام سرویس داخلی Docker.
+- **مقصد پایگاه در On-prem و لبه باید در خود DSN روشن باشد.** libpq مقصد را از جاهای دیگر هم می‌گیرد؛ پس `host` اجباری
+  است، `hostaddr` فقط loopback است (libpq به آن وصل می‌شود، نه به `host`)، عدد تنها (`167772165` = 10.0.0.5) نام سرویس
+  شمرده نمی‌شود، و `service` در DSN یا `PGHOSTADDR` و `PGSERVICE` در محیط رد می‌شود.
+- **راز در پیام خطا نیست:** همهٔ مدل‌های پیکربندی `hide_input_in_errors` دارند، چون مقدار نادرست یک فیلد راز معمولاً خود
+  راز است (DSN با رمز به‌جای `SecretRef`). پیام‌های خودمان هم مقدار، scheme ناشناخته یا میزبان DSN را بازگو نمی‌کنند و
+  خطای تجزیهٔ libpq زنجیر نمی‌شود. engineهای SQLAlchemy `hide_parameters=True` دارند (INV-SEC-02). آزمون:
+  `tests/unit/kernel/test_settings.py`؛ `hk config check`، `serve`، `migrate`، کارخانهٔ uvicorn و alembic.
 - `SecretRef` در فاز ۰ فقط `env://` و `file://` را resolve می‌کند؛ `openbao://` و `dpapi://` با `KeyManager` فاز ۱.
   عمداً dataclass نیست، چون pydantic-settings مقدار env فیلد dataclass را JSON می‌پندارد.
 - **دستور `openbao://<mount>/<path>#<field>` سخت‌گیرانه است:** mount، هر بخش مسیر (دست‌کم یکی) و field ناخالی‌اند و
@@ -102,8 +116,17 @@
 
 ### ۶. لاگ
 
-structlog به JSON در stdout (`HK_LOG_FORMAT=console` برای توسعه) با پوشاندن کلیدهای حساس؛ پوشاندن الگوهای رقمی
-(INV-SEC-02) با `RedactingProcessor` فاز ۱.
+structlog به JSON در stdout (`HK_LOG_FORMAT=console` برای توسعه). پوشاندن راز در همهٔ مسیرها یکی است
+([`kernel/observability/logging.py`](../../backend/src/hesabketab/kernel/observability/logging.py)):
+
+- کلید حساس در هر عمق از dict و list؛ و در متن پیام و traceback: «کلید=مقدار»، سرآیند `Authorization` و `Cookie`، رمز
+  درون DSN یا URL، پارامترهای SQL و سطر `DETAIL` PostgreSQL. تکرارهای regex کران‌دارند تا زمان با طول متن خطی بماند
+  (مسیر URL را کلاینت می‌سازد و به لاگ می‌رسد).
+- لاگ کتابخانه‌ها (stdlib) هم از همان مسیر می‌گذرد. `create_app_from_env` و `hk serve` پیش از هر کار `configure_logging`
+  را صدا می‌زنند و uvicorn با `log_config=None` پیکربندی لاگ خودش را نمی‌آورد؛ وگرنه لاگ دسترسی، query string را با توکن
+  خام چاپ می‌کرد.
+- پوشاندن الگوهای رقمی (کد ملی، شماره کارت، شبا؛ INV-SEC-02) با `RedactingProcessor` در **فاز ۱** می‌آید: به کاتالوگ
+  فیلدهای شخصی `core` بسته است که پیش از آن فاز وجود ندارد.
 
 ## پیامدها
 

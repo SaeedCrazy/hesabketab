@@ -143,7 +143,34 @@ def test_or_takes_best_and_and_takes_worst(policy: lg.Policy) -> None:
     assert verdict(policy, comp("x", "MIT", "GPL-3.0-only"), "web-assets") is lg.Verdict.DENIED
 
 
-def test_classifiers_map_and_ambiguous_ones_are_ignored_beside_spdx(policy: lg.Policy) -> None:
+@pytest.mark.parametrize(
+    ("classifier", "expected"),
+    [
+        ("License :: OSI Approved :: GNU General Public License (GPL)", lg.Verdict.DENIED),
+        ("License :: OSI Approved :: GNU Affero General Public License", lg.Verdict.DENIED),
+        ("License :: OSI Approved :: GNU Library or Lesser General Public License (LGPL)", lg.Verdict.UNKNOWN),
+        ("License :: Other/Proprietary License", lg.Verdict.UNKNOWN),
+        ("License :: Free for non-commercial use", lg.Verdict.UNKNOWN),
+        ("License :: Free To Use But Restricted", lg.Verdict.UNKNOWN),
+        ("License :: Some Future Classifier", lg.Verdict.UNKNOWN),
+        ("Commercial licence, see vendor", lg.Verdict.UNKNOWN),  # متن آزاد فیلد License
+    ],
+)
+def test_unmapped_or_copyleft_declaration_beside_mit_is_not_ignored(
+    policy: lg.Policy, classifier: str, expected: lg.Verdict
+) -> None:
+    both = comp("sneaky", "MIT", classifier)
+    assert verdict(policy, both, "backend-image") is expected
+    assert not expected.ok
+
+
+def test_gate_rejects_mit_with_proprietary_classifier(tmp_path: Path) -> None:
+    declared = [{"license": {"id": "MIT"}}, {"license": {"name": "License :: Other/Proprietary License"}}]
+    sbom = write_sbom(tmp_path / "x.cdx.json", "backend-image", [lib("sneaky", declared)])
+    assert lg.main(["--policy", str(REAL_POLICY), str(sbom)]) == 1
+
+
+def test_classifiers_map_and_harmless_vague_ones_are_ignored_beside_spdx(policy: lg.Policy) -> None:
     uvloop = comp("uvloop", "MIT", "License :: OSI Approved :: Apache Software License")
     assert verdict(policy, uvloop, "backend-image") is lg.Verdict.ALLOWED
     vague_with_spdx = comp("y", "ISC", "License :: OSI Approved :: BSD License")

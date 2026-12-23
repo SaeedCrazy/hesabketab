@@ -18,7 +18,7 @@ node = "24.16.0"            # فقط بیلد فرانت
 pnpm = "10.34.1"            # pinned_older: 11.0 هنوز جا نیفتاده (۰۱ §۳-ب)
 rust = "1.96.0"
 postgresql = "18.7"         # security_floor (C-06)
-pgbouncer = "1.26.1"        # security_floor (C-06؛ 1.25.2 به‌خاطر CVE کنار گذاشته شد)
+pgbouncer = "1.26.2"        # security_floor (C-06؛ CVE-2026-145678 تا 145687، از جمله اجرای SQL با کاربر دیگر در حالت transaction)
 pgbackrest = "2.58.0"
 valkey = "8.1.7"
 caddy = "2.11.3"
@@ -35,13 +35,13 @@ debian = "13"               # پایهٔ ایمیج‌ها (trixie)
 
 [runtime.security_floor]
 postgresql = "18.7"
-pgbouncer = "1.26.1"
+pgbouncer = "1.26.2"
 
 # ---------------------------------------------------------------- Python (backend؛ آینهٔ مستقیم pyproject + uv.lock)
 [python.backend]
 fastapi = "0.136.3"
 pydantic = "2.13.4"
-pydantic-settings = "2.14.1"
+pydantic-settings = "2.14.2"  # C-06
 sqlalchemy = "2.0.50"
 psycopg = "3.3.4"
 psycopg-binary = "3.3.4"
@@ -57,14 +57,27 @@ typer = "0.26.4"
 pytest = "9.0.3"
 pytest-asyncio = "1.4.0"
 pytest-xdist = "3.8.0"
+coverage = "7.14.1"
 hypothesis = "6.155.1"
-httpx2 = "2.2.0"            # کلاینت TestClient در Starlette 1.2 (به‌جای httpx؛ ADR 0004)
+httpx2 = "2.12.0"           # C-06؛ کلاینت TestClient در Starlette (به‌جای httpx؛ ADR 0004)
 ruff = "0.15.15"
 mypy = "2.1.0"
 import-linter = "2.11"
 
 [python.build]
 uv_build = "0.11.17"
+
+# کف وصله‌های امنیتی backend که پس از selection_cutoff منتشر شده‌اند (C-06؛ ADR 0004 §۱). کلیدها همان کلیدهای
+# exclude-newer-package در backend/pyproject.toml هستند و deploy/ci/lock_check.py نسخهٔ uv.lock را با کف می‌سنجد.
+# certifi دیگر در قفل نیست: httpx2 از 2.12 مخزن گواهی سیستم را با truststore می‌خواند.
+[python.security_floor]
+anyio = "4.14.2"            # GHSA-82r6-8w77-94w6، GHSA-5p39-cfhj-2xmp
+starlette = "1.3.1"         # GHSA-82w8-qh3p-5jfq، GHSA-jp82-jpqv-5vv3
+httpcore2 = "2.12.0"        # GHSA-7mj9-2mp8-4m2p (کف 2.10.0؛ httpx2 همان نسخهٔ خودش را پین می‌کند)
+httpx2 = "2.12.0"           # GHSA-8xx6-hgc6-gc2m، GHSA-h4x7-gw46-3wm6، GHSA-pf96-p4fj-6566
+idna = "3.18"               # یافته ندارد؛ کف httpx2 2.12.0
+mako = "1.4.2"              # GHSA-5639-2j2p-m4mx
+pydantic-settings = "2.14.2" # GHSA-4xgf-cpjx-pc3j
 
 # ابزار زنجیرهٔ تأمین و CI (deploy/ci/pyproject.toml و uv.lock؛ هرگز تحویلی نیست؛ ADR 0008)
 [python.ci]
@@ -101,7 +114,6 @@ schemathesis = "4.21.0"
 respx = "0.23.1"
 freezegun = "1.5.5"
 polyfactory = "3.3.0"
-coverage = "7.14.1"
 locust = "2.44.0"
 cython = "3.2.5"
 pyinstaller = "6.20.0"
@@ -114,13 +126,13 @@ scancode-toolkit = "32.5.0"
 vue = "3.5.42"                              # C-06 (ADR 0007 §۲)
 vue-router = "4.6.4"                        # pinned_older (هم‌خوان با ONE CAFE)
 pinia = "3.0.4"
-vue-i18n = "11.4.14"                        # C-06
+vue-i18n = "11.4.22"                        # C-06
 "@lucide/vue" = "1.17.0"
 vazirmatn = "33.0.3"
-vite = "8.1.6"                              # C-06
+vite = "8.1.7"                              # C-06
 "@vitejs/plugin-vue" = "6.0.7"
 "@vitejs/plugin-legacy" = "8.0.2"
-terser = "5.48.0"
+terser = "5.51.3"                           # C-06
 tailwindcss = "4.3.0"
 "@tailwindcss/vite" = "4.3.0"
 lightningcss = "1.32.0"
@@ -150,6 +162,7 @@ fast-check = "4.8.0"
 "@axe-core/playwright" = "4.11.3"
 acorn = "8.16.0"
 acorn-walk = "8.3.5"
+"@mdn/browser-compat-data" = "8.1.8" # فقط هنگام build صندوق (اسکنر Chromium 88)
 size-limit = "12.1.0"
 "@size-limit/file" = "12.1.0"
 
@@ -170,7 +183,33 @@ gradle = "8.14.3"
 kotlin = "2.2.0"
 jdk = "temurin-21"
 
+# ---------------------------------------------------------------- مخزن apt.postgresql.org (کلاینت 18 و PgBouncer در CI)
+# کلید امضای مخزن فقط با همین اثر انگشت پذیرفته می‌شود (tools/ci/install-pgdg.sh)؛ روی شبکهٔ داخلی snapshot aptly است.
+[apt.pgdg]
+key_url = "https://www.postgresql.org/media/keys/ACCC4CF8.asc"
+key_fingerprint = "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"
+repository = "https://apt.postgresql.org/pub/repos/apt"
+
 # ---------------------------------------------------------------- ابزار CI و زنجیرهٔ تأمین («خزانهٔ ابزار»؛ sha256 هر artifact)
+# uv، pnpm و node: نسخه برابر [runtime]؛ runner Forgejo و action مرکب GitHub هر دو از همین asset و sha256 نصب می‌کنند.
+[tools.uv]
+version = "0.11.17"
+asset = "uv-x86_64-unknown-linux-gnu.tar.gz"
+sha256 = "0017ccecaeb4d431d7f93b583ebff0c5c38e00eb734fcf13d05f72ca419125fe"
+upstream = "https://github.com/astral-sh/uv/releases/download/0.11.17/"
+
+[tools.pnpm]
+version = "10.34.1"
+asset = "pnpm-10.34.1.tgz"          # بستهٔ رسمی npm (bundle کامل، بی وابستگی)؛ به node نیاز دارد
+sha256 = "b568bc5ee2b68a9735743c1b9f09b3d3065de64befaf186c5d01b2f084d16cc0"
+upstream = "https://registry.npmjs.org/pnpm/-/"
+
+[tools.node]
+version = "24.16.0"
+asset = "node-v24.16.0-linux-x64.tar.xz"
+sha256 = "d804845d34eddc21dc1092b519d643ef40b1f58ec5dec5c22b1f4bd8fabde6c9"
+upstream = "https://nodejs.org/dist/v24.16.0/"
+
 [tools.gitleaks]
 version = "8.30.1"
 asset = "gitleaks_8.30.1_linux_x64.tar.gz"          # linux-amd64؛ خزانه: <HK_TOOL_VAULT_URL>/gitleaks/8.30.1/<asset>
@@ -244,7 +283,7 @@ used_by = [
 [images.python]
 ref = "docker.io/library/python:3.13.13-slim-trixie"
 digest = "sha256:aa938a849bcb82dce8f49480f056ab82bf5c1c3ebc294f0430f37b6820e7f286"
-used_by = ["backend/Dockerfile"]
+used_by = ["backend/Dockerfile", "deploy/mirrors/forgejo-runner/Dockerfile"]
 
 [images.uv]
 ref = "ghcr.io/astral-sh/uv:0.11.17"
@@ -280,5 +319,5 @@ digest = "TODO-pin"
 [images.hk-pgbouncer]
 ref = "hk-pgbouncer"
 build = "deploy/docker/pgbouncer/Dockerfile"
-version = "1.26.1"
+version = "1.26.2"
 digest = "TODO-pin"

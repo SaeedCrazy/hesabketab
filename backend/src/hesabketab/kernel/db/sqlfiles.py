@@ -90,16 +90,21 @@ def plane_order(plane: Plane, sql_dir: Path) -> tuple[str, ...]:
 
 
 def load_sql(path: Path) -> str:
-    """متن فایل را برای اجرا با درایور آماده می‌کند (فرمان‌های psql مجاز به توضیح تبدیل می‌شوند)."""
-    lines: list[str] = []
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-        if line.startswith("\\"):
-            if _ALLOWED_META.match(line.strip()):
-                lines.append(f"-- (psql) {line.strip()}")
-                continue
-            raise PsqlMetaCommandError(f"{path.name}:{number}: psql meta-command not supported here: {line.strip()}")
-        lines.append(line)
-    return "\n".join(lines) + "\n"
+    """متن فایل را برای اجرا با درایور آماده می‌کند (فرمان‌های psql مجاز به توضیح تبدیل می‌شوند).
+
+    جز همان سطرها هیچ نویسه‌ای عوض نمی‌شود، وگرنه شمای ساختهٔ Alembic با شمای psql فرق می‌کند. پس جداکنندهٔ سطر فقط
+    «\\n» است (نه `str.splitlines` که روی U+2028 و U+0085 هم می‌شکند؛ این نویسه‌ها در الگوهای regex طراحی هستند) و
+    `newline=""` تبدیل CRLF را خاموش می‌کند.
+    """
+    with path.open(encoding="utf-8", newline="") as source:
+        lines = source.read().split("\n")
+    for index, line in enumerate(lines):
+        if not line.startswith("\\"):
+            continue
+        if not _ALLOWED_META.match(line.strip()):
+            raise PsqlMetaCommandError(f"{path.name}:{index + 1}: psql meta-command not supported here: {line.strip()}")
+        lines[index] = f"-- (psql) {line.strip()}"
+    return "\n".join(lines)
 
 
 def read_files(plane: Plane, sql_dir: Path | None = None) -> list[SqlFile]:

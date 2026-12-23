@@ -8,6 +8,49 @@ describe('parseAmount (HkAmountInput contract)', () => {
     expect(parseAmount('12 345')).toBe('12345')
     expect(parseAmount(' 1,234,567 ')).toBe('1234567')
   })
+  it.each([
+    ['1,234,567.5', '1234567.5'],
+    ['۱٬۲۳۴٬۵۶۷٫۵', '1234567.5'],
+    ['۱،۲۳۴', '1234.0'],
+    ["1'234'567", '1234567.0'],
+    ['1\u{2019}234', '1234.0'],
+    ['1\u{00A0}234\u{00A0}567', '1234567.0'],
+    ['1\u{202F}234', '1234.0'],
+    ['12\u{2009}345', '12345.0'],
+    ['1_234', '1234.0'],
+    ['0012', '12.0'],
+    ['0.5', '0.5'],
+  ])('accepts one separator kind between groups of three: %s', (input, expected) => {
+    expect(parseAmount(input, { minorUnit: 1 })).toBe(expected)
+  })
+  it.each([
+    '1,5',
+    '12,50',
+    '1,,2',
+    '1 5 0',
+    '1_0',
+    '۱،۵',
+    '۱۲،۵۰',
+    '۱۲٬۵۰', // گروه ناقص؛ شاید اعشار
+    '1,2345',
+    '1234,567',
+    '12,34,567',
+    ',123',
+    '123,',
+    '1,234,',
+    '1,234 567',
+    '1٬234,567', // جای نادرست یا دو نوع
+    '0,125',
+    '1.234,567',
+    '1.5,000',
+    '12.50 0',
+    '1 ,234',
+    '1  234',
+  ])('rejects a misplaced separator instead of dropping it: %s', (bad) => {
+    for (const minorUnit of [0, 2]) {
+      expect(() => parseAmount(bad, { minorUnit })).toThrow(expect.objectContaining({ code: 'invalid' }) as Error)
+    }
+  })
   it('reads negatives from minus, trailing minus or parentheses', () => {
     expect(parseAmount('-۵۰۰')).toBe('-500')
     expect(parseAmount('\u{2212}500')).toBe('-500')

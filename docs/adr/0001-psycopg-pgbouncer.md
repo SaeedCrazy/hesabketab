@@ -2,6 +2,7 @@
 
 - **وضعیت:** پذیرفته (فاز ۰)
 - **تاریخ:** ۶ آذر ۱۴۰۵ (2026-11-27)
+- **آخرین ویرایش:** ۲ دی ۱۴۰۵ (2026-12-23)
 - **دامنه:** صفحهٔ داده در پروفایل SaaS (On-prem و لبه بی PgBouncer وصل می‌شوند؛ ۰۱ §۵-۱۲-۲)
 - **مرجع‌ها:** [۰۱ معماری](../design/01-architecture.md): D-05، §۵-۵، §۵-۵-ب، §۵-۱۲-۱ (PgBouncer و طرح کش‌شده؛ RV-X4-07)، §۵-۲۰ (`prepare_threshold`)، INV-ARCH-05 و INV-ARCH-06؛ R-GUC در [`change-requests.md`](../design/change-requests.md)؛ [نقشهٔ راه](../design/11-roadmap.md)، فاز ۰ (spike R-07) و فاز ۱
 
@@ -49,9 +50,12 @@
 
 ## تصمیم
 
-1. **PgBouncer ≥ 1.26.1** با `pool_mode=transaction`، `max_prepared_statements=200`، `server_reset_query` خالی،
-   `idle_transaction_timeout=15` (هم‌خوان با `idle_in_transaction_session_timeout` نقش `hk_app`) و
+1. **PgBouncer ≥ 1.26.2** (کف امنیتی C-06 در `deploy/versions.lock.toml`) با `pool_mode=transaction`، `max_prepared_statements=200`،
+   `server_reset_query` خالی، `idle_transaction_timeout=15` (هم‌خوان با `idle_in_transaction_session_timeout` نقش `hk_app`) و
    `ignore_startup_parameters=extra_float_digits`. منبع: [`deploy/postgres/pgbouncer.ini`](../../deploy/postgres/pgbouncer.ini).
+   شاهدهای بالا با 1.26.1 گرفته شد. 1.26.2 (۲۴ آذر ۱۴۰۵، 2026-12-15) ده آسیب‌پذیری را می‌بندد (CVE-2026-145678 تا
+   CVE-2026-145687)، از جمله اجرای دستور با کاربر دیگر در حالت `transaction`؛ آزمون‌های خودکار همین ADR با 1.26.2 هم
+   سبزند.
 2. **psycopg با `prepare_threshold=5`** (پیش‌فرض `DbSettings`). گزینهٔ پشتیبان بی‌تغییر کد و بی‌تغییر PgBouncer:
    `HK_DB__PREPARE_THRESHOLD=none` (`env_parse_none_str` در `Settings`؛ آزمون `test_prepare_threshold_fallback_none_from_env`).
 3. **`plan_cache_mode=force_custom_plan`** همچنان با `ALTER ROLE` در `00_foundation.sql`؛ هیچ تنظیم سمت برنامه یا

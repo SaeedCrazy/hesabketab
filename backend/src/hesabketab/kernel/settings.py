@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Iterator
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Any, Literal, Self, override
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -119,7 +120,8 @@ class SecretRef:
             if not _ENV_VAR_RE.fullmatch(rest):
                 raise ValueError("env reference must name an upper-case environment variable: env://<VAR>")
             return cls("env", rest)
-        raise ValueError(f"unsupported secret reference scheme {scheme!r}")
+        # خود scheme بازگو نمی‌شود: ممکن است بخشی از راز نوشته‌شده به‌جای ارجاع باشد
+        raise ValueError("unsupported secret reference scheme (expected openbao, file, dpapi or env)")
 
     def resolve(self) -> str:
         """مقدار راز را برمی‌گرداند. فاز ۰: فقط env و file."""
@@ -149,10 +151,15 @@ class SecretRef:
         )
 
 
+# hide_input_in_errors: مقدار نادرست یک فیلد راز معمولاً خود راز است (DSN با رمز به‌جای SecretRef) و نباید در متن
+# ValidationError، خروجی CLI یا traceback کارخانهٔ uvicorn بیاید.
+_MODEL_CONFIG = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+
 class DbSettings(BaseModel):
     """اتصال‌های یک پایگاه داده (۰۱ §۵-۲۰)."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = _MODEL_CONFIG
 
     url_primary: SecretRef
     url_replica: SecretRef | None = None
@@ -163,20 +170,20 @@ class DbSettings(BaseModel):
 
 
 class KmsSettings(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = _MODEL_CONFIG
 
     kind: Literal["openbao", "local"] = "local"
 
 
 class ObjectStoreSettings(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = _MODEL_CONFIG
 
     kind: Literal["s3", "fs"] = "fs"
     fs_root: Path = Path("/var/lib/hesabketab/files")
 
 
 class PublicSettings(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = _MODEL_CONFIG
 
     app_domain: str | None = None
     ops_domain: str | None = None
@@ -195,6 +202,7 @@ class Settings(BaseSettings):
         env_nested_delimiter="__",
         extra="forbid",
         frozen=True,
+        hide_input_in_errors=True,
         validate_default=True,
         env_parse_none_str="none",  # HK_DB__PREPARE_THRESHOLD=none ⇒ بی prepared statement (ADR 0001)
     )
@@ -325,21 +333,50 @@ def _walk_refs(model: BaseModel, prefix: str) -> Iterator[tuple[str, SecretRef]]
 
 
 _LOCAL_HOSTS = frozenset({"", "localhost", "127.0.0.1", "::1"})
+# نام سرویس داخلی Docker: یک برچسب که با حرف آغاز می‌شود. عدد تنها (مثل 167772165) نشانی IPv4 است، نه نام سرویس.
+_SERVICE_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,62}")
+# libpq این متغیرها را برای هر پارامتر گفته‌نشده می‌خواند و می‌تواند مقصد را بی‌صدا عوض کند
+_REDIRECTING_ENV = ("PGHOSTADDR", "PGSERVICE")
+
+
+def _is_internal_host(host: str) -> bool:
+    return host in _LOCAL_HOSTS or host.startswith("/") or _SERVICE_NAME_RE.fullmatch(host) is not None
+
+
+def _is_loopback(address: str) -> bool:
+    try:
+        return ip_address(address).is_loopback
+    except ValueError:
+        return False
 
 
 def check_dsn_transport(dsn: str, deployment: str) -> None:
-    """INV-SEC-01: در SaaS فقط `sslmode=verify-full`؛ در On-prem و لبه فقط سوکت محلی یا شبکهٔ داخلی Docker."""
+    """INV-SEC-01: در SaaS فقط `sslmode=verify-full`؛ در On-prem و لبه فقط سوکت محلی یا شبکهٔ داخلی Docker.
+
+    برای On-prem و لبه مقصد باید در خود DSN روشن باشد: `host` صریح؛ `hostaddr` فقط loopback (libpq به آن وصل می‌شود، نه
+    به `host`)؛ و هیچ منبع پنهانی برای مقصد: نه `service` و نه `PGHOSTADDR` یا `PGSERVICE` در محیط. پیام خطا میزبان را
+    بازگو نمی‌کند، چون در URI نادرست («@» در رمز) بخشی از رمز جزو میزبان خوانده می‌شود.
+    """
     try:
         params = conninfo_to_dict(dsn)
-    except PsycopgError as exc:  # متن خطا ممکن است DSN را داشته باشد؛ بازگو نمی‌شود
-        raise InsecureDatabaseConnectionError("database DSN is not a valid libpq connection string") from exc
+    except PsycopgError:  # متن خطا ممکن است DSN را داشته باشد؛ نه بازگو می‌شود و نه زنجیر
+        raise InsecureDatabaseConnectionError("database DSN is not a valid libpq connection string") from None
     if deployment == "saas":
         if params.get("sslmode") != "verify-full":
             raise InsecureDatabaseConnectionError("saas database connections require sslmode=verify-full (INV-SEC-01)")
     elif deployment in {"onprem", "edge"}:
-        hosts = str(params.get("host") or "").split(",")
-        for host in hosts:
-            if not (host in _LOCAL_HOSTS or host.startswith("/") or ("." not in host and ":" not in host)):
-                raise InsecureDatabaseConnectionError(
-                    f"{deployment} database must be a local socket or an internal Docker service, not {host!r}"
-                )
+        hidden = [name for name in _REDIRECTING_ENV if os.environ.get(name)]
+        if params.get("service"):
+            hidden.append("service")
+        if hidden:
+            raise InsecureDatabaseConnectionError(
+                f"{deployment} database target must be explicit in the DSN; remove {', '.join(hidden)}"
+            )
+        if params.get("host") is None:
+            raise InsecureDatabaseConnectionError(f"{deployment} database DSN must name its host or socket directory")
+        if not all(_is_internal_host(host) for host in str(params["host"]).split(",")):
+            raise InsecureDatabaseConnectionError(
+                f"{deployment} database must be a local socket or an internal Docker service (host)"
+            )
+        if not all(not a or _is_loopback(a) for a in str(params.get("hostaddr") or "").split(",")):
+            raise InsecureDatabaseConnectionError(f"{deployment} database hostaddr must be a loopback address")

@@ -12,7 +12,7 @@
 | uv | ≥ 0.11.17 و < 0.12 | `required-version` در `backend/pyproject.toml` |
 | Python | 3.13.x | uv خودش انتخاب می‌کند؛ ایمیج 3.13.13 است |
 | PostgreSQL | 18.7 یا بالاتر | خوشهٔ محلی یا Compose |
-| PgBouncer | 1.26.1 | فقط برای آزمون‌های R-07 و Compose |
+| PgBouncer | 1.26.2 | فقط برای آزمون‌های R-07 و Compose |
 | Docker و Compose | Compose v2 | اختیاری؛ برای `deploy/compose/dev.yml` |
 
 همهٔ نسخه‌ها در [`deploy/versions.lock.toml`](../../deploy/versions.lock.toml) پین‌اند. در CI بی‌اینترنت همین بسته‌ها از
@@ -30,7 +30,7 @@ uv run ruff check              # lint
 uv run ruff format --check     # قالب
 uv run mypy                    # mypy --strict روی src، tests، migrations و tools/arch
 uv run lint-imports            # قراردادهای DAG ماژول‌ها (backend/.importlinter)
-uv run pytest                  # همهٔ آزمون‌ها (پایگاه‌های p0b_* ساخته و حذف می‌شوند)
+uv run pytest                  # همهٔ آزمون‌ها، ترتیبی (پایگاه‌های p0b_* ساخته و حذف می‌شوند)
 ```
 
 `uv run hk lint arch` سه بررسی معماری را با هم انجام می‌دهد: DAG `ModuleSpec`ها، تازگی `.importlinter` و `lint-imports`.
@@ -46,7 +46,18 @@ uv run pytest                  # همهٔ آزمون‌ها (پایگاه‌ها
 | `HYPOTHESIS_PROFILE` | `dev` | `dev` (۵۰ مثال)، `ci` (۱۰۰)، `nightly` (۱۰۰۰) |
 
 - فقط آزمون‌های بی‌پایگاه: `uv run pytest -m "not db"`.
-- موازی: `uv run pytest -n auto` (هر آزمون پایگاه خودش را دارد).
+- موازی: فقط بخش بی‌پایگاه، `uv run pytest -m "not db" -n auto`. آزمون‌های پایگاه‌دار را ترتیبی اجرا کنید
+  (`uv run pytest -m db`): هر کدام پایگاه خودش را دارد، ولی کل SQL طراحی در یک تراکنش اعمال می‌شود و چند اجرای هم‌زمان روی
+  یک خوشه به `out of shared memory` (جدول قفل) یا `tuple concurrently updated` (`GRANT` نقش‌های خوشه) می‌خورند.
+- پوشش `kernel` (دروازهٔ CI ≥ ۸۵٪، فقط آزمون‌های بی‌پایگاه):
+
+  ```bash
+  uv run coverage erase && uv run coverage run -m pytest -m "not db" -n auto && uv run coverage combine && uv run coverage report
+  ```
+
+- `tests/migration/test_design_suite.py` شمای `hk migrate` را با شمای psql می‌سنجد و آزمون‌های SQL طراحی را روی آن اجرا
+  می‌کند (کمتر از یک دقیقه). پایگاه پایه پس از migration یک بار `ANALYZE` می‌شود؛ بی آن آزمون دفتر کل پنج تا هشت دقیقه
+  طول می‌کشد. اگر پایگاه تازه را دستی می‌سنجید، شما هم اول `ANALYZE` بزنید.
 - آزمون‌های پایگاه داده‌ای با نقش‌های زمان اجرا (`hk_app`، `hk_platform_app`) وصل می‌شوند. روی خوشهٔ محلی، اگر ورود ممکن
   نباشد، fixture همان کار `docs/design/sql/dev_roles.sql` را می‌کند (رمز هر نقش = نام نقش). روی خوشهٔ غیرمحلی خودتان
   اجرا کنید: `psql -v hk_dev_ok=1 -d <db> -f docs/design/sql/dev_roles.sql`.
@@ -117,7 +128,7 @@ curl -s localhost:8000/readyz        # پایگاه داده و head اسکیم�
 ## ۵. PgBouncer محلی (آزمون‌های R-07)
 
 ```bash
-apt-get install -y pgbouncer                 # 1.26.1 از مخزن pgdg
+apt-get install -y pgbouncer                 # 1.26.2 یا تازه‌تر از مخزن pgdg
 mkdir -p /tmp/hk-pgbouncer && cd /tmp/hk-pgbouncer
 sed -e 's#^\* = host=postgres port=5432#* = host=127.0.0.1 port=5433#' \
     -e 's#^listen_addr = 0.0.0.0#listen_addr = 127.0.0.1#' \
@@ -152,6 +163,7 @@ docker compose -f deploy/compose/dev.yml down -v                        # حذف
 | کار | فرمان (از `backend/`) |
 |---|---|
 | افزودن یا تغییر وابستگی | ویرایش `pyproject.toml` (نسخهٔ دقیق) ← `uv lock` ← هم‌گام کردن `deploy/versions.lock.toml` |
+| وصلهٔ امنیتی پس از مهلت نسخه‌ها | [ci.md §۵](ci.md#۵-وقتی-آسیبپذیری-قرمز-است) (`exclude-newer-package` و `[python.security_floor]`) |
 | تغییر DAG ماژول‌ها | `SPEC` ماژول + ردیف `core.module_registry()` + ADR ← `uv run python ../tools/arch/gen_importlinter.py --write` |
 | تغییر API | `uv run hk openapi export --plane data --output openapi/data-plane.v1.json` (و `control`) |
 | revision تازه | `uv run alembic -n data revision -m "<module>_<slug>"` ← فایل را به `versions/<YYYY>/` ببرید و `hk_meta` را پر کنید |
@@ -164,6 +176,7 @@ docker compose -f deploy/compose/dev.yml down -v                        # حذف
 | `password authentication failed for user "hk_app"` | `dev_roles.sql` روی خوشه اجرا نشده (بخش ۳) |
 | `WrongDatabaseError` در migrate | migrate صفحهٔ داده روی پایگاه کنترل یا برعکس (ADR 0003 بند ۵) |
 | `backend/.importlinter is stale` | `uv run python ../tools/arch/gen_importlinter.py --write` |
+| پیکربندی رد شد: `database target must be explicit in the DSN` | در On-prem و لبه `host` صریح لازم است و `service`، `PGHOSTADDR` و `PGSERVICE` مجاز نیست (ADR 0002 §۵) |
 | `PsqlMetaCommandError` | فایل SQL طراحی فرمان psql غیرمجاز دارد؛ فقط `\set ON_ERROR_STOP` مجاز است |
 | readyz: `schema: missing` یا `mismatch` | `hk migrate` اجرا نشده یا نسخهٔ برنامه با head پایگاه نمی‌خواند |
 | هارنس: فقط `A5.secdef_allowlist_file_mirrors` و `A9.read_only_allowlist_file_mirrors` قرمز | هارنس از ریشهٔ مخزن (یا snapshot همراه `deploy/ci`) اجرا نشده است (بخش ۳) |

@@ -15,11 +15,13 @@ import json
 import os
 import sys
 from pathlib import Path
+from tomllib import TOMLDecodeError
 from types import ModuleType
 from typing import Annotated, Any, NoReturn
 
 import typer
 from pydantic import ValidationError
+from pydantic_settings import SettingsError
 
 from hesabketab.kernel.modules import Plane, Role
 
@@ -29,7 +31,14 @@ EXIT_LINT = 1
 EXIT_CONFIG = 2
 EXIT_NOT_IMPLEMENTED = 69
 
-app = typer.Typer(name="hk", no_args_is_help=True, add_completion=False, help="Hesabketab backend command line.")
+# pretty_exceptions_show_locals: متغیر محلی traceback می‌تواند DSN با رمز باشد؛ صریح خاموش است، نه با پیش‌فرض typer
+app = typer.Typer(
+    name="hk",
+    no_args_is_help=True,
+    add_completion=False,
+    pretty_exceptions_show_locals=False,
+    help="Hesabketab backend command line.",
+)
 lint_app = typer.Typer(no_args_is_help=True, help="Static checks (CI job arch-py).")
 openapi_app = typer.Typer(no_args_is_help=True, help="OpenAPI contract.")
 config_app = typer.Typer(no_args_is_help=True, help="Configuration.")
@@ -57,7 +66,13 @@ def _settings(**overrides: Any) -> Any:
     try:
         return Settings(**overrides)
     except ValidationError as exc:
-        _err(f"invalid configuration:\n{exc}")
+        # فقط مسیر فیلد، پیام و نوع خطا؛ مقدار ورودی ممکن است خود راز باشد
+        problems = exc.errors(include_input=False, include_url=False, include_context=False)
+        lines = [f"  {'.'.join(str(p) for p in e['loc']) or 'settings'}: {e['msg']} [{e['type']}]" for e in problems]
+        _err("\n".join(["invalid configuration:", *lines]))
+        raise typer.Exit(EXIT_CONFIG) from None
+    except (SettingsError, TOMLDecodeError) as exc:  # HK_DB که JSON نیست، یا فایل TOML خراب؛ متن خطا مقدار ندارد
+        _err(f"invalid configuration: {exc}")
         raise typer.Exit(EXIT_CONFIG) from None
 
 
@@ -73,11 +88,14 @@ def serve(
     if role not in _SERVE_ROLES:
         _err(f"hk serve does not run role {role}; use `hk worker` or `hk scheduler` (phase 1)")
         raise typer.Exit(EXIT_CONFIG)
-    _settings(plane=plane, role=role)  # شروع نکردن با پیکربندی نامعتبر (D-18)
+    settings = _settings(plane=plane, role=role)  # شروع نکردن با پیکربندی نامعتبر (D-18)
     os.environ["HK_PLANE"] = plane.value
     os.environ["HK_ROLE"] = role.value
     import uvicorn
 
+    from hesabketab.kernel.observability.logging import configure_logging
+
+    configure_logging(settings.log_level, settings.log_format)
     loop = "uvloop" if importlib.util.find_spec("uvloop") else "asyncio"
     http = "httptools" if importlib.util.find_spec("httptools") else "h11"
     uvicorn.run(
@@ -90,6 +108,8 @@ def serve(
         http=http,
         proxy_headers=True,
         server_header=False,
+        # لاگ uvicorn (از جمله نشانی کامل با query در access log) از handler ریشه با RedactingFormatter می‌گذرد
+        log_config=None,
     )
 
 

@@ -29,9 +29,16 @@ class ErrorCode(StrEnum):
     REQUEST_INVALID = "core.request.invalid"
     REQUEST_METHOD_NOT_ALLOWED = "core.request.method_not_allowed"
     REQUEST_TOO_LARGE = "core.request.too_large"
+    REQUEST_CONFLICT = "core.request.conflict"
+    REQUEST_UNSUPPORTED_MEDIA_TYPE = "core.request.unsupported_media_type"
+    AUTH_UNAUTHENTICATED = "core.auth.unauthenticated"
+    AUTH_FORBIDDEN = "core.auth.forbidden"
+    CONCURRENCY_STALE = "core.concurrency.stale"
+    RATE_LIMIT_EXCEEDED = "core.rate_limit.exceeded"
     VALIDATION_FAILED = "core.validation.failed"
     DB_UNAVAILABLE = "core.db.unavailable"
     SERVICE_NOT_READY = "core.service.not_ready"
+    SERVICE_UNAVAILABLE = "core.service.unavailable"
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,6 +140,76 @@ _DEFS: tuple[ErrorDef, ...] = (
         title_en="Service not ready",
         detail_fa="سرویس هنوز آمادهٔ پذیرش درخواست نیست؛ وضعیت هر بررسی در params.checks آمده است.",
         detail_en="The service is not ready to accept requests; see params.checks.",
+    ),
+    ErrorDef(
+        code=ErrorCode.AUTH_UNAUTHENTICATED,
+        status=401,
+        category="auth",
+        retryable=False,
+        title_fa="ورود لازم است",
+        title_en="Authentication required",
+        detail_fa="هویت شما تأیید نشد. وارد شوید و دوباره تلاش کنید.",
+        detail_en="Your identity could not be verified. Sign in and try again.",
+    ),
+    ErrorDef(
+        code=ErrorCode.AUTH_FORBIDDEN,
+        status=403,
+        category="forbidden",
+        retryable=False,
+        title_fa="دسترسی ندارید",
+        title_en="Forbidden",
+        detail_fa="اجازهٔ انجام این کار را ندارید.",
+        detail_en="You do not have permission to do this.",
+    ),
+    ErrorDef(
+        code=ErrorCode.REQUEST_CONFLICT,
+        status=409,
+        category="conflict",
+        retryable=False,
+        title_fa="تداخل با وضعیت فعلی",
+        title_en="Conflict",
+        detail_fa="درخواست با وضعیت فعلی منبع سازگار نیست.",
+        detail_en="The request conflicts with the current state of the resource.",
+    ),
+    ErrorDef(
+        code=ErrorCode.CONCURRENCY_STALE,
+        status=412,
+        category="conflict",
+        retryable=False,
+        title_fa="نسخهٔ شما قدیمی است",
+        title_en="Stale version",
+        detail_fa="این منبع پس از خواندن شما تغییر کرده است. دوباره بخوانید و تغییر را تکرار کنید.",
+        detail_en="The resource changed after you read it. Reload it and apply the change again.",
+    ),
+    ErrorDef(
+        code=ErrorCode.REQUEST_UNSUPPORTED_MEDIA_TYPE,
+        status=415,
+        category="validation",
+        retryable=False,
+        title_fa="نوع محتوا پشتیبانی نمی‌شود",
+        title_en="Unsupported media type",
+        detail_fa="سرآیند Content-Type این درخواست برای این مسیر پذیرفته نیست.",
+        detail_en="This path does not accept the request's Content-Type.",
+    ),
+    ErrorDef(
+        code=ErrorCode.RATE_LIMIT_EXCEEDED,
+        status=429,
+        category="rate_limit",
+        retryable=True,
+        title_fa="تعداد درخواست بیش از حد است",
+        title_en="Too many requests",
+        detail_fa="تعداد درخواست‌ها از سقف مجاز گذشت. پس از زمان Retry-After دوباره تلاش کنید.",
+        detail_en="Too many requests. Retry after the Retry-After interval.",
+    ),
+    ErrorDef(
+        code=ErrorCode.SERVICE_UNAVAILABLE,
+        status=503,
+        category="unavailable",
+        retryable=True,
+        title_fa="سرویس موقتاً در دسترس نیست",
+        title_en="Service unavailable",
+        detail_fa="سرویس موقتاً پاسخ‌گو نیست. کمی بعد دوباره تلاش کنید.",
+        detail_en="The service is temporarily unavailable. Retry later.",
     ),
 )
 

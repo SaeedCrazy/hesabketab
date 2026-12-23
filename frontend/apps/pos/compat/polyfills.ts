@@ -1,7 +1,10 @@
 /**
- * polyfillهای گزینشی core-js برای build ردهٔ B (Chromium ≥ ۸۸). فهرست صریح است، نه تشخیص خودکار (توصیهٔ
- * plugin-legacy)، و `scripts/compat/scan.ts` هر API پس از ۸۸ را که در bundle دیده شود فقط وقتی می‌پذیرد که polyfill آن
- * همین‌جا باشد (یا در فهرست مجاز اسکنر با دلیل آمده باشد). کمینهٔ نسخهٔ Chrome هر API کنار آن آمده است.
+ * polyfillهای گزینشی core-js برای build ردهٔ B (Chromium ≥ ۸۸). فهرست صریح است، نه تشخیص خودکار (توصیهٔ plugin-legacy).
+ *
+ * این جدول فقط APIهایی را دارد که core-js برایشان polyfill دارد، نه همهٔ APIهای پس از ۸۸ را. بقیه را
+ * `scripts/compat/scan.ts` از دادهٔ MDN می‌شناسد و چون polyfill ندارند، فقط با آزمون بودن قابلیت در کد یا با دلیل در
+ * `ALLOWED` می‌پذیرد. یک API این جدول وقتی پذیرفته است که همهٔ polyfillهایش در `MODERN_POLYFILLS` باشند. کمینهٔ نسخه با
+ * دادهٔ MDN آزموده می‌شود (`test/compat-scan.spec.ts`).
  */
 export const API_POLYFILLS: Readonly<Record<string, { minChrome: number; polyfills: readonly string[] }>> = {
   /** Array.prototype.at و String.prototype.at (Chrome 92) */

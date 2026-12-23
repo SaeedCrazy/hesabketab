@@ -1,5 +1,6 @@
 # حساب‌کتاب — پیکربندی gitleaks (job «secrets» در ۰۱ §۵-۱۶؛ نسخه در deploy/versions.lock.toml)
-# اجرا: gitleaks detect --config .gitleaks.toml --source . --redact
+# اجرا: job «secrets» در tools/ci/run-local.sh (تاریخچه و درخت کاری، با --ignore-gitleaks-allow: توضیح درون‌خطی
+# «gitleaks:allow» اثری ندارد و هر استثنا فقط همین‌جا با بازبینی دونفره ثبت می‌شود).
 # قاعده: هیچ راز واقعی در مخزن نیست. رازها در استقرار فقط SecretRef هستند (openbao://، file://، dpapi://؛ env:// فقط dev و test؛ ۰۱ §۵-۲۰).
 # تنها استثنا رمزهای شناخته‌شدهٔ «فقط توسعه» است: رمز هر نقش = نام همان نقش (docs/design/sql/dev_roles.sql) و
 # رمز postgres خوشهٔ توسعه. هر استثنای تازه بازبینی دونفره می‌خواهد.
@@ -17,11 +18,12 @@ regex = '''\bhk_(?:live|test|dev|prod|staging)_[A-Z2-7a-z]{26,}\b'''
 keywords = ["hk_live_", "hk_test_", "hk_dev_", "hk_prod_", "hk_staging_"]
 entropy = 3.0
 
-# DSN پایگاه داده با رمز درون‌خطی. در استقرار DSN فقط از SecretRef خوانده می‌شود.
+# DSN پایگاه داده با رمز درون‌خطی. در استقرار DSN فقط از SecretRef خوانده می‌شود. تطبیق تا پایان میزبان و پورت می‌رود تا
+# استثناها روی میزبان هم شرط بگذارند (regexTarget = "match")؛ سطر با دو DSN دو یافتهٔ جدا دارد.
 [[rules]]
 id = "postgres-dsn-with-password"
 description = "PostgreSQL DSN with an inline password"
-regex = '''\bpostgres(?:ql)?(?:\+[a-z0-9]+)?://[^:@/\s'"]+:([^@\s'"]+)@'''
+regex = '''\bpostgres(?:ql)?(?:\+[a-z0-9]+)?://[^:@/\s'"]+:([^@\s'"]+)@[^/\s'"?`]*'''
 secretGroup = 1
 keywords = ["postgres://", "postgresql://", "postgresql+"]
 # آزمون واحد backend: DSN ساختگی با میزبان «db» (نشانی حل‌نشدنی) تا ثابت شود مقدار راز هرگز چاپ نمی‌شود
@@ -30,9 +32,9 @@ keywords = ["postgres://", "postgresql://", "postgresql+"]
 [[rules.allowlists]]
 description = "Backend unit tests use fake DSNs against the unresolvable host 'db' to prove secrets are never printed"
 condition = "AND"
-regexTarget = "line"            # تطبیق قاعده به «@» ختم می‌شود؛ میزبان در سطر است
+regexTarget = "match"
 paths = ['''^backend/tests/''']
-regexes = ['''postgres(?:ql)?(?:\+[a-z0-9]+)?://[a-z_]+:[^@\s'"]+@db/''']
+regexes = ['''^postgres(?:ql)?(?:\+[a-z0-9]+)?://[a-z_]+:[^@\s'"]+@db$''']
 
 # کلید خصوصی Ed25519 به شکل خام (keyring، امضای HKSB، کلید دستگاه)؛ PEMها را قاعدهٔ پیش‌فرض private-key می‌گیرد.
 [[rules]]
@@ -60,16 +62,8 @@ regexTarget = "match"
 regexes = [
   # رمز = نام نقش، فقط برای نقش‌های hk_* و فقط در توسعه و آزمون (RE2 بازارجاع ندارد؛ فهرست صریح)
   '''postgres(?:ql)?(?:\+[a-z0-9]+)?://(?:hk_migrator:hk_migrator|hk_app:hk_app|hk_readonly:hk_readonly|hk_reports:hk_reports|hk_dispatcher:hk_dispatcher|hk_platform_app:hk_platform_app|hk_platform_ingest:hk_platform_ingest|hk_partner_app:hk_partner_app|hk_platform_readonly:hk_platform_readonly)@''',
-  # کاربر ابرکاربر خوشهٔ توسعهٔ محلی (پورت ۵۴۳۳) و Compose توسعه
-  '''postgres(?:ql)?(?:\+[a-z0-9]+)?://postgres:postgres@''',
+  # کاربر ابرکاربر: فقط خوشهٔ همین ماشین (پورت ۵۴۳۳) و میزبان «postgres» در Compose توسعه، نه هر سرور دیگر
+  '''^postgres(?:ql)?(?:\+[a-z0-9]+)?://postgres:postgres@(?:localhost|127\.0\.0\.1|postgres)(?::[0-9]+)?$''',
   # الگوهای جای‌خالی در سند و نمونه
   '''postgres(?:ql)?(?:\+[a-z0-9]+)?://[^:@/\s]+:(?:\$\{[A-Z_]+\}|<[a-z_-]+>|\*+|x+|REDACTED)@''',
 ]
-
-[[allowlists]]
-description = "Design and research documents quote example identifiers and test vectors, never live secrets"
-paths = [
-  '''^docs/research/''',
-  '''^docs/design/sql/tests/.*\.json$''',
-]
-

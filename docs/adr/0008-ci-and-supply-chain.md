@@ -2,6 +2,7 @@
 
 - **وضعیت:** پذیرفته (فاز ۰)
 - **تاریخ:** ۷ آذر ۱۴۰۵ (2026-11-28)
+- **آخرین ویرایش:** ۲ دی ۱۴۰۵ (2026-12-23)
 - **دامنه:** `.forgejo/workflows/`، `.github/`، `tools/ci/`، `deploy/ci/`، `deploy/mirrors/`، `.gitleaks.toml`،
   بخش‌های `[npm]`، `[python.ci*]` و `[tools.*]` در `deploy/versions.lock.toml`
 - **مرجع‌ها:** [۰۱ معماری](../design/01-architecture.md): D-12، §۵-۱ (DAG)، §۵-۱۵ (زنجیرهٔ تأمین)، §۵-۱۶ (CI)،
@@ -20,6 +21,10 @@
   PASS/FAIL/SKIP در پایان چاپ و در `out/ci/summary.txt` (و `GITHUB_STEP_SUMMARY`) نوشته می‌شود و هر FAIL کد خروج ۱
   می‌دهد. هر job در subshell با `set -e` اجرا می‌شود؛ اسکریپت در تابع `main` پیچیده شده تا ویرایش هم‌زمان فایل اجرای
   جاری را خراب نکند.
+- **نبود وابستگی هرگز PASS نیست:** اگر PostgreSQL، PgBouncer یا ابزاری نباشد، با `--ci` همان job **شکست** است و هیچ گام
+  دیگری اجرا نمی‌شود؛ محلی بقیهٔ آزمون‌ها اجرا و نتیجه SKIP با نام وابستگی می‌شود. PgBouncer که در ده ثانیه پاسخ ندهد هم
+  شکست است. در bash، `set -e` در تابعی که درون شرط صدا زده شود خاموش است؛ پس گام‌های پیاپی با `&&` بسته‌اند تا build ناموفق
+  پیش از `e2e` پنهان نماند. رفتار را `deploy/ci/tests/test_run_local.py` با ابزار ساختگی می‌سنجد.
 - **نگاشت به جدول §۵-۱۶:**
 
   | job محلی | jobهای §۵-۱۶ | چه می‌کند |
@@ -31,16 +36,25 @@
   | `sql-harness` | `db-py` (هارنس) | `run_all.sh` (۷۸ گام) روی snapshot |
   | `sql-mutation` | `mutation-sql` | `run_all.sh mutation` (core و treasury_pos)؛ فقط با `--mutation` یا نام صریح |
   | `lint-py`، `type-py`، `arch-py` | همان‌ها | ruff، mypy --strict، `lint-imports` و `hk lint arch` (DAG §۵-۱) |
-  | `test-py` | `unit-py`، `db-py[direct]`، `db-py[pgbouncer]` | pytest بی‌پایگاه موازی، سپس آزمون‌های پایگاه‌دار روی PostgreSQL 18 و از راه PgBouncer محلی (R-07) |
+  | `test-py` | `unit-py`، `db-py[direct]`، `db-py[pgbouncer]` | pytest بی‌پایگاه موازی با دروازهٔ پوشش `kernel` ≥ ۸۵٪ (ADR 0004 §۱)، سپس آزمون‌های پایگاه‌دار روی PostgreSQL 18 و از راه PgBouncer محلی (R-07) |
   | `lint-fe`، `type-fe`، `unit-fe` | همان‌ها و `golden` | `pnpm -r lint/typecheck/test`؛ برابری تصادفی SQL در `packages/text` روی همان snapshot |
   | `build-fe` | `build-fe` | `pnpm -r build` (اسکنر Chromium 88) و `size-limit` (بودجهٔ §۵-۲۳-۹) |
   | `e2e` | `e2e-web` و `e2e-pos` | Playwright با axe (جدی و بحرانی صفر؛ §۵-۲۳-۱۰)، RTL، CSP، صندوق آفلاین |
   | `license` | `license-scan` و `sbom` | SBOM و دروازهٔ مجوز (بند ۴ و ۵) |
   | `vuln-scan` | `vuln-scan` | osv-scanner روی سه قفل و `vuln_gate.py` (بند ۶) |
 
-  jobهای `migrations-lint`، `openapi` (oasdiff)، `api-contract`، `uplink-catalog`، `images`، `lighthouse`، `asvs-trace`،
-  `android`، `desktop-win`، `lint-rust` با کد یا زیرساخت فاز خودشان اضافه می‌شوند؛ قرارداد OpenAPI فعلاً با
-  `backend/tests/contract` سنجیده می‌شود.
+- **موکول‌شده به فاز بعدی** (نقشهٔ راه یا §۵-۱۶ نام می‌برد ولی هنوز چیزی برای سنجیدن نیست):
+
+  | job یا دروازه | فاز | چرا |
+  |---|---|---|
+  | `migrations-lint` (squawk) | ۱ | تنها migration امروز baseline است؛ قواعد قفل و `online_safe` از نخستین revision بعدی معنا دارد |
+  | lint کاتالوگ خطا (`hk lint errors\|routes\|events`) | ۱ | کاتالوگ `errors.yaml` و codegen آن با kernel فاز ۱ می‌آید (ADR 0002 §۴) |
+  | `openapi` با oasdiff، `api-contract` | ۱ | پیش از نخستین انتشار نسخهٔ پایه‌ای برای مقایسه نیست؛ برابری فایل commitشده را همین حالا `backend/tests/contract` می‌سنجد |
+  | `lighthouse` | ۱ | بودجهٔ LCP و INP روی صفحه‌های واقعی معنا دارد؛ بودجهٔ حجم همین حالا در `build-fe` است |
+  | `images` (build، Trivy، SBOM و امضای ایمیج) | ۱ | runner با BuildKit و Harbor می‌خواهد و سرور آن‌ها را مالک محصول هنوز نداده است (پرسش ۱۱ پژوهش)؛ خود امضا در ADR 0009 آزموده شد |
+  | `asvs-trace` | ۱۳ (عرضه) | نقشهٔ راه دروازهٔ OWASP ASVS را کار همان فاز می‌داند |
+  | `uplink-catalog` | ۱ | فرستندهٔ uplink با kernel می‌آید؛ برابری دو کاتالوگ SQL امروز یک‌بار دستی سنجیده شده است (RV-PLT-07) |
+  | `lint-rust`، `rust-test`، `android`، `desktop-win` | ۴ (پل سخت‌افزار)، ۱۰ و ۱۱ (`hkctl`) | کد `frontend/native/*` هنوز نیست (ADR 0007 §۱) |
 - **SQL روی snapshot:** پیش‌فرض `git archive HEAD docs/design/sql deploy/ci` در `out/ci/sql-snapshot` (آزمون یکپارچه
   فهرست‌های `deploy/ci/*-allowlist.toml` را نسبت به ریشه می‌خواند)؛ `--sql-ref <commit>` یا `--sql-in-place`. همین
   snapshot به `HK_DESIGN_SQL_DIR` آزمون‌های backend و برابری SQL فرانت هم داده می‌شود تا ویرایش هم‌زمان SQL در درخت
@@ -49,8 +63,8 @@
   `mut_`، `py_`، `fe_`) و در پایان فقط پایگاه‌های jobهای همان اجرا حذف می‌شوند تا اجرای هم‌زمان دیگری (مثلاً جهش) آسیب نبیند.
 - **آزمون‌های پایگاه‌دار backend پیش‌فرض ترتیبی‌اند** (`HK_CI_PYTEST_DB_WORKERS` برای خوشهٔ اختصاصی): با `-n auto` روی
   خوشهٔ مشترک، اعمال هم‌زمان کل SQL طراحی در چند پایگاه به «out of shared memory» (جدول قفل) و «tuple concurrently
-  updated» (GRANT هم‌زمان نقش‌های خوشه در `00_foundation`) رسید؛ ترتیبی ۱۲ ثانیه است. راهنمای backend که `-n auto` را
-  امن می‌دانست باید اصلاح شود (کار باز).
+  updated» (GRANT هم‌زمان نقش‌های خوشه در `00_foundation`) رسید؛ ترتیبی حدود یک دقیقه است (با آزمون‌های طراحی
+  روی پایگاه migration؛ ADR 0003). راهنمای backend و ADR 0004 §۲ همین را می‌گویند.
 - **خوشهٔ غیرمحلی (service container):** fixtureهای backend فقط روی خوشهٔ محلی `ALTER ROLE … LOGIN` می‌کنند؛
   `run-local.sh` روی میزبان غیرمحلی یک‌بار `00_foundation` و `70_platform` و `dev_roles.sql` را روی پایگاه موقت اجرا
   می‌کند.
@@ -62,11 +76,17 @@
   متغیرهای سازمان (`vars.HK_*`) می‌آید و PostgreSQL service از Harbor با همان digest قفل است. actionها از mirror همان
   Forgejo (`DEFAULT_ACTIONS_URL = self`) خوانده می‌شوند.
 - **GitHub** (`.github/workflows/ci.yml`): همان jobها؛ ابزار با action مرکب `.github/actions/toolchain` (نسخه‌ها از
-  `versions.lock.toml` و `.node-version`؛ ابزار باینری با sha256 قفل)؛ PostgreSQL service از `docker.io` با همان digest.
+  `versions.lock.toml` و `.node-version`)؛ PostgreSQL service از `docker.io` با همان digest. **هیچ ابزاری فقط با نسخه نصب
+  نمی‌شود:** uv و pnpm مثل ابزار باینری با sha256 قفل از `install-tools.sh` می‌آیند (نه `pipx` و `npm -g`)، و مخزن
+  apt.postgresql.org فقط با اثر انگشت کامل کلید `[apt.pgdg]` پذیرفته می‌شود (`tools/ci/install-pgdg.sh`) که PgBouncer را هم با
+  نسخهٔ `[runtime]` نصب می‌کند.
 - **nightly:** پروفایل Hypothesis «nightly»، جهش همهٔ بخش‌ها (core و treasury_pos دروازه؛ بقیه گزارشی با
   `continue-on-error` تا بازمانده‌هایشان تعیین تکلیف شود)، build آفلاین و زنجیرهٔ تأمین با پایگاه OSV تازه.
 - **پین actionها:** هر `uses:` با SHA کامل commit (`actions/checkout` v4.2.2، `actions/setup-node` v4.4.0،
-  `actions/upload-artifact` v4.6.2)؛ `lock_check.py` تگ یا شاخه را رد می‌کند. actionlint 1.7.12 هر سه فایل را می‌سنجد
+  `actions/upload-artifact` v4.6.2)؛ `lock_check.py` تگ یا شاخه را رد می‌کند. این بررسی درخت YAML را می‌خواند، نه سطرها
+  را: `uses` با نقل‌قول، سبک flow یا anchor، action محلی، `docker://` و هر `image` و `container` (با پیشوند رجیستری
+  `${{ vars.X }}/` هم) سنجیده می‌شود، و گام `run` که ابزار را بی hash نصب کند (`pipx install`، `npm -g`، `curl … | sh`) رد
+  است. actionlint 1.7.12 هر سه فایل را می‌سنجد
   (`.github/actionlint.yaml` برچسب `hk-linux` را می‌شناساند).
 
 ### ۳. میرور Python: `uv.lock` نشانی PyPI را پین می‌کند
@@ -90,8 +110,10 @@
   می‌خوانند که SBOM CycloneDX هم دارد؛ یک ارزیاب برای هر دو اکوسیستم و دو ابزار کمتر در میرور.
 - معنای سیاست (سرآیند `license-policy.toml`): exception (بسته + مجوز + scope) → deny (glob؛ مگر internal_ops و
   `internal_ops_allow`) → allow → review (بی exception رد) → unknown = deny. `OR` بهترین شاخه، `AND` و چند مجوز اعلام‌شده
-  بدترین. classifierهای مبهم Python («BSD License») کنار شناسهٔ SPDX نادیده و به‌تنهایی «ناشناخته»اند و
-  `[[clarifications]]` (بسته + نسخهٔ دقیق + شاهد از فایل LICENSE همان نسخه) لازم دارند.
+  بدترین. **هر مجوز اعلام‌شده که به SPDX نگاشت نمی‌شود «ناشناخته» و رد است، کنار مجوز روشن هم** (وگرنه
+  «MIT + Other/Proprietary License» سبز می‌شد). تنها استثنا classifier «BSD License» است که فقط شمار بندها را نمی‌گوید:
+  کنار شناسهٔ روشن نادیده و به‌تنهایی ناشناخته است. GPL، LGPL و AGPL بی نسخه یعنی «هر نسخه» و با همان نام رد یا بازبینی
+  می‌شوند. رفع ابهام فقط با `[[clarifications]]` (بسته + نسخهٔ دقیق + شاهد از فایل LICENSE همان نسخه).
 - **افزوده‌ها به متن طراحی (با شاهد):**
   - `psycopg-binary` همان exception‌های `psycopg` (extra «binary» در backend؛ طراحی آن را نام نبرده بود).
   - `chardet` (LGPL-2.1-or-later؛ فقط `deploy/ci` از راه cyclonedx-bom) و `caniuse-lite` (CC-BY-4.0؛ دادهٔ browserslist
@@ -101,7 +123,7 @@
   - `[shipped_extra].npm`: `vazirmatn` (فونت) و `tailwindcss` (CSS) که dev-dependencyاند ولی خروجی‌شان در dist است.
   - نحو: متن طراحی کلیدهای exception را با «;» در یک سطر نوشته بود که TOML معتبر نیست؛ هر کلید یک سطر شد.
 - scope: SBOMها `hk:scopes` دارند — `backend-image` (و `onprem-bundle`، `edge`)، `web-assets` (و `onprem-bundle`)،
-  `test`/`ci-tools` برای گروه dev، build فرانت و ابزار `deploy/ci`. نتیجهٔ امروز: ۵۳۳ جزء، ۱۰۵۳ بررسی، صفر رد.
+  `test`/`ci-tools` برای گروه dev، build فرانت و ابزار `deploy/ci`. نتیجهٔ ۲ دی ۱۴۰۵: ۵۱۱ جزء، ۱۰۰۹ بررسی، صفر رد.
 
 ### ۵. SBOM (`deploy/ci/sbom.sh`)
 
@@ -123,10 +145,12 @@
   `--offline-vulnerabilities` و `HK_OSV_DB_DIR` (نسخهٔ روزانهٔ ایستگاه). شکست: Critical/High (CVSS ≥ ۷ یا برچسب پایگاه)
   که نسخهٔ اصلاح‌شده دارد، مگر waiver با همان شناسه یا نام مستعار، همان بسته، اکوسیستم و نسخه؛ waiver بیش از ۳۰ روز،
   منقضی یا با تاریخ آینده شکست است.
-- **یافتهٔ واقعی:** پنج یافتهٔ دارای اصلاح در `backend/uv.lock`: `anyio` 4.13.0 (Critical؛ اصلاح 4.14.2)،
-  `starlette` 1.2.1 (High؛ 1.3.1)، و در گروه dev `certifi` (Critical)، `httpcore2` و `httpx2` (High). ارتقای وابستگی
-  backend بیرون از دامنهٔ این تغییر است؛ waiver سی‌روزه (تا 2026-12-28) با تحلیل مواجهه ثبت شد و ارتقا کار باز مالک
-  backend است (C-06).
+- **بی‌خبری سبز نیست:** یافتهٔ دارای اصلاح با شدت نامعلوم مثل High است؛ گزارش بستهٔ مخرب (`MAL-*`) همیشه شکست است، بی
+  اصلاح هم، و waiver نمی‌پذیرد؛ و فایلی که گزارش osv-scanner نیست (کلید `results` ندارد) کد خروج ۲ می‌دهد.
+- **امروز هیچ waiverی نیست.** پنج waiver نخست (`anyio`، `starlette`، `certifi`، `httpcore2`، `httpx2`؛ انقضا 2026-12-28)
+  با ارتقای ۲ دی ۱۴۰۵ برداشته شدند و osv-scanner روی هر سه قفل هیچ یافته‌ای ندارد، حتی Moderate (ADR 0004 §۱، ADR 0007 §۲).
+- **حد:** قفل‌های زبان سنجیده می‌شوند، نه بسته‌های سیستم درون ایمیج و نه نسخهٔ ابزار زمان اجرا (PostgreSQL، PgBouncer،
+  Valkey). آن‌ها با کف `[runtime.security_floor]` دستی پی گرفته می‌شوند تا job `images` با Trivy بیاید (بند ۱).
 
 ### ۷. رازها (`.gitleaks.toml`)
 
@@ -135,6 +159,9 @@
   نادیده می‌گیرد و `condition = "AND"` را نمی‌بیند** (`sources/common.go`، `shouldSkipPath`)؛ پس استثناها در سطح قاعده
   (`[[rules.allowlists]]`، که AND را رعایت می‌کند) نوشته شدند، از جمله افزودن فهرست مجاز به قاعدهٔ پایهٔ
   `generic-api-key` با همان id.
+- **هیچ استثنایی کل یک پوشه را نمی‌پوشاند** (فهرست مجاز `docs/research/` و بردارهای JSON برداشته شد). قاعدهٔ DSN میزبان و
+  پورت را هم در تطبیق دارد؛ رمز `postgres:postgres` فقط روی `localhost`، `127.0.0.1` و سرویس Compose مجاز است. اسکن با
+  `--ignore-gitleaks-allow` است: توضیح `gitleaks:allow` در کد اثری ندارد و استثنا فقط با بازبینی همین فایل ممکن است.
 - `deploy/ci/tests/test_gitleaks_config.py` ثابت می‌کند راز واقعی (DSN با میزبان دیگر حتی در پوشهٔ آزمون، کلید API
   حساب‌کتاب، کلید عمومی در همان فایل‌های SQL) یافته می‌شود و استثناهای مستند ساکت‌اند. کلید ساختگی آزمون نباید رشتهٔ
   الفبا داشته باشد: stopword پیش‌فرض gitleaks («abcdefghijklmnopqrstuvwxyz») آن را بی‌صدا رد می‌کند.
@@ -145,14 +172,20 @@
   واقعی انتشار بالادست را دارد (آخرین نسخهٔ پیش از 2026-06-01؛ actionlint 1.7.12 افزوده شد). `tools/ci/install-tools.sh`
   از `HK_TOOL_VAULT_URL/<tool>/<version>/<asset>` (یا با `HK_TOOL_ALLOW_UPSTREAM=1` از بالادست) می‌گیرد، sha256 را
   می‌سنجد و «TODO-pin» را رد می‌کند؛ `import/tools.sh` همان چیدمان خزانه را می‌سازد (آزموده: دست‌کاری فایل خزانه رد شد).
+- `uv`، `pnpm` و `node` هم `[tools.*]` دارند؛ نسخه‌شان باید برابر `[runtime]` باشد و ایمیج runner و action GitHub هر دو از
+  همان‌ها نصب می‌کنند. Dockerfile runner نسخه یا sha256 دومی ندارد.
+- **ابزار نصب‌شده در هر اجرا دوباره سنجیده می‌شود:** asset کنار ابزار نگه داشته و با sha256 قفل، و درخت نصب‌شده
+  بایت‌به‌بایت با محتوای همان asset مقایسه می‌شود. باینری دست‌کاری‌شده در cache پایدار runner دوباره نصب می‌شود و در
+  `--check` شکست است.
 - `lock_check.py` هم‌خوانی `[npm]` با catalog فرانت (کار باز ADR 0007؛ `decimal.js` و دو بستهٔ برنامه‌ریزی‌شده به
-  `[npm.planned]`)، `[python.ci*]` با `deploy/ci`، Node و pnpm و uv، و پین actionها و ایمیج‌های workflow را می‌سنجد.
+  `[npm.planned]`)، `[python.ci*]` با `deploy/ci`، Node و pnpm و uv، کف وصله‌های امنیتی backend
+  (`[python.security_floor]`، ADR 0004 §۱)، پین actionها و ایمیج‌های workflow و ایمیج runner را می‌سنجد.
 
 ### ۹. ابزار Python خود CI (`deploy/ci/pyproject.toml`)
 
 پروژهٔ uv جدا (`package = false`؛ همان قاعدهٔ پین ADR 0004 و `exclude-newer`): cyclonedx-bom 7.3.0،
-cyclonedx-python-lib 11.7.0 (با اعتبارسنج JSON)، PyYAML؛ dev: pytest، ruff، mypy. ۸۴ آزمون (دروازهٔ مجوز، SBOM pnpm،
-تجمیع، waiver، هم‌خوانی قفل با ۱۳ جهش ساختگی، پیکربندی gitleaks) در job `ci-self`.
+cyclonedx-python-lib 11.7.0 (با اعتبارسنج JSON)، PyYAML؛ dev: pytest، ruff، mypy. ۱۴۸ آزمون (دروازهٔ مجوز، SBOM pnpm،
+تجمیع، waiver، هم‌خوانی قفل با جهش ساختگی، پیکربندی gitleaks، رفتار `run-local.sh` و اسکریپت‌های نصب) در job `ci-self`.
 
 ## پیامدها
 
@@ -162,9 +195,8 @@ cyclonedx-python-lib 11.7.0 (با اعتبارسنج JSON)، PyYAML؛ dev: pytes
 
 ## کارهای باز
 
-- ارتقای `anyio`، `starlette`، `certifi`، `httpcore2` و `httpx2` در backend پیش از 2026-12-28 (انقضای waiverها).
-- اصلاح راهنمای backend (`-n auto` برای آزمون‌های پایگاه‌دار روی خوشهٔ مشترک امن نیست؛ بند ۱).
-- sha256 ابزارهای دیگر `[tools.*]` (trivy، syft، oasdiff، squawk، …) و Node و uv برای ایمیج runner؛ digest ایمیج runner.
+- sha256 ابزارهای دیگر `[tools.*]` (trivy، syft، oasdiff، squawk، …)؛ ساخت ایمیج runner و digest آن (این محیط دیمون Docker
+  ندارد). نصب کامل `install-pgdg.sh` فقط روی runner GitHub اجرا می‌شود؛ این‌جا سنجش کلید آن آزموده شده است.
 - devpi واقعی: PEP 691 و `upload-time` را بیازمایید تا `uv lock` (نه فقط `--check --offline`) هم از میرور کار کند.
 
 ## گزینه‌های ردشده
@@ -174,4 +206,5 @@ cyclonedx-python-lib 11.7.0 (با اعتبارسنج JSON)، PyYAML؛ dev: pytes
 - **قفل جدا برای devpi:** دو قفل برای یک پروژه؛ hashها همان‌اند و `--require-hashes` کافی است.
 - **`cyclonedx-npm` یا cdxgen:** اولی pnpm را نمی‌شناسد؛ دومی وابستگی بزرگ و نامعلوم به میرور اضافه می‌کرد.
 - **مرز تحویلی فقط با `dependencies`:** polyfillها و CSS و فونت که از dev-dependencyها در dist می‌نشینند پنهان می‌ماندند.
-- **ارتقای قفل backend در همین تغییر:** بیرون از دامنه و هم‌زمان با کار مالک backend؛ waiver سی‌روزه سازوکار طراحی است.
+- **تمدید waiverها به‌جای ارتقا:** نسخهٔ وصله‌شده وجود داشت و C-06 ارتقا را مقدم می‌داند.
+- **پین نسخهٔ uv و pnpm بی sha256 (`pipx install uv==…`):** نسخه جلوی بستهٔ جایگزین‌شده در ایندکس را نمی‌گیرد.

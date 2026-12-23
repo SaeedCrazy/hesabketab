@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { expect, test } from '@playwright/test'
+import { externalUrls } from './external-urls.ts'
 
 /**
  * خروجی build (بی مرورگر): هیچ نشانی بیرونی که بارگذاری شود (INV-ARCH-10؛ job `build-fe` در ۰۱ §۵-۱۶)، هیچ
@@ -40,8 +41,7 @@ for (const dist of DISTS) {
     const external: string[] = []
     for (const file of files) {
       const text = readFileSync(file, 'utf8')
-      for (const m of text.matchAll(/https?:\/\/[^\s"'`)<>\\]+/gu)) {
-        const url = m[0].replace(/[.,;]+$/u, '')
+      for (const url of externalUrls(text, file)) {
         if (!ALLOWED_URLS.some((a) => a.pattern.test(url))) external.push(`${relative(FRONTEND, file)}: ${url}`)
       }
       if (file.endsWith('.html')) {

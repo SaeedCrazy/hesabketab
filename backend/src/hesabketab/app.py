@@ -86,4 +86,5 @@ def create_app(
 def create_app_from_env() -> FastAPI:
     """کارخانهٔ uvicorn (`hk serve`): صفحه، نقش و بقیهٔ پیکربندی از HK_*."""
     settings = Settings()
+    configure_logging(settings.log_level, settings.log_format)  # پیش از نخستین سطر uvicorn (hk serve: log_config=None)
     return create_app(settings.plane, settings.role, settings=settings)

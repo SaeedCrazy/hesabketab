@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import traceback
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 from typer.testing import CliRunner
 
+from hesabketab.app import create_app_from_env
 from hesabketab.cli import EXIT_CONFIG, EXIT_NOT_IMPLEMENTED, app
 from hesabketab.kernel.db.sqlfiles import backend_root
 from hesabketab.kernel.modules import Plane
@@ -67,6 +70,55 @@ def test_serve_refuses_non_http_roles_and_bad_config(monkeypatch: pytest.MonkeyP
     result = runner.invoke(app, ["serve", "--role", "api"])
     assert result.exit_code == EXIT_CONFIG
     assert "data plane requires db" in result.output
+
+
+_SECRET = "Sup3rS3cretPw"
+_LITERAL_DSN = f"postgresql://hk_app:{_SECRET}@db/hk"
+
+
+@pytest.fixture
+def _literal_secret_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HK_CONFIG_FILE", "/nonexistent/hesabketab.toml")
+    monkeypatch.setenv("HK_DEPLOYMENT", "dev")
+    monkeypatch.setenv("HK_ROLE", "api")
+    monkeypatch.setenv("HK_DB__URL_PRIMARY", "env://HK_T_DSN")
+
+
+@pytest.mark.usefixtures("_literal_secret_config")
+@pytest.mark.parametrize("argv", [["config", "check"], ["serve"], ["migrate"]], ids=" ".join)
+@pytest.mark.parametrize(
+    "variable",
+    ["HK_DB__URL_PRIMARY", "HK_DB__URL_REPLICA", "HK_DB__URL_DIRECT", "HK_VALKEY_URL", "HK_GLITCHTIP_DSN", "HK_DB"],
+)
+def test_cli_never_prints_a_literal_secret(monkeypatch: pytest.MonkeyPatch, argv: list[str], variable: str) -> None:
+    """DSN با رمز به‌جای SecretRef: پیام مسیر فیلد و دلیل را دارد، نه مقدار را."""
+    monkeypatch.setenv(variable, _LITERAL_DSN)
+    result = runner.invoke(app, argv)
+    assert result.exit_code == EXIT_CONFIG, result.output
+    assert _SECRET not in result.output
+    assert _SECRET not in str(result.exception)
+    assert "invalid configuration" in result.output
+    assert variable.removeprefix("HK_").lower().replace("__", ".") in result.output
+
+
+@pytest.mark.usefixtures("_literal_secret_config")
+def test_uvicorn_factory_traceback_has_no_literal_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HK_DB__URL_PRIMARY", _LITERAL_DSN)
+    with pytest.raises(ValidationError) as caught:
+        create_app_from_env()
+    text = "".join(traceback.format_exception(caught.value))
+    assert "db.url_primary" in text
+    assert _SECRET not in text
+
+
+def test_broken_config_file_is_a_config_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    broken = tmp_path / "hesabketab.toml"
+    broken.write_text(f'[db]\nurl_primary = "{_LITERAL_DSN}\n', encoding="utf-8")
+    monkeypatch.setenv("HK_CONFIG_FILE", str(broken))
+    result = runner.invoke(app, ["config", "check"])
+    assert result.exit_code == EXIT_CONFIG
+    assert "invalid configuration" in result.output
+    assert _SECRET not in result.output
 
 
 def test_config_check_prints_references_only(monkeypatch: pytest.MonkeyPatch) -> None:
