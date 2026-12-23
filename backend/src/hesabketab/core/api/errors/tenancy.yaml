@@ -1,0 +1,80 @@
+# کاتالوگ خطای مستأجر، شرکت و سقف طرح (R-ERR، ۰۱ §۵-۲۲-۲). فقط‌افزودنی؛ hk lint errors قواعد را می‌سنجد.
+module: core
+errors:
+  - code: core.entitlement.limit_reached
+    status: 402
+    category: rule
+    retryable: false
+    title: {fa: "به سقف طرح رسیده‌اید", en: "Plan limit reached"}
+    detail:
+      fa: "برای افزودن بیشتر، طرح اشتراک را ارتقا دهید."
+      en: "Upgrade the subscription plan to add more."
+    params: {key: string, limit: integer}
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_CORE_ENTITLEMENT_LIMIT]
+  - code: core.entitlement.module_disabled
+    status: 402
+    category: rule
+    retryable: false
+    title: {fa: "این بخش در طرح شما نیست", en: "Module not in your plan"}
+    detail:
+      fa: "برای استفاده از این بخش، طرح اشتراک را ارتقا دهید."
+      en: "Upgrade the subscription plan to use this module."
+    params: {module: string}
+    since: "2026.12.0"
+  - code: core.state.invalid_transition
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "این تغییر وضعیت مجاز نیست", en: "Invalid state change"}
+    detail:
+      fa: "از وضعیت فعلی به وضعیت خواسته‌شده راهی نیست."
+      en: "The current state does not allow the requested one."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_CORE_INVALID_TRANSITION]
+  - code: core.tenant.already_provisioned
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "این کسب‌وکار ساخته شده است", en: "Workspace already exists"}
+    detail:
+      fa: "این کسب‌وکار با فرمان دیگری ساخته شده است."
+      en: "This workspace was created by another command."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_CORE_TENANT_EXISTS]
+  - code: core.tenant.purge_refused
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "پاک‌سازی انجام نشد", en: "Purge refused"}
+    detail:
+      fa: "شرط‌های پاک‌سازی نهایی برقرار نیست؛ چیزی پاک نشد."
+      en: "The conditions of the final purge are not met; nothing was deleted."
+    since: "2026.12.0"
+    db:
+      message_prefix: ["HK_CORE_PURGE_*"]
+  - code: core.internal.desired_state
+    status: 500
+    category: internal
+    retryable: false
+    title: {fa: "سند وضعیت پذیرفته نشد", en: "Desired state rejected"}
+    detail:
+      fa: "سند وضعیت کسب‌وکار درست نیست و به کار نرفت. شناسهٔ درخواست را به پشتیبانی بدهید."
+      en: "The desired-state document is not valid and was not applied. Quote the request id to support."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_CORE_DESIRED_STATE]
+  - code: core.internal.system_only
+    status: 500
+    category: internal
+    retryable: false
+    title: {fa: "این کار فقط برای خود سامانه است", en: "System-only operation"}
+    detail:
+      fa: "کاری ذخیره نشد. شناسهٔ درخواست را به پشتیبانی بدهید."
+      en: "Nothing was saved. Quote the request id to support."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_CORE_SYSTEM_ONLY, HK_CORE_PRIVILEGED_ONLY, HK_CORE_CLOCK_ROLLBACK, HK_CORE_FREEZE_ARGS]

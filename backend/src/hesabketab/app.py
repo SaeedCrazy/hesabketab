@@ -2,20 +2,21 @@
 
 یک ایمیج، چند نقش: هر نقش فقط ماژول‌هایی را بار می‌کند که `ModuleSpec.enabled_in_roles` آن را دارد، و روترهای ماژول
 با مسیر نقطه‌ای (`ModuleSpec.routers`) و به‌صورت پویا بار می‌شوند تا ریشهٔ ترکیب یال import ایستا به لایه‌های خصوصی
-ماژول‌ها نداشته باشد. پیکربندی در lifespan خوانده و اعتبارسنجی می‌شود؛ پیکربندی نامعتبر یعنی شروع نشدن (D-18).
+ماژول‌ها نداشته باشد. پیکربندی در lifespan خوانده و اعتبارسنجی می‌شود؛ پیکربندی نامعتبر یعنی شروع نشدن (D-18). همان‌جا
+engineها، درگاه‌ها، GUCها و مجوزسنج به kernel داده می‌شوند (`registry.wire`، `configure_db_router`).
 """
 
 from __future__ import annotations
 
-import importlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI
 
 from hesabketab import __version__
-from hesabketab.kernel.db.engine import runtime_engine
+from hesabketab.kernel.db.engine import DbRouter
 from hesabketab.kernel.db.migrate import expected_head
+from hesabketab.kernel.db.uow import configure_db_router
 from hesabketab.kernel.http.health import DatabaseReadiness
 from hesabketab.kernel.http.health import router as health_router
 from hesabketab.kernel.http.middleware import RequestContextMiddleware
@@ -23,7 +24,7 @@ from hesabketab.kernel.http.problem import install_problem_handlers
 from hesabketab.kernel.modules import PLANE_ROLES, ModuleSpec, Plane, Role
 from hesabketab.kernel.observability.logging import configure_logging
 from hesabketab.kernel.settings import Settings
-from hesabketab.registry import load_specs
+from hesabketab.registry import load_specs, resolve_ref, wire
 
 __all__ = ["create_app", "create_app_from_env", "modules_for"]
 
@@ -35,8 +36,7 @@ def modules_for(plane: Plane, role: Role) -> tuple[ModuleSpec, ...]:
 
 
 def _load_router(dotted: str) -> APIRouter:
-    module_name, _, attr = dotted.partition(":")
-    router = getattr(importlib.import_module(module_name), attr or "router")
+    router = resolve_ref(dotted)
     if not isinstance(router, APIRouter):
         raise TypeError(f"{dotted} is not an APIRouter")
     return router
@@ -56,12 +56,17 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         cfg = settings if settings is not None else Settings(plane=plane, role=role)
         configure_logging(cfg.log_level, cfg.log_format)
-        engine = runtime_engine(cfg)
-        app.state.hk_readiness = DatabaseReadiness(engine=engine, plane=plane, expected_head=expected_head(plane))
+        wire(modules)
+        router = DbRouter(cfg)
+        previous = configure_db_router(router)
+        app.state.hk_readiness = DatabaseReadiness(
+            engine=router.primary, plane=plane, expected_head=expected_head(plane)
+        )
         try:
             yield
         finally:
-            await engine.dispose()
+            configure_db_router(previous)
+            await router.dispose()
 
     app = FastAPI(
         title=_TITLES[plane],

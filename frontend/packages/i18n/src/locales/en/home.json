@@ -1,0 +1,12 @@
+{
+  "home": {
+    "dashboard": {
+      "title": "Dashboard",
+      "welcome": "Welcome",
+      "cash": "Cash and bank",
+      "receivable": "Receivables",
+      "payable": "Payables",
+      "openJournal": "Open the journal"
+    }
+  }
+}

@@ -1,0 +1,133 @@
+# کاتالوگ خطای هویت، عضویت، نشست و دستگاه (R-ERR، ۰۱ §۵-۲۲-۲). فقط‌افزودنی؛ hk lint errors قواعد را می‌سنجد.
+module: core
+errors:
+  - code: core.auth.invalid_credentials
+    status: 401
+    category: auth
+    retryable: false
+    title: {fa: "ورود انجام نشد", en: "Sign-in failed"}
+    detail:
+      fa: "نام کاربری، رمز یا کد درست نیست."
+      en: "The user name, password or code is not correct."
+    since: "2026.12.0"
+  - code: core.member.last_owner
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "مالک آخر حذف نمی‌شود", en: "Last owner"}
+    detail:
+      fa: "هر کسب‌وکار باید دست‌کم یک مالک فعال داشته باشد. اول مالک دیگری تعیین کنید."
+      en: "A workspace needs at least one active owner. Name another owner first."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_CORE_LAST_OWNER]
+  - code: core.member.not_self
+    status: 403
+    category: forbidden
+    retryable: false
+    title: {fa: "فقط خود کاربر", en: "Only the user"}
+    detail:
+      fa: "این تغییر را فقط خود کاربر می‌تواند انجام دهد."
+      en: "Only the user can make this change."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_CORE_NOT_SELF]
+  - code: core.member.not_invitee
+    status: 403
+    category: forbidden
+    retryable: false
+    title: {fa: "دعوت برای شما نیست", en: "Not your invitation"}
+    detail:
+      fa: "این دعوت برای کاربر دیگری است."
+      en: "This invitation is for another user."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_CORE_NOT_INVITEE]
+  - code: core.member.owner_grant_forbidden
+    status: 403
+    category: forbidden
+    retryable: false
+    title: {fa: "فقط مالک", en: "Owners only"}
+    detail:
+      fa: "فقط یک مالک فعال می‌تواند عضو دیگری را مالک کند."
+      en: "Only an active owner can make another member an owner."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_CORE_OWNER_GRANT]
+  - code: core.member.inviter_not_member
+    status: 403
+    category: forbidden
+    retryable: false
+    title: {fa: "عضو این کسب‌وکار نیستید", en: "Not a member"}
+    detail:
+      fa: "فقط عضو فعال می‌تواند دعوت بفرستد."
+      en: "Only an active member can send an invitation."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_CORE_NOT_MEMBER]
+  - code: core.identity.unverified
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "شماره یا رایانامه تأیید نشده است", en: "Not verified"}
+    detail:
+      fa: "اول کد تأیید را وارد کنید."
+      en: "Enter the verification code first."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_CORE_UNVERIFIED]
+  - code: core.identity.otp_invalid
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "کد پذیرفته نیست", en: "Code not accepted"}
+    detail:
+      fa: "کد منقضی یا استفاده شده است. کد تازه بگیرید."
+      en: "The code has expired or was already used. Request a new one."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_CORE_OTP]
+  - code: core.identity.user_inactive
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "کاربر فعال نیست", en: "User is not active"}
+    detail:
+      fa: "حساب این کاربر غیرفعال است."
+      en: "This user account is not active."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_CORE_USER_INACTIVE, HK_CORE_USER_STATUS]
+  - code: core.device.inactive
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "دستگاه فعال نیست", en: "Device is not active"}
+    detail:
+      fa: "این دستگاه فعال نیست یا برای کسب‌وکار دیگری است."
+      en: "The device is not active or belongs to another workspace."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_CORE_DEVICE_INACTIVE]
+  - code: core.device.enrollment_expired
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "کد ثبت دستگاه منقضی شده است", en: "Enrollment code expired"}
+    detail:
+      fa: "کد ثبت تازه بسازید."
+      en: "Create a new enrollment code."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_CORE_ENROLLMENT_EXPIRED]
+  - code: core.internal.identity
+    status: 500
+    category: internal
+    retryable: false
+    title: {fa: "خطای داخلی هویت", en: "Identity invariant violated"}
+    detail:
+      fa: "کاری ذخیره نشد. شناسهٔ درخواست را به پشتیبانی بدهید."
+      en: "Nothing was saved. Quote the request id to support."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_CORE_MEMBERSHIP_INSERT, HK_CORE_USER_INSERT, HK_CORE_SECURITY_EPOCH]

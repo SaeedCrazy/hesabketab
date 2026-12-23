@@ -63,6 +63,12 @@ license = "CC-BY-4.0"
 scopes = ["ci-tools", "test"]
 reason  = "دادهٔ browserslist برای @vitejs/plugin-legacy و ابزار CSS در زمان build؛ در dist نیست (اسکن sourcemap در sbom_pnpm.py همین را می‌سنجد)"
 
+[[exceptions]]
+package = "jalali_core"
+license = "LGPL-2.1-or-later"
+scopes = ["ci-tools", "test"]
+reason  = "وابستگی jdatetime که فقط در گروه dev است: شاهد مستقل آزمون تقویم جلالی. تقویم تحویلی kernel.time.jalali کد خودمان است و این بسته به مشتری نمی‌رسد (ADR 0010)"
+
 # ---------------------------------------------------------------- مجوز اعلام‌نشده یا مبهم در فرادادهٔ بسته
 # فقط وقتی فرادادهٔ خود بسته مجوز SPDX روشن ندارد؛ مقدار از فایل LICENSE همان نسخه خوانده و اینجا ثبت می‌شود.
 # version = "*" یعنی هر نسخه؛ با ارتقا باید دوباره بازبینی شود (گزارش هر clarification بی‌استفاده را هشدار می‌دهد).
@@ -93,6 +99,27 @@ package = "jsonpointer"
 version = "3.1.1"
 license = "BSD-3-Clause"
 reason = "classifier مبهم «BSD License»؛ LICENSE.txt همان نسخه سه‌بندی BSD با بند «name of the author» (فقط deploy/ci)"
+
+[[clarifications]]
+ecosystem = "pypi"
+package = "cronsim"
+version = "2.7"
+license = "BSD-3-Clause"
+reason = "classifier مبهم «BSD License»؛ LICENSE همان نسخه سه‌بندی BSD با بند «Neither the name of the copyright holder»"
+
+[[clarifications]]
+ecosystem = "pypi"
+package = "jalali_core"
+version = "1.0.0"
+license = "LGPL-2.1-or-later"
+reason = "فیلد License فقط «LGPL»؛ LICENSE همان نسخه: «GNU Lesser General Public License … version 2.1 … or (at your option) any later version» (فقط dev)"
+
+[[clarifications]]
+ecosystem = "pypi"
+package = "junit-xml"
+version = "1.9"
+license = "MIT"
+reason = "فیلد License و LICENSE.txt همان نسخه «MIT»؛ classifier دوم «Freely Distributable» شناسهٔ SPDX ندارد (وابستگی schemathesis، فقط dev)"
 
 [[clarifications]]
 ecosystem = "pypi"

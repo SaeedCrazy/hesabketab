@@ -1,4 +1,4 @@
-"""قرارداد OpenAPI commitشده (job «openapi»؛ ۰۱ §۵-۲۲-۴) و رفتار فرمان `hk` در فاز ۰."""
+"""قرارداد OpenAPI commitشده (job «openapi»؛ ۰۱ §۵-۲۲-۴) و رفتار فرمان `hk`."""
 
 from __future__ import annotations
 
@@ -41,13 +41,12 @@ def test_openapi_check_detects_drift(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "argv",
-    [["worker"], ["scheduler"], ["backfill"], ["verify"], ["tenant"], ["migrations", "lint"], ["lint", "errors"],
-     ["lint", "routes"], ["lint", "events"]],
-)  # fmt: skip
+    [["worker"], ["scheduler"], ["backfill"], ["verify"], ["tenant"], ["lint", "routes"], ["lint", "events"]],
+)
 def test_not_yet_built_commands_fail_loudly(argv: list[str]) -> None:
     result = runner.invoke(app, argv)
     assert result.exit_code == EXIT_NOT_IMPLEMENTED
-    assert "not implemented in phase 0" in result.output
+    assert "not built yet" in result.output
 
 
 def test_lint_modules_lists_every_module() -> None:

@@ -34,6 +34,8 @@ uv run pytest                  # همهٔ آزمون‌ها، ترتیبی (پا
 ```
 
 `uv run hk lint arch` سه بررسی معماری را با هم انجام می‌دهد: DAG `ModuleSpec`ها، تازگی `.importlinter` و `lint-imports`.
+`uv run hk codegen all` همهٔ فایل‌های تولیدی را می‌سازد (کد خطا، پیام‌ها، `.importlinter`، `api/__init__.py`، OpenAPI، بردار
+جلالی) و با `--check` فقط تازگی آن‌ها را می‌سنجد. در برخورد merge هر طرف را بردارید و دوباره بسازید.
 
 ## ۳. آزمون‌ها
 
@@ -43,7 +45,7 @@ uv run pytest                  # همهٔ آزمون‌ها، ترتیبی (پا
 | `HK_TEST_DB_PREFIX` | `p0b_` | پیشوند نام پایگاه‌های آزمون |
 | `HK_DESIGN_SQL_DIR` | `docs/design/sql` مخزن | پوشهٔ فایل‌های SQL طراحی (مثلاً یک snapshot) |
 | `HK_TEST_PGBOUNCER_DSN` | خالی (آزمون‌های R-07 skip می‌شوند) | DSN نقش `hk_app` به PgBouncer؛ بخش ۵ |
-| `HYPOTHESIS_PROFILE` | `dev` | `dev` (۵۰ مثال)، `ci` (۱۰۰)، `nightly` (۱۰۰۰) |
+| `HYPOTHESIS_PROFILE` | `dev` | `dev` (۵۰ مثال)، `ci` (۲۰۰)، `nightly` (۲۰۰۰) |
 
 - فقط آزمون‌های بی‌پایگاه: `uv run pytest -m "not db"`.
 - موازی: فقط بخش بی‌پایگاه، `uv run pytest -m "not db" -n auto`. آزمون‌های پایگاه‌دار را ترتیبی اجرا کنید
@@ -56,8 +58,8 @@ uv run pytest                  # همهٔ آزمون‌ها، ترتیبی (پا
   ```
 
 - `tests/migration/test_design_suite.py` شمای `hk migrate` را با شمای psql می‌سنجد و آزمون‌های SQL طراحی را روی آن اجرا
-  می‌کند (کمتر از یک دقیقه). پایگاه پایه پس از migration یک بار `ANALYZE` می‌شود؛ بی آن آزمون دفتر کل پنج تا هشت دقیقه
-  طول می‌کشد. اگر پایگاه تازه را دستی می‌سنجید، شما هم اول `ANALYZE` بزنید.
+  می‌کند (کمتر از یک دقیقه). `hk migrate` نصب تازه را خودش `ANALYZE` می‌کند. اگر پایگاه را با `psql -f` و بی
+  `hk migrate` می‌سازید، پیش از سنجیدن زمان `ANALYZE` بزنید؛ بی آن آزمون دفتر کل حدود چهار برابر کندتر است.
 - آزمون‌های پایگاه داده‌ای با نقش‌های زمان اجرا (`hk_app`، `hk_platform_app`) وصل می‌شوند. روی خوشهٔ محلی، اگر ورود ممکن
   نباشد، fixture همان کار `docs/design/sql/dev_roles.sql` را می‌کند (رمز هر نقش = نام نقش). روی خوشهٔ غیرمحلی خودتان
   اجرا کنید: `psql -v hk_dev_ok=1 -d <db> -f docs/design/sql/dev_roles.sql`.
@@ -114,7 +116,8 @@ curl -s localhost:8000/readyz        # پایگاه داده و head اسکیم�
 
 صفحهٔ کنترل همین روند را روی پایگاه جدا دارد: `hk migrate --plane control` با `HK_PLANE=control` و
 `HK_PLATFORM_DB__URL_PRIMARY`، و `hk serve --plane control --role platform-api`. `uv run hk config check` پیکربندی
-نهایی را (فقط ارجاع راز، هرگز مقدار) چاپ می‌کند. پیکربندی نامعتبر یعنی شروع نشدن (کد خروج ۲).
+نهایی را (فقط ارجاع راز، هرگز مقدار) چاپ می‌کند. پیکربندی نامعتبر یعنی شروع نشدن (کد خروج ۲). خطای
+پیش‌بینی‌نشده کد خروج ۷۰ دارد و متن آن از دادهٔ شخصی پاک شده است.
 
 | فرمان | کار |
 |---|---|
@@ -122,8 +125,12 @@ curl -s localhost:8000/readyz        # پایگاه داده و head اسکیم�
 | `hk migrate [--plane data\|control] [--revision] [--sql]` | ارتقای اسکیما با اتصال مستقیم؛ downgrade ندارد |
 | `hk openapi export --plane data\|control [--output F] [--check F]` | قرارداد OpenAPI 3.1 |
 | `hk lint arch`، `hk lint modules` | بررسی‌های معماری |
+| `hk lint errors`، `hk lint invariants` | کاتالوگ خطا؛ گزارش قاعده‌های INV بی آزمون |
+| `hk lint gucs` | هر `SET`/`set_config` در پایتون و SQL ثبت‌شده و در جای مجاز خودش است |
+| `hk migrations lint [--sql-dir D]` | یک head، فراداده و کارهای مجاز هر فاز؛ نوشتن SQL برای squawk |
+| `hk codegen <name>\|all [--check]` | فایل‌های تولیدی |
 | `hk config check` | اعتبارسنجی پیکربندی |
-| `hk worker`، `scheduler`، `backfill`، `verify`، `tenant`، `migrations lint`، `lint errors\|routes\|events` | فاز ۱ به بعد؛ اکنون کد خروج ۶۹ |
+| `hk worker`، `scheduler`، `backfill`، `verify`، `tenant`، `lint routes\|events` | هنوز ساخته نشده؛ کد خروج ۶۹ |
 
 ## ۵. PgBouncer محلی (آزمون‌های R-07)
 
@@ -164,8 +171,9 @@ docker compose -f deploy/compose/dev.yml down -v                        # حذف
 |---|---|
 | افزودن یا تغییر وابستگی | ویرایش `pyproject.toml` (نسخهٔ دقیق) ← `uv lock` ← هم‌گام کردن `deploy/versions.lock.toml` |
 | وصلهٔ امنیتی پس از مهلت نسخه‌ها | [ci.md §۵](ci.md#۵-وقتی-آسیبپذیری-قرمز-است) (`exclude-newer-package` و `[python.security_floor]`) |
-| تغییر DAG ماژول‌ها | `SPEC` ماژول + ردیف `core.module_registry()` + ADR ← `uv run python ../tools/arch/gen_importlinter.py --write` |
-| تغییر API | `uv run hk openapi export --plane data --output openapi/data-plane.v1.json` (و `control`) |
+| تغییر DAG ماژول‌ها | `SPEC` ماژول + ردیف `core.module_registry()` + ADR ← `uv run hk codegen importlinter` |
+| تغییر API، DTO عمومی، کاتالوگ خطا یا پیام‌ها | `uv run hk codegen all` |
+| کد خطای تازه | `<module>/api/errors/*.yaml` با متن fa و en ← `uv run hk codegen errors` |
 | revision تازه | `uv run alembic -n data revision -m "<module>_<slug>"` ← فایل را به `versions/<YYYY>/` ببرید و `hk_meta` را پر کنید |
 
 ## ۸. عیب‌یابی
@@ -175,7 +183,7 @@ docker compose -f deploy/compose/dev.yml down -v                        # حذف
 | `connection refused` روی ۵۴۳۳ | خوشه خاموش است: `pg_ctlcluster 18 hk start` |
 | `password authentication failed for user "hk_app"` | `dev_roles.sql` روی خوشه اجرا نشده (بخش ۳) |
 | `WrongDatabaseError` در migrate | migrate صفحهٔ داده روی پایگاه کنترل یا برعکس (ADR 0003 بند ۵) |
-| `backend/.importlinter is stale` | `uv run python ../tools/arch/gen_importlinter.py --write` |
+| `backend/.importlinter is stale` | `uv run hk codegen importlinter` |
 | پیکربندی رد شد: `database target must be explicit in the DSN` | در On-prem و لبه `host` صریح لازم است و `service`، `PGHOSTADDR` و `PGSERVICE` مجاز نیست (ADR 0002 §۵) |
 | `PsqlMetaCommandError` | فایل SQL طراحی فرمان psql غیرمجاز دارد؛ فقط `\set ON_ERROR_STOP` مجاز است |
 | readyz: `schema: missing` یا `mismatch` | `hk migrate` اجرا نشده یا نسخهٔ برنامه با head پایگاه نمی‌خواند |

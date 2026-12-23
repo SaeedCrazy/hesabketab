@@ -33,9 +33,12 @@ export const hkPlugin: ESLint.Plugin = {
 export interface HkConfigOptions {
   /** ریشهٔ فضای کاری (پوشهٔ frontend) برای projectService */
   rootDir: string
-  /** الگوی مطلق فایل‌های پیام (مثل `<root>/packages/i18n/src/locales/*.json`) */
+  /** الگوی مطلق فایل‌های پیام هر ماژول (مثل `<root>/packages/i18n/src/locales/*\/*.json`)؛ نام پوشه زبان است */
   localeGlob: string
 }
+
+/** `…/locales/fa/ledger.json` ← `fa` */
+export const LOCALE_FOLDER = '^.*/(?<locale>[a-z]{2})/[^/]+\\.json$'
 
 const RAW_TEXT_IGNORE = '^[\\s\\d۰-۹٬٫.,:;/()\\[\\]{}#%+*=×÷·•–—|<>!?«»"\'-]*$'
 
@@ -110,7 +113,7 @@ export function hkConfig(options: HkConfigOptions): Linter.Config[] {
       plugins: { '@intlify/vue-i18n': vueI18n as unknown as ESLint.Plugin },
       settings: {
         'vue-i18n': {
-          localeDir: { pattern: options.localeGlob, localeKey: 'file' },
+          localeDir: { pattern: options.localeGlob, localeKey: 'path', localePattern: LOCALE_FOLDER },
           messageSyntaxVersion: '^11.0.0',
         },
       },
@@ -130,12 +133,12 @@ export function hkConfig(options: HkConfigOptions): Linter.Config[] {
     },
     {
       name: 'hk/i18n-messages',
-      files: ['**/locales/*.json'],
+      files: ['**/locales/*/*.json'],
       plugins: { '@intlify/vue-i18n': vueI18n as unknown as ESLint.Plugin },
       languageOptions: { parser: jsoncParser },
       settings: {
         'vue-i18n': {
-          localeDir: { pattern: options.localeGlob, localeKey: 'file' },
+          localeDir: { pattern: options.localeGlob, localeKey: 'path', localePattern: LOCALE_FOLDER },
           messageSyntaxVersion: '^11.0.0',
         },
       },

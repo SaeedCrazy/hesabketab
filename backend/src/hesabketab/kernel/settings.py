@@ -4,8 +4,8 @@
 (جداکنندهٔ تودرتو `__`) ← آرگومان صریح (فقط CLI و آزمون). پیکربندی نامعتبر یعنی برنامه شروع نمی‌شود.
 
 فیلدهای راز از نوع `SecretRef` هستند و خود راز را نگه نمی‌دارند: `openbao://<mount>/<path>#<field>`،
-`file:///run/secrets/<name>`، `dpapi://machine/<name>` (فقط ویندوز) و `env://<VAR>` (فقط dev و test). در فاز ۰ فقط
-`file://` و `env://` resolve می‌شوند؛ `openbao://` و `dpapi://` با `KeyManager` فاز ۱ می‌آیند.
+`file:///run/secrets/<name>`، `dpapi://machine/<name>` (فقط ویندوز) و `env://<VAR>` (فقط dev و test). این ماژول فقط
+`file://` و `env://` را resolve می‌کند؛ `openbao://` و `dpapi://` را `KeyManager` می‌خواند.
 """
 
 from __future__ import annotations
@@ -124,7 +124,7 @@ class SecretRef:
         raise ValueError("unsupported secret reference scheme (expected openbao, file, dpapi or env)")
 
     def resolve(self) -> str:
-        """مقدار راز را برمی‌گرداند. فاز ۰: فقط env و file."""
+        """مقدار راز را برمی‌گرداند (فقط env و file؛ بقیه با KeyManager)."""
         if self.scheme == "env":
             value = os.environ.get(self.target)
             if value is None:
@@ -135,7 +135,7 @@ class SecretRef:
                 return Path(self.target).read_text(encoding="utf-8").rstrip("\r\n")
             except OSError as exc:
                 raise SecretResolutionError(f"cannot read secret file referenced by {self}: {exc.strerror}") from None
-        raise SecretResolutionError(f"{self.scheme}:// secrets are resolved by KeyManager (roadmap phase 1)")
+        raise SecretResolutionError(f"{self.scheme}:// secrets are resolved by KeyManager")
 
     @override
     def __str__(self) -> str:
@@ -164,6 +164,7 @@ class DbSettings(BaseModel):
     url_primary: SecretRef
     url_replica: SecretRef | None = None
     url_direct: SecretRef | None = None  # LISTEN و migrate (بدون PgBouncer؛ ۰۱ §۵-۵-ب)
+    url_dispatcher: SecretRef | None = None  # نقش hk_dispatcher برای worker و scheduler (۰۱ §۵-۵-ب)
     pool_size: int = Field(default=10, ge=1, le=200)
     via_pgbouncer: bool = False
     prepare_threshold: int | None = Field(default=5, ge=0)  # None = غیرفعال (ADR 0001)

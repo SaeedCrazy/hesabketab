@@ -103,7 +103,7 @@ def test_allowed_licence(policy: lg.Policy) -> None:
     assert verdict(policy, comp("fastapi", "MIT"), "backend-image") is lg.Verdict.ALLOWED
 
 
-def test_gpl_is_denied_in_shipped_scope(policy: lg.Policy) -> None:
+def test_inv_ops_10_gpl_is_denied_in_shipped_scope(policy: lg.Policy) -> None:
     assert verdict(policy, comp("x", "GPL-3.0-only"), "web-assets") is lg.Verdict.DENIED
     assert verdict(policy, comp("x", "AGPL-3.0-or-later"), "backend-image") is lg.Verdict.DENIED
     assert verdict(policy, comp("x", "SSPL-1.0"), "backend-image") is lg.Verdict.DENIED

@@ -1,7 +1,7 @@
 # حساب‌کتاب — اجرای شبانه (۰۱ §۵-۱۶ ردیف «nightly»؛ ADR 0008)
 #
-# فاز ۰: پروفایل Hypothesis «nightly» (۱۰ برابر مثال)، جهش نگهبان همهٔ بخش‌های SQL (core، treasury_pos و commerce
-# دروازه‌اند؛ بقیه گزارشی تا بازمانده‌هایشان تعیین تکلیف شود)، اثبات build کاملاً آفلاین از cache گرم، و زنجیرهٔ تأمین با پایگاه
+# فاز ۰: پروفایل Hypothesis «nightly» (۱۰ برابر مثال)، جهش نگهبان همهٔ بخش‌های SQL (core، ledger، treasury_pos و
+# commerce دروازه‌اند؛ بقیه گزارشی تا بازمانده‌هایشان تعیین تکلیف شود)، اثبات build کاملاً آفلاین از cache گرم، و زنجیرهٔ تأمین با پایگاه
 # OSV تازهٔ همان روز (گزارش CVE). تمرین بازیابی، Locust، عامل ویندوزی و migration روی دادهٔ بزرگ با فاز خودشان می‌آیند.
 name: nightly
 
@@ -55,7 +55,7 @@ jobs:
         include:
           - { section: core, gate: true }
           - { section: treasury_pos, gate: true }
-          - { section: ledger, gate: false }
+          - { section: ledger, gate: true }
           - { section: masterdata, gate: false }
           - { section: commerce, gate: true }
           - { section: compliance, gate: false }

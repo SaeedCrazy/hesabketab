@@ -1,0 +1,28 @@
+{
+  "name": "@hk/api-client",
+  "version": "2026.11.0",
+  "private": true,
+  "description": "کلاینت نوع‌دار API: کد و متن خطا از کاتالوگ backend و نوع‌های تولیدشده از OpenAPI (۰۱ §۵-۲۲)",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "lint": "eslint . && prettier --check --ignore-path ../../.prettierignore --ignore-path ../../.gitignore .",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --coverage"
+  },
+  "dependencies": {
+    "openapi-fetch": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@vitest/coverage-v8": "catalog:",
+    "eslint": "catalog:",
+    "openapi-typescript": "catalog:",
+    "prettier": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

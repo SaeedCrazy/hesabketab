@@ -86,7 +86,8 @@
   `core.concurrency.stale`، ۴۱۳، ۴۱۵ `core.request.unsupported_media_type`، ۴۲۲، ۴۲۹ `core.rate_limit.exceeded` و ۵۰۳
   `core.service.unavailable` (دو کد آخر `retryable`). وضعیت بی نگاشت با همان عدد و کد عمومی
   (`core.request.invalid` برای 4xx و `core.internal.unexpected` برای 5xx) می‌رود؛ هرگز ۴۰۹ به ۴۰۰ یا ۵۰۰ تبدیل نمی‌شود.
-  وضعیت کمتر از ۴۰۰ پاسخ خطا نیست و بی problem+json برمی‌گردد. آزمون: `tests/unit/kernel/test_problem.py`.
+  وضعیت کمتر از ۴۰۰ پاسخ خطا نیست و بی problem+json برمی‌گردد. بدنه‌ای که JSON درست نیست ۴۰۰ `core.request.invalid`
+  بی فهرست `errors` می‌گیرد، و اشاره‌گر خطای کل بدنه رشتهٔ خالی است (RFC 6901). آزمون: `tests/unit/kernel/test_problem.py`.
 - **شناسهٔ درخواست:** `X-Request-Id` معتبر (`^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$`) پذیرفته و بازگردانده می‌شود، وگرنه
   UUIDv7 ساخته می‌شود؛ در contextvar structlog bind و در پایان reset می‌شود.
 

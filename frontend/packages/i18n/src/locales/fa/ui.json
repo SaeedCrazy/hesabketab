@@ -1,0 +1,39 @@
+{
+  "ui": {
+    "modal": {
+      "close": "بستن پنجره"
+    },
+    "toast": {
+      "region": "اعلان‌ها",
+      "dismiss": "بستن اعلان"
+    },
+    "shell": {
+      "skipToContent": "پرش به محتوای اصلی",
+      "openMenu": "باز کردن منو",
+      "closeMenu": "بستن منو",
+      "mainNav": "منوی اصلی",
+      "themeToggle": "تغییر تم روشن و تیره",
+      "assistant": "دستیار"
+    },
+    "date": {
+      "placeholder": "۱۴۰۵/۰۸/۲۶",
+      "invalid": "تاریخ معتبر نیست؛ مثلاً ۱۴۰۵/۰۸/۲۶ بنویسید.",
+      "openCalendar": "باز کردن تقویم",
+      "calendar": "تقویم",
+      "prevMonth": "ماه قبل",
+      "nextMonth": "ماه بعد",
+      "today": "امروز"
+    },
+    "amount": {
+      "invalid": "مبلغ معتبر نیست.",
+      "precision": "این مبلغ بیش از دقت مجاز اعشار دارد؛ گرد نمی‌شود."
+    },
+    "password": {
+      "show": "نمایش رمز",
+      "hide": "پنهان کردن رمز"
+    },
+    "segmented": {
+      "label": "گزینه‌ها"
+    }
+  }
+}

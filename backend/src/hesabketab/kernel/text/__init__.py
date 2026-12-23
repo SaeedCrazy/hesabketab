@@ -1,4 +1,14 @@
-"""نرمال‌سازی متن فارسی (`normalizeFa`) هم‌تای TS و SQL روی بردار مشترک `fa_text_norm_v1.json` (INV-FE-03).
+"""متن فارسی: نرمال‌سازی `fa-norm-v1` و ارقام (۰۲ §۵.۱۴)."""
 
-ساخت: فاز ۲ نقشهٔ راه (همراه شناسه‌های ایرانی ۰۴).
-"""
+from hesabketab.kernel.text.digits import group_digits, to_latin_digits, to_persian_digits
+from hesabketab.kernel.text.normalize import NORMALIZER_VERSION, fa_normalize_ident, fa_normalize_text, fa_search_key
+
+__all__ = [
+    "NORMALIZER_VERSION",
+    "fa_normalize_ident",
+    "fa_normalize_text",
+    "fa_search_key",
+    "group_digits",
+    "to_latin_digits",
+    "to_persian_digits",
+]

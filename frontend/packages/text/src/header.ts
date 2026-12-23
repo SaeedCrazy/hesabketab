@@ -21,7 +21,8 @@ export function normHeader(input: string | null | undefined): string {
   s = s.replace(/[()[\]{}:/\\\-_.\u{060C},*#]+/gu, ' ')
   // `\s` در PostgreSQL با LC_CTYPE 'C.UTF-8' (دستور R-DB) = iswspace در glibc: بی U+0085، U+00A0، U+2007، U+202F و U+FEFF
   s = s.replace(/[ \t\n\v\f\r\u{1680}\u{2000}-\u{2006}\u{2008}-\u{200A}\u{2028}\u{2029}\u{205F}\u{3000}]+/gu, ' ')
-  return lowerSimple(s.replace(/^ +| +$/gu, ''))
+  // حذف نویسهٔ پنهان میان حرف و نشانه ترکیب تازه می‌سازد؛ بی NFC پایانی خروجی خودتوان نیست
+  return lowerSimple(s.replace(/^ +| +$/gu, '')).normalize('NFC')
 }
 
 /**

@@ -1,0 +1,77 @@
+{
+  "core.auth.forbidden": {
+    "status": 403,
+    "category": "forbidden",
+    "retryable": false
+  },
+  "core.auth.unauthenticated": {
+    "status": 401,
+    "category": "auth",
+    "retryable": false
+  },
+  "core.concurrency.stale": {
+    "status": 412,
+    "category": "conflict",
+    "retryable": false
+  },
+  "core.db.unavailable": {
+    "status": 503,
+    "category": "unavailable",
+    "retryable": true
+  },
+  "core.internal.unexpected": {
+    "status": 500,
+    "category": "internal",
+    "retryable": false
+  },
+  "core.rate_limit.exceeded": {
+    "status": 429,
+    "category": "rate_limit",
+    "retryable": true
+  },
+  "core.request.conflict": {
+    "status": 409,
+    "category": "conflict",
+    "retryable": false
+  },
+  "core.request.invalid": {
+    "status": 400,
+    "category": "validation",
+    "retryable": false
+  },
+  "core.request.method_not_allowed": {
+    "status": 405,
+    "category": "validation",
+    "retryable": false
+  },
+  "core.request.too_large": {
+    "status": 413,
+    "category": "validation",
+    "retryable": false
+  },
+  "core.request.unsupported_media_type": {
+    "status": 415,
+    "category": "validation",
+    "retryable": false
+  },
+  "core.resource.not_found": {
+    "status": 404,
+    "category": "not_found",
+    "retryable": false
+  },
+  "core.service.not_ready": {
+    "status": 503,
+    "category": "unavailable",
+    "retryable": true
+  },
+  "core.service.unavailable": {
+    "status": 503,
+    "category": "unavailable",
+    "retryable": true
+  },
+  "core.validation.failed": {
+    "status": 422,
+    "category": "validation",
+    "retryable": false
+  }
+}

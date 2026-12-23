@@ -16,7 +16,7 @@ bash tools/ci/run-local.sh            # همهٔ jobها جز جهش؛ SQL رو�
 | گزینه | معنا |
 |---|---|
 | `<job> …` یا `<group>` | فقط این‌ها؛ گروه‌ها: `backend`، `frontend`، `sql`، `supply-chain` (`--list` همه را نشان می‌دهد) |
-| `--mutation` | job `sql-mutation` (جهش نگهبان core، treasury_pos و commerce؛ حدود ۱۲ تا ۱۶ دقیقه روی ۴ هسته) را هم اجرا کن |
+| `--mutation` | job `sql-mutation` (جهش نگهبان core، ledger، treasury_pos و commerce؛ حدود ۱۵ دقیقه روی ۴ هسته) را هم اجرا کن |
 | `--sql-ref <commit>` / `--sql-in-place` | snapshot فایل‌های SQL طراحی از commit دیگر / درخت کاری بی snapshot |
 | `--db-prefix p_` | پیشوند پایگاه‌های آزمون (پیش‌فرض `hkci_`؛ پایگاه‌های jobهای همین اجرا در پایان حذف می‌شوند: `<p>sql_`، `<p>mut_`، `<p>py_`، `<p>fe_`)؛ `--keep-dbs` برای اشکال‌زدایی |
 | `--offline` | بی هیچ شبکه (`UV_OFFLINE=1`، `pnpm --offline`) از cache گرم |
@@ -55,7 +55,9 @@ uv 0.11.x، Node ≥ 22.12 و pnpm 10 لازم‌اند (نسخه‌ها: `deplo
 | `ci-self` | آزمون و lint ابزار `deploy/ci`، actionlint، shellcheck | — |
 | `sql-harness` | `run_all.sh` (۷۸ گام) روی snapshot | لاگ‌ها در `out/ci/harness/<prefix>/` |
 | `sql-mutation` | جهش نگهبان (`MUT_ALLOW` در `run_all.sh`) | بازماندهٔ تازه: آزمون SQL همان محل را بیافزایید |
-| `lint-py` `type-py` `arch-py` | ruff، mypy --strict، `lint-imports` و `hk lint arch` | تغییر DAG بی ADR و بی `gen_importlinter.py --write` |
+| `lint-py` `type-py` | ruff و mypy --strict | — |
+| `arch-py` | `lint-imports`، `hk lint arch\|modules\|errors\|gucs`، `hk codegen all --check`، و گزارش `hk lint invariants` (هرگز قرمز نمی‌کند) | تغییر DAG بی ADR؛ فایل تولیدی کهنه (`hk codegen all`)؛ حذف یا تغییر کد خطای منتشرشده |
+| `migrations-lint` | `hk migrations lint` و squawk روی SQL آفلاین revisionهای پس از baseline (`deploy/ci/squawk.toml`) | دو head؛ کار ممنوع در فاز `expand`؛ ایندکس بی `CONCURRENTLY`؛ قید بی `NOT VALID` |
 | `test-py` | pytest بی‌پایگاه (موازی، با پوشش `kernel`) و پایگاه‌دار (ترتیبی، با PgBouncer محلی) | پوشش `kernel` کمتر از ۸۵٪ (جدول `coverage report` در لاگ، سطرهای نپوشیده را می‌گوید)؛ شمای migration متفاوت با psql |
 | `lint-fe` `type-fe` `unit-fe` | eslint و prettier، vue-tsc، vitest با پوشش و برابری SQL | — |
 | `build-fe` | build سه خروجی با اسکنر Chromium 88 و `size-limit` (بودجهٔ ۰۱ §۵-۲۳-۹؛ همهٔ chunkها، `frontend/.size-limit.ts`) | بودجه؛ قابلیت پس از Chromium 88 در صندوق |

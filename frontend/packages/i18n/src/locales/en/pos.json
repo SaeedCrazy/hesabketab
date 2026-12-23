@@ -1,0 +1,47 @@
+{
+  "pos": {
+    "register": {
+      "title": "Sales register",
+      "products": "Products",
+      "cart": "Cart",
+      "emptyCart": "The cart is empty",
+      "emptyCartHint": "Tap a product to add it.",
+      "subtotal": "Items total",
+      "tax": "VAT",
+      "total": "Amount due",
+      "pay": "Pay",
+      "clear": "Clear cart",
+      "quantity": "Quantity",
+      "shift": "Shift open",
+      "device": "Register 1",
+      "online": "Online",
+      "offline": "Offline",
+      "search": "Search product or barcode",
+      "categories": {
+        "all": "All",
+        "coffee": "Coffee",
+        "cold": "Cold drinks",
+        "bakery": "Bakery"
+      },
+      "payment": {
+        "title": "Payment",
+        "received": "Amount received",
+        "change": "Change to return",
+        "short": "Received amount is less than the amount due.",
+        "confirm": "Record sale",
+        "done": "Sale recorded (preview; not saved)."
+      },
+      "lineTotal": "Line total"
+    },
+    "products": {
+      "espresso": "Espresso",
+      "latte": "Latte",
+      "cappuccino": "Cappuccino",
+      "americano": "Americano",
+      "icedLatte": "Iced latte",
+      "lemonade": "Lemonade",
+      "croissant": "Croissant",
+      "cheesecake": "Cheesecake"
+    }
+  }
+}

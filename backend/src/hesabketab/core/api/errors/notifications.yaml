@@ -1,0 +1,25 @@
+# کاتالوگ خطای اعلان (R-ERR، ۰۱ §۵-۲۲-۲). فقط‌افزودنی؛ hk lint errors قواعد را می‌سنجد.
+module: core
+errors:
+  - code: core.notification.category_mandatory
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "این اعلان خاموش نمی‌شود", en: "Mandatory category"}
+    detail:
+      fa: "اعلان‌های امنیتی و پشتیبانی همیشه روشن‌اند."
+      en: "Security and support notifications are always on."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_NTF_MANDATORY]
+  - code: core.notification.template_fixed
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "متن این اعلان تغییر نمی‌کند", en: "Template is fixed"}
+    detail:
+      fa: "این قالب با متن ثبت‌شده فرستاده می‌شود."
+      en: "This template is sent with its registered text."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_NTF_NOT_OVERRIDABLE]

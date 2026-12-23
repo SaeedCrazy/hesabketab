@@ -11,9 +11,12 @@ catalog:
   vue-router: 4.6.4
   pinia: 3.0.4
   vue-i18n: 11.4.22 # C-06: XSS در sanitizeTranslatedHtml <11.4.19 و escapeParameter <11.4.22
+  '@tanstack/vue-query': 5.100.14
+  openapi-fetch: 0.17.0
   '@lucide/vue': 1.17.0
   vazirmatn: 33.0.3
   # بیلد
+  openapi-typescript: 7.13.0 # تولید نوع‌های packages/api-client از openapi (ADR 0010)
   vite: 8.1.7 # C-06: اجرای کد از راه dev server روی شبکه <8.1.7
   '@vitejs/plugin-vue': 6.0.7
   '@vitejs/plugin-legacy': 8.0.2
@@ -52,6 +55,7 @@ catalog:
   '@mdn/browser-compat-data': 8.1.8 # جدول نسخه‌ها برای اسکنر Chromium 88 (ADR 0005)؛ فقط هنگام build
   size-limit: 12.1.0
   '@size-limit/file': 12.1.0
+  '@lhci/cli': 0.17.0 # C-06 و مجوز: زنجیرهٔ 0.15 یافتهٔ High دارد و زنجیرهٔ 0.16 بستهٔ FSL (ADR 0010)
 
 # --- وصلهٔ امنیتی وابستگی گذرا (C-06؛ ADR 0007 §۲) ---
 # هر کلید فقط نسخه‌های آسیب‌پذیر را به کمینهٔ وصله‌شده در همان major می‌برد. سه استثنا (parse5، glob و minimatch؛ فقط ابزار
@@ -86,5 +90,7 @@ autoInstallPeers: false
 # هیچ اسکریپت نصب بسته‌ای اجرا نمی‌شود (pnpm 10 پیش‌فرض)؛ این فهرست عمداً خالی است
 onlyBuiltDependencies: []
 # core-js فقط پیام تبلیغ اسپانسر چاپ می‌کند؛ اجرا نمی‌شود و هشدار هم نمی‌دهد
+# vue-demi (وابستگی @tanstack/vue-query) فقط برای Vue 2 چیزی را عوض می‌کند؛ پیش‌فرض بسته همان Vue 3 است
 ignoredBuiltDependencies:
   - core-js
+  - vue-demi

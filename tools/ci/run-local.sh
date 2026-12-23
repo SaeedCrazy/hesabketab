@@ -9,7 +9,7 @@
 # استفاده:
 #   tools/ci/run-local.sh                      همهٔ jobها (بی جهش)؛ SQL روی snapshot از HEAD
 #   tools/ci/run-local.sh backend sql-harness  فقط این jobها یا گروه‌ها
-#   tools/ci/run-local.sh --mutation           به‌اضافهٔ جهش نگهبان (core، treasury_pos و commerce)
+#   tools/ci/run-local.sh --mutation           به‌اضافهٔ جهش نگهبان (core، ledger، treasury_pos و commerce)
 #   tools/ci/run-local.sh --list               فهرست jobها
 # گزینه‌ها:
 #   --sql-ref REF     snapshot فایل‌های SQL طراحی (و deploy/ci) از این commit (پیش‌فرض HEAD)
@@ -22,7 +22,7 @@
 #   --keep-dbs        پایگاه‌های ساخته‌شده حذف نشوند (اشکال‌زدایی)
 # محیط: PGHOST PGPORT PGUSER PGPASSWORD (پیش‌فرض localhost:5433، postgres)، HK_CI_OUT (پیش‌فرض out/ci)،
 #       HK_CI_TOOLS_DIR (ابزارهای tools/ci/install-tools.sh)، HK_OSV_DB_DIR (پایگاه OSV آفلاین)، MUTATION_JOBS،
-#       HK_MUTATION_SECTIONS (پیش‌فرض «mutation»؛ مثلاً «mutation:ledger mutation:compliance»؛ nightly هر بخش را جدا).
+#       HK_MUTATION_SECTIONS (پیش‌فرض «mutation»؛ مثلاً «mutation:masterdata mutation:compliance»؛ nightly هر بخش را جدا).
 # =====================================================================
 # jobها با نام (job_<name>) غیرمستقیم فراخوانده می‌شوند
 # shellcheck disable=SC2317
@@ -31,10 +31,10 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
-ALL_JOBS=(lock-check offline-build secrets ci-self sql-harness sql-mutation lint-py type-py arch-py test-py
-          lint-fe type-fe unit-fe build-fe e2e license vuln-scan)
+ALL_JOBS=(lock-check offline-build secrets ci-self sql-harness sql-mutation lint-py type-py arch-py migrations-lint
+          test-py lint-fe type-fe unit-fe build-fe e2e license vuln-scan)
 declare -A JOB_GROUPS=(
-  [backend]="lint-py type-py arch-py test-py"
+  [backend]="lint-py type-py arch-py migrations-lint test-py"
   [frontend]="lint-fe type-fe unit-fe build-fe e2e"
   [sql]="sql-harness sql-mutation"
   [supply-chain]="lock-check offline-build secrets license vuln-scan"
@@ -45,10 +45,11 @@ declare -A DESC=(
   [secrets]="gitleaks: git history + working tree (tracked and unignored files)"
   [ci-self]="deploy/ci python (ruff, mypy, pytest), actionlint on workflows, bash -n"
   [sql-harness]="docs/design/sql/run_all.sh (78 steps) on the SQL snapshot"
-  [sql-mutation]="run_all.sh mutation (core + treasury_pos + commerce guard mutants)"
+  [sql-mutation]="run_all.sh mutation (core + ledger + treasury_pos + commerce guard mutants)"
   [lint-py]="ruff check + ruff format --check (backend)"
   [type-py]="mypy --strict (backend)"
-  [arch-py]="lint-imports + hk lint arch (module DAG)"
+  [arch-py]="lint-imports, hk lint arch|modules|errors|gucs, generated files up to date, INV coverage report"
+  [migrations-lint]="hk migrations lint + squawk on the offline SQL of every revision after the baseline"
   [test-py]="pytest: unit tests with -n auto, then DB tests on PostgreSQL 18 one by one (HYPOTHESIS_PROFILE=ci)"
   [lint-fe]="pnpm -r lint (eslint + prettier --check)"
   [type-fe]="pnpm -r typecheck (vue-tsc / tsc)"
@@ -73,8 +74,8 @@ while [[ $# -gt 0 ]]; do
     --ci) CI_MODE=1 ;;
     --keep-dbs) KEEP_DBS=1 ;;
     --list)
-      for j in "${ALL_JOBS[@]}"; do printf '%-13s %s\n' "$j" "${DESC[$j]}"; done
-      for g in "${!JOB_GROUPS[@]}"; do printf '%-13s = %s\n' "$g" "${JOB_GROUPS[$g]}"; done
+      for j in "${ALL_JOBS[@]}"; do printf '%-16s %s\n' "$j" "${DESC[$j]}"; done
+      for g in "${!JOB_GROUPS[@]}"; do printf '%-16s = %s\n' "$g" "${JOB_GROUPS[$g]}"; done
       exit 0 ;;
     -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
     -*) echo "run-local: unknown option $1" >&2; exit 2 ;;
@@ -238,7 +239,7 @@ job_sql-mutation() {
   need_pg || return 1
   local root; root="$(sql_root)" || return 1
   log "SQL root: $root"
-  # پیش‌فرض: «mutation» = core، treasury_pos و commerce (MUT_SECTIONS هارنس)؛ nightly بخش‌های دیگر را با HK_MUTATION_SECTIONS می‌دهد
+  # پیش‌فرض: «mutation» = core، ledger، treasury_pos و commerce (MUT_SECTIONS هارنس)؛ nightly بخش‌های دیگر را با HK_MUTATION_SECTIONS می‌دهد
   local -a sections
   read -r -a sections <<< "${HK_MUTATION_SECTIONS:-mutation}"
   (cd "$root" && PREFIX="${DB_PREFIX}mut_" LOG_ROOT="$OUT/harness" MUTATION_JOBS="${MUTATION_JOBS:-4}" \
@@ -257,7 +258,24 @@ job_type-py() {
 
 job_arch-py() {
   [[ "${HK_UV_MIRROR:-0}" == 1 ]] && ensure_py backend --package
-  (cd backend && run uv run --frozen lint-imports && run uv run --frozen hk lint arch)
+  (cd backend && run uv run --frozen lint-imports && run uv run --frozen hk lint arch &&
+    run uv run --frozen hk lint modules && run uv run --frozen hk lint errors &&
+    run uv run --frozen hk lint gucs &&
+    run uv run --frozen hk codegen all --check)
+  # پوشش قاعده‌های INV فقط گزارش است تا پایان فاز ۱: کد خروج ۰ حتی با قاعدهٔ بی آزمون
+  (cd backend && run uv run --frozen hk lint invariants)
+}
+
+job_migrations-lint() {
+  [[ "${HK_UV_MIRROR:-0}" == 1 ]] && ensure_py backend --package
+  have squawk || { skip_or_fail "squawk (tools/ci/install-tools.sh squawk-cli)"; return; }
+  local sql="$OUT/migrations-sql" files
+  rm -rf "$sql"; mkdir -p "$sql"
+  (cd backend && run uv run --frozen hk migrations lint --sql-dir "$sql")
+  shopt -s nullglob; files=("$sql"/*.sql); shopt -u nullglob
+  # baseline نصب تازه است و قفل زنده ندارد؛ squawk فقط revisionهای پس از آن را می‌سنجد
+  [[ ${#files[@]} -gt 0 ]] || { log "no revision after the baseline; nothing for squawk"; return 0; }
+  run squawk --config deploy/ci/squawk.toml "${files[@]}"
 }
 
 # روی خوشهٔ غیرمحلی (service container در CI) ورود توسعه‌ای نقش‌ها را آماده می‌کند؛ fixtureها فقط روی خوشهٔ محلی خودشان
@@ -418,11 +436,12 @@ job_offline-build() {
   py_install backend "$work/venv-backend" --package
   py_install deploy/ci "$work/venv-ci"
   (cd backend && run "$work/venv-backend/bin/python" -m pytest -q -p no:cacheprovider -m "not db" tests/unit)
-  # همان چیدمان مخزن: بردارهای طلایی از docs/design/sql/tests خوانده می‌شوند
+  # همان چیدمان مخزن: بردارهای طلایی از docs/design/sql/tests و testdata (پیوندهایش دنبال می‌شوند) خوانده می‌شوند
   mkdir -p "$work/repo/frontend" "$work/repo/docs/design/sql/tests"
   (cd frontend && tar --exclude=node_modules --exclude=dist --exclude=dist-modern --exclude=test-results \
      --exclude=coverage -cf - .) | tar -xf - -C "$work/repo/frontend"
   cp docs/design/sql/tests/*.json "$work/repo/docs/design/sql/tests/"
+  cp -rL testdata "$work/repo/testdata"
   (cd "$work/repo/frontend" && run pnpm install --frozen-lockfile --offline &&
      run pnpm --filter @hk/web build && run pnpm --filter @hk/money test)
   rm -rf "$work"
@@ -444,7 +463,7 @@ if [[ $SQL_IN_PLACE -eq 0 ]]; then
 fi
 for job in "${JOBS[@]}"; do
   logf="$OUT/logs/$job.log"
-  printf '\n=== %-13s %s\n' "$job" "${DESC[$job]}"
+  printf '\n=== %-16s %s\n' "$job" "${DESC[$job]}"
   start=$SECONDS
   # هر job در subshell با set -e: اولین فرمان ناموفق job را می‌شکند (77 = SKIP)
   ( set -eo pipefail; "job_$job" ) >"$logf" 2>&1
@@ -476,10 +495,10 @@ fi
 
 {
   echo
-  printf '%-14s %-6s %8s  %s\n' JOB RESULT SECONDS LOG
-  printf '%-14s %-6s %8s  %s\n' --- ------ ------- ---
+  printf '%-16s %-6s %8s  %s\n' JOB RESULT SECONDS LOG
+  printf '%-16s %-6s %8s  %s\n' --- ------ ------- ---
   for i in "${!R_JOB[@]}"; do
-    printf '%-14s %-6s %8s  %s\n' "${R_JOB[$i]}" "${R_STATUS[$i]}" "${R_SECS[$i]}" "${R_LOG[$i]#"$ROOT/"}"
+    printf '%-16s %-6s %8s  %s\n' "${R_JOB[$i]}" "${R_STATUS[$i]}" "${R_SECS[$i]}" "${R_LOG[$i]#"$ROOT/"}"
   done
 } | tee "$OUT/summary.txt"
 npass=0; nfail=0; nskip=0

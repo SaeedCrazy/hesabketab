@@ -13,11 +13,13 @@
 #   (d) اعمال دوبارهٔ همهٔ فایل‌ها روی <PREFIX>_all (اثبات idempotency) و lint دوباره.
 #   (e) جدول نهایی PASS/FAIL با مسیر لاگ‌ها؛ کد خروج ≠ ۰ اگر چیزی شکست؛ حذف پایگاه‌ها مگر KEEP_DBS=1.
 #   (f) فقط با درخواست صریح (گام mutation یا mutation:<بخش>؛ کار جدای CI طبق R-QUALITY، RV-CORE-10، RV-TP-12):
-#       «جهش نگهبان». هر محل «PERFORM core.raise_hk(» فایل بخش یکی‌یکی با تابع بی‌اثر core.raise_hk_noop جایگزین می‌شود؛
+#       «جهش نگهبان». هر محل خطای فایل بخش یکی‌یکی بی‌اثر می‌شود: «PERFORM core.raise_hk(» و «PERFORM ledger|migration.raise_error(»
+#       به pg_catalog.concat و «RAISE EXCEPTION 'HK_…» به RAISE DEBUG (جز پیش‌شرط‌های نصب: HK_ENCODING، HK_PREREQ، HK_MIG_PREREQ).
 #       فایل جهش‌یافته روی پایگاه تازه (کپی پایگاه قالبِ زنجیرهٔ پیش‌نیاز همان بخش) اعمال و آزمون همان بخش اجرا می‌شود و باید
-#       شکست بخورد. هر جهش کلید پایدار <کد خطا>#<شمارهٔ رخداد همان کد در فایل> دارد (مستقل از شمارهٔ سطر). بازماندهٔ مجاز فقط
-#       با دلیل مستند (MUT_ALLOW)؛ هر بازماندهٔ دیگر یا جهشی که اعمال نمی‌شود (BROKEN) گام را قرمز می‌کند. اجرای موازی:
-#       MUTATION_JOBS (پیش‌فرض ۴). هیچ فایل بخشی نقش نمی‌سازد، پس اجرای موازی با ALTER ROLE برخورد ندارد (R-QUALITY).
+#       شکست بخورد. هر جهش کلید پایدار <کد خطا>#<شمارهٔ رخداد همان کد در فایل> دارد (مستقل از شمارهٔ سطر؛ شکل RAISE شمارش جدا و
+#       نشان «!» دارد: <کد خطا>!<شماره>). بازماندهٔ مجاز فقط با دلیل مستند (MUT_ALLOW)؛ هر بازماندهٔ دیگر، جهشی که اعمال نمی‌شود
+#       (BROKEN) یا بخش بی هیچ محل، گام را قرمز می‌کند. اجرای موازی: MUTATION_JOBS (پیش‌فرض ۴). هیچ فایل بخشی نقش نمی‌سازد، پس
+#       اجرای موازی با ALTER ROLE برخورد ندارد (R-QUALITY).
 #
 # ترتیب‌های الزامی (مستند؛ HK_PREREQ در خود فایل‌ها):
 #   - 00_foundation همیشه اول (پایگاه UTF8؛ HK_ENCODING).
@@ -36,7 +38,7 @@
 # استفاده:
 #   PREFIX=hk_it docs/design/sql/run_all.sh                 # همه
 #   PREFIX=hk_it docs/design/sql/run_all.sh core ledger     # فقط این بخش‌ها
-#   PREFIX=hk_it docs/design/sql/run_all.sh mutation         # جهش نگهبان MUT_SECTIONS (core، treasury_pos و commerce)
+#   PREFIX=hk_it docs/design/sql/run_all.sh mutation         # جهش نگهبان MUT_SECTIONS (core، ledger، treasury_pos و commerce)
 #   گام‌های قابل انتخاب: core ledger masterdata commerce treasury_pos compliance migration
 #                        platform assistant integrated order2 idempotency mutation mutation:<بخش>
 #   (idempotency به integrated نیاز دارد و با آن اجرا می‌شود. mutation هرگز جزء اجرای بی‌آرگومان نیست.)
@@ -94,12 +96,12 @@ if [[ -f "$SQL_DIR/55_reports.sql" ]]; then
 fi
 
 # ---------- جهش نگهبان (گام f) ----------
-MUT_SECTIONS=(core treasury_pos commerce)
+MUT_SECTIONS=(core ledger treasury_pos commerce)
 MUTATION_JOBS="${MUTATION_JOBS:-4}"
 # بازماندهٔ مجاز: "بخش|کلید جهش|دلیل" — فقط با اثبات دسترس‌ناپذیری یا لایهٔ دوم همان کد (R-QUALITY؛ ۰۲ §۹.۱).
-# کلید = <کد خطا>#<شمارهٔ رخداد آن کد در فایل>؛ با جابه‌جایی سطرها ثابت می‌ماند، با افزودن رخداد تازهٔ همان کد پیش از آن نه.
+# کلید = <کد خطا>#<شمارهٔ رخداد آن کد در فایل> (شکل RAISE با «!» به‌جای «#»)؛ با جابه‌جایی سطرها ثابت می‌ماند، با افزودن رخداد تازهٔ همان کد پیش از آن نه.
 MUT_ALLOW=(
-  # ۰۲ §۹.۱ (RV-CORE-10): ۱۸۸ از ۱۹۶ کشته؛ این ۸ بازمانده یا دسترس‌ناپذیرند یا لایهٔ دوم همان کد را می‌دهد
+  # ۰۲ §۹.۱ (RV-CORE-10): ۱۹۵ از ۲۰۳ کشته؛ این ۸ بازمانده یا دسترس‌ناپذیرند یا لایهٔ دوم همان کد را می‌دهد
   "core|HK_APPROVAL_INVALID#7|snapshot را خود پایگاه داده از گام‌های دارای CHECK نوع تأییدکننده می‌سازد"
   "core|HK_NUM_RESERVATION#1|number_close_reservation: تریگر number_reservation_guard همان کد را می‌دهد"
   "core|HK_SCHEDULE_NEXT#1|schedule_fire: تریگر job_schedule_guard همان کد را می‌دهد"
@@ -108,6 +110,12 @@ MUT_ALLOW=(
   "core|HK_CORE_PRIVILEGED_ONLY#1|import_verify: EXECUTE فقط برای نقش ممتاز است"
   "core|HK_CORE_PRIVILEGED_ONLY#2|purge_tenant: EXECUTE فقط برای نقش ممتاز است"
   "core|HK_CORE_PURGE_DANGLING#1|پشتیبان نهایی پس از حذف همهٔ ارجاع‌های شناخته‌شده"
+  # ۰۸ §۹-۷ (RV-MG-11، RV-MG-10): ۱۶۵ از ۱۷۰ کشته؛ اثبات دسترس‌ناپذیری هر پنج در همان بند (بخش گزارشی، نه دروازه)
+  "migration|HK_MIG_PARTITION_POLICY#1|گیت validated: staged_record_guard و partition_policy_guard سند بی‌سیاست را ناممکن می‌کنند"
+  "migration|HK_MIG_UNIT_UNCONFIRMED#2|گیت previewed: تنها ورود از validated است و تأیید واحد از آنجا منجمد است"
+  "migration|HK_MIG_UNIT_UNCONFIRMED#3|گیت committing: تنها ورود از previewed است و تأیید واحد منجمد است"
+  "migration|HK_MIG_STAGED_FROZEN#4|تداوم مؤدیان: ردیف committed در وضعیت staged یا mapping وجود ندارد"
+  "migration|HK_MIG_REHEARSAL_PURGE_DANGLING#1|اثبات پایانی پاک‌سازی پس از بستار همهٔ FKها"
 )
 
 # ---------- allowlist یافته‌های core.security_lint() ----------
@@ -161,11 +169,12 @@ apply_file() {  # db file(base name w/o .sql) stepname
   run_cmd "$step" "$log" "${PSQL[@]}" -d "$db" -f "$REL_SQL/$f.sql"
 }
 
+# ANALYZE پیش از آزمون همان کاری است که `hk migrate` پس از نصب تازه می‌کند (ADR 0010 §۸)؛ بی آن آزمون دفتر کل ۴ برابر کندتر است
 run_test() {  # db testbase stepname
   local db="$1" t="$2" step="$3"
   local log; log="$(log_for "$step")"
   local rc=0
-  "${PSQL[@]}" -d "$db" -f "$REL_SQL/tests/$t.sql" >"$log" 2>&1 || rc=$?
+  "${PSQL[@]}" -d "$db" -c ANALYZE -f "$REL_SQL/tests/$t.sql" >"$log" 2>&1 || rc=$?
   if [[ $rc -eq 0 ]] && grep -q "TESTS PASSED" "$log" && ! grep -q "TEST FAILED" "$log"; then
     record "$step" PASS "$log"; return 0
   fi
@@ -259,19 +268,27 @@ mutation_section() {  # section
     fi
   done
   # محل‌ها: «شمارهٔ سطر<TAB>کلید»
-  awk '/PERFORM core\.raise_hk\(/ {
-         code = "dyn"; if (match($0, /raise_hk\(\047[A-Z0-9_]+\047/)) code = substr($0, RSTART + 10, RLENGTH - 11);
-         n[code]++; print NR "\t" code "#" n[code] }' "$SQL_DIR/$target.sql" > "$wdir/sites.tsv"
+  awk '/PERFORM (core\.raise_hk|[a-z_]+\.raise_error)\(/ {
+         code = "dyn"; if (match($0, /raise_(hk|error)\(\047[A-Z0-9_]+\047/)) { code = substr($0, RSTART, RLENGTH - 1); sub(/^[^\047]*\047/, "", code) }
+         n[code]++; print NR "\t" code "#" n[code]; next }
+       match($0, /RAISE EXCEPTION \047HK_[A-Z0-9_]+/) {
+         code = substr($0, RSTART + 17, RLENGTH - 17); if (code ~ /^HK_(ENCODING|PREREQ|MIG_PREREQ)$/) next;
+         r[code]++; print NR "\t" code "!" r[code] }' "$SQL_DIR/$target.sql" > "$wdir/sites.tsv"
+  if [[ ! -s "$wdir/sites.tsv" ]]; then
+    echo "[harness] no mutation site in $target.sql: the patterns above do not know how this file raises errors" >>"$log"
+    record "mutation:$s" FAIL "$log"; ANY_FAIL=1; return 1
+  fi
   cat > "$wdir/worker.sh" <<'WORKER'
 #!/usr/bin/env bash
 # worker.sh <rel_sql_dir> <target> <test> <template_db> <workdir> <line> <key>
 set -u
 SQL="$1"; TGT="$2"; TST="$3"; TPL="$4"; W="$5"; L="$6"; K="$7"; D="${TPL}_${L}"
-{ echo 'CREATE OR REPLACE FUNCTION core.raise_hk_noop(p_code text, p_message text) RETURNS void LANGUAGE plpgsql AS $n$ BEGIN RETURN; END $n$;'
-  awk -v L="$L" 'NR == L { sub(/PERFORM core\.raise_hk\(/, "PERFORM core.raise_hk_noop(") } { print }' "$SQL/$TGT.sql"; } > "$W/m$L.sql"
+# pg_catalog.concat هر آرگومانی را می‌پذیرد و برای هر نقشی اجراپذیر است، پس جهش هیچ خطای تازه‌ای نمی‌سازد که «کشته» شمرده شود
+awk -v L="$L" 'NR == L { sub(/PERFORM (core\.raise_hk|[a-z_]+\.raise_error)\(/, "PERFORM pg_catalog.concat(") || sub(/RAISE EXCEPTION/, "RAISE DEBUG") } { print }' "$SQL/$TGT.sql" > "$W/m$L.sql"
+if cmp -s "$SQL/$TGT.sql" "$W/m$L.sql"; then echo "$K $L ERROR"; exit 0; fi
 psql -X -q -d postgres -c "DROP DATABASE IF EXISTS \"$D\" WITH (FORCE)" >/dev/null 2>&1
 if ! psql -X -q -d postgres -c "CREATE DATABASE \"$D\" TEMPLATE \"$TPL\"" >"$W/create_$L.err" 2>&1; then echo "$K $L ERROR"; exit 0; fi
-if ! psql -X -q -v ON_ERROR_STOP=1 -d "$D" -f "$W/m$L.sql" >/dev/null 2>"$W/apply_$L.err"; then RES=BROKEN
+if ! psql -X -q -v ON_ERROR_STOP=1 -d "$D" -f "$W/m$L.sql" -c ANALYZE >/dev/null 2>"$W/apply_$L.err"; then RES=BROKEN
 elif psql -X -q -v ON_ERROR_STOP=1 -d "$D" -f "$SQL/tests/$TST.sql" >"$W/test_$L.log" 2>&1 \
      && grep -q "TESTS PASSED" "$W/test_$L.log" && ! grep -q "TEST FAILED" "$W/test_$L.log"; then RES=SURVIVED
 else RES=KILLED; fi

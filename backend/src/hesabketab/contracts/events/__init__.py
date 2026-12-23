@@ -11,16 +11,16 @@ from datetime import datetime
 from typing import ClassVar
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import Field, JsonValue
+
+from hesabketab.contracts.dto import Dto
 
 __all__ = ["EVENT_TYPE_RE", "DomainEvent", "EventEnvelope"]
 
 EVENT_TYPE_RE = re.compile(r"^[a-z][a-z_]*\.[a-z][a-z_]*\.[a-z][a-z_]*$")
 
 
-class EventEnvelope(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
+class EventEnvelope(Dto):
     id: UUID  # uuidv7 = core.outbox_event.id = webhook-id
     type: str = Field(pattern=EVENT_TYPE_RE.pattern)
     version: int = Field(ge=1)
@@ -34,10 +34,8 @@ class EventEnvelope(BaseModel):
     payload: dict[str, JsonValue]
 
 
-class DomainEvent(BaseModel):
+class DomainEvent(Dto):
     """پایهٔ همهٔ payloadها در `contracts.events.<module>`."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     EVENT_TYPE: ClassVar[str]
     VERSION: ClassVar[int] = 1

@@ -110,6 +110,14 @@
   {
    "input": "100% مالیات",
    "expected": "100% مالیات"
+  },
+  {
+   "input": "Caf\u0065\u200E\u0301",
+   "expected": "caf\u00E9"
+  },
+  {
+   "input": "J\u030C\u0640\u0327",
+   "expected": "\u01F0\u0327"
   }
  ]
 }

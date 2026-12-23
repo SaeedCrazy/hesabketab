@@ -36,9 +36,10 @@ END $$;
 -- نرمال‌سازی سرستون برای تطبیق خودکار (همتای پایتون: hesabketab.migration.domain.headers.norm_header؛
 -- بردار مشترک: docs/design/sql/tests/mig_header_norm_v1.json). مقدار خام جداگانه نگه داشته می‌شود.
 -- ترتیب مهم است: ارقام عربی-هندی پیش از حذف بازهٔ اعراب (U+064B..U+0670 که آن ارقام را هم دربر دارد) تبدیل می‌شوند.
+-- NFC در پایان: حذف نویسهٔ پنهان میان حرف و نشانه ترکیب تازه می‌سازد و بی آن خروجی خودتوان نیست (همان قاعدهٔ INV-TXT-02).
 CREATE OR REPLACE FUNCTION migration.norm_header(p text) RETURNS text
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
-SELECT lower(btrim(regexp_replace(
+SELECT normalize(lower(btrim(regexp_replace(
          regexp_replace(
            replace(replace(replace(
              regexp_replace(
@@ -51,7 +52,7 @@ SELECT lower(btrim(regexp_replace(
                U&'[\064B-\0670\065F\0640]', '', 'g'),
              U&'\200C', ' '), U&'\200F', ''), U&'\200E', ''),
            '[()\[\]{}:/\\\-_.،,*#]+', ' ', 'g'),
-         '\s+', ' ', 'g')))
+         '\s+', ' ', 'g'))), NFC)
 $$;
 
 -- رقم کنترل Verhoeff (جدول‌های رسمی؛ سند RC_DCPS.SN V1.3). ورودی فقط رقم.

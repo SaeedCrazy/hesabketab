@@ -18,11 +18,9 @@ import subprocess
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-import psycopg
 import pytest
-from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
-from tests.conftest import ADMIN_DSN, drop_database, dsn_for, unique_name
+from tests.support.database import clone_database, drop_database, dsn_for, unique_name
 
 from hesabketab.kernel.db.migrate import VERSION_TABLE, VERSION_TABLE_SCHEMA
 from hesabketab.kernel.db.sqlfiles import DATA_PLANE_ORDER, design_sql_dir, plane_order
@@ -83,12 +81,10 @@ def test_migrated_schema_equals_psql_schema(
 
 
 @pytest.fixture
-def migrated_copy(data_plane_db: tuple[str, str]) -> Iterator[str]:
+def migrated_copy(template_database: str) -> Iterator[str]:
     """کپی پایگاه `hk migrate`؛ آزمون‌های SQL در آن داده می‌نویسند."""
-    source, _ = data_plane_db
     name = unique_name("suite")
-    with psycopg.connect(ADMIN_DSN, autocommit=True) as conn:
-        conn.execute(sql.SQL("CREATE DATABASE {} TEMPLATE {}").format(sql.Identifier(name), sql.Identifier(source)))
+    clone_database(template_database, name)
     try:
         yield dsn_for(name)
     finally:

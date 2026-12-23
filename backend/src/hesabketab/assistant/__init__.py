@@ -5,10 +5,10 @@
 زیربسته‌ها را دارد.
 """
 
-from hesabketab.kernel.modules import ModuleSpec, Role
+from hesabketab.kernel.modules import Role, compose_spec
 
-SPEC = ModuleSpec(
-    name="assistant",
+SPEC = compose_spec(
+    __name__,
     schema="assistant",
     layer=8,
     depends_on=frozenset(

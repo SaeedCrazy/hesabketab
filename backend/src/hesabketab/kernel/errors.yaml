@@ -1,0 +1,589 @@
+# کاتالوگ خطای kernel (فضای نام `core.`؛ R-ERR، ۰۱ §۵-۲۲-۲). `ErrorCode` پایتون و TypeScript از این فایل و فایل‌های
+# `<module>/api/errors/<area>.yaml` تولید می‌شود (hk codegen errors) و hk lint errors قواعد را می‌سنجد.
+# فقط‌افزودنی: کدی حذف یا بازتعریف نمی‌شود؛ نام کهنه با alias_of می‌ماند. نگاشت SQLSTATE و پیام‌های 00_foundation.sql فقط این‌جاست.
+module: core
+errors:
+  # ---------------------------------------------------------------- خطای داخلی (۵۰۰ و Sev)
+  - code: core.internal.unexpected
+    status: 500
+    category: internal
+    retryable: false
+    title: {fa: "خطای پیش‌بینی‌نشده", en: "Unexpected error"}
+    detail:
+      fa: "درخواست به‌خاطر خطای داخلی انجام نشد. شناسهٔ درخواست را به پشتیبانی بدهید."
+      en: "The request failed because of an internal error. Quote the request id to support."
+    since: "2026.11.0"
+  - code: core.internal.invariant
+    status: 500
+    category: internal
+    retryable: false
+    title: {fa: "خطای داخلی برنامه", en: "Internal invariant violated"}
+    detail:
+      fa: "یک قاعدهٔ داخلی نقض شد و کاری ذخیره نشد. شناسهٔ درخواست را به پشتیبانی بدهید."
+      en: "An internal rule was violated and nothing was saved. Quote the request id to support."
+    since: "2026.12.0"
+    # باگ برنامه است، نه کار کاربر (۰۲ §۶)
+    db:
+      message_prefix:
+        - HK_TENANT_STATUS_SINCE
+        - HK_ENCODING
+        - HK_PG_VERSION
+        - HK_WRONG_DATABASE
+        - HK_PREREQ
+        - "HK_IDEMPOTENCY_*"
+        - HK_NUM_BAD_TEMPLATE
+        - HK_NUM_BAD_PERIOD
+        - HK_NUM_COUNTER
+        - HK_NTF_SECRET_PARAM
+        - HK_NTF_SECURITY_HELD
+  - code: core.internal.tenant_isolation
+    status: 500
+    category: internal
+    retryable: false
+    title: {fa: "خطای جداسازی داده", en: "Tenant isolation error"}
+    detail:
+      fa: "درخواست برای حفظ جداسازی داده متوقف شد. شناسهٔ درخواست را به پشتیبانی بدهید."
+      en: "The request was stopped to protect data isolation. Quote the request id to support."
+    since: "2026.12.0"
+    db: {sqlstate: "42501", message_prefix: [HK_TENANT_CONTEXT_MISSING, HK_AUDIT_TENANT_CONTEXT, HK_LEDGER_TENANT_CONTEXT]}
+  - code: core.internal.port_missing
+    status: 500
+    category: internal
+    retryable: false
+    title: {fa: "بخشی از برنامه نصب نیست", en: "Component not wired"}
+    detail:
+      fa: "بخشی که این کار به آن نیاز دارد در این نسخه فعال نشده است. شناسهٔ درخواست را به پشتیبانی بدهید."
+      en: "A component this operation needs is not registered in this build. Quote the request id to support."
+    params: {port: string}
+    since: "2026.12.0"
+
+  # ---------------------------------------------------------------- درخواست
+  - code: core.resource.not_found
+    status: 404
+    category: not_found
+    retryable: false
+    title: {fa: "پیدا نشد", en: "Not found"}
+    detail:
+      fa: "منبع خواسته‌شده وجود ندارد یا در دسترس شما نیست."
+      en: "The requested resource does not exist or is not visible to you."
+    since: "2026.11.0"
+  - code: core.request.invalid
+    status: 400
+    category: validation
+    retryable: false
+    title: {fa: "درخواست نامعتبر", en: "Invalid request"}
+    detail: {fa: "شکل درخواست درست نیست.", en: "The request is malformed."}
+    since: "2026.11.0"
+  - code: core.request.method_not_allowed
+    status: 405
+    category: validation
+    retryable: false
+    title: {fa: "روش مجاز نیست", en: "Method not allowed"}
+    detail:
+      fa: "این کار از این راه انجام نمی‌شود."
+      en: "This path does not support the request's HTTP method."
+    since: "2026.11.0"
+  - code: core.request.too_large
+    status: 413
+    category: validation
+    retryable: false
+    title: {fa: "درخواست بیش از حد بزرگ است", en: "Request too large"}
+    detail:
+      fa: "حجم چیزی که فرستاده‌اید از سقف مجاز بیشتر است. آن را کوچک‌تر کنید."
+      en: "The request body exceeds the allowed size."
+    params: {limit_bytes: integer}
+    since: "2026.11.0"
+  - code: core.request.conflict
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "تداخل با وضعیت فعلی", en: "Conflict"}
+    detail:
+      fa: "این کار با وضعیت فعلی جور نیست. صفحه را تازه کنید."
+      en: "The request conflicts with the current state of the resource."
+    since: "2026.11.0"
+  - code: core.request.unsupported_media_type
+    status: 415
+    category: validation
+    retryable: false
+    title: {fa: "نوع محتوا پشتیبانی نمی‌شود", en: "Unsupported media type"}
+    detail:
+      fa: "این نوع فایل یا داده این‌جا پذیرفته نیست."
+      en: "This path does not accept the request's Content-Type."
+    since: "2026.11.0"
+  - code: core.request.timeout
+    status: 503
+    category: unavailable
+    retryable: true
+    title: {fa: "زمان پاسخ تمام شد", en: "Request timed out"}
+    detail:
+      fa: "کار در زمان مجاز تمام نشد و چیزی ذخیره نشد. دوباره تلاش کنید یا بازه را کوچک‌تر بگیرید."
+      en: "The work did not finish in time and nothing was saved. Retry or use a smaller range."
+    since: "2026.12.0"
+    db: {sqlstate: "57014"}
+  - code: core.validation.failed
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "چند خانه درست پر نشده است", en: "Validation failed"}
+    detail:
+      fa: "خانه‌های مشخص‌شده را ببینید و درست کنید."
+      en: "Check the marked fields and correct them."
+    params: {reason: string}
+    since: "2026.11.0"
+    # مقداری که نوع ستون نمی‌پذیرد: بلند، بیرون از بازه، تاریخ یا متن بدشکل. تقسیم بر صفر (22012) باگ است و این‌جا نیست
+    db: {sqlstate: ["22001", "22003", "22007", "22008", "22021", "22P02", "22P05"]}
+  # خطای یک فیلد: در `errors[].code` می‌آید و خود پاسخ `core.validation.failed` است
+  - code: core.validation.missing
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "این خانه لازم است", en: "Field required"}
+    detail:
+      fa: "این خانه را پر کنید."
+      en: "Fill in this field."
+    since: "2026.12.0"
+  - code: core.validation.extra_forbidden
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "خانهٔ ناشناخته", en: "Unknown field"}
+    detail:
+      fa: "چنین خانه‌ای در این فرم نیست."
+      en: "This request has no such field."
+    since: "2026.12.0"
+  - code: core.validation.invalid
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "مقدار نادرست", en: "Invalid value"}
+    detail:
+      fa: "مقدار این خانه پذیرفته نیست."
+      en: "The value of this field is not accepted."
+    since: "2026.12.0"
+  - code: core.validation.choice
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "گزینهٔ نادرست", en: "Invalid choice"}
+    detail:
+      fa: "یکی از گزینه‌های مجاز را انتخاب کنید."
+      en: "Choose one of the allowed options."
+    since: "2026.12.0"
+  - code: core.validation.range
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "بیرون از بازه", en: "Out of range"}
+    detail:
+      fa: "مقدار بیرون از بازهٔ مجاز است."
+      en: "The value is outside the allowed range."
+    since: "2026.12.0"
+  - code: core.validation.too_short
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "کوتاه یا خالی است", en: "Too short"}
+    detail:
+      fa: "این خانه خالی یا کوتاه‌تر از حد مجاز است."
+      en: "This field is empty or shorter than allowed."
+    since: "2026.12.0"
+  - code: core.validation.too_long
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "بلندتر از حد مجاز", en: "Too long"}
+    detail:
+      fa: "نوشتهٔ این خانه بلندتر از حد مجاز است."
+      en: "This field is longer than allowed."
+    since: "2026.12.0"
+  - code: core.validation.pattern
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "شکل نادرست", en: "Wrong format"}
+    detail:
+      fa: "شکل این مقدار درست نیست."
+      en: "The format of this value is not correct."
+    since: "2026.12.0"
+  - code: core.validation.integer
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "عدد صحیح لازم است", en: "Whole number required"}
+    detail:
+      fa: "یک عدد صحیح بنویسید."
+      en: "Enter a whole number."
+    since: "2026.12.0"
+  - code: core.validation.date
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "تاریخ نادرست", en: "Invalid date"}
+    detail:
+      fa: "تاریخ را درست وارد کنید."
+      en: "Enter a valid date."
+    since: "2026.12.0"
+  - code: core.validation.uuid
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "شناسهٔ نادرست", en: "Invalid identifier"}
+    detail:
+      fa: "شناسه درست نیست."
+      en: "The identifier is not valid."
+    since: "2026.12.0"
+  - code: core.validation.decimal_string
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "شکل عدد درست نیست", en: "Decimal must be a string"}
+    detail:
+      fa: "این عدد به شکل درست فرستاده نشده است. صفحه را تازه کنید و دوباره بنویسید."
+      en: "Send amounts, quantities and rates as strings, not JSON numbers."
+    since: "2026.12.0"
+  - code: core.validation.amount_format
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "مبلغ نادرست", en: "Invalid amount"}
+    detail:
+      fa: "مبلغ را فقط با رقم بنویسید؛ حداکثر ۲۰ رقم و ۴ رقم اعشار."
+      en: "Use digits only: at most 20 digits and 4 decimals."
+    since: "2026.12.0"
+  - code: core.validation.amount_precision
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "اعشار بیش از حد ارز", en: "Too many decimals"}
+    detail:
+      fa: "مبلغ رقم اعشار بیشتر از این ارز دارد. ریال اعشار ندارد."
+      en: "The amount has more decimals than its currency. Rials have none."
+    since: "2026.12.0"
+  - code: core.validation.qty_format
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "مقدار نادرست", en: "Invalid quantity"}
+    detail:
+      fa: "مقدار را فقط با رقم بنویسید؛ حداکثر ۶ رقم اعشار."
+      en: "Use digits only, with at most 6 decimals."
+    since: "2026.12.0"
+  - code: core.validation.rate_format
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "نرخ نادرست", en: "Invalid rate"}
+    detail:
+      fa: "نرخ را فقط با رقم بنویسید؛ حداکثر ۱۲ رقم اعشار."
+      en: "Use digits only, with at most 12 decimals."
+    since: "2026.12.0"
+  - code: core.validation.constraint
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "مقدار پذیرفته نیست", en: "Value not accepted"}
+    detail:
+      fa: "یکی از مقدارها با قاعدهٔ این بخش نمی‌خواند."
+      en: "One of the values breaks a rule of this record."
+    params: {constraint: string}
+    since: "2026.12.0"
+    db: {sqlstate: "23514"}
+  - code: core.reference.not_found
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "مرجع پیدا نشد", en: "Reference not found"}
+    detail:
+      fa: "چیزی که انتخاب کرده‌اید دیگر وجود ندارد یا هنوز در جای دیگری به کار رفته است."
+      en: "A record the request refers to does not exist or is still in use."
+    params: {constraint: string}
+    since: "2026.12.0"
+    db: {sqlstate: "23503"}
+  - code: core.conflict.duplicate
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "تکراری است", en: "Already exists"}
+    detail:
+      fa: "موردی با همین مشخصات هست یا با مورد دیگری هم‌پوشانی دارد."
+      en: "A record with the same key exists or overlaps this one."
+    params: {constraint: string}
+    since: "2026.12.0"
+    db: {sqlstate: ["23505", "23P01"]}
+  - code: core.record.immutable
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "این مورد تغییر نمی‌کند", en: "Record is immutable"}
+    detail:
+      fa: "این مورد یا این خانه پس از ثبت تغییر یا حذف نمی‌شود. اگر لازم است، مورد تازه‌ای بسازید."
+      en: "This record or field cannot be changed or deleted after it is recorded. Create a new one instead."
+    params: {table: string}
+    since: "2026.12.0"
+    db: {message_prefix: [HK_IMMUTABLE, HK_CORE_IMMUTABLE_FIELD]}
+  - code: core.company.kind_fixed
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "نوع شرکت تغییر نمی‌کند", en: "Company kind is fixed"}
+    detail:
+      fa: "شرکت آزمایشی و شرکت واقعی به هم تبدیل نمی‌شوند."
+      en: "A trial company and a live company cannot be converted into each other."
+    since: "2026.12.0"
+    db: {message_prefix: [HK_TENANT_COMPANY_KIND]}
+
+  # ---------------------------------------------------------------- هویت و مجوز (سازوکار)
+  - code: core.auth.unauthenticated
+    status: 401
+    category: auth
+    retryable: false
+    title: {fa: "ورود لازم است", en: "Authentication required"}
+    detail:
+      fa: "هویت شما تأیید نشد. وارد شوید و دوباره تلاش کنید."
+      en: "Your identity could not be verified. Sign in and try again."
+    since: "2026.11.0"
+  - code: core.auth.forbidden
+    status: 403
+    category: forbidden
+    retryable: false
+    title: {fa: "دسترسی ندارید", en: "Forbidden"}
+    detail: {fa: "اجازهٔ انجام این کار را ندارید.", en: "You do not have permission to do this."}
+    params: {permission: string}
+    since: "2026.11.0"
+  - code: core.auth.mfa_step_up_required
+    status: 401
+    category: auth
+    retryable: false
+    title: {fa: "تأیید دوباره لازم است", en: "Fresh second factor required"}
+    detail:
+      fa: "برای این کار کد مرحلهٔ دوم را دوباره وارد کنید."
+      en: "Enter your second factor again to do this."
+    since: "2026.12.0"
+  - code: core.auth.csrf_failed
+    status: 403
+    category: forbidden
+    retryable: false
+    title: {fa: "این صفحه دیگر معتبر نیست", en: "Cross-site request rejected"}
+    detail:
+      fa: "صفحه را دوباره باز کنید و کار را تکرار کنید."
+      en: "Reload the page and try again."
+    since: "2026.12.0"
+
+  # ---------------------------------------------------------------- هم‌روندی و تکرار
+  - code: core.concurrency.stale
+    status: 412
+    category: conflict
+    retryable: false
+    title: {fa: "نسخهٔ شما قدیمی است", en: "Stale version"}
+    detail:
+      fa: "این منبع پس از خواندن شما تغییر کرده است. دوباره بخوانید و تغییر را تکرار کنید."
+      en: "The resource changed after you read it. Reload it and apply the change again."
+    since: "2026.11.0"
+  - code: core.concurrency.precondition_required
+    status: 428
+    category: validation
+    retryable: false
+    title: {fa: "صفحه تازه نیست", en: "Record version required"}
+    detail:
+      fa: "معلوم نیست کدام نسخه را دیده‌اید. صفحه را تازه کنید و دوباره ذخیره کنید."
+      en: "Send the If-Match header with the version you read."
+    since: "2026.12.0"
+  - code: core.concurrency.conflict
+    status: 409
+    category: conflict
+    retryable: true
+    title: {fa: "برخورد هم‌زمان", en: "Concurrent change"}
+    detail:
+      fa: "هم‌زمان کار دیگری روی همین داده انجام شد. دوباره تلاش کنید."
+      en: "Another operation changed the same data at the same time. Try again."
+    since: "2026.12.0"
+    db: {sqlstate: ["40001", "40P01"]}
+  - code: core.concurrency.locked
+    status: 409
+    category: conflict
+    retryable: true
+    title: {fa: "در حال استفاده است", en: "Resource is busy"}
+    detail:
+      fa: "کار دیگری روی همین داده در جریان است. چند ثانیه بعد دوباره تلاش کنید."
+      en: "Another operation is using the same data. Retry in a few seconds."
+    since: "2026.12.0"
+    db: {sqlstate: "55P03"}
+  - code: core.idempotency.key_required
+    status: 428
+    category: validation
+    retryable: false
+    title: {fa: "کلید تکرار لازم است", en: "Idempotency key required"}
+    detail:
+      fa: "شناسه‌ای که جلوی دو بار انجام شدن کار را می‌گیرد نرسید. صفحه را تازه کنید و دوباره تلاش کنید."
+      en: "Send the Idempotency-Key header so the operation is not done twice."
+    since: "2026.12.0"
+  - code: core.idempotency.key_invalid
+    status: 400
+    category: validation
+    retryable: false
+    title: {fa: "کلید تکرار نامعتبر است", en: "Invalid idempotency key"}
+    detail:
+      fa: "شناسه‌ای که جلوی دو بار انجام شدن کار را می‌گیرد درست نیست. صفحه را تازه کنید و دوباره تلاش کنید."
+      en: "The Idempotency-Key header is malformed."
+    since: "2026.12.0"
+  - code: core.idempotency.key_reused
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "کلید تکرار برای کار دیگری است", en: "Idempotency key reused"}
+    detail:
+      fa: "همین شناسهٔ کار پیش‌تر برای کار دیگری به کار رفته است. صفحه را تازه کنید و دوباره تلاش کنید."
+      en: "This Idempotency-Key was already used for a different request."
+    since: "2026.12.0"
+  - code: core.idempotency.in_progress
+    status: 409
+    category: conflict
+    retryable: true
+    title: {fa: "همین درخواست در حال انجام است", en: "Request in progress"}
+    detail:
+      fa: "همین کار پیش‌تر فرستاده شده و هنوز تمام نشده است. کمی بعد دوباره تلاش کنید."
+      en: "The same request is still running. Retry shortly."
+    since: "2026.12.0"
+  - code: core.rate_limit.exceeded
+    status: 429
+    category: rate_limit
+    retryable: true
+    title: {fa: "تعداد درخواست بیش از حد است", en: "Too many requests"}
+    detail:
+      fa: "در زمان کوتاه بیش از حد تلاش شده است. کمی بعد دوباره تلاش کنید."
+      en: "Too many attempts in a short time. Try again a little later."
+    since: "2026.11.0"
+
+  # ---------------------------------------------------------------- فهرست، صافی، کلاینت
+  - code: core.pagination.cursor_invalid
+    status: 400
+    category: validation
+    retryable: false
+    title: {fa: "نشانهٔ صفحه نامعتبر است", en: "Invalid cursor"}
+    detail: {fa: "فهرست را از صفحهٔ اول باز کنید.", en: "Open the list from its first page."}
+    since: "2026.12.0"
+  - code: core.pagination.cursor_mismatch
+    status: 400
+    category: validation
+    retryable: false
+    title: {fa: "نشانهٔ صفحه برای فهرست دیگری است", en: "Cursor does not match"}
+    detail:
+      fa: "پس از تغییر صافی یا ترتیب، فهرست را از صفحهٔ اول باز کنید."
+      en: "After changing the filter or sort, open the list from its first page."
+    since: "2026.12.0"
+  - code: core.filter.unsupported
+    status: 400
+    category: validation
+    retryable: false
+    title: {fa: "صافی یا ترتیب پشتیبانی نمی‌شود", en: "Unsupported filter or sort"}
+    detail:
+      fa: "این فهرست صافی یا ترتیب خواسته‌شده را ندارد."
+      en: "This list does not support the requested filter or sort."
+    params: {name: string}
+    since: "2026.12.0"
+  - code: core.client.upgrade_required
+    status: 426
+    category: validation
+    retryable: false
+    title: {fa: "برنامه را به‌روز کنید", en: "Update required"}
+    detail:
+      fa: "این نسخهٔ برنامه دیگر پشتیبانی نمی‌شود. نسخهٔ تازه را نصب کنید."
+      en: "This version of the app is no longer supported. Install the latest version."
+    params: {minimum_version: string}
+    since: "2026.12.0"
+
+  # ---------------------------------------------------------------- مستأجر و استقرار
+  - code: core.tenant.not_found
+    status: 404
+    category: not_found
+    retryable: false
+    title: {fa: "این نشانی پیدا نشد", en: "Workspace not found"}
+    detail:
+      fa: "کسب‌وکاری با این نشانی نیست. نشانی را بررسی کنید."
+      en: "There is no workspace at this address. Check the address."
+    since: "2026.12.0"
+  - code: core.tenant.provisioning
+    status: 503
+    category: unavailable
+    retryable: true
+    title: {fa: "کسب‌وکار در حال آماده‌سازی است", en: "Workspace is being prepared"}
+    detail:
+      fa: "چند دقیقهٔ دیگر دوباره تلاش کنید."
+      en: "Try again in a few minutes."
+    since: "2026.12.0"
+  - code: core.tenant.archived
+    status: 410
+    category: forbidden
+    retryable: false
+    title: {fa: "حساب بسته شده است", en: "Workspace is closed"}
+    detail:
+      fa: "این کسب‌وکار بسته و بایگانی شده است. برای بازیابی با پشتیبانی تماس بگیرید."
+      en: "This workspace is closed and archived. Contact support to restore it."
+    since: "2026.12.0"
+  - code: core.tenant.read_only
+    status: 423
+    category: forbidden
+    retryable: false
+    title: {fa: "حساب فقط خواندنی است", en: "Workspace is read-only"}
+    detail:
+      fa: "در این وضعیت فقط می‌توانید داده‌ها را ببینید و خروجی بگیرید. برای فعال شدن، اشتراک را بررسی کنید."
+      en: "You can only view and export data now. Check your subscription to enable changes."
+    params: {status: string}
+    since: "2026.12.0"
+    db: {sqlstate: "25006", message_prefix: [HK_TENANT_READ_ONLY]}
+  - code: core.setup.required
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "اول تنظیمات را کامل کنید", en: "Setup required"}
+    detail:
+      fa: "برای این کار اول باید چند تنظیم را کامل کنید."
+      en: "Complete a few settings first."
+    params: {setup_tasks: list}
+    since: "2026.12.0"
+  - code: core.deployment.not_applicable
+    status: 404
+    category: not_found
+    retryable: false
+    title: {fa: "در این نوع نصب وجود ندارد", en: "Not available in this deployment"}
+    detail:
+      fa: "این امکان برای نوع نصب شما نیست."
+      en: "This feature does not exist in your kind of deployment."
+    since: "2026.12.0"
+  - code: core.db.unavailable
+    status: 503
+    category: unavailable
+    retryable: true
+    title: {fa: "سرویس موقتاً در دسترس نیست", en: "Database unavailable"}
+    detail:
+      fa: "مشکل از سمت ماست، نه شما. کمی بعد دوباره تلاش کنید."
+      en: "The problem is on our side. Try again a little later."
+    params: {cell: string}
+    since: "2026.11.0"
+  - code: core.db.busy
+    status: 503
+    category: unavailable
+    retryable: true
+    title: {fa: "سرویس شلوغ است", en: "Service busy"}
+    detail: {fa: "چند ثانیه بعد دوباره تلاش کنید.", en: "Retry in a few seconds."}
+    since: "2026.12.0"
+  - code: core.service.not_ready
+    status: 503
+    category: unavailable
+    retryable: true
+    title: {fa: "سرویس آماده نیست", en: "Service not ready"}
+    detail:
+      fa: "سرویس هنوز آماده نیست. کمی بعد دوباره تلاش کنید."
+      en: "The service is not ready to accept requests; see params.checks."
+    params: {checks: object}
+    since: "2026.11.0"
+  - code: core.service.unavailable
+    status: 503
+    category: unavailable
+    retryable: true
+    title: {fa: "سرویس موقتاً در دسترس نیست", en: "Service unavailable"}
+    detail:
+      fa: "سرویس موقتاً پاسخ‌گو نیست. کمی بعد دوباره تلاش کنید."
+      en: "The service is temporarily unavailable. Retry later."
+    since: "2026.11.0"

@@ -1,18 +1,16 @@
 """middlewareهای kernel (۰۱ §۵-۵، ترتیب ۱).
 
-فاز ۰ فقط `RequestContextMiddleware` را دارد: پذیرش `X-Request-Id` معتبر یا ساخت UUIDv7، bind کردن contextvarهای
-structlog و reset آن‌ها در `finally`، و بازگرداندن همان شناسه در پاسخ. استثنای پیش‌بینی‌نشده همین‌جا (نه در
+`RequestContextMiddleware`: پذیرش `X-Request-Id` معتبر یا ساخت UUIDv7، و trace id از `traceparent` معتبر (W3C Trace
+Context) یا ساختن آن؛ bind کردن هر دو در contextvarهای structlog و reset آن‌ها در `finally` (INV-TEN-08)، و بازگرداندن
+شناسهٔ درخواست در پاسخ. trace id در لاگ و در `trace_id` هر problem می‌آید. استثنای پیش‌بینی‌نشده همین‌جا (نه در
 `ServerErrorMiddleware` بیرونی Starlette) به problem+json `core.internal.unexpected` تبدیل می‌شود تا پاسخ ۵۰۰ هم
-شناسهٔ درخواست را داشته باشد و هرگز stack trace نداشته باشد (INV-API-04). middlewareهای ۲ تا ۷ (حد بدنه، محدودیت نرخ،
-احراز هویت، TenantResolution، سازگاری کلاینت) در فاز ۱ می‌آیند.
+شناسهٔ درخواست را داشته باشد و هرگز stack trace نداشته باشد (INV-API-04).
 """
 
 from __future__ import annotations
 
-import os
 import re
-import time
-import uuid
+import secrets
 
 import structlog
 from starlette.datastructures import MutableHeaders
@@ -20,25 +18,22 @@ from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from hesabketab.kernel.http.errors import ErrorCode
-from hesabketab.kernel.http.problem import problem_response
+from hesabketab.kernel.http.problem import MAX_LOGGED_PATH, problem_response
+from hesabketab.kernel.ids import uuid7
 
-__all__ = ["REQUEST_ID_HEADER", "RequestContextMiddleware", "uuid7"]
+__all__ = ["REQUEST_ID_HEADER", "RequestContextMiddleware"]
 
 REQUEST_ID_HEADER = "x-request-id"
 log = structlog.get_logger("hesabketab.http")
 _VALID_REQUEST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$")
+# نسخهٔ 00 دقیقاً چهار بخش دارد؛ نسخهٔ بعدی می‌تواند بخش بیشتر داشته باشد و ff نسخه نیست. شناسهٔ تمام‌صفر نامعتبر است
+_TRACEPARENT = re.compile(
+    r"(?!ff)(?!00-.{52}-.)[0-9a-f]{2}-(?!0{32})([0-9a-f]{32})-(?!0{16})[0-9a-f]{16}-[0-9a-f]{2}(?:-.*)?"
+)
 
 
-def uuid7() -> uuid.UUID:
-    """UUIDv7 (RFC 9562): ۴۸ بیت میلی‌ثانیهٔ یونیکس + بیت‌های تصادفی."""
-    millis = time.time_ns() // 1_000_000
-    rand = int.from_bytes(os.urandom(10), "big")
-    value = (millis & ((1 << 48) - 1)) << 80
-    value |= 0x7 << 76  # version
-    value |= ((rand >> 62) & 0xFFF) << 64  # rand_a (۱۲ بیت)
-    value |= 0b10 << 62  # variant
-    value |= rand & ((1 << 62) - 1)  # rand_b (۶۲ بیت)
-    return uuid.UUID(int=value)
+def _header(scope: Scope, name: bytes) -> str:
+    return next((value.decode("latin-1") for key, value in scope.get("headers", []) if key == name), "")
 
 
 class RequestContextMiddleware:
@@ -49,13 +44,11 @@ class RequestContextMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        incoming = ""
-        for name, value in scope.get("headers", []):
-            if name == b"x-request-id":
-                incoming = value.decode("latin-1")
-                break
+        incoming = _header(scope, b"x-request-id")
         request_id = incoming if _VALID_REQUEST_ID.fullmatch(incoming) else str(uuid7())
-        scope.setdefault("state", {})["hk_request_id"] = request_id
+        trace = _TRACEPARENT.fullmatch(_header(scope, b"traceparent"))
+        trace_id = trace[1] if trace else secrets.token_hex(16)
+        scope.setdefault("state", {}).update(hk_request_id=request_id, hk_trace_id=trace_id)
 
         started = False
 
@@ -66,11 +59,11 @@ class RequestContextMiddleware:
                 MutableHeaders(scope=message)[REQUEST_ID_HEADER] = request_id
             await send(message)
 
-        with structlog.contextvars.bound_contextvars(request_id=request_id):
+        with structlog.contextvars.bound_contextvars(request_id=request_id, trace_id=trace_id):
             try:
                 await self.app(scope, receive, send_with_id)
             except Exception as exc:
-                log.error("unhandled_exception", exc_info=exc, path=scope.get("path"))
+                log.error("unhandled_exception", exc_info=exc, path=scope.get("path", "")[:MAX_LOGGED_PATH])
                 if started:  # بدنه نیمه‌کاره فرستاده شده؛ فقط اتصال بسته می‌شود
                     raise
                 response = problem_response(Request(scope), ErrorCode.INTERNAL_UNEXPECTED)

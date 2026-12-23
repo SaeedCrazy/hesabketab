@@ -1,7 +1,7 @@
 # حساب‌کتاب — خط لولهٔ PR روی Forgejo Actions با runnerهای خودمیزبان بی‌اینترنت (۰۱ §۵-۱۶؛ ADR 0008)
 #
 # runner: برچسب «hk-linux» = ایمیج hk/ci-runner از Harbor (uv، Python 3.13، Node 24، pnpm، psql 18، gitleaks،
-# actionlint، osv-scanner، cosign؛ همه از خزانهٔ ابزار با sha256 قفل). شبکه فقط به میرورها باز است (NetworkPolicy)؛
+# actionlint، osv-scanner، cosign، squawk-cli؛ همه از خزانهٔ ابزار با sha256 قفل). شبکه فقط به میرورها باز است (NetworkPolicy)؛
 # نشانی میرورها از متغیرهای سازمان در Forgejo می‌آید (docs/runbooks/supply-chain-mirrors.md):
 #   HK_HARBOR        harbor.<ops-domain>              (ایمیج‌ها؛ پروژهٔ upstream فقط‌خواندنی، پرشده از ایستگاه واردات با همان digest)
 #   HK_DEVPI_URL     https://devpi.<ops-domain>/hk/prod/+simple/  (UV_DEFAULT_INDEX؛ نام قدیمی UV_INDEX_URL)

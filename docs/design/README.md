@@ -155,8 +155,8 @@ pg_ctlcluster 18 hk start                                                 # اگ
 PREFIX=hk_it bash docs/design/sql/run_all.sh                    # همهٔ گام‌ها: زنجیرهٔ مستقل هر بخش، پایگاه یکپارچه + lint + آزمون 99، ترتیب دوم، idempotency
 PREFIX=hk_it bash docs/design/sql/run_all.sh core ledger        # فقط چند بخش (core ledger masterdata commerce treasury_pos compliance migration platform assistant)
 PREFIX=hk_it bash docs/design/sql/run_all.sh integrated order2  # فقط پایگاه یکپارچه و ترتیب دوم (idempotency همراه integrated اجرا می‌شود)
-PREFIX=hk_mut bash docs/design/sql/run_all.sh mutation          # جهش نگهبان core، treasury_pos و commerce (کار جدای CI؛ هرگز جزء اجرای بی‌آرگومان نیست)
-PREFIX=hk_mut bash docs/design/sql/run_all.sh mutation:ledger   # جهش نگهبان یک بخش دیگر
+PREFIX=hk_mut bash docs/design/sql/run_all.sh mutation          # جهش نگهبان core، ledger، treasury_pos و commerce (کار جدای CI؛ هرگز جزء اجرای بی‌آرگومان نیست)
+PREFIX=hk_mut bash docs/design/sql/run_all.sh mutation:compliance   # جهش نگهبان یک بخش دیگر
 KEEP_DBS=1 PREFIX=hk_dbg bash docs/design/sql/run_all.sh assistant   # نگه داشتن پایگاه‌ها برای اشکال‌زدایی
 INTEGRATED_TESTS=1 PREFIX=hk_it bash docs/design/sql/run_all.sh      # آزمون هر بخش روی کپی پایگاه یکپارچه هم
 ```
@@ -174,7 +174,7 @@ psql -X -v hk_dev_ok=1 -d hk_dev -f docs/design/sql/dev_roles.sql          # ف�
 psql -X -q -v ON_ERROR_STOP=1 -d hk_dev -f docs/design/sql/tests/99_integration_test.sql
 ```
 
-**آخرین اجرا** (`PREFIX=gr`، بررسی یکپارچگی پایانی دور چهارم و فاز ۰، ۲ دی ۱۴۰۵): **PASS=78، FAIL=0، SKIP=0**.
+**آخرین اجرا** (دروازهٔ موج ۰ فاز ۱، ۲ دی ۱۴۰۵): **PASS=78، FAIL=0، SKIP=0**.
 
 | گروه گام | گام‌ها | نتیجه |
 |---|---|---|
@@ -184,7 +184,7 @@ psql -X -q -v ON_ERROR_STOP=1 -d hk_dev -f docs/design/sql/tests/99_integration_
 | idempotency (اعمال دوباره روی پایگاه یکپارچه) | 00 تا 80، 99، `security_lint` | همه PASS |
 | ترتیب دوم (`00,10,25,20,…,99`) | همهٔ فایل‌ها و `security_lint` | همه PASS |
 
-آخرین اجرای جهش نگهبان (`PREFIX=grm`، ۲ دی ۱۴۰۵): core ۱۸۸ از ۱۹۶ جهش کشته (۸ بازماندهٔ مستند در `MUT_ALLOW`)، treasury_pos ۲۲۰ از ۲۲۰، commerce ۲۶۹ از ۲۶۹ (بی `MUT_ALLOW`).
+آخرین اجرای جهش نگهبان (دروازهٔ موج ۰ فاز ۱، ۲ دی ۱۴۰۵؛ با محل‌های `RAISE EXCEPTION`): core ۱۹۵ از ۲۰۳ جهش کشته (۸ بازماندهٔ مستند در `MUT_ALLOW`)، ledger ۱۸۹ از ۱۸۹، treasury_pos ۲۲۰ از ۲۲۰، commerce ۲۷۰ از ۲۷۰ (بی `MUT_ALLOW`).
 
 ## قواعد یکپارچه‌سازی به اختصار
 
@@ -389,7 +389,7 @@ psql -X -q -v ON_ERROR_STOP=1 -d hk_dev -f docs/design/sql/tests/99_integration_
 - **دو سخت‌سازی اختیاری آزمون 99** به تعویق افتاد: جریان سرتاسری مستأجر فقط‌خواندنی، و پر کردن `source_number_issued_id` در درج‌های `tax.invoice` جریان C. سدهای پایگاه داده‌ای آن‌ها را 40 T40، 10 T30 و 99 C4 می‌پوشانند.
 - **ردیف‌های قدیمی «باز» در [`change-requests.md`](change-requests.md)** (مثلاً 03:C-L01 شکل PK، 09:CR-PLT-14 جهش CHECK، 09:CR-PLT-16 آزمون برابری، R-STDDATA، سرویس‌های import پایتون 08:CR-MG11..13) کار مرحلهٔ پیاده‌سازی‌اند و در این دور دوباره راستی‌آزمایی نشدند. ویراستار نهایی هفت ردیف را که در فایل‌ها انجام شده بود بست (07:CR-CMP-02، 10:C-AS-06، 06:CR-T07، 10:C-AS-12، 08:CR-MG22، 09:CR-PLT-09، 10:C-AS-08). 01:C-11، C-12 و C-14 با فاز ۰ بسته شدند.
 - **یافته‌های «نیمه‌رفع»:** RV-ARCH-03، RV-ARCH-07، RV-ARCH-24، RV-X2-09 (بخش پایگاه داده انجام شده، بخش لایهٔ برنامه با پیاده‌سازی)، RV-X1-21 (در v1 فقط پیشنهاد سفارش خرید و پیامک یادآوری)، RV-X1-23. RV-X3-11 (کالای امانی) با تصمیم مالک D4-3 در دور چهارم بسته شد (۰۵ §۵-۱۸).
-- **پوشش جهش:** اجرای پیش‌فرض core، treasury_pos و commerce؛ بخش‌های دیگر با `mutation:<بخش>`؛ جهش CHECK هنوز نیست.
+- **پوشش جهش:** اجرای پیش‌فرض core، ledger، treasury_pos و commerce؛ بخش‌های دیگر با `mutation:<بخش>`؛ جهش CHECK هنوز نیست.
 - **بازبینی امنیتی دونفرهٔ ردیف `core.impersonation.start`:** صاحب محصول ورود پشتیبانی به مستأجر `read_only`/`suspended` را تأیید کرد (D4-2) و قیدهایش (فقط‌خواندنی، ممیزی و اعلان مالکان هم‌تراکنش، بی خروجی داده، هرگز `exporting`) در پایگاه داده اجرا و آزموده شده است ([۰۲ §۱۱](02-core-platform.md#۱۱-وابستگیها-و-تصمیمهای-باز)). بازبینی دونفرهٔ این ردیف فهرست مجاز، طبق قاعدهٔ همهٔ ردیف‌ها، گام فرایندی هنگام پیاده‌سازی مسیر در فاز ۱ است و تأیید مالک جای آن را نمی‌گیرد.
 - **لایهٔ برنامه:** فقط اسکلت فاز ۰ هست: برنامهٔ خالی پایتون (`backend/`)، پوستهٔ وب و صندوق (`frontend/`) و CI. سرویس‌ها، APIها و صفحه‌های کسب‌وکار هنوز نوشته نشده‌اند. فاز ۰ هنوز بسته نیست: CI، میرورها و امضای ایمیج روی سرور واقعی اجرا نشده‌اند و منتظر سرور و دامنه از صاحب محصول‌اند ([نقشهٔ راه، فاز ۰](11-roadmap.md#فاز-۰--پایههای-مهندسی-l)). منطق کسب‌وکار فعلاً فقط در لایهٔ پایگاه داده اجرا و آزموده شده است. ترتیب ساخت در [نقشهٔ راه](11-roadmap.md) است.
 - **v1.1 و بعد:** پرتال نمایندگان، مد ثبت `per_shift` صندوق، `TspAdapter`، استعلام صیاد و شبا، واکنش خریدار، پورتال کارمند، اتصال دستگاه حضور و غیاب، امانت‌گیرِ حق‌العمل‌کارِ ما، اعلان خودکار صورت‌حساب تسویه به امانت‌گذار و قرارداد امانی ارزی؛ v2: سرور لبه، KDS و منوی QR، سلول دوم و اختصاصی، On-prem ویندوز و بسته‌های صنفی تولید، پخش و پیمانکاری ([نقشهٔ راه](11-roadmap.md)).

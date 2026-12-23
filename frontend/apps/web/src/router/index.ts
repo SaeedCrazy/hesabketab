@@ -25,7 +25,7 @@ export const routes: RouteRecordRaw[] = [
     path: '/:pathMatch(.*)*',
     name: 'not-found',
     component: () => import('../modules/errors/NotFoundPage.vue'),
-    meta: { public: true, layout: 'blank', titleKey: 'errors.notFound.title' },
+    meta: { public: true, layout: 'blank', titleKey: 'shell.notFound.title' },
   },
 ]
 

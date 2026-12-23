@@ -6,5 +6,5 @@ const rootDir = import.meta.dirname
 
 export default hkConfig({
   rootDir,
-  localeGlob: `${rootDir}/packages/i18n/src/locales/*.json`,
+  localeGlob: `${rootDir}/packages/i18n/src/locales/*/*.json`,
 })

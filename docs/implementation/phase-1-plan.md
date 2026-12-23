@@ -109,6 +109,14 @@ class UnitOfWork:
 - Denied and failed audit entries go into their own short transaction after the rollback.
 - Only `kernel/db/uow.py` may call `set_config`. Module GUCs (`hk.redenomination`, ...) go through
   `uow.set_registered_guc(name, value)`, which checks `ModuleSpec.gucs`.
+- Built in S01 beyond the shape above, and needed by S02 and S03 (ADR 0010 §2):
+  - `uow.on_complete(fn)`: the one completion step of the transaction. For a route it runs before the audit rows (idempotency row); for `WriteScope.job`
+    and `WriteScope.delivery` it runs after them, because an inactive tenant accepts writes only while the job is `running`.
+  - `uow.request_wake()`: `pg_notify('hk_wake')` for an enqueued job. `record_event` does it by itself.
+  - `WriteScope.job(job_id, lock_token)`, `.delivery(event_id, subscriber, worker_id)`, `.route(name)`, `.desired_state()`.
+  - `record_audit(AuditEntry(outcome="denied" | "failed"))` goes to its own transaction when the main one rolls back; attempts that will be retried write no row.
+  - `kernel/db/retry.py::run_with_retry(attempt, retry_safe=...)` is the only retry loop. S02 wraps the whole route in it, S03 the whole job.
+  - A database error must be caught inside `uow.savepoint()`. One that is swallowed outside it makes the commit fail with `RuntimeError`.
 
 ### 1.4 SQLAlchemy and SQL functions
 
@@ -130,8 +138,8 @@ NUMBER_NEXT = DbFn("core.number_next", {"p_series_id": Uuid(), "p_period_key": T
                                         "p_doc_type": Text(), "p_doc_id": Uuid()}, NumberRow)
 ```
 
-  Calls use named notation (`p_series_id => :p_series_id`). `tests/integration/test_db_fn_registry.py` (S01) compares every
-  registered function with `pg_proc` (argument names, types, result columns).
+  Calls use named notation (`p_series_id => :p_series_id`). `call_one` and `call_many` are the same call with an exact result type; prefer them.
+  `tests/integration/test_db_fn_registry.py` (S01) compares every registered function with `pg_proc` (argument names, types, result columns).
 - Never rely on a `current_date` default inside SQL. `ledger.mapping_gaps(p_on date DEFAULT current_date)` **[verified]** uses the
   server time zone. Python always passes the date.
 - Bulk insert of voucher lines: one `INSERT ... SELECT unnest(...)` up to 2,000 lines, `COPY` above it. Always one statement, because
@@ -151,11 +159,14 @@ NUMBER_NEXT = DbFn("core.number_next", {"p_series_id": Uuid(), "p_period_key": T
 
 ### 1.6 DTO, money, dates
 
-- DTO: `class Dto(BaseModel): model_config = ConfigDict(frozen=True, extra="forbid")`. Unknown request fields are rejected.
+- DTO: `class Dto(BaseModel): model_config = ConfigDict(frozen=True, extra="forbid")`. Unknown request fields are rejected. Every collection field of a request body
+  needs `Field(max_length=...)`; `tests/unit/arch/test_dto_bounds.py` refuses a route without it.
+- A name or title in a request has `min_length=1` after `fa_normalize_text` in its DTO: the database checks only some of them, and for example
+  `core.company.code`, `name` and `legal_name` (S08) accept an empty string **[verified]**.
 - Money in JSON is a string, pattern `^-?\d{1,20}(\.\d{1,4})?$`. Rial has minor unit 0 **[verified in `ref.currency`]**, so rial amounts are
   integer strings; a fraction on a rial amount is rejected by `Money.parse(value, currency)` with the field pointer. Output drops
   trailing zeros (`"1500000"`, never `"1500000.0000"`). Quantity and rate are strings too. A JSON number is rejected.
-- Python uses `Decimal` only. `float` in `kernel/money`, `ledger`, `rules` is banned by a ruff rule plus an AST test.
+- Python uses `Decimal` only. `float` in `kernel/money`, `ledger`, `rules` is banned by an AST test (`tests/unit/arch/test_no_float.py`); ruff cannot ban a built-in name.
 - API amounts are always in the currency of the field, never in toman. `IRT` exists only as `input_amount_unit` of imports and as a
   display setting (`core.amount_display_unit`).
 - Dates in JSON are Gregorian ISO (`2026-03-21`); timestamps are UTC with `Z`. Jalali appears only at the edge: web inputs and
@@ -234,6 +245,8 @@ async def void_journal(journal_id: UUID, body: VoidIn, uow: Uow, svc: Annotated[
   new guards, a mutation; not a new Alembic revision.
 - S01 makes all SQL fixes known today in one commit (section 2, S01). After that, SQL edits are exceptions: a small separate commit, `run_all.sh`
   green, and only one slice of a wave may touch SQL (named in the slice).
+- Mutation gates: `core`, `ledger`, `treasury_pos`, `commerce` (`MUT_SECTIONS`). A new raise site of files 10 and 20 needs a test that names its code and message, or the job
+  turns red. `compliance` (S07) still runs as a report; a slice that changes its raise sites runs `run_all.sh mutation:compliance` and lists the survivors.
 
 ### 1.14 Shared files
 
@@ -286,7 +299,8 @@ invariant has an application-level test next to the existing SQL-suite test; no 
 **Publishes** (besides 1.3 and 1.4)
 
 ```python
-# kernel/ports.py: registered by the composition root (registry.py), default raises core.internal.port_missing
+# kernel/ports.py: the composition root (registry.py) binds what a module names in ModuleSpec.provides
+# ("fiscal_year_lookup", "entitlement_gate", "dimension_label_provider", "authorizer"); an unbound port raises core.internal.port_missing
 class FiscalYearLookup(Protocol):                     # implemented by ledger (S09), used by core numbering (S05)
     async def for_date(self, uow: UnitOfWork, company_id: UUID, d: date) -> FiscalYearRef | None: ...
 class DimensionLabelProvider(Protocol):               # implemented by parties in Phase 2, used by ledger (S10)
@@ -307,13 +321,13 @@ def canonical_json(obj: Any) -> str: ...                            # audit deta
 # kernel/modules.py: ModuleSpec v2 fields
 role_template_grants, settings, event_subscriptions, export_tables, export_hooks, control_totals, custom_field_entities, retention, erasure,
 notification_categories, notification_templates, field_guards, approval_subject_types, job_kinds, on_tenant_provisioned, on_company_created,
-onboarding_steps, import_hook, posting_tables, gucs, readiness_checks
+onboarding_steps, import_hook, posting_tables, gucs, readiness_checks, print_models, provides
 ```
 
 **SQL batch** (one commit, with tests; the design files have these gaps **[verified]**)
 1. SQL 20: seed `core.role_template_permission` for the ledger. Today only 10, 25, 30, 40, 50, 60 and 80 do it, so in a new tenant nobody except the owner
-   can open the ledger. Proposed grants: `accountant` = all ledger permissions except `coa.setup, fiscal.manage, period.reopen, period.lock, period.unlock,
-   journal.finalize, year.close, year.reopen, year.lock, mapping.manage, opening.import, eledger.export`; `admin` = all; `auditor` = the `.read` permissions + `report.read`,
+   can open the ledger. Grants: `accountant` = all ledger permissions except `coa.setup, account.manage, dimension.manage, fiscal.manage, period.reopen, period.lock,
+   period.unlock, journal.finalize, year.close, year.reopen, year.lock, mapping.manage, opening.import, eledger.export` (the default of question 3 in 4.3: an accountant changes no settings); `admin` = all; `auditor` = the `.read` permissions + `report.read`,
    `report.export`, `integrity.verify`; `support_readonly` = the `.read` permissions + `report.read`; `integration` = the ones with `allow_service_account = true` except `opening.import`.
 2. SQL 10: `core.sync_system_roles(p_tenant uuid DEFAULT NULL) RETURNS integer`, EXECUTE for `hk_migrator` only, sets `app.system_role_sync` locally and makes
    `role_permission` of system roles equal to the templates. Today only `core.provision_tenant` does this, at creation time.
@@ -326,7 +340,7 @@ onboarding_steps, import_hook, posting_tables, gucs, readiness_checks
 **Edge cases**: nested `unit_of_work` in the same task raises; exception inside `savepoint` drops buffered events and audit of that savepoint; cancellation of
 the request task rolls back and returns the connection clean; PgBouncer transaction mode (no `SET`, no named prepared statements across transactions beyond
 what ADR 0001 allows); error raised by COMMIT; leap years 1399, 1403, 1408 and Esfand 30; year boundaries in both directions 1300 to 1500; Tehran has no daylight saving since
-1401 but older timestamps do; Arabic Yeh and Kaf, half-space, Persian and Arabic digits; amounts at 20 digits.
+1402 (the last summer time ended on 1401-06-30) but older timestamps do; Arabic Yeh and Kaf, half-space, Persian and Arabic digits; amounts at 20 digits.
 
 **Acceptance**: `uv run pytest backend/tests/unit/kernel backend/tests/property backend/tests/integration/kernel -q`; kernel branch coverage ≥ 85 % without a database;
 `docs/design/sql/run_all.sh` green; `hk codegen all --check` clean.
@@ -362,7 +376,9 @@ def etag(row_version: int) -> str: ...;  IfMatch = Annotated[int, Depends(...)]
 
 **Edge cases**: two identical requests at the same time (second gets 409 `in_progress` with `Retry-After: 2`, later the replay); same key with another body → 422; key reused by another
 user is independent; client disconnects after COMMIT, retry replays; response bigger than the stored limit; rate limiter without Valkey fails closed only for `auth.*`; body limit for chunked
-encoding without a length; forged `X-Forwarded-For` (trusted proxy list); cursor used with another filter → 400; unknown Host → 404.
+encoding without a length; forged `X-Forwarded-For` (trusted proxy list); cursor used with another filter → 400; unknown Host → 404;
+a body with a JSON float or with deep nesting: `kernel/canonical.py::jcs` raises `TypeError` and `RecursionError` there, and a non-JSON body raises in the parser, so the idempotency layer must turn all three into a 4xx before it hashes (parse with
+`parse_float=Decimal`, bound the depth).
 
 **Acceptance**: `uv run pytest backend/tests/unit/http backend/tests/integration/http backend/tests/property/http backend/tests/contract -q`; `hk openapi export --check`; `hk lint routes`;
 `pnpm -C frontend --filter @hk/api-client test`.
@@ -479,7 +495,10 @@ series with the same pattern; platform cap lowered below a stored tenant value; 
 
 **Scope**: effective permissions, scopes, field masking, step-up, roles and assignments, SoD rules, approval policies, requests and decisions, system role sync, real `Authorizer`.
 
-**Owns**: areas `authz` and `approvals` of core; `cli/roles.py` (`hk tenant sync-roles`, called after `hk migrate`); the one-line switch from deny-all to the real `Authorizer` in `registry.py`. In this wave the only slice that may touch SQL 10.
+**Owns**: areas `authz` and `approvals` of core; `cli/roles.py` (`hk tenant sync-roles`; `hk migrate` already runs the same sync after an upgrade); the switch from deny-all to the real `Authorizer`, which is one line in `core/_spec/authz.py`
+(`provides={"authorizer": ...}`), not in `registry.py`. In this wave the only slice that may touch SQL 10.
+`core.sync_system_roles` changes `role_permission` without an audit row and without an event **[verified]**, while doc 02 §5.3 wants every role change audited and visible to the permission cache. S06 closes this: for each tenant the sync really
+changed, one audit row and the event `core.authz.changed`, in the same transaction and also for `read_only` tenants, plus a test with a warm permission cache.
 
 **Publishes**
 
@@ -582,6 +601,7 @@ hk hkx export --tenant <slug> --out f.hkx | hk hkx import f.hkx --check | hk hkx
 
 **Edge cases**: older or equal state version ignored; same version with other content refused; wrong key, wrong tenant, altered body; provisioning command delivered twice; crash after module 2 of 5; reserved slug; owner mobile already belongs to a user; limit reduced below current use;
 a transaction that started before the tenant became `exporting` (drain waits for it); a stale routing cache cannot write (25006 → 423); consent revoked during an open support session; support session on a `read_only` tenant works read-only, on `exporting` never (D4-2); support cannot export;
+the audit row of a support read in a `read_only` or `suspended` tenant (the write fence refuses it today, so the request fails; see 4.2);
 `.hkx` with one changed row, missing file, wrong count, other tenant's row; import where `app_user.id` exists; import into a newer schema refuses with a clear message.
 
 **Acceptance**: `uv run pytest backend/tests -q -k "tenancy or support or export or retention"`; script `backend/tests/integration/core/test_tenancy_bootstrap_e2e.py` runs the CLI from an empty database to a login by the owner; round trip `.hkx` gives equal control totals and an intact audit chain;
@@ -593,7 +613,7 @@ the support-access switch is off by default and a test proves that the internal 
 
 **Owns**: area `master` of ledger, split in `accounts, dimensions, mapping, calendar, rates` files; `backend/tests/*/ledger/test_{accounts,dimensions,mapping,calendar,rates}*.py`; `backend/tests/support/ledger.py`; in this wave the only slice that may touch SQL 20.
 
-**Publishes**: `AccountService`, `DimensionService`, `MappingService`, `FiscalCalendarService`, `FiscalYearQuery` (registered as `FiscalYearLookup`), `PeriodCloseHook`, all with the signatures of doc 03 §5-3; `FxRateService` = `set_rate` and `convert` of the documented `FxService` (`revalue` moves to S11);
+**Publishes**: `AccountService`, `DimensionService`, `MappingService`, `FiscalCalendarService`, `FiscalYearQuery` (bound to the port `FiscalYearLookup` through `ModuleSpec.provides`), `PeriodCloseHook`, all with the signatures of doc 03 §5-3; `FxRateService` = `set_rate` and `convert` of the documented `FxService` (`revalue` moves to S11);
 `CompanyConfigService.get/update`; hooks `on_tenant_provisioned` (`ledger.provision_tenant`) and `on_company_created` (template, first Jalali year, series `ledger.journal`).
 
 **Endpoints** (`/ledger/...`): `coa-templates*`, `companies/{id}/coa/*`, `companies/{id}/accounts`, `accounts/{id}*`, `dimension-types*`, `dimension-values/{id}*`, `companies/{id}/fiscal-years`, `fiscal-years/{id}` (GET, PATCH), `fiscal-years/for-date`, `fiscal-periods/{id}/status`,
@@ -603,7 +623,7 @@ the support-access switch is off by default and a test proves that the internal 
 
 **Proves**: INV-LED-14, 15, 16, 17, 18, 20, 36, 37, 39, 46, 47, 50.
 
-**Edge cases**: `ir.general` has 136 accounts and 96 posting keys **[verified]**, the count test reads the catalogue, not a constant; Jalali year of 366 days (1403, 1408) and Esfand 30; first year shorter than 12 months; closing period 2 before period 1; reopening a period that is fully finalized; module lock waits for a running posting;
+**Edge cases**: `ir.general` has 136 accounts and rules for all 95 posting keys **[counted at the wave-0 gate]**, the count test reads the catalogue, not a constant; Jalali year of 366 days (1403, 1408) and Esfand 30; first year shorter than 12 months; closing period 2 before period 1; reopening a period that is fully finalized; module lock waits for a running posting;
 two rules with the same rank → ambiguity error, independent of insert order; ending a rule without a successor while the module is active; merging A into B after B into C; merge into itself; moving an account with postings; deactivating the target of a mapping; extension applied twice; rate missing or older than `max_staleness_days`;
 `mapping_gaps` always with the Tehran date.
 
@@ -973,8 +993,8 @@ The SQL suite already proves most of these in the database. The slice below adds
 | 14 | SSE at `/events/stream` (01) and `/core/notifications/stream` (02) | `/events/stream?topics=notification` | S03, S07 |
 | 15 | Upload chunked (01) or streamed (02, resumable is v2) | streamed in Phase 1; `/uploads` comes with the first big file (Phase 7) | S07 |
 | 16 | `core.export.hook_missing` is a 500 but its name lacks `internal` (R-ERR) | `core.internal.export_hook_missing` | S08 |
-| 17 | Doc 03 says `ir.general` has 128 accounts and 86 keys. The SQL has 136 accounts and 96 keys **[verified]** | correct the text; tests count from the database | coordinator, S09 |
-| 18 | INV-RUL-03 names `approved_at`, but `rules.package` has no such column **[verified]**; the CHECK uses `authored_by` and `approved_by[]` | correct the text of doc 07 | coordinator |
+| 17 | Doc 03 says `ir.general` has 128 accounts and 86 keys. The SQL has 136 accounts and 95 keys **[counted at the wave-0 gate; an earlier version of this row said 96]** | text corrected at the wave-0 gate; tests count from the database | coordinator (done), S09 |
+| 18 | INV-RUL-03 names `approved_at`, but `rules.package` has no such column **[verified]**; the CHECK uses `authored_by` and `approved_by[]` | text of doc 07 corrected at the wave-0 gate | coordinator (done) |
 | 19 | `RuleEvaluator` is sync in doc 07, but reads the database | async, with `preload` and sync table view | S07 |
 | 20 | Golden calculators listed in doc 07 have none for `ir.formats` and `ir.general`, while every package needs at least one golden test **[verified trigger]** | `rules.lookup` (S07) and `ledger.eledger_format` (S12); the SQL check is only a name pattern, so no SQL change | S07, S12 |
 | 21 | `kernel/db/migrate.py` puts `rules.golden.rerun` in Phase 5, but the activation trigger ties the golden run to `app_version`, so every upgrade needs it | add it in S07 | S07 |
@@ -983,7 +1003,7 @@ The SQL suite already proves most of these in the database. The slice below adds
 | 24 | Test and bench paths of doc 03 differ from the repository | repository layout (1.11) | all |
 | 25 | Doc 01 has one `errors.yaml` per module; two slices would edit it at once | one file per area | S01 |
 | 26 | Statutory books as PDF in doc 03 E2E; the print engine is not in Phase 1's exit criteria | print view and Excel now, PDF with the print engine in Phase 3 | S12 |
-| 27 | Roadmap puts every v1 row of 02 §10 in Phase 1 | explicit deferral list 2.1; confirm it in the roadmap | coordinator |
+| 27 | Roadmap puts every v1 row of 02 §10 in Phase 1 | explicit deferral list 2.1, added to the roadmap at the wave-0 gate, both in Phase 1 and in the phases that receive the rows | coordinator (done) |
 | 28 | Compose for development has no worker, scheduler or object store | worker and scheduler in S03; local file store, no extra service | S03 |
 | 29 | ADR 0008 postponed CI jobs to Phase 1 without naming an owner | assigned in 3.1; `images` stays blocked | S01, S02, S03, S13 |
 | 30 | `hkctl` appears in Phase 1 texts but is a Phase 11 program | `hk` commands | S08 |
@@ -995,6 +1015,9 @@ The SQL suite already proves most of these in the database. The slice below adds
 
 - `docs/design/README.md` (line 393) makes a security review by two people a process step when the route `core.impersonation.start` is implemented in Phase 1, and says the owner's approval (D4-2) does not replace it. Agents cannot stand in for the two people.
   S08 therefore merges the code with `HK_SUPPORT_ACCESS_ENABLED=false` by default: the internal route is not even registered. If the coordinator wants the review before the merge, this one commit of S08 waits on its own branch; nothing else depends on it.
+- The same two people also decide one row of the write-fence allowlist. In a `read_only` or `suspended` tenant the fence refuses the separate audit row of a support read and of a denied operation **[verified]**. Since S01 a support read
+  that cannot be audited fails instead of answering, and the log line names tenant, user and staff, so nothing is silent; but D4-2 (help for a suspended tenant) works only once the row is allowed. Every new row of `deploy/ci/read-only-allowlist.toml`
+  needs the two-person review by its own header. S08 prepares the row (executor `route`, name `core.audit.append`, writes only `core.audit_log`) together with the support route, behind the same switch, for one review.
 - Doc 01 asks the same review for every new or changed `SECURITY DEFINER` function. The plan adds none: `core.sync_system_roles` is a plain function run by `hk_migrator`, which has BYPASSRLS **[verified]**. A slice that believes it needs a definer function stops and asks.
 
 ### 4.3 Questions only the product owner can decide

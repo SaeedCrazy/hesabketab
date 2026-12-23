@@ -1,0 +1,23 @@
+{
+  "shell": {
+    "nav": {
+      "sections": {
+        "daily": "Every day",
+        "accounting": "Accounting"
+      },
+      "home": "Dashboard",
+      "journal": "Journal"
+    },
+    "user": {
+      "role": "Finance manager",
+      "logout": "Sign out"
+    },
+    "company": "Sample company",
+    "fiscalYear": "Fiscal year {year}",
+    "notFound": {
+      "title": "Page not found",
+      "text": "The address you opened does not exist or has moved.",
+      "home": "Back to dashboard"
+    }
+  }
+}

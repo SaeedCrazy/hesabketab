@@ -1,0 +1,113 @@
+# کاتالوگ خطای تأیید (R-ERR، ۰۱ §۵-۲۲-۲). فقط‌افزودنی؛ hk lint errors قواعد را می‌سنجد.
+module: core
+errors:
+  - code: core.approval.not_found
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "درخواست تأیید پیدا نشد", en: "Approval not found"}
+    detail:
+      fa: "برای این سند درخواست تأییدی نیست."
+      en: "There is no approval request for this document."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_APPROVAL_NOT_FOUND]
+  - code: core.approval.required
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "تأیید لازم است", en: "Approval required"}
+    detail:
+      fa: "این کار اول باید تأیید شود."
+      en: "This action must be approved first."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_APPROVAL_REQUIRED]
+  - code: core.approval.closed
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "درخواست بسته شده است", en: "Approval is closed"}
+    detail:
+      fa: "دربارهٔ این درخواست پیش‌تر تصمیم گرفته شده است."
+      en: "This request has already been decided."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_APPROVAL_CLOSED]
+  - code: core.approval.expired
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "مهلت تأیید گذشته است", en: "Approval expired"}
+    detail:
+      fa: "درخواست تازه بسازید."
+      en: "Create a new request."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_APPROVAL_EXPIRED]
+  - code: core.approval.wrong_step
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "نوبت این مرحله نیست", en: "Wrong step"}
+    detail:
+      fa: "درخواست در مرحلهٔ دیگری است. صفحه را تازه کنید."
+      en: "The request is at another step. Refresh the page."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_APPROVAL_WRONG_STEP]
+  - code: core.approval.not_eligible
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "تأییدکنندهٔ این مرحله نیستید", en: "Not an approver"}
+    detail:
+      fa: "این مرحله را شخص یا نقش دیگری تأیید می‌کند."
+      en: "Another person or role approves this step."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_APPROVAL_NOT_ELIGIBLE]
+  - code: core.approval.duplicate_approver
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "پیش‌تر نظر داده‌اید", en: "Already decided by you"}
+    detail:
+      fa: "هر نفر دربارهٔ هر درخواست یک بار تصمیم می‌گیرد."
+      en: "Each person decides once per request."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_APPROVAL_DUPLICATE_APPROVER]
+  - code: core.approval.quorum_not_met
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "تأییدها کافی نیست", en: "Quorum not met"}
+    detail:
+      fa: "هنوز همهٔ مرحله‌ها تأیید کافی ندارند."
+      en: "Not every step has enough approvals yet."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_APPROVAL_QUORUM]
+  - code: core.approval.policy_mismatch
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "سیاست تأیید نمی‌خواند", en: "Policy does not match"}
+    detail:
+      fa: "سیاست تأیید فعال نیست یا این سند را پوشش نمی‌دهد."
+      en: "The approval policy is inactive or does not cover this document."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_APPROVAL_POLICY_MISMATCH]
+  - code: core.approval.invalid
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "تغییر درخواست تأیید مجاز نیست", en: "Invalid approval change"}
+    detail:
+      fa: "این تغییر با ترتیب مرحله‌های تأیید نمی‌خواند."
+      en: "This change does not follow the approval steps."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_APPROVAL_INVALID]

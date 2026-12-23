@@ -1996,6 +1996,29 @@ BEGIN
 END $$;
 ROLLBACK;
 
+-- T30.9ب: زنجیرهٔ ممیزی مستأجر دیگر. RLS سر زنجیره آن را می‌بندد؛ و اگر policy تازه‌ای درج و خواندن را به مالک definer باز کند،
+-- مهر ممیزی باز هم خودش می‌ایستد (لایهٔ دوم؛ core.audit_seal)
+BEGIN;
+SET LOCAL ROLE hk_app;
+DO $$
+BEGIN
+  PERFORM set_config('app.tenant_id', '0a000000-0000-7000-8000-000000000001', true);
+  PERFORM public.expect_error('T30 no audit row in the chain of another tenant',
+    $q$INSERT INTO core.audit_log (tenant_id, actor_kind, action, resource_type) VALUES ('0b000000-0000-7000-8000-000000000001', 'system', 'core.t30.probe', 'core.tenant')$q$,
+    'new row violates row-level security policy for table "audit_chain_head"');
+END $$;
+RESET ROLE;
+CREATE POLICY t30_probe_insert ON core.audit_chain_head FOR INSERT TO hk_audit_writer WITH CHECK (true);
+CREATE POLICY t30_probe_select ON core.audit_chain_head FOR SELECT TO hk_audit_writer USING (true);
+SET LOCAL ROLE hk_app;
+DO $$
+BEGIN
+  PERFORM public.expect_error('T30 the audit seal refuses another tenant even if a policy leaks its chain head',
+    $q$INSERT INTO core.audit_log (tenant_id, actor_kind, action, resource_type) VALUES ('0b000000-0000-7000-8000-000000000001', 'system', 'core.t30.probe', 'core.tenant')$q$,
+    'HK_AUDIT_TENANT_CONTEXT: audit row tenant');
+END $$;
+ROLLBACK;
+
 -- T30.10: سقف دورهٔ نگهداری کلاس (RV-AST-22)
 BEGIN;
 INSERT INTO core.retention_class (code, basis, default_period, rules_param_key, min_period, max_period, action, description_key)
@@ -2030,6 +2053,12 @@ SELECT public.assert_true(count(*) = 0, 'T17 fa-norm-v1 vectors (SQL)')
     OR core.fa_search_key(v->>'input')      IS DISTINCT FROM v->>'search' \gset
 SELECT public.assert_true(jsonb_array_length((:'fa_vectors')::jsonb -> 'vectors') >= 15, 'T17 vectors loaded') \gset
 SELECT public.assert_true(core.fa_search_key(core.fa_search_key('ي ك ۱')) = core.fa_search_key('ي ك ۱'), 'T17 idempotent') \gset
+-- INV-TXT-02: متنی که برنامه نرمال کرده از CHECK (x = core.fa_normalize_text(x)) رد نمی‌شود (اعراب پس از حذف کشیده، حرف لاتین ترکیبی)
+SELECT public.assert_true(count(*) = 0, 'T17 every vector output is already normalized (INV-TXT-02)')
+  FROM jsonb_array_elements((:'fa_vectors')::jsonb -> 'vectors') v
+ WHERE core.fa_normalize_text(v->>'text')   IS DISTINCT FROM v->>'text'
+    OR core.fa_normalize_ident(v->>'ident') IS DISTINCT FROM v->>'ident'
+    OR core.fa_search_key(v->>'search')     IS DISTINCT FROM v->>'search' \gset
 
 -- ---------- T18: جداسازی خواندن در همهٔ جدول‌های مستأجری (پس از ساخت داده در هر دو مستأجر) ----------
 DO $$
@@ -2486,5 +2515,84 @@ BEGIN
                                                       sig, 'plt-2026-1') = 'applied', 'T31 tenant active again');
 END $$;
 RESET ROLE;
+
+-- =====================================================================
+-- T32: همگام‌سازی نقش‌های سیستمی با قالب‌ها (core.sync_system_roles؛ hk migrate و hk tenant sync-roles)
+-- =====================================================================
+SELECT public.assert_true(has_function_privilege('hk_migrator', 'core.sync_system_roles(uuid)', 'EXECUTE')
+                          AND NOT has_function_privilege('hk_app', 'core.sync_system_roles(uuid)', 'EXECUTE')
+                          AND NOT has_function_privilege('hk_readonly', 'core.sync_system_roles(uuid)', 'EXECUTE')
+                          AND NOT has_function_privilege('hk_dispatcher', 'core.sync_system_roles(uuid)', 'EXECUTE'),
+                          'T32 only hk_migrator may sync system roles') \gset
+SELECT public.assert_true(NOT (SELECT prosecdef FROM pg_proc WHERE oid = 'core.sync_system_roles(uuid)'::regprocedure),
+                          'T32 the sync is not a definer function') \gset
+SET ROLE hk_app;
+SELECT public.expect_error('T32 hk_app cannot call the sync', 'SELECT core.sync_system_roles()', '42501') \gset
+RESET ROLE;
+
+BEGIN;
+SELECT set_config('app.tenant_id', '', true), set_config('app.user_id', '', true) \gset
+SELECT core.sync_system_roles() AS warmup \gset
+CREATE TEMP TABLE t32_before ON COMMIT DROP AS SELECT tenant_id, role_id, permission_code FROM core.role_permission;
+CREATE TEMP VIEW t32_expected AS
+  SELECT r.tenant_id, r.id AS role_id, tp.permission_code
+    FROM core.role r JOIN core.role_template_permission tp ON tp.template_code = r.template_code WHERE r.is_system;
+CREATE TEMP VIEW t32_actual AS
+  SELECT rp.tenant_id, rp.role_id, rp.permission_code
+    FROM core.role_permission rp JOIN core.role r ON r.tenant_id = rp.tenant_id AND r.id = rp.role_id WHERE r.is_system;
+DO $$
+DECLARE t_e uuid := '0e000000-0000-7000-8000-000000000001'; n_e integer; n_all integer; v_custom bigint; v_rows integer; o core.role;
+BEGIN
+  PERFORM public.assert_true((SELECT count(*) FROM core.role WHERE tenant_id = t_e AND template_code = 'accountant' AND is_system) = 1
+                             AND (SELECT count(DISTINCT tenant_id) FROM core.role WHERE is_system) >= 2,
+                             'T32 fixture: tenant E and at least one more tenant have system roles');
+  PERFORM public.assert_true(core.sync_system_roles() = 0, 'T32 a second run changes nothing');
+  -- نسخهٔ تازه: یک مجوز به هر دو قالب افزوده و یک مجوز از member برداشته می‌شود
+  INSERT INTO core.permission (code, module, description_key, introduced_in) VALUES ('core.t32.probe', 'core', 'perm.core.t32.probe', '1.1');
+  INSERT INTO core.role_template_permission (template_code, permission_code)
+  SELECT code, 'core.t32.probe' FROM core.role_template WHERE code IN ('accountant', 'member');
+  DELETE FROM core.role_template_permission WHERE template_code = 'member' AND permission_code = 'core.support.ticket.create';
+  -- مستأجر دیگری هم عقب است: یک مجوز کم و یک مجوز اضافه (تا محدودشدن به p_tenant در هر دو جهت دیده شود)
+  SELECT * INTO o FROM core.role WHERE is_system AND tenant_id <> t_e ORDER BY tenant_id, code LIMIT 1;
+  INSERT INTO core.role_template_permission (template_code, permission_code) VALUES (o.template_code, 'core.t32.probe') ON CONFLICT DO NOTHING;
+  PERFORM set_config('app.system_role_sync', 'on', true);
+  INSERT INTO core.role_permission (tenant_id, role_id, permission_code)
+  SELECT o.tenant_id, o.id, p.code FROM core.permission p
+   WHERE NOT EXISTS (SELECT 1 FROM core.role_template_permission tp WHERE tp.template_code = o.template_code AND tp.permission_code = p.code)
+   ORDER BY p.code LIMIT 1;
+  PERFORM set_config('app.system_role_sync', '', true);
+  DROP TABLE t32_before;
+  CREATE TEMP TABLE t32_before ON COMMIT DROP AS SELECT tenant_id, role_id, permission_code FROM core.role_permission;
+  SELECT count(*) INTO n_e FROM ((TABLE t32_expected EXCEPT TABLE t32_actual) UNION ALL (TABLE t32_actual EXCEPT TABLE t32_expected)) d
+   WHERE d.tenant_id = t_e;
+  SELECT count(*) INTO v_custom FROM core.role_permission rp JOIN core.role r ON r.id = rp.role_id WHERE NOT r.is_system;
+  PERFORM public.assert_true(n_e >= 3, 'T32 fixture: tenant E lacks grants and holds one stale grant');
+  v_rows := core.sync_system_roles(t_e);
+  PERFORM public.assert_true(v_rows = n_e, 'T32 one tenant: the result counts added and removed rows');
+  PERFORM public.assert_true(NOT EXISTS (SELECT 1 FROM ((TABLE t32_expected EXCEPT TABLE t32_actual) UNION ALL
+                                                        (TABLE t32_actual EXCEPT TABLE t32_expected)) d WHERE d.tenant_id = t_e),
+                             'T32 system roles of the tenant equal the templates');
+  PERFORM public.assert_true(NOT EXISTS (SELECT 1 FROM ((SELECT * FROM t32_before WHERE tenant_id <> t_e EXCEPT
+                                                         SELECT tenant_id, role_id, permission_code FROM core.role_permission) UNION ALL
+                                                        (SELECT tenant_id, role_id, permission_code FROM core.role_permission WHERE tenant_id <> t_e
+                                                         EXCEPT SELECT * FROM t32_before)) d),
+                             'T32 p_tenant limits the sync to that tenant');
+  SELECT count(*) INTO n_all FROM ((TABLE t32_expected EXCEPT TABLE t32_actual) UNION ALL (TABLE t32_actual EXCEPT TABLE t32_expected)) d;
+  PERFORM public.assert_true(n_all >= 2 AND core.sync_system_roles() = n_all, 'T32 all tenants: exact number of changes');
+  PERFORM public.assert_true(NOT EXISTS ((TABLE t32_expected EXCEPT TABLE t32_actual) UNION ALL (TABLE t32_actual EXCEPT TABLE t32_expected)),
+                             'T32 system roles of every tenant equal the templates');
+  PERFORM public.assert_true(v_custom > 0 AND v_custom = (SELECT count(*) FROM core.role_permission rp JOIN core.role r ON r.id = rp.role_id
+                                                           WHERE NOT r.is_system), 'T32 custom roles are untouched');
+  -- پنجرهٔ همگام‌سازی همان لحظه بسته می‌شود: ویرایش بعدی نقش سیستمی در همین تراکنش باز هم رد است
+  PERFORM public.expect_error('T32 the sync closes its own bypass',
+    format($q$DELETE FROM core.role_permission WHERE tenant_id = %L AND permission_code = 'core.t32.probe'$q$, t_e), 'HK_CORE_SYSTEM_ROLE_LOCKED');
+END $$;
+-- مستأجر فقط‌خواندنی هم ارتقا می‌گیرد (اجرا بی app.tenant_id؛ حصار نوشتن فقط زمینهٔ مستأجر را می‌بندد)
+SET LOCAL session_replication_role = replica;
+UPDATE core.tenant SET status = 'read_only' WHERE id = '0e000000-0000-7000-8000-000000000001';
+DELETE FROM core.role_template_permission WHERE permission_code = 'core.t32.probe' AND template_code = 'member';
+SET LOCAL session_replication_role = origin;
+SELECT public.assert_true(core.sync_system_roles('0e000000-0000-7000-8000-000000000001') = 1, 'T32 a read_only tenant is synced too') \gset
+ROLLBACK;
 
 \echo 'ALL 10_core TESTS PASSED'

@@ -54,8 +54,10 @@ pnpm audit --audit-level high    # کد خروج ۰: هیچ High/Critical (C-06�
   تازه‌تر را بشناسد؛ یافتهٔ تازه در build یعنی کاری که باید بررسی شود، نه خرابی داده (ADR 0005).
 - **فونت:** `pnpm --filter @hk/ui fonts:subset` پس از به‌روزرسانی `vazirmatn`، سپس `fonts:verify` (بازتولید
   بایت‌به‌بایت و `tnum`؛ ADR 0006) و commit هم‌زمان `src/fonts/*.woff2` و `fonts.lock.json`.
-- **بردار جلالی:** `uvx --from 'jdatetime==5.3.0' python scripts/gen_vectors.py > test/vectors/jalali_years_1300_1499.json`
-  در `packages/jalali` (همتای پایتونی D-30).
+- **بردارهای مشترک با پایتون** در `testdata/` ریشهٔ مخزن‌اند (جلالی، متن، پول). بردار جلالی را `uv run hk codegen jalali-vectors`
+  از `backend/` می‌سازد (D-30).
+- **پیام تازه:** در `packages/i18n/src/locales/{fa,en}/<module>.json` با تنها کلید ریشهٔ `<module>`. فایل ماژول تازه:
+  `uv run hk codegen i18n` از `backend/`. `errors.json` تولیدی است و دستی ویرایش نمی‌شود.
 - **برابری تصادفی با SQL** (در `packages/text`، روی خوشهٔ محلی؛ پایگاه موقت `p0f_textparity_<pid>` ساخته و حذف می‌شود):
 
   ```bash

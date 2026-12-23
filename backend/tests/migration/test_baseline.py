@@ -90,6 +90,29 @@ def test_data_plane_version_table_and_deployment_info(data_plane_db: tuple[str, 
         )
 
 
+@pytest.mark.parametrize(
+    ("plane", "table"), [(Plane.DATA, "ledger.coa_template_account"), (Plane.CONTROL, "platform.audit_chain_head")]
+)
+def test_only_a_fresh_install_is_analyzed(
+    plane: Plane, table: str, make_database: Callable[[str], tuple[str, str]]
+) -> None:
+    """نصب تازه آمار برنامه‌ریز دارد (ADR 0010 §۸) و ارتقای بعدی دوباره آن را حساب نمی‌کند."""
+
+    def analyzed_at() -> object:
+        # `last_analyze` را فقط ANALYZE دستی می‌نویسد، نه autovacuum
+        with psycopg.connect(dsn) as conn:
+            row = conn.execute("SELECT pg_stat_get_last_analyze_time(%s::regclass)", (table,)).fetchone()
+        assert row is not None
+        return row[0]
+
+    _, dsn = make_database("stats")
+    upgrade(plane, dsn, deployment="test")
+    first = analyzed_at()
+    assert first is not None
+    upgrade(plane, dsn, deployment="test")
+    assert analyzed_at() == first
+
+
 def test_upgrade_again_is_a_noop(data_plane_db: tuple[str, str]) -> None:
     _, dsn = data_plane_db
     with psycopg.connect(dsn) as conn:

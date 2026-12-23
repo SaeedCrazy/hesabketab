@@ -1,0 +1,36 @@
+# کاتالوگ خطای ممیزی (R-ERR، ۰۱ §۵-۲۲-۲). فقط‌افزودنی؛ hk lint errors قواعد را می‌سنجد.
+module: core
+errors:
+  - code: core.audit.checkpoint_mismatch
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "نقطهٔ وارسی با ممیزی نمی‌خواند", en: "Checkpoint mismatch"}
+    detail:
+      fa: "ردیف ممیزی با نقطهٔ وارسی یکی نیست. راستی‌آزمایی ممیزی را اجرا کنید."
+      en: "The audit row differs from the checkpoint. Run the audit verification."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_AUDIT_CHECKPOINT]
+  - code: core.audit.range_invalid
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "بازهٔ ممیزی نامعتبر است", en: "Invalid audit range"}
+    detail:
+      fa: "شمارهٔ آغاز باید ۱ یا بیشتر باشد."
+      en: "The first sequence number must be 1 or more."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_AUDIT_ARGS]
+  - code: core.internal.audit_chain
+    status: 500
+    category: internal
+    retryable: false
+    title: {fa: "زنجیرهٔ ممیزی به هم خورده است", en: "Audit chain error"}
+    detail:
+      fa: "برای حفظ درستی ممیزی، کاری ذخیره نشد. شناسهٔ درخواست را به پشتیبانی بدهید."
+      en: "Nothing was saved, to protect the audit chain. Quote the request id to support."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_AUDIT_HEAD]

@@ -1,0 +1,47 @@
+# کاتالوگ خطای کار پس‌زمینه، زمان‌بندی و صف رویداد (R-ERR، ۰۱ §۵-۲۲-۲). فقط‌افزودنی؛ hk lint errors قواعد را می‌سنجد.
+module: core
+errors:
+  - code: core.job.lease_lost
+    status: 409
+    category: conflict
+    retryable: true
+    title: {fa: "اجرای کار از دست رفت", en: "Job lease lost"}
+    detail:
+      fa: "کار را اجراکنندهٔ دیگری گرفته است؛ نتیجهٔ این اجرا ذخیره نشد."
+      en: "Another worker took over the job; the result of this run was not saved."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_JOB_LEASE_LOST]
+  - code: core.job.state_invalid
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "وضعیت کار اجازه نمی‌دهد", en: "Invalid job state"}
+    detail:
+      fa: "این تغییر در وضعیت فعلی کار مجاز نیست."
+      en: "This change is not allowed in the current state of the job."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_JOB_STATE]
+  - code: core.schedule.not_found
+    status: 404
+    category: not_found
+    retryable: false
+    title: {fa: "زمان‌بندی پیدا نشد", en: "Schedule not found"}
+    detail:
+      fa: "این زمان‌بندی وجود ندارد یا خاموش است."
+      en: "The schedule does not exist or is switched off."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_SCHEDULE_NOT_FOUND]
+  - code: core.internal.queue
+    status: 500
+    category: internal
+    retryable: false
+    title: {fa: "خطای داخلی صف", en: "Queue invariant violated"}
+    detail:
+      fa: "کاری ذخیره نشد. شناسهٔ درخواست را به پشتیبانی بدهید."
+      en: "Nothing was saved. Quote the request id to support."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_JOB_ARGS, "HK_OUTBOX_*", HK_SCHEDULE_FIRE_MISMATCH, HK_SCHEDULE_NEXT]

@@ -2,12 +2,14 @@
   "components": {
     "schemas": {
       "FieldError": {
+        "description": "خطای یک فیلد؛ `pointer` همان JSON Pointer (RFC 6901) در بدنهٔ درخواست است.\n\n`code` از کاتالوگ است. `detail` خالی هنگام ساخت پاسخ با متن همان کد به زبان کاربر پر می‌شود.",
         "properties": {
           "code": {
             "title": "Code",
             "type": "string"
           },
           "detail": {
+            "default": "",
             "title": "Detail",
             "type": "string"
           },
@@ -69,6 +71,17 @@
               }
             ],
             "title": "Errors"
+          },
+          "errors_truncated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Errors Truncated"
           },
           "instance": {
             "anyOf": [

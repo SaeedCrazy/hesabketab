@@ -24,14 +24,11 @@ CONFIG = backend_root() / ".importlinter"
 SRC = backend_root() / "src"
 
 
+@pytest.mark.inv("INV-ARCH-07")
 def test_specs_match_layers_and_importlinter() -> None:
     assert CONFIG.read_text(encoding="utf-8") == gen_importlinter.render(), (
-        "backend/.importlinter is stale: (cd backend && uv run python ../tools/arch/gen_importlinter.py --write)"
+        "backend/.importlinter is stale: (cd backend && uv run hk codegen importlinter)"
     )
-
-
-def test_generator_check_mode_agrees() -> None:
-    assert gen_importlinter.main(["--check"]) == 0
 
 
 def test_layer_order_follows_design_table() -> None:
@@ -64,6 +61,7 @@ def test_forbidden_contracts_cover_undeclared_lower_layer_edges() -> None:
     assert "tax" not in forbidden_of("treasury")
 
 
+@pytest.mark.inv("INV-ARCH-07")
 def test_lint_imports_passes_on_the_tree() -> None:
     configuration = importlib.import_module("importlinter.configuration")
     use_cases = importlib.import_module("importlinter.application.use_cases")

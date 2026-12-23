@@ -1,216 +1,146 @@
-"""کاتالوگ خطای kernel (فضای نام `core.`؛ R-ERR، ۰۱ §۵-۲۲-۲).
+"""کاتالوگ خطای زمان اجرا (R-ERR، ۰۱ §۵-۲۲-۲).
 
-در فاز ۱ این کاتالوگ به `kernel/errors.yaml` (`module: core`) منتقل و `ErrorCode` از آن تولید می‌شود (codegen و
-`hk lint errors`). فاز ۰ همان شکل خروجی تولیدشده را دستی نگه می‌دارد و فقط کدهایی را دارد که اسکلت صادر می‌کند. کاتالوگ
-فقط‌افزودنی است (INV-API-05): هیچ کدی حذف یا بازتعریف نمی‌شود.
+`ErrorCode` از `kernel/errors.yaml` و `<module>/api/errors/*.yaml` تولید می‌شود (`hk codegen errors`)؛ متن‌ها، وضعیت
+HTTP و نگاشت پیام‌های پایگاه داده همین‌جا از همان فایل‌ها خوانده می‌شوند. کاتالوگ نادرست یعنی فرایند بالا نمی‌آید. کاتالوگ
+فقط‌افزودنی است (INV-API-05).
 """
 
 from __future__ import annotations
 
-import re
-from collections.abc import Mapping
-from dataclasses import dataclass
-from enum import StrEnum
-from typing import Literal
+from collections.abc import Mapping, Sequence
+from datetime import date, datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+from uuid import UUID
 
-__all__ = ["CATALOG", "CODE_RE", "Category", "ErrorCode", "ErrorDef"]
+from pydantic import BaseModel, ConfigDict
 
-CODE_RE = re.compile(r"^[a-z]+(\.[a-z0-9_]+){2,3}$")
-
-Category = Literal[
-    "validation", "conflict", "not_found", "auth", "forbidden", "rule", "integration", "rate_limit", "unavailable",
-    "internal",
-]  # fmt: skip
-
-
-class ErrorCode(StrEnum):
-    INTERNAL_UNEXPECTED = "core.internal.unexpected"
-    RESOURCE_NOT_FOUND = "core.resource.not_found"
-    REQUEST_INVALID = "core.request.invalid"
-    REQUEST_METHOD_NOT_ALLOWED = "core.request.method_not_allowed"
-    REQUEST_TOO_LARGE = "core.request.too_large"
-    REQUEST_CONFLICT = "core.request.conflict"
-    REQUEST_UNSUPPORTED_MEDIA_TYPE = "core.request.unsupported_media_type"
-    AUTH_UNAUTHENTICATED = "core.auth.unauthenticated"
-    AUTH_FORBIDDEN = "core.auth.forbidden"
-    CONCURRENCY_STALE = "core.concurrency.stale"
-    RATE_LIMIT_EXCEEDED = "core.rate_limit.exceeded"
-    VALIDATION_FAILED = "core.validation.failed"
-    DB_UNAVAILABLE = "core.db.unavailable"
-    SERVICE_NOT_READY = "core.service.not_ready"
-    SERVICE_UNAVAILABLE = "core.service.unavailable"
-
-
-@dataclass(frozen=True, slots=True)
-class ErrorDef:
-    code: ErrorCode
-    status: int
-    category: Category
-    retryable: bool
-    title_fa: str
-    title_en: str
-    detail_fa: str
-    detail_en: str
-    since: str = "2026.11.0"
-
-    def title(self, lang: str) -> str:
-        return self.title_en if lang == "en" else self.title_fa
-
-    def detail(self, lang: str) -> str:
-        return self.detail_en if lang == "en" else self.detail_fa
-
-
-_DEFS: tuple[ErrorDef, ...] = (
-    ErrorDef(
-        code=ErrorCode.INTERNAL_UNEXPECTED,
-        status=500,
-        category="internal",
-        retryable=False,
-        title_fa="خطای پیش‌بینی‌نشده",
-        title_en="Unexpected error",
-        detail_fa="درخواست به‌خاطر خطای داخلی انجام نشد. شناسهٔ درخواست را به پشتیبانی بدهید.",
-        detail_en="The request failed because of an internal error. Quote the request id to support.",
-    ),
-    ErrorDef(
-        code=ErrorCode.RESOURCE_NOT_FOUND,
-        status=404,
-        category="not_found",
-        retryable=False,
-        title_fa="پیدا نشد",
-        title_en="Not found",
-        detail_fa="منبع خواسته‌شده وجود ندارد یا در دسترس شما نیست.",
-        detail_en="The requested resource does not exist or is not visible to you.",
-    ),
-    ErrorDef(
-        code=ErrorCode.REQUEST_INVALID,
-        status=400,
-        category="validation",
-        retryable=False,
-        title_fa="درخواست نامعتبر",
-        title_en="Invalid request",
-        detail_fa="شکل درخواست درست نیست.",
-        detail_en="The request is malformed.",
-    ),
-    ErrorDef(
-        code=ErrorCode.REQUEST_METHOD_NOT_ALLOWED,
-        status=405,
-        category="validation",
-        retryable=False,
-        title_fa="روش مجاز نیست",
-        title_en="Method not allowed",
-        detail_fa="این مسیر از روش HTTP درخواست پشتیبانی نمی‌کند.",
-        detail_en="This path does not support the request's HTTP method.",
-    ),
-    ErrorDef(
-        code=ErrorCode.REQUEST_TOO_LARGE,
-        status=413,
-        category="validation",
-        retryable=False,
-        title_fa="درخواست بیش از حد بزرگ است",
-        title_en="Request too large",
-        detail_fa="اندازهٔ بدنهٔ درخواست از سقف مجاز بیشتر است.",
-        detail_en="The request body exceeds the allowed size.",
-    ),
-    ErrorDef(
-        code=ErrorCode.VALIDATION_FAILED,
-        status=422,
-        category="validation",
-        retryable=False,
-        title_fa="داده نامعتبر است",
-        title_en="Validation failed",
-        detail_fa="یک یا چند فیلد درخواست نامعتبر است؛ جزئیات در errors آمده است.",
-        detail_en="One or more request fields are invalid; see errors.",
-    ),
-    ErrorDef(
-        code=ErrorCode.DB_UNAVAILABLE,
-        status=503,
-        category="unavailable",
-        retryable=True,
-        title_fa="پایگاه داده در دسترس نیست",
-        title_en="Database unavailable",
-        detail_fa="اتصال به پایگاه داده برقرار نشد. کمی بعد با همان کلید idempotency دوباره تلاش کنید.",
-        detail_en="The database could not be reached. Retry later with the same idempotency key.",
-    ),
-    ErrorDef(
-        code=ErrorCode.SERVICE_NOT_READY,
-        status=503,
-        category="unavailable",
-        retryable=True,
-        title_fa="سرویس آماده نیست",
-        title_en="Service not ready",
-        detail_fa="سرویس هنوز آمادهٔ پذیرش درخواست نیست؛ وضعیت هر بررسی در params.checks آمده است.",
-        detail_en="The service is not ready to accept requests; see params.checks.",
-    ),
-    ErrorDef(
-        code=ErrorCode.AUTH_UNAUTHENTICATED,
-        status=401,
-        category="auth",
-        retryable=False,
-        title_fa="ورود لازم است",
-        title_en="Authentication required",
-        detail_fa="هویت شما تأیید نشد. وارد شوید و دوباره تلاش کنید.",
-        detail_en="Your identity could not be verified. Sign in and try again.",
-    ),
-    ErrorDef(
-        code=ErrorCode.AUTH_FORBIDDEN,
-        status=403,
-        category="forbidden",
-        retryable=False,
-        title_fa="دسترسی ندارید",
-        title_en="Forbidden",
-        detail_fa="اجازهٔ انجام این کار را ندارید.",
-        detail_en="You do not have permission to do this.",
-    ),
-    ErrorDef(
-        code=ErrorCode.REQUEST_CONFLICT,
-        status=409,
-        category="conflict",
-        retryable=False,
-        title_fa="تداخل با وضعیت فعلی",
-        title_en="Conflict",
-        detail_fa="درخواست با وضعیت فعلی منبع سازگار نیست.",
-        detail_en="The request conflicts with the current state of the resource.",
-    ),
-    ErrorDef(
-        code=ErrorCode.CONCURRENCY_STALE,
-        status=412,
-        category="conflict",
-        retryable=False,
-        title_fa="نسخهٔ شما قدیمی است",
-        title_en="Stale version",
-        detail_fa="این منبع پس از خواندن شما تغییر کرده است. دوباره بخوانید و تغییر را تکرار کنید.",
-        detail_en="The resource changed after you read it. Reload it and apply the change again.",
-    ),
-    ErrorDef(
-        code=ErrorCode.REQUEST_UNSUPPORTED_MEDIA_TYPE,
-        status=415,
-        category="validation",
-        retryable=False,
-        title_fa="نوع محتوا پشتیبانی نمی‌شود",
-        title_en="Unsupported media type",
-        detail_fa="سرآیند Content-Type این درخواست برای این مسیر پذیرفته نیست.",
-        detail_en="This path does not accept the request's Content-Type.",
-    ),
-    ErrorDef(
-        code=ErrorCode.RATE_LIMIT_EXCEEDED,
-        status=429,
-        category="rate_limit",
-        retryable=True,
-        title_fa="تعداد درخواست بیش از حد است",
-        title_en="Too many requests",
-        detail_fa="تعداد درخواست‌ها از سقف مجاز گذشت. پس از زمان Retry-After دوباره تلاش کنید.",
-        detail_en="Too many requests. Retry after the Retry-After interval.",
-    ),
-    ErrorDef(
-        code=ErrorCode.SERVICE_UNAVAILABLE,
-        status=503,
-        category="unavailable",
-        retryable=True,
-        title_fa="سرویس موقتاً در دسترس نیست",
-        title_en="Service unavailable",
-        detail_fa="سرویس موقتاً پاسخ‌گو نیست. کمی بعد دوباره تلاش کنید.",
-        detail_en="The service is temporarily unavailable. Retry later.",
-    ),
+from hesabketab.kernel.canonical import json_ready
+from hesabketab.kernel.http.error_catalog import (
+    CODE_RE,
+    PLACEHOLDER_RE,
+    Category,
+    ErrorCatalogError,
+    ErrorDef,
+    lint,
+    load_defs,
 )
+from hesabketab.kernel.http.error_codes import ErrorCode
+from hesabketab.kernel.text.digits import group_digits, to_persian_digits
 
-CATALOG: Mapping[ErrorCode, ErrorDef] = {d.code: d for d in _DEFS}
+__all__ = [
+    "ALIASES",
+    "CATALOG",
+    "CODE_RE",
+    "Category",
+    "ErrorCatalogError",
+    "ErrorCode",
+    "ErrorDef",
+    "FieldError",
+    "ProblemError",
+    "encode_params",
+    "render_detail",
+]
+
+_PYTHON_TYPES: Mapping[str, type | tuple[type, ...]] = {
+    "string": str,
+    "integer": int,
+    "boolean": bool,
+    "amount": Decimal,
+    "date": date,
+    "datetime": datetime,
+    "uuid": UUID,
+    "list": (list, tuple),
+    "object": Mapping,
+}
+
+
+def _load() -> tuple[dict[ErrorCode, ErrorDef], dict[str, ErrorCode]]:
+    defs = load_defs(Path(__file__).resolve().parents[2])
+    problems = lint(defs)
+    real = {d.code: d for d in defs if d.alias_of is None}
+    if set(real) != {c.value for c in ErrorCode}:
+        problems.append("ErrorCode is stale: run `hk codegen errors`")
+    if problems:
+        raise ErrorCatalogError("\n".join(problems))
+    aliases = {d.code: ErrorCode(d.alias_of) for d in defs if d.alias_of is not None}
+    return {ErrorCode(code): d for code, d in real.items()}, aliases
+
+
+CATALOG: Mapping[ErrorCode, ErrorDef]
+ALIASES: Mapping[str, ErrorCode]  # نام منسوخ → کد کنونی؛ هرگز صادر نمی‌شود
+CATALOG, ALIASES = _load()
+
+
+def _type_matches(value: object, kind: str) -> bool:
+    if kind == "integer" and isinstance(value, bool):
+        return False
+    if kind == "date" and isinstance(value, datetime):
+        return False
+    return isinstance(value, _PYTHON_TYPES[kind])
+
+
+def encode_params(code: ErrorCode, params: Mapping[str, Any]) -> dict[str, Any]:
+    """مقدارهای params به شکل JSON، پس از سنجش با نوع اعلام‌شده در کاتالوگ (مبلغ رشته است، نه عدد)."""
+    definition = CATALOG[code]
+    for name, value in params.items():
+        kind = definition.params.get(name)
+        if kind is None:
+            raise ValueError(f"{code.value}: parameter {name!r} is not declared in the catalogue")
+        if value is not None and not _type_matches(value, kind):
+            raise ValueError(f"{code.value}: parameter {name!r} must be {kind}, not {type(value).__name__}")
+    texts = definition.title_fa + definition.title_en + definition.detail_fa + definition.detail_en
+    missing = set(PLACEHOLDER_RE.findall(texts)) - {k for k, v in params.items() if v is not None}
+    if missing:
+        raise ValueError(f"{code.value}: missing parameters {sorted(missing)}")
+    return {k: json_ready(v) for k, v in params.items()}
+
+
+def render_detail(code: ErrorCode, lang: str, params: Mapping[str, Any]) -> str:
+    """متن `detail` با مقدار جاهای خالی؛ فارسی با رقم فارسی و جداکنندهٔ هزارگان."""
+    definition = CATALOG[code]
+
+    def value_of(name: str) -> str:
+        raw = params[name]
+        text = group_digits(raw) if definition.params[name] == "amount" else str(raw)
+        if lang == "en":
+            return text
+        return to_persian_digits(text.replace(",", "٬").replace(".", "٫") if text != str(raw) else text)
+
+    return PLACEHOLDER_RE.sub(lambda m: value_of(m[1]), definition.detail(lang))
+
+
+class FieldError(BaseModel):
+    """خطای یک فیلد؛ `pointer` همان JSON Pointer (RFC 6901) در بدنهٔ درخواست است.
+
+    `code` از کاتالوگ است. `detail` خالی هنگام ساخت پاسخ با متن همان کد به زبان کاربر پر می‌شود.
+    """
+
+    # پیش‌فرض خالی فقط برای سازنده است؛ در پاسخ همهٔ فیلدها هستند و قرارداد OpenAPI هم همین را می‌گوید
+    model_config = ConfigDict(frozen=True, json_schema_serialization_defaults_required=True)
+
+    pointer: str
+    code: str
+    detail: str = ""
+
+
+class ProblemError(Exception):
+    """خطای دامنه یا kernel که به problem+json تبدیل می‌شود.
+
+    تنها راه گزارش خطا به کلاینت است؛ دامنه و سرویس هرگز `HTTPException` نمی‌سازند.
+    """
+
+    def __init__(
+        self,
+        code: ErrorCode,
+        *,
+        params: Mapping[str, Any] | None = None,
+        errors: Sequence[FieldError] | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> None:
+        super().__init__(code.value)
+        self.code = code
+        self.params = encode_params(code, params or {})
+        self.errors = list(errors) if errors is not None else None
+        self.headers = dict(headers or {})

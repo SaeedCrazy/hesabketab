@@ -1,7 +1,7 @@
 # حساب‌کتاب — ruff (job «lint-py» در ۰۱ §۵-۱۶: ruff check و ruff format --check)
 target-version = "py313"
 line-length = 120
-src = ["src", "tests", "../tools/arch"]
+src = ["src", "tests", "../tools/arch", "../tools/codegen"]
 extend-exclude = ["openapi"]
 
 [lint]
@@ -41,17 +41,25 @@ ignore = [
 "migrations/versions/**" = ["N999"]
 "platform_migrations/versions/**" = ["N999"]
 "../tools/arch/**" = ["T20"]
+"src/hesabketab/kernel/time/clock.py" = ["TID251"]   # تنها جای خواندن ساعت سیستم
 
 [lint.flake8-tidy-imports]
 ban-relative-imports = "all"
 
 [lint.flake8-tidy-imports.banned-api]
-# هیچ SET سطح نشست؛ context فقط با set_config(…, true) در UnitOfWork (۰۱ D-05)
-"sqlalchemy.orm.Session.begin_nested".msg = "از uow.savepoint() استفاده کنید (۰۱ §۵-۵، RV-ARCH-15)"
+# این‌جا فقط نامی که import می‌شود دیده می‌شود، نه متد شیء: `session.begin_nested()` و `SET` نشستی را
+# tests/unit/arch/test_gucs.py رد می‌کند (۰۱ D-05، §۵-۵)
 "random".msg = "برای راز و توکن از secrets استفاده کنید"
+# زمان همیشه از Clock می‌آید (برنامهٔ فاز ۱ §۱.۶)؛ «امروز» یعنی business_date تهران
+"datetime.datetime.now".msg = "از kernel.time.Clock استفاده کنید (در آزمون: FrozenClock یا SystemClock)"
+"datetime.date.today".msg = "از kernel.time.business_date استفاده کنید"
+"jdatetime".msg = "تقویم جلالی فقط kernel.time است؛ jdatetime فقط شاهد آزمون است"
 
 [lint.isort]
-known-first-party = ["hesabketab", "gen_importlinter"]
+known-first-party = [
+  "hesabketab",
+  "codegen", "gen_errors", "gen_importlinter", "gen_module_api", "gen_openapi", "invariants",
+]
 
 [format]
 quote-style = "double"

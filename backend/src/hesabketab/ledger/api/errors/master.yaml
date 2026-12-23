@@ -1,0 +1,309 @@
+# کاتالوگ خطای کدینگ، بُعد، نگاشت، سال و دوره (R-ERR، ۰۱ §۵-۲۲-۲). فقط‌افزودنی؛ hk lint errors قواعد را می‌سنجد.
+module: ledger
+errors:
+  - code: ledger.account.not_postable
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "در این حساب ثبت نمی‌شود", en: "Account not postable"}
+    detail:
+      fa: "حساب گروه است، غیرفعال است یا برای شرکت دیگری است."
+      en: "The account is a group, inactive, or belongs to another company."
+    params: {account: string}
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_ACCOUNT_NOT_POSTABLE, HK_LEDGER_ACCOUNT_INACTIVE, HK_LEDGER_ACCOUNT_COMPANY]
+  - code: ledger.account.control_only
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "این حساب از زیرسیستم پر می‌شود", en: "Control account"}
+    detail:
+      fa: "در این حساب مستقیم سند نزنید؛ از بخش مربوط (فروش، خزانه و …) ثبت کنید."
+      en: "Do not post here directly; use the module that owns this account."
+    params: {account: string}
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_CONTROL_ACCOUNT, HK_LEDGER_SYSTEM_ONLY_ACCOUNT]
+  - code: ledger.account.currency_not_allowed
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "ارز این حساب نمی‌خواند", en: "Currency not allowed"}
+    detail:
+      fa: "این حساب این ارز را نمی‌پذیرد."
+      en: "The account does not accept this currency."
+    params: {account: string, currency: string}
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_ACCOUNT_CURRENCY]
+  - code: ledger.account.invalid_tree
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "جای حساب در کدینگ درست نیست", en: "Invalid position in the chart"}
+    detail:
+      fa: "کد، سطح یا نوع حساب با حساب بالادست نمی‌خواند."
+      en: "The code, level or type does not fit the parent account."
+    since: "2026.12.0"
+    db:
+      message_prefix:
+        - HK_LEDGER_ACCOUNT_CODE
+        - HK_LEDGER_ACCOUNT_DEPTH
+        - HK_LEDGER_ACCOUNT_LEVEL
+        - HK_LEDGER_ACCOUNT_TYPE_MISMATCH
+        - HK_LEDGER_PARENT_NOT_GROUP
+  - code: ledger.account.locked
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "این حساب تغییر نمی‌کند", en: "Account is locked"}
+    detail:
+      fa: "حسابی که سند یا زیرمجموعه دارد این تغییر را نمی‌پذیرد."
+      en: "An account with postings or children cannot be changed this way."
+    since: "2026.12.0"
+    db:
+      message_prefix:
+        - HK_LEDGER_ACCOUNT_IMMUTABLE
+        - HK_LEDGER_ACCOUNT_TYPE_LOCKED
+        - HK_LEDGER_ACCOUNT_HAS_POSTINGS
+        - HK_LEDGER_ACCOUNT_HAS_CHILDREN
+  - code: ledger.account.dimension_rule_invalid
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "قاعدهٔ بُعد این حساب درست نیست", en: "Invalid dimension rule"}
+    detail:
+      fa: "قاعدهٔ بُعد فقط روی حساب ثبتی است و هر جای بُعد یک نوع اجباری دارد."
+      en: "Dimension rules belong to posting accounts, with one required type per slot."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_RULE_ON_GROUP, HK_LEDGER_RULE_SLOT_CONFLICT]
+  - code: ledger.dimension.invalid
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "تفصیلی سطر درست نیست", en: "Invalid dimension"}
+    detail:
+      fa: "تفصیلی یا شعبهٔ سطر با قاعدهٔ حساب نمی‌خواند."
+      en: "The dimension or branch of the line breaks the rule of the account."
+    params: {slot: integer, rule: string, reason: string}
+    since: "2026.12.0"
+    db:
+      message_prefix: ["HK_LEDGER_DIM_*", "HK_LEDGER_BRANCH_*"]
+  - code: ledger.dimension.merge_chain
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "ادغام زنجیره‌ای مجاز نیست", en: "Merge chain"}
+    detail:
+      fa: "اول مقدارهایی را که در این مقدار ادغام شده‌اند به مقصد تازه ببرید."
+      en: "First move the values merged into this one to the new target."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_DIM_MERGE_CHAIN]
+  - code: ledger.mapping.missing
+    status: 422
+    category: rule
+    retryable: false
+    title: {fa: "نگاشت حساب پیدا نشد", en: "Account mapping missing"}
+    detail:
+      fa: "برای این کار حسابی تعیین نشده است. نگاشت حساب‌ها را کامل کنید."
+      en: "No account is set for this operation. Complete the account mapping."
+    params: {key: string, date: date}
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_MAPPING_MISSING]
+  - code: ledger.mapping.ambiguous
+    status: 422
+    category: rule
+    retryable: false
+    title: {fa: "نگاشت حساب مبهم است", en: "Ambiguous mapping"}
+    detail:
+      fa: "دو قاعده با یک اولویت برقرارند. اولویت یکی را عوض کنید."
+      en: "Two rules match with the same priority. Change one of the priorities."
+    params: {key: string}
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_MAPPING_AMBIGUOUS]
+  - code: ledger.mapping.setup_required
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "نگاشت لازم حذف نمی‌شود", en: "Mapping setup required"}
+    detail:
+      fa: "این تغییر یکی از حساب‌های لازم را بی‌نگاشت می‌گذارد. اول جایگزین تعیین کنید."
+      en: "This change leaves a required mapping empty. Set a replacement first."
+    params: {keys: list}
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_MAPPING_REQUIRED]
+  - code: ledger.mapping.account_type_mismatch
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "نوع حساب نگاشت درست نیست", en: "Wrong account type"}
+    detail:
+      fa: "نوع این حساب برای این کلید نگاشت پذیرفته نیست."
+      en: "The type of this account does not fit the mapping key."
+    params: {key: string}
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_MAPPING_ACCOUNT_TYPE]
+  - code: ledger.coa.template_not_applicable
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "قالب کدینگ به کار نرفت", en: "Chart template not applicable"}
+    detail:
+      fa: "قالب با کدینگ فعلی شرکت نمی‌خواند."
+      en: "The template does not fit the current chart of the company."
+    params: {reason: string}
+    since: "2026.12.0"
+    db:
+      message_prefix:
+        - HK_LEDGER_COA_NOT_EMPTY
+        - HK_LEDGER_TEMPLATE_NOT_FOUND
+        - HK_LEDGER_TEMPLATE_EXTENDS
+        - HK_LEDGER_TEMPLATE_PARENT
+        - HK_LEDGER_TEMPLATE_NOT_EXTENSION
+        - HK_LEDGER_TEMPLATE_BASE_MISMATCH
+        - HK_LEDGER_TEMPLATE_CONFLICT
+        - HK_LEDGER_TEMPLATE_EXTENSION_APPLIED
+        - HK_LEDGER_DIM_TYPE_MISSING
+  - code: ledger.coa.template_coverage
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "قالب کدینگ ناقص است", en: "Template has gaps"}
+    detail:
+      fa: "قالب برای بعضی کارها حساب پیش‌فرض ندارد."
+      en: "The template has no default account for some operations."
+    params: {keys: list}
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_TEMPLATE_COVERAGE]
+  - code: ledger.company.base_currency_locked
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "ارز پایه تغییر نمی‌کند", en: "Base currency is locked"}
+    detail:
+      fa: "شرکتی که سال مالی دارد ارز پایه را فقط با حذف صفر پول ملی عوض می‌کند."
+      en: "A company with fiscal years changes its base currency only through a redenomination."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_BASE_CURRENCY_LOCKED]
+  - code: ledger.fiscal_year.not_found_for_date
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "سال مالی برای این تاریخ نیست", en: "No fiscal year for the date"}
+    detail:
+      fa: "برای این تاریخ سال یا دورهٔ مالی تعریف کنید."
+      en: "Define a fiscal year or period for this date."
+    params: {date: date}
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_NO_FISCAL_YEAR, HK_LEDGER_NO_PERIOD]
+  - code: ledger.fiscal_year.state
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "وضعیت سال مالی اجازه نمی‌دهد", en: "Fiscal year state"}
+    detail:
+      fa: "سال مالی باز نیست یا نوبت این نوع سند نیست."
+      en: "The fiscal year is not open, or it is not the time for this kind of voucher."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_YEAR_NOT_OPEN, HK_LEDGER_CLOSING_STATE, HK_LEDGER_OPENING_STATE]
+  - code: ledger.fiscal_year.transition_not_allowed
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "تغییر سال مالی مجاز نیست", en: "Fiscal year change not allowed"}
+    detail:
+      fa: "شرط‌های این تغییر سال مالی کامل نیست."
+      en: "The conditions for this change of the fiscal year are not met."
+    params: {reason: string}
+    since: "2026.12.0"
+    db:
+      message_prefix: ["HK_LEDGER_FY_*"]
+  - code: ledger.fiscal_year.periods_invalid
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "دوره‌ها سال را کامل نمی‌پوشانند", en: "Periods do not cover the year"}
+    detail:
+      fa: "دوره‌ها باید پشت سر هم و بی فاصله از اول تا آخر سال باشند."
+      en: "The periods must cover the year from start to end without gaps."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_PERIOD_COVERAGE]
+  - code: ledger.fiscal_year.books_code_locked
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "کد پلمپ تغییر نمی‌کند", en: "Books code is locked"}
+    detail:
+      fa: "پس از ارسال دفاتر الکترونیکی، کد رهگیری پلمپ ثابت است."
+      en: "The books registration code is fixed after the e-ledger is submitted."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_BOOKS_CODE_LOCKED]
+  - code: ledger.period.closed
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "دوره بسته است", en: "Period is closed"}
+    detail:
+      fa: "در دورهٔ بسته سند ثبت نمی‌شود. تاریخ دیگری بگذارید یا دوره را باز کنید."
+      en: "No voucher can be posted in a closed period. Use another date or reopen the period."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_PERIOD_CLOSED]
+  - code: ledger.period.soft_closed
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "دوره نیمه‌بسته است", en: "Period is soft-closed"}
+    detail:
+      fa: "فقط کسی که اجازهٔ ثبت در دورهٔ نیمه‌بسته دارد می‌تواند سند بزند."
+      en: "Only a user with the soft-close permission can post in this period."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_PERIOD_SOFT_CLOSED]
+  - code: ledger.period.module_locked
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "دوره برای این بخش قفل است", en: "Period is locked for this module"}
+    detail:
+      fa: "ثبت این بخش در این دوره بسته شده است."
+      en: "Posting from this module is closed for the period."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_MODULE_LOCKED]
+  - code: ledger.period.finalized
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "این تاریخ قطعی شده است", en: "Date is finalized"}
+    detail:
+      fa: "اسناد تا این تاریخ دائم شده‌اند. سند اصلاحی با تاریخ بعد بزنید."
+      en: "Vouchers up to this date are permanent. Post a correction with a later date."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_FINALIZED_DATE]
+  - code: ledger.period.transition_not_allowed
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "تغییر دوره مجاز نیست", en: "Period change not allowed"}
+    detail:
+      fa: "شرط‌های بستن، بازکردن یا قفل این دوره کامل نیست."
+      en: "The conditions for closing, reopening or locking the period are not met."
+    params: {reason: string}
+    since: "2026.12.0"
+    db:
+      message_prefix: ["HK_LEDGER_PERIOD_*", HK_LEDGER_UNLOCK_APPROVAL]

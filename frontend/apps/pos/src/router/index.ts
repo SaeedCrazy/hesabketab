@@ -11,7 +11,7 @@ export function createPosRouter() {
         path: '/:pathMatch(.*)*',
         name: 'not-found',
         component: () => import('../modules/errors/NotFoundPage.vue'),
-        meta: { titleKey: 'errors.notFound.title' },
+        meta: { titleKey: 'shell.notFound.title' },
       },
     ],
   })

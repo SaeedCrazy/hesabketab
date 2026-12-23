@@ -1,0 +1,48 @@
+# کاتالوگ خطای افتتاحیه، بستن سال و دفاتر الکترونیکی (R-ERR، ۰۱ §۵-۲۲-۲). فقط‌افزودنی؛ hk lint errors قواعد را می‌سنجد.
+module: ledger
+errors:
+  - code: ledger.opening.clearing_not_zero
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "تراز افتتاحیه صفر نیست", en: "Opening does not balance"}
+    detail:
+      fa: "ماندهٔ حساب واسط افتتاحیه باید صفر شود."
+      en: "The balance of the opening clearing account must be zero."
+    params: {balance: amount}
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_OPENING_CLEARING]
+  - code: ledger.eledger_export.immutable
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "خروجی دفاتر تغییر نمی‌کند", en: "E-ledger export is immutable"}
+    detail:
+      fa: "خروجی ساخته‌شده ثابت است؛ خروجی تازه بسازید."
+      en: "A generated export is fixed; create a new one."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_EXPORT_IMMUTABLE]
+  - code: ledger.eledger_export.transition_not_allowed
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "تغییر وضعیت خروجی مجاز نیست", en: "Export state change not allowed"}
+    detail:
+      fa: "ترتیب مرحله‌های خروجی دفاتر رعایت نشده است."
+      en: "The steps of the e-ledger export are out of order."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_EXPORT_TRANSITION]
+  - code: ledger.eledger_export.rehearsal_company
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "شرکت آزمایشی دفتر قانونی ندارد", en: "Trial company"}
+    detail:
+      fa: "برای شرکت آزمایشی انتقال داده دفاتر الکترونیکی ساخته نمی‌شود."
+      en: "A trial migration company never produces statutory e-ledgers."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_EXPORT_REHEARSAL]

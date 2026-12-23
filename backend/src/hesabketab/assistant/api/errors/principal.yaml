@@ -1,0 +1,14 @@
+# کاتالوگ خطای اصل دستیار (R-ERR بند ۵: یک کد برای هر دو لایهٔ دفاع) (R-ERR، ۰۱ §۵-۲۲-۲). فقط‌افزودنی؛ hk lint errors قواعد را می‌سنجد.
+module: assistant
+errors:
+  - code: assistant.principal.write_forbidden
+    status: 403
+    category: forbidden
+    retryable: false
+    title: {fa: "دستیار ثبت قطعی نمی‌کند", en: "The assistant cannot post"}
+    detail:
+      fa: "دستیار فقط پیش‌نویس می‌سازد. سند را خودتان بررسی و ثبت کنید."
+      en: "The assistant only creates drafts. Review and post the document yourself."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_CORE_ACTOR_VIA]

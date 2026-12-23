@@ -33,7 +33,7 @@ from typing import Any
 
 import yaml
 
-REQUIRED_TOOLS = ("gitleaks", "actionlint", "cosign", "osv-scanner", "uv", "pnpm", "node")
+REQUIRED_TOOLS = ("gitleaks", "actionlint", "cosign", "osv-scanner", "squawk-cli", "uv", "pnpm", "node")
 RUNTIME_TOOLS = ("uv", "pnpm", "node")  # نسخه برابر [runtime]
 RUNNER_DOCKERFILE = "deploy/mirrors/forgejo-runner/Dockerfile"
 WORKFLOW_DIRS = (".forgejo/workflows", ".github/workflows")

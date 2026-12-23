@@ -5,10 +5,10 @@ sstid.
 ماژول (`SPEC`) و اسکلت زیربسته‌ها را دارد.
 """
 
-from hesabketab.kernel.modules import ModuleSpec, Role
+from hesabketab.kernel.modules import Role, compose_spec
 
-SPEC = ModuleSpec(
-    name="ref",
+SPEC = compose_spec(
+    __name__,
     schema="ref",
     layer=0,
     depends_on=frozenset(),

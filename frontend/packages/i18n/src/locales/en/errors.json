@@ -1,0 +1,954 @@
+{
+  "errors": {
+    "core": {
+      "approval": {
+        "closed": {
+          "title": "Approval is closed",
+          "detail": "This request has already been decided."
+        },
+        "duplicate_approver": {
+          "title": "Already decided by you",
+          "detail": "Each person decides once per request."
+        },
+        "expired": {
+          "title": "Approval expired",
+          "detail": "Create a new request."
+        },
+        "invalid": {
+          "title": "Invalid approval change",
+          "detail": "This change does not follow the approval steps."
+        },
+        "not_eligible": {
+          "title": "Not an approver",
+          "detail": "Another person or role approves this step."
+        },
+        "not_found": {
+          "title": "Approval not found",
+          "detail": "There is no approval request for this document."
+        },
+        "policy_mismatch": {
+          "title": "Policy does not match",
+          "detail": "The approval policy is inactive or does not cover this document."
+        },
+        "quorum_not_met": {
+          "title": "Quorum not met",
+          "detail": "Not every step has enough approvals yet."
+        },
+        "required": {
+          "title": "Approval required",
+          "detail": "This action must be approved first."
+        },
+        "wrong_step": {
+          "title": "Wrong step",
+          "detail": "The request is at another step. Refresh the page."
+        }
+      },
+      "attachment": {
+        "locked": {
+          "title": "Attachment is locked",
+          "detail": "An attachment of a final document cannot be removed."
+        },
+        "not_ready": {
+          "title": "Attachment is not ready",
+          "detail": "The upload or scan of the file is not finished."
+        }
+      },
+      "audit": {
+        "checkpoint_mismatch": {
+          "title": "Checkpoint mismatch",
+          "detail": "The audit row differs from the checkpoint. Run the audit verification."
+        },
+        "range_invalid": {
+          "title": "Invalid audit range",
+          "detail": "The first sequence number must be 1 or more."
+        }
+      },
+      "auth": {
+        "csrf_failed": {
+          "title": "Cross-site request rejected",
+          "detail": "Reload the page and try again."
+        },
+        "forbidden": {
+          "title": "Forbidden",
+          "detail": "You do not have permission to do this."
+        },
+        "invalid_credentials": {
+          "title": "Sign-in failed",
+          "detail": "The user name, password or code is not correct."
+        },
+        "mfa_step_up_required": {
+          "title": "Fresh second factor required",
+          "detail": "Enter your second factor again to do this."
+        },
+        "unauthenticated": {
+          "title": "Authentication required",
+          "detail": "Your identity could not be verified. Sign in and try again."
+        }
+      },
+      "client": {
+        "upgrade_required": {
+          "title": "Update required",
+          "detail": "This version of the app is no longer supported. Install the latest version."
+        }
+      },
+      "company": {
+        "kind_fixed": {
+          "title": "Company kind is fixed",
+          "detail": "A trial company and a live company cannot be converted into each other."
+        }
+      },
+      "concurrency": {
+        "conflict": {
+          "title": "Concurrent change",
+          "detail": "Another operation changed the same data at the same time. Try again."
+        },
+        "locked": {
+          "title": "Resource is busy",
+          "detail": "Another operation is using the same data. Retry in a few seconds."
+        },
+        "precondition_required": {
+          "title": "Record version required",
+          "detail": "Send the If-Match header with the version you read."
+        },
+        "stale": {
+          "title": "Stale version",
+          "detail": "The resource changed after you read it. Reload it and apply the change again."
+        }
+      },
+      "conflict": {
+        "duplicate": {
+          "title": "Already exists",
+          "detail": "A record with the same key exists or overlaps this one."
+        }
+      },
+      "custom_field": {
+        "definition_fixed": {
+          "title": "Field definition is fixed",
+          "detail": "The type and code of a field are fixed; options can only be deactivated."
+        },
+        "invalid_value": {
+          "title": "Custom field value not accepted",
+          "detail": "The value does not fit the type of the field."
+        },
+        "unknown": {
+          "title": "Unknown custom field",
+          "detail": "No such field is defined for this record type."
+        }
+      },
+      "data_request": {
+        "state_invalid": {
+          "title": "Invalid request state",
+          "detail": "The request is finished or in another state."
+        }
+      },
+      "db": {
+        "busy": {
+          "title": "Service busy",
+          "detail": "Retry in a few seconds."
+        },
+        "unavailable": {
+          "title": "Database unavailable",
+          "detail": "The problem is on our side. Try again a little later."
+        }
+      },
+      "deployment": {
+        "not_applicable": {
+          "title": "Not available in this deployment",
+          "detail": "This feature does not exist in your kind of deployment."
+        }
+      },
+      "device": {
+        "enrollment_expired": {
+          "title": "Enrollment code expired",
+          "detail": "Create a new enrollment code."
+        },
+        "inactive": {
+          "title": "Device is not active",
+          "detail": "The device is not active or belongs to another workspace."
+        }
+      },
+      "entitlement": {
+        "limit_reached": {
+          "title": "Plan limit reached",
+          "detail": "Upgrade the subscription plan to add more."
+        },
+        "module_disabled": {
+          "title": "Module not in your plan",
+          "detail": "Upgrade the subscription plan to use this module."
+        }
+      },
+      "export": {
+        "blocked": {
+          "title": "Export is blocked",
+          "detail": "Another operation (for example a data import) is committing. Try again when it is done."
+        },
+        "drain_timeout": {
+          "title": "Writers still active",
+          "detail": "Running work did not finish in time. Retry later."
+        }
+      },
+      "field": {
+        "write_denied": {
+          "title": "Field is protected",
+          "detail": "You are not allowed to change this field."
+        }
+      },
+      "filter": {
+        "unsupported": {
+          "title": "Unsupported filter or sort",
+          "detail": "This list does not support the requested filter or sort."
+        }
+      },
+      "idempotency": {
+        "in_progress": {
+          "title": "Request in progress",
+          "detail": "The same request is still running. Retry shortly."
+        },
+        "key_invalid": {
+          "title": "Invalid idempotency key",
+          "detail": "The Idempotency-Key header is malformed."
+        },
+        "key_required": {
+          "title": "Idempotency key required",
+          "detail": "Send the Idempotency-Key header so the operation is not done twice."
+        },
+        "key_reused": {
+          "title": "Idempotency key reused",
+          "detail": "This Idempotency-Key was already used for a different request."
+        }
+      },
+      "identity": {
+        "otp_invalid": {
+          "title": "Code not accepted",
+          "detail": "The code has expired or was already used. Request a new one."
+        },
+        "unverified": {
+          "title": "Not verified",
+          "detail": "Enter the verification code first."
+        },
+        "user_inactive": {
+          "title": "User is not active",
+          "detail": "This user account is not active."
+        }
+      },
+      "impersonation": {
+        "ended": {
+          "title": "Support session ended",
+          "detail": "The support session has ended or its consent was withdrawn."
+        },
+        "export_forbidden": {
+          "title": "No export in a support session",
+          "detail": "Support staff can help but cannot take data out."
+        },
+        "invalid": {
+          "title": "Support session rejected",
+          "detail": "The start time or state of the session is not valid."
+        },
+        "no_consent": {
+          "title": "Consent required",
+          "detail": "The workspace has not given an active consent for this session."
+        },
+        "tenant_status": {
+          "title": "Not allowed in this state",
+          "detail": "The state of the workspace does not allow this support session."
+        },
+        "too_long": {
+          "title": "Session too long",
+          "detail": "The session is longer than the consent allows."
+        }
+      },
+      "internal": {
+        "audit_chain": {
+          "title": "Audit chain error",
+          "detail": "Nothing was saved, to protect the audit chain. Quote the request id to support."
+        },
+        "desired_state": {
+          "title": "Desired state rejected",
+          "detail": "The desired-state document is not valid and was not applied. Quote the request id to support."
+        },
+        "export_hook_missing": {
+          "title": "Export hook missing",
+          "detail": "One of the modules has no export hook. Quote the request id to support."
+        },
+        "identity": {
+          "title": "Identity invariant violated",
+          "detail": "Nothing was saved. Quote the request id to support."
+        },
+        "invariant": {
+          "title": "Internal invariant violated",
+          "detail": "An internal rule was violated and nothing was saved. Quote the request id to support."
+        },
+        "port_missing": {
+          "title": "Component not wired",
+          "detail": "A component this operation needs is not registered in this build. Quote the request id to support."
+        },
+        "queue": {
+          "title": "Queue invariant violated",
+          "detail": "Nothing was saved. Quote the request id to support."
+        },
+        "system_only": {
+          "title": "System-only operation",
+          "detail": "Nothing was saved. Quote the request id to support."
+        },
+        "tenant_isolation": {
+          "title": "Tenant isolation error",
+          "detail": "The request was stopped to protect data isolation. Quote the request id to support."
+        },
+        "unexpected": {
+          "title": "Unexpected error",
+          "detail": "The request failed because of an internal error. Quote the request id to support."
+        }
+      },
+      "job": {
+        "lease_lost": {
+          "title": "Job lease lost",
+          "detail": "Another worker took over the job; the result of this run was not saved."
+        },
+        "state_invalid": {
+          "title": "Invalid job state",
+          "detail": "This change is not allowed in the current state of the job."
+        }
+      },
+      "legal_hold": {
+        "fixed": {
+          "title": "Legal hold is fixed",
+          "detail": "A hold starts now and can only be released once."
+        }
+      },
+      "member": {
+        "inviter_not_member": {
+          "title": "Not a member",
+          "detail": "Only an active member can send an invitation."
+        },
+        "last_owner": {
+          "title": "Last owner",
+          "detail": "A workspace needs at least one active owner. Name another owner first."
+        },
+        "not_invitee": {
+          "title": "Not your invitation",
+          "detail": "This invitation is for another user."
+        },
+        "not_self": {
+          "title": "Only the user",
+          "detail": "Only the user can make this change."
+        },
+        "owner_grant_forbidden": {
+          "title": "Owners only",
+          "detail": "Only an active owner can make another member an owner."
+        }
+      },
+      "notification": {
+        "category_mandatory": {
+          "title": "Mandatory category",
+          "detail": "Security and support notifications are always on."
+        },
+        "template_fixed": {
+          "title": "Template is fixed",
+          "detail": "This template is sent with its registered text."
+        }
+      },
+      "numbering": {
+        "allocation_mode": {
+          "title": "Wrong allocation mode",
+          "detail": "This series issues numbers in another way."
+        },
+        "already_issued": {
+          "title": "Number already issued",
+          "detail": "The number or range is already used or voided."
+        },
+        "device_mismatch": {
+          "title": "Wrong device",
+          "detail": "The series or range belongs to another device."
+        },
+        "fiscal_year_not_found": {
+          "title": "No fiscal year",
+          "detail": "No fiscal year is defined for this date."
+        },
+        "out_of_range": {
+          "title": "Number out of range",
+          "detail": "The number is outside the allowed range."
+        },
+        "reservation_invalid": {
+          "title": "Invalid reservation",
+          "detail": "The reservation is not active or does not contain this number."
+        },
+        "series_in_use": {
+          "title": "Number series is in use",
+          "detail": "The structure of a used series cannot change. Create a new series."
+        },
+        "series_inactive": {
+          "title": "Number series is inactive",
+          "detail": "Activate the number series or create another one."
+        },
+        "series_not_found": {
+          "title": "Number series not found",
+          "detail": "There is no active number series for this document."
+        },
+        "void_reason_required": {
+          "title": "Reason required",
+          "detail": "Give a reason for voiding the number."
+        }
+      },
+      "pagination": {
+        "cursor_invalid": {
+          "title": "Invalid cursor",
+          "detail": "Open the list from its first page."
+        },
+        "cursor_mismatch": {
+          "title": "Cursor does not match",
+          "detail": "After changing the filter or sort, open the list from its first page."
+        }
+      },
+      "print": {
+        "official_layout": {
+          "title": "Official layout",
+          "detail": "The official layout is updated by the rules package."
+        },
+        "paper_not_allowed": {
+          "title": "Paper size not allowed",
+          "detail": "This print model does not support the requested paper size."
+        },
+        "template_invalid": {
+          "title": "Print template not accepted",
+          "detail": "The base template or the version number is not correct."
+        }
+      },
+      "rate_limit": {
+        "exceeded": {
+          "title": "Too many requests",
+          "detail": "Too many attempts in a short time. Try again a little later."
+        }
+      },
+      "record": {
+        "immutable": {
+          "title": "Record is immutable",
+          "detail": "This record or field cannot be changed or deleted after it is recorded. Create a new one instead."
+        }
+      },
+      "reference": {
+        "not_found": {
+          "title": "Reference not found",
+          "detail": "A record the request refers to does not exist or is still in use."
+        }
+      },
+      "request": {
+        "conflict": {
+          "title": "Conflict",
+          "detail": "The request conflicts with the current state of the resource."
+        },
+        "invalid": {
+          "title": "Invalid request",
+          "detail": "The request is malformed."
+        },
+        "method_not_allowed": {
+          "title": "Method not allowed",
+          "detail": "This path does not support the request's HTTP method."
+        },
+        "timeout": {
+          "title": "Request timed out",
+          "detail": "The work did not finish in time and nothing was saved. Retry or use a smaller range."
+        },
+        "too_large": {
+          "title": "Request too large",
+          "detail": "The request body exceeds the allowed size."
+        },
+        "unsupported_media_type": {
+          "title": "Unsupported media type",
+          "detail": "This path does not accept the request's Content-Type."
+        }
+      },
+      "resource": {
+        "not_found": {
+          "title": "Not found",
+          "detail": "The requested resource does not exist or is not visible to you."
+        }
+      },
+      "retention": {
+        "legal_class": {
+          "title": "Legal retention is fixed",
+          "detail": "Legal retention is set by the rules package."
+        },
+        "period_out_of_range": {
+          "title": "Retention period not accepted",
+          "detail": "The period must be between the minimum and maximum of this class."
+        }
+      },
+      "role": {
+        "system_locked": {
+          "title": "System role is locked",
+          "detail": "Permissions of built-in roles are managed by the product. Create your own role."
+        },
+        "unknown_permission": {
+          "title": "Unknown permission",
+          "detail": "One of the permissions does not exist."
+        }
+      },
+      "schedule": {
+        "not_found": {
+          "title": "Schedule not found",
+          "detail": "The schedule does not exist or is switched off."
+        }
+      },
+      "service": {
+        "not_ready": {
+          "title": "Service not ready",
+          "detail": "The service is not ready to accept requests; see params.checks."
+        },
+        "unavailable": {
+          "title": "Service unavailable",
+          "detail": "The service is temporarily unavailable. Retry later."
+        }
+      },
+      "setting": {
+        "above_platform_cap": {
+          "title": "Above the allowed cap",
+          "detail": "Only a value at or below the cap is accepted."
+        },
+        "deprecated": {
+          "title": "Setting is retired",
+          "detail": "This setting is no longer used."
+        },
+        "invalid_value": {
+          "title": "Setting value not accepted",
+          "detail": "The value does not fit the type or range of this setting."
+        },
+        "level_not_allowed": {
+          "title": "Level not allowed",
+          "detail": "This setting cannot be set at this level."
+        }
+      },
+      "setup": {
+        "required": {
+          "title": "Setup required",
+          "detail": "Complete a few settings first."
+        }
+      },
+      "sod": {
+        "conflict": {
+          "title": "Conflicting roles",
+          "detail": "This assignment breaks a separation-of-duties rule."
+        },
+        "violation": {
+          "title": "Separation of duties",
+          "detail": "The person who made the request cannot approve it."
+        }
+      },
+      "state": {
+        "invalid_transition": {
+          "title": "Invalid state change",
+          "detail": "The current state does not allow the requested one."
+        }
+      },
+      "tenant": {
+        "already_provisioned": {
+          "title": "Workspace already exists",
+          "detail": "This workspace was created by another command."
+        },
+        "archived": {
+          "title": "Workspace is closed",
+          "detail": "This workspace is closed and archived. Contact support to restore it."
+        },
+        "not_found": {
+          "title": "Workspace not found",
+          "detail": "There is no workspace at this address. Check the address."
+        },
+        "provisioning": {
+          "title": "Workspace is being prepared",
+          "detail": "Try again in a few minutes."
+        },
+        "purge_refused": {
+          "title": "Purge refused",
+          "detail": "The conditions of the final purge are not met; nothing was deleted."
+        },
+        "read_only": {
+          "title": "Workspace is read-only",
+          "detail": "You can only view and export data now. Check your subscription to enable changes."
+        }
+      },
+      "validation": {
+        "amount_format": {
+          "title": "Invalid amount",
+          "detail": "Use digits only: at most 20 digits and 4 decimals."
+        },
+        "amount_precision": {
+          "title": "Too many decimals",
+          "detail": "The amount has more decimals than its currency. Rials have none."
+        },
+        "choice": {
+          "title": "Invalid choice",
+          "detail": "Choose one of the allowed options."
+        },
+        "constraint": {
+          "title": "Value not accepted",
+          "detail": "One of the values breaks a rule of this record."
+        },
+        "date": {
+          "title": "Invalid date",
+          "detail": "Enter a valid date."
+        },
+        "decimal_string": {
+          "title": "Decimal must be a string",
+          "detail": "Send amounts, quantities and rates as strings, not JSON numbers."
+        },
+        "extra_forbidden": {
+          "title": "Unknown field",
+          "detail": "This request has no such field."
+        },
+        "failed": {
+          "title": "Validation failed",
+          "detail": "Check the marked fields and correct them."
+        },
+        "integer": {
+          "title": "Whole number required",
+          "detail": "Enter a whole number."
+        },
+        "invalid": {
+          "title": "Invalid value",
+          "detail": "The value of this field is not accepted."
+        },
+        "missing": {
+          "title": "Field required",
+          "detail": "Fill in this field."
+        },
+        "pattern": {
+          "title": "Wrong format",
+          "detail": "The format of this value is not correct."
+        },
+        "qty_format": {
+          "title": "Invalid quantity",
+          "detail": "Use digits only, with at most 6 decimals."
+        },
+        "range": {
+          "title": "Out of range",
+          "detail": "The value is outside the allowed range."
+        },
+        "rate_format": {
+          "title": "Invalid rate",
+          "detail": "Use digits only, with at most 12 decimals."
+        },
+        "too_long": {
+          "title": "Too long",
+          "detail": "This field is longer than allowed."
+        },
+        "too_short": {
+          "title": "Too short",
+          "detail": "This field is empty or shorter than allowed."
+        },
+        "uuid": {
+          "title": "Invalid identifier",
+          "detail": "The identifier is not valid."
+        }
+      }
+    },
+    "assistant": {
+      "principal": {
+        "write_forbidden": {
+          "title": "The assistant cannot post",
+          "detail": "The assistant only creates drafts. Review and post the document yourself."
+        }
+      }
+    },
+    "ledger": {
+      "account": {
+        "control_only": {
+          "title": "Control account",
+          "detail": "Do not post here directly; use the module that owns this account."
+        },
+        "currency_not_allowed": {
+          "title": "Currency not allowed",
+          "detail": "The account does not accept this currency."
+        },
+        "dimension_rule_invalid": {
+          "title": "Invalid dimension rule",
+          "detail": "Dimension rules belong to posting accounts, with one required type per slot."
+        },
+        "invalid_tree": {
+          "title": "Invalid position in the chart",
+          "detail": "The code, level or type does not fit the parent account."
+        },
+        "locked": {
+          "title": "Account is locked",
+          "detail": "An account with postings or children cannot be changed this way."
+        },
+        "not_postable": {
+          "title": "Account not postable",
+          "detail": "The account is a group, inactive, or belongs to another company."
+        }
+      },
+      "coa": {
+        "template_coverage": {
+          "title": "Template has gaps",
+          "detail": "The template has no default account for some operations."
+        },
+        "template_not_applicable": {
+          "title": "Chart template not applicable",
+          "detail": "The template does not fit the current chart of the company."
+        }
+      },
+      "company": {
+        "base_currency_locked": {
+          "title": "Base currency is locked",
+          "detail": "A company with fiscal years changes its base currency only through a redenomination."
+        }
+      },
+      "dimension": {
+        "invalid": {
+          "title": "Invalid dimension",
+          "detail": "The dimension or branch of the line breaks the rule of the account."
+        },
+        "merge_chain": {
+          "title": "Merge chain",
+          "detail": "First move the values merged into this one to the new target."
+        }
+      },
+      "eledger_export": {
+        "immutable": {
+          "title": "E-ledger export is immutable",
+          "detail": "A generated export is fixed; create a new one."
+        },
+        "rehearsal_company": {
+          "title": "Trial company",
+          "detail": "A trial migration company never produces statutory e-ledgers."
+        },
+        "transition_not_allowed": {
+          "title": "Export state change not allowed",
+          "detail": "The steps of the e-ledger export are out of order."
+        }
+      },
+      "finalize": {
+        "not_allowed": {
+          "title": "Finalization not allowed",
+          "detail": "Complete the temporary vouchers of the range and the opening voucher first."
+        }
+      },
+      "fiscal_year": {
+        "books_code_locked": {
+          "title": "Books code is locked",
+          "detail": "The books registration code is fixed after the e-ledger is submitted."
+        },
+        "not_found_for_date": {
+          "title": "No fiscal year for the date",
+          "detail": "Define a fiscal year or period for this date."
+        },
+        "periods_invalid": {
+          "title": "Periods do not cover the year",
+          "detail": "The periods must cover the year from start to end without gaps."
+        },
+        "state": {
+          "title": "Fiscal year state",
+          "detail": "The fiscal year is not open, or it is not the time for this kind of voucher."
+        },
+        "transition_not_allowed": {
+          "title": "Fiscal year change not allowed",
+          "detail": "The conditions for this change of the fiscal year are not met."
+        }
+      },
+      "fx": {
+        "rate_missing": {
+          "title": "Exchange rate missing",
+          "detail": "Enter the rate of this currency for the date."
+        },
+        "revaluation_mismatch": {
+          "title": "Revaluation mismatch",
+          "detail": "The balances changed at the same time. Run the revaluation again."
+        }
+      },
+      "import": {
+        "amount_unit_required": {
+          "title": "Amount unit required",
+          "detail": "State whether the amounts are in rial, toman or new rial."
+        }
+      },
+      "internal": {
+        "invariant": {
+          "title": "Ledger invariant violated",
+          "detail": "Nothing was saved, to protect the ledger. Quote the request id to support."
+        }
+      },
+      "journal": {
+        "immutable": {
+          "title": "Voucher is immutable",
+          "detail": "Void or reverse the voucher and post a new one."
+        },
+        "line_count_mismatch": {
+          "title": "Line count mismatch",
+          "detail": "The number of lines does not match the voucher header."
+        },
+        "memo_unbalanced": {
+          "title": "Memo accounts not balanced",
+          "detail": "The memo debit and credit totals are not equal."
+        },
+        "not_found": {
+          "title": "Voucher not found",
+          "detail": "The voucher does not exist or is not visible to you."
+        },
+        "reversal_not_allowed": {
+          "title": "Reversal not allowed",
+          "detail": "A reversal mirrors its original exactly, on the same date or later."
+        },
+        "unbalanced": {
+          "title": "Journal entry is not balanced",
+          "detail": "The debit and credit totals of the voucher are not equal."
+        },
+        "void_not_allowed": {
+          "title": "Void not allowed",
+          "detail": "Only a temporary voucher without a reversal can be voided."
+        }
+      },
+      "journal_line": {
+        "amount_invalid": {
+          "title": "Invalid line amount",
+          "detail": "The amount has too many decimals for the currency or does not match the base amount."
+        }
+      },
+      "mapping": {
+        "account_type_mismatch": {
+          "title": "Wrong account type",
+          "detail": "The type of this account does not fit the mapping key."
+        },
+        "ambiguous": {
+          "title": "Ambiguous mapping",
+          "detail": "Two rules match with the same priority. Change one of the priorities."
+        },
+        "missing": {
+          "title": "Account mapping missing",
+          "detail": "No account is set for this operation. Complete the account mapping."
+        },
+        "setup_required": {
+          "title": "Mapping setup required",
+          "detail": "This change leaves a required mapping empty. Set a replacement first."
+        }
+      },
+      "opening": {
+        "clearing_not_zero": {
+          "title": "Opening does not balance",
+          "detail": "The balance of the opening clearing account must be zero."
+        }
+      },
+      "period": {
+        "closed": {
+          "title": "Period is closed",
+          "detail": "No voucher can be posted in a closed period. Use another date or reopen the period."
+        },
+        "finalized": {
+          "title": "Date is finalized",
+          "detail": "Vouchers up to this date are permanent. Post a correction with a later date."
+        },
+        "module_locked": {
+          "title": "Period is locked for this module",
+          "detail": "Posting from this module is closed for the period."
+        },
+        "soft_closed": {
+          "title": "Period is soft-closed",
+          "detail": "Only a user with the soft-close permission can post in this period."
+        },
+        "transition_not_allowed": {
+          "title": "Period change not allowed",
+          "detail": "The conditions for closing, reopening or locking the period are not met."
+        }
+      },
+      "report": {
+        "invalid_range": {
+          "title": "Invalid report range",
+          "detail": "The range must lie inside one fiscal year."
+        }
+      },
+      "request": {
+        "reason_required": {
+          "title": "Reason required",
+          "detail": "Give a reason for this action."
+        }
+      }
+    },
+    "rules": {
+      "compliance": {
+        "item_fixed": {
+          "title": "Compliance item is closed",
+          "detail": "A finished item is fixed, and due dates only move forward."
+        }
+      },
+      "definition": {
+        "fixed": {
+          "title": "Definition is fixed",
+          "detail": "A parameter definition is fixed; define a new parameter."
+        }
+      },
+      "internal": {
+        "fanout_invalid": {
+          "title": "Fan-out invariant violated",
+          "detail": "Nothing was saved. Quote the request id to support."
+        },
+        "invariant": {
+          "title": "Rules invariant violated",
+          "detail": "Nothing was saved. Quote the request id to support."
+        }
+      },
+      "override": {
+        "above_statutory_ceiling": {
+          "title": "Above the legal maximum",
+          "detail": "The value cannot be above the legal maximum."
+        },
+        "below_statutory_floor": {
+          "title": "Below the legal minimum",
+          "detail": "The value cannot be below the legal minimum."
+        },
+        "not_allowed": {
+          "title": "Override not allowed",
+          "detail": "This value cannot be overridden at this level, or the override is closed."
+        },
+        "second_approver_required": {
+          "title": "Second approver required",
+          "detail": "Another person must approve a change to a legal value."
+        }
+      },
+      "package": {
+        "not_accepted": {
+          "title": "Rules package rejected",
+          "detail": "The package does not fit this version or the installed packages."
+        },
+        "stale": {
+          "title": "Rules package is stale",
+          "detail": "Install the current rules package before this calculation."
+        }
+      },
+      "parameter": {
+        "unavailable": {
+          "title": "Rule value unavailable",
+          "detail": "No legal value is installed for this date. Update the rules package."
+        },
+        "unknown": {
+          "title": "Unknown parameter",
+          "detail": "No such parameter is defined."
+        }
+      },
+      "proposal": {
+        "state_invalid": {
+          "title": "Invalid proposal state",
+          "detail": "The recalculation proposal is closed or no longer needed."
+        }
+      },
+      "request": {
+        "reason_required": {
+          "title": "Reason required",
+          "detail": "Give a reason of at least 10 characters."
+        }
+      },
+      "snapshot": {
+        "stale": {
+          "title": "Rules snapshot is stale",
+          "detail": "The rules changed since the calculation. Recalculate."
+        }
+      },
+      "value": {
+        "invalid": {
+          "title": "Invalid rule value",
+          "detail": "The value does not fit the type of the parameter."
+        },
+        "unit_unsupported": {
+          "title": "Unit not supported",
+          "detail": "A comparison in this currency unit is not possible."
+        }
+      }
+    }
+  }
+}

@@ -1,13 +1,16 @@
 /**
  * نرمال‌سازی متن فارسی «fa-norm-v1» — هم‌ارز بایت‌به‌بایت توابع SQL
  * `core.fa_normalize_text`، `core.fa_normalize_ident` و `core.fa_search_key` (docs/design/sql/10_core.sql)
- * و همتای پایتونی `hesabketab.core.text`. بردارهای مشترک: docs/design/sql/tests/fa_text_norm_v1.json.
- * هر تغییر رفتاری = نسخهٔ تازه (fa-norm-v2) در هر سه زبان، نه ویرایش این نسخه.
+ * و همتای پایتونی `hesabketab.kernel.text`. بردارهای مشترک: testdata/text/fa_norm_v1.json.
+ * از نخستین انتشار هر تغییر رفتاری = نسخهٔ تازه (fa-norm-v2) در هر سه زبان، نه ویرایش این نسخه.
+ *
+ * پس از هر نگاشت، NFC دوباره اجرا می‌شود تا خروجی خودتوان بماند (INV-TXT-02): حذف کشیده یا ZWNJ دو اعراب را
+ * کنار هم می‌آورد و کوچک شدن حرف لاتین ترکیب تازه می‌سازد.
  */
 
 export const NORMALIZER_VERSION = 'fa-norm-v1'
 
-/** نگاشت نویسه‌به‌نویسهٔ `translate` در PostgreSQL: مقصد خالی یعنی حذف */
+/** نگاشت نویسه‌به‌نویسهٔ `normalize(translate(…), NFC)` در PostgreSQL: مقصد خالی یعنی حذف */
 function translator(from: string, to: string): (s: string) => string {
   const src = Array.from(from)
   const dst = Array.from(to)
@@ -18,7 +21,7 @@ function translator(from: string, to: string): (s: string) => string {
   return (s) => {
     let out = ''
     for (const ch of s) out += map.get(ch) ?? ch
-    return out
+    return out.normalize('NFC')
   }
 }
 

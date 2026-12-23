@@ -1,14 +1,14 @@
 """ماژول `core` — مستأجر، شرکت، شعبه، هویت، مجوز، نشست، ممیزی، شماره‌گذاری، تنظیمات، فایل، job، outbox، webhook،
 اعلان، دستگاه.
 
-لایهٔ L0؛ سند طراحی: ۰۲؛ ساخت: فاز ۱ (docs/design/11-roadmap.md). فاز ۰ فقط شناسنامهٔ ماژول (`SPEC`) و اسکلت
-زیربسته‌ها را دارد.
+لایهٔ L0؛ سند طراحی: ۰۲؛ ساخت: فاز ۱ (docs/design/11-roadmap.md). `SPEC` از هویت
+ماژول و تکه‌های `_spec/<area>.py` ساخته می‌شود؛ این فایل با افزودن ناحیهٔ تازه عوض نمی‌شود.
 """
 
-from hesabketab.kernel.modules import ModuleSpec, Role
+from hesabketab.kernel.modules import Role, compose_spec
 
-SPEC = ModuleSpec(
-    name="core",
+SPEC = compose_spec(
+    __name__,
     schema="core",
     layer=0,
     depends_on=frozenset({"ref"}),

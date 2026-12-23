@@ -44,6 +44,7 @@ def sandbox_path(folder: Path, stubs: Mapping[str, str], hidden: frozenset[str])
 def run_local(
     tmp_path: Path, *args: str, stubs: Mapping[str, str], hidden: frozenset[str] = frozenset(), repo: Path = REPO
 ) -> tuple[int, str, list[str]]:
+    tmp_path.mkdir(exist_ok=True)
     calls = tmp_path / "calls.log"
     calls.touch()
     env = {
@@ -141,6 +142,54 @@ def test_local_unit_fe_without_postgresql_is_skip(tmp_path: Path) -> None:
     assert code == 0, out
     assert "PASS=0 FAIL=0 SKIP=1" in out
     assert [c for c in calls if c.startswith("pnpm ")]
+
+
+# ---------------------------------------------------------------- lintهای backend
+def test_arch_py_runs_every_lint_and_fails_on_a_stale_generated_file(tmp_path: Path) -> None:
+    code, out, calls = run_local(tmp_path / "ok", "--ci", "arch-py", stubs={"uv": OK})
+    assert code == 0, out
+    steps = [c.split("--frozen ")[1] for c in calls]
+    assert steps == [
+        "lint-imports",
+        "hk lint arch",
+        "hk lint modules",
+        "hk lint errors",
+        "hk lint gucs",
+        "hk codegen all --check",
+        "hk lint invariants",
+    ]
+    for step in ("lint-imports", "hk lint modules", "hk lint errors", "hk lint gucs", "hk codegen all --check"):
+        stale = {"uv": f'case "$*" in *"{step}"*) exit 1 ;; esac'}
+        code, out, _ = run_local(tmp_path / step.replace(" ", "_"), "--ci", "arch-py", stubs=stale)
+        assert code == 1, out
+
+
+# hk ساختگی مثل فرمان واقعی SQL را در پوشهٔ --sql-dir می‌نویسد
+WRITES_SQL = 'case "$*" in *"migrations lint"*) echo "SELECT 1;" > "${@: -1}/data_x.sql" ;; esac'
+
+
+def test_migrations_lint_fails_when_squawk_finds_a_problem(tmp_path: Path) -> None:
+    code, out, calls = run_local(tmp_path, "--ci", "migrations-lint", stubs={"uv": WRITES_SQL, "squawk": "exit 1"})
+    assert code == 1, out
+    assert [c for c in calls if c.startswith("squawk ") and c.endswith("data_x.sql")]
+
+
+def test_migrations_lint_without_a_new_revision_needs_no_squawk_run(tmp_path: Path) -> None:
+    code, out, calls = run_local(tmp_path, "--ci", "migrations-lint", stubs={"uv": OK, "squawk": "exit 1"})
+    assert code == 0, out
+    assert not [c for c in calls if c.startswith("squawk ")]
+
+
+def test_migrations_lint_fails_on_a_phase_violation_before_squawk(tmp_path: Path) -> None:
+    code, out, calls = run_local(tmp_path, "--ci", "migrations-lint", stubs={"uv": "exit 1", "squawk": OK})
+    assert code == 1, out
+    assert not [c for c in calls if c.startswith("squawk ")]
+
+
+def test_ci_fails_when_squawk_is_missing(tmp_path: Path) -> None:
+    code, out, _ = run_local(tmp_path, "--ci", "migrations-lint", stubs={"uv": OK}, hidden=frozenset({"squawk"}))
+    assert code == 1, out
+    assert "MISSING: squawk" in out
 
 
 # ---------------------------------------------------------------- build ناموفق (set -e درون شرط خاموش است)

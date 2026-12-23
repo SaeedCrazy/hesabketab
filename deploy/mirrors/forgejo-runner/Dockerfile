@@ -15,10 +15,10 @@ RUN echo "deb [signed-by=/usr/share/keyrings/hk-apt.gpg] ${APT_SNAPSHOT} trixie 
  && rm -rf /var/lib/apt/lists/*
 COPY hk-internal-ca.pem /usr/local/share/ca-certificates/hk-internal-ca.crt
 RUN update-ca-certificates
-# node، uv، pnpm، gitleaks، actionlint، cosign و osv-scanner: نسخه و sha256 فقط از deploy/versions.lock.toml
+# node، uv، pnpm، gitleaks، actionlint، cosign، osv-scanner و squawk-cli: نسخه و sha256 فقط از deploy/versions.lock.toml
 COPY tools/ci/install-tools.sh /opt/hk/install-tools.sh
 COPY deploy/versions.lock.toml /opt/hk/deploy/versions.lock.toml
 RUN mkdir -p /opt/hk/tools/ci && mv /opt/hk/install-tools.sh /opt/hk/tools/ci/ \
  && HK_TOOL_VAULT_URL="${TOOL_VAULT}" HK_CI_TOOLS_DIR=/opt/hk-ci-tools /opt/hk/tools/ci/install-tools.sh \
-      node uv pnpm gitleaks actionlint cosign osv-scanner
+      node uv pnpm gitleaks actionlint cosign osv-scanner squawk-cli
 ENV HK_CI_TOOLS_DIR=/opt/hk-ci-tools PATH=/opt/hk-ci-tools/bin:$PATH UV_PYTHON_DOWNLOADS=never

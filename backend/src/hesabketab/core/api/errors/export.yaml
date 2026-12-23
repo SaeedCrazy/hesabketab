@@ -1,0 +1,33 @@
+# کاتالوگ خطای صدور داده (R-ERR، ۰۱ §۵-۲۲-۲). فقط‌افزودنی؛ hk lint errors قواعد را می‌سنجد.
+module: core
+errors:
+  - code: core.export.blocked
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "خروجی فعلاً ممکن نیست", en: "Export is blocked"}
+    detail:
+      fa: "کار دیگری (مثل انتقال داده) در حال ثبت نهایی است. پس از پایان آن دوباره تلاش کنید."
+      en: "Another operation (for example a data import) is committing. Try again when it is done."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_EXPORT_BLOCKED]
+  - code: core.export.drain_timeout
+    status: 503
+    category: unavailable
+    retryable: true
+    title: {fa: "هنوز کار بازی در جریان است", en: "Writers still active"}
+    detail:
+      fa: "کارهای نیمه‌تمام در زمان مجاز پایان نیافت. کمی بعد دوباره تلاش کنید."
+      en: "Running work did not finish in time. Retry later."
+    since: "2026.12.0"
+  - code: core.internal.export_hook_missing
+    status: 500
+    category: internal
+    retryable: false
+    title: {fa: "بخشی از خروجی ساخته نشد", en: "Export hook missing"}
+    detail:
+      fa: "یکی از بخش‌ها روش خروجی گرفتن ندارد. شناسهٔ درخواست را به پشتیبانی بدهید."
+      en: "One of the modules has no export hook. Quote the request id to support."
+    params: {table: string}
+    since: "2026.12.0"

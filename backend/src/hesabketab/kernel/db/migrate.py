@@ -4,32 +4,45 @@
 - صفحهٔ کنترل: بخش `[control]`، پوشهٔ `backend/platform_migrations`، جدول نسخه `platform.alembic_version`.
 
 هر دو فقط رو به جلو هستند: downgrade وجود ندارد و راه برگشت بازیابی پشتیبانِ پیش از ارتقاست (D-14). `hk migrate`
-همیشه اتصال مستقیم (نه PgBouncer) می‌گیرد و پس از ارتقای صفحهٔ داده `core.deployment_info` را به‌روز می‌کند
-(۰۱ §۵-۱۴-۱، 07:CR-CMP-10؛ صف کردن `rules.golden.rerun` با ماژول rules در فاز ۵ افزوده می‌شود).
+همیشه اتصال مستقیم (نه PgBouncer) می‌گیرد و پس از ارتقای صفحهٔ داده نقش‌های سیستمی مستأجران را با قالب‌ها یکی و
+`core.deployment_info` را به‌روز می‌کند (۰۱ §۵-۱۴-۱، 07:CR-CMP-10؛ کار `rules.golden.rerun` با صف کار در برش S07 می‌آید).
+
+روی پایگاه نصب‌شده هیچ دستوری بیش از ۳ ثانیه منتظر قفل نمی‌ماند، تا صف پشت آن سرویس را نخواباند؛ ارتقا پس از رها کردن همهٔ
+قفل‌ها تا ۵ بار با فاصلهٔ فزاینده از همان revision دوباره اجرا می‌شود. دستورهای فاز `data` تا ۱۵ دقیقه فرصت دارند.
+
+نصب تازه (پایگاهی که هنوز revision ندارد) در پایان یک بار `ANALYZE` می‌شود: baseline هزاران ردیف دادهٔ مرجع می‌نویسد و تا
+autovacuum برسد، برنامه‌ریز بی آمار است (اندازه‌ها در ADR 0010 §۸). ارتقای بعدی `ANALYZE` ندارد؛ آمار جدول‌ها از پیش هست.
+
+ایندکس نیمه‌کارهٔ `CREATE INDEX CONCURRENTLY` در پایگاه می‌ماند (`indisvalid = false`) و `IF NOT EXISTS` اجرای بعدی آن را
+سالم می‌پندارد. پس هر تلاش پیش از کار، ایندکس‌های نامعتبر را پاک می‌کند و revisionی که ایندکس نامعتبر بگذارد ثبت نمی‌شود.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, cast
 
 import psycopg
 from alembic import command
 from alembic.config import Config
-from alembic.runtime.migration import MigrationContext
-from alembic.script import ScriptDirectory
+from alembic.runtime.migration import MigrationContext, MigrationInfo
+from alembic.script import Script, ScriptDirectory
 from sqlalchemy import Connection, text
 
 from hesabketab import __version__
 from hesabketab.kernel.db.engine import migrate_engine
+from hesabketab.kernel.db.meta import MigrationMeta
 from hesabketab.kernel.db.sqlfiles import apply_sql_files, backend_root, design_sql_dir, read_files
+from hesabketab.kernel.http.db_errors import database_error
 from hesabketab.kernel.modules import Plane, Role
 
 __all__ = [
     "VERSION_TABLE",
     "VERSION_TABLE_SCHEMA",
+    "InvalidIndexError",
     "IrreversibleMigrationError",
     "WrongDatabaseError",
     "alembic_config",
@@ -46,12 +59,27 @@ log = logging.getLogger("hesabketab.migrate")
 INI_SECTION: Mapping[Plane, str] = {Plane.DATA: "data", Plane.CONTROL: "control"}
 VERSION_TABLE_SCHEMA: Mapping[Plane, str] = {Plane.DATA: "core", Plane.CONTROL: "platform"}
 VERSION_TABLE = "alembic_version"
+LOCK_TIMEOUT = "3s"
+LOCK_ATTEMPTS = 5
+DATA_STATEMENT_TIMEOUT = "15min"
+NO_TIMEOUT = "0"  # expand و contract: ساخت ایندکس جدول بزرگ سقف زمان ندارد، چون قفل سنگین نمی‌گیرد
+# ایندکسی که همین حالا نشست دیگری می‌سازد «نیمه‌کاره» نیست؛ ایندکس مادر جدول افرازشده جدا کامل می‌شود
+_INVALID_INDEXES = """
+  SELECT format('%I.%I', n.nspname, c.relname)
+    FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE NOT i.indisvalid AND c.relkind = 'i' AND n.nspname NOT LIKE 'pg\\_%'
+     AND NOT EXISTS (SELECT FROM pg_stat_progress_create_index p WHERE p.index_relid = i.indexrelid)
+   ORDER BY 1"""
 # حفاظ دوطرفه، هم‌تای HK_WRONG_DATABASE و HK_PLT_WRONG_DATABASE در خود فایل‌های SQL
 _FOREIGN_SCHEMAS: Mapping[Plane, tuple[str, ...]] = {Plane.DATA: ("platform",), Plane.CONTROL: ("core", "ledger")}
 
 
 class WrongDatabaseError(RuntimeError):
     """migration یک صفحه روی پایگاه دادهٔ صفحهٔ دیگر."""
+
+
+class InvalidIndexError(RuntimeError):
+    """ایندکسی که `CREATE INDEX CONCURRENTLY` نیمه‌کاره گذاشته است؛ revision آن ثبت نمی‌شود."""
 
 
 class IrreversibleMigrationError(RuntimeError):
@@ -92,8 +120,51 @@ def upgrade(
     cell_id: str | None = None,
     revision: str = "head",
     sql_dir: Path | None = None,
+    sleep: Callable[[float], object] = time.sleep,
 ) -> None:
-    command.upgrade(alembic_config(plane, dsn=dsn, deployment=deployment, cell_id=cell_id, sql_dir=sql_dir), revision)
+    config = alembic_config(plane, dsn=dsn, deployment=deployment, cell_id=cell_id, sql_dir=sql_dir)
+    attempt = 1
+    while True:
+        try:
+            _drop_invalid_indexes(dsn)
+            return command.upgrade(config, revision)
+        except Exception as exc:
+            if attempt == LOCK_ATTEMPTS or not isinstance(database_error(exc), psycopg.errors.LockNotAvailable):
+                raise
+            log.warning("a lock was not free within %s; attempt %d of %d", LOCK_TIMEOUT, attempt, LOCK_ATTEMPTS)
+        sleep(2 ** (attempt - 1))
+        attempt += 1
+
+
+def _drop_invalid_indexes(dsn: str) -> None:
+    with psycopg.connect(dsn, autocommit=True, application_name="hk-migrate") as conn:  # CONCURRENTLY بیرون تراکنش
+        conn.execute("SELECT set_config('lock_timeout', %s, false)", (LOCK_TIMEOUT,))
+        for (name,) in conn.execute(_INVALID_INDEXES).fetchall():
+            log.warning("dropping the unfinished index %s left by an earlier attempt", name)
+            conn.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {name}".encode())  # نام را خود پایگاه نقل کرده است
+
+
+def _refuse_invalid_indexes(conn: Connection) -> None:
+    names = conn.exec_driver_sql(_INVALID_INDEXES.replace("%", "%%")).scalars().all()
+    if names:
+        raise InvalidIndexError(f"unfinished index(es) after the migration: {', '.join(names)}")
+
+
+def _statement_timeout(revision: Script | None) -> str:
+    meta = getattr(revision.module, "hk_meta", None) if revision is not None else None
+    return DATA_STATEMENT_TIMEOUT if isinstance(meta, MigrationMeta) and meta.phase == "data" else NO_TIMEOUT
+
+
+def _next_revision(chain: ScriptDirectory, installed: str | None) -> Script | None:
+    """revision بعدی زنجیرهٔ خطی (بی شاخه؛ `hk migrations lint`)."""
+    if installed is None:
+        return chain.get_revision(chain.get_bases()[0])
+    current = chain.get_revision(installed)
+    return next((chain.get_revision(name) for name in current.nextrev), None)
+
+
+def _limit_statements(conn: Connection, revision: Script | None) -> None:
+    conn.execute(text("SELECT set_config('statement_timeout', :value, false)"), {"value": _statement_timeout(revision)})
 
 
 def current_revision(conn: Connection, plane: Plane) -> str | None:
@@ -143,18 +214,35 @@ def run_env(plane: Plane) -> None:
         with engine.connect() as conn:
             _guard_database(conn, plane)
             conn.execute(text(f"CREATE SCHEMA IF NOT EXISTS {schema}"))
+            installed = current_revision(conn, plane)
+            if installed is not None:  # نصب تازه کاربر هم‌زمان ندارد
+                conn.execute(text("SELECT set_config('lock_timeout', :value, false)"), {"value": LOCK_TIMEOUT})
+            _limit_statements(conn, _next_revision(context.script, installed))
             conn.commit()
+
+            def applied(ctx: MigrationContext, step: MigrationInfo, heads: object, run_args: object) -> None:
+                """در تراکنش ثبت شمارهٔ revision: خطا همان ثبت را برمی‌گرداند؛ سپس سقف زمان revision بعدی."""
+                _refuse_invalid_indexes(conn)
+                _limit_statements(conn, _next_revision(context.script, step.up_revision_id))
+
             context.configure(
                 connection=conn,
                 target_metadata=None,
                 version_table_schema=schema,
                 version_table=VERSION_TABLE,
                 transaction_per_migration=True,
+                on_version_apply=applied,
             )
             with context.begin_transaction():
                 context.run_migrations()
+            _limit_statements(conn, None)
+            conn.commit()
             if plane is Plane.DATA and deployment is not None:
+                _sync_system_roles(conn)
                 _record_deployment(conn, deployment, cell_id, current_revision(conn, plane))
+                conn.commit()
+            if installed is None:
+                conn.execute(text("ANALYZE"))
                 conn.commit()
     finally:
         engine.dispose()
@@ -168,6 +256,12 @@ def _guard_database(conn: Connection, plane: Plane) -> None:
     conn.commit()
     if foreign:
         raise WrongDatabaseError(f"{plane}-plane migrations refused: database already has schema(s) {foreign}")
+
+
+def _sync_system_roles(conn: Connection) -> None:
+    """مجوز تازه یا برداشته‌شدهٔ قالب‌ها به نقش‌های سیستمی مستأجران موجود می‌رسد (اجرای دوباره بی‌اثر است)."""
+    changed = conn.execute(text("SELECT core.sync_system_roles()")).scalar_one()
+    log.info("system roles synced with templates: %d permission row(s) changed", changed)
 
 
 def _record_deployment(conn: Connection, deployment: str, cell_id: str | None, head: str | None) -> None:

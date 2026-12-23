@@ -2,20 +2,32 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import json
+import re
+import time
+from collections.abc import Callable, Iterator
 from decimal import Decimal
 from http import HTTPStatus
+from typing import Annotated, Any
 from uuid import UUID
 
+import psycopg
 import pytest
+import structlog
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from httpx2 import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
+from starlette.types import Message, Receive, Scope, Send
+from tests.support.doubles import db_error
 
 from hesabketab.app import create_app
+from hesabketab.contracts.dto import Dto
 from hesabketab.kernel.http.errors import CATALOG, CODE_RE, ErrorCode
-from hesabketab.kernel.http.problem import PROBLEM_MEDIA_TYPE, ProblemError
+from hesabketab.kernel.http.middleware import RequestContextMiddleware
+from hesabketab.kernel.http.problem import MAX_PROBLEM_ERRORS, PROBLEM_MEDIA_TYPE, ProblemError
 from hesabketab.kernel.modules import Plane, Role
 from hesabketab.kernel.settings import DbSettings, SecretRef, Settings
 
@@ -25,6 +37,25 @@ DEAD_DSN = "host=127.0.0.1 port=1 dbname=nowhere user=nobody connect_timeout=1"
 class _Body(BaseModel):
     amount: Decimal
     note: str
+
+
+class _Line(Dto):
+    qty: int
+    price: int
+    tags: Annotated[tuple[int, ...], Field(max_length=20)] = ()
+
+
+class _Order(Dto):
+    mobile: str
+    lines: Annotated[tuple[_Line, ...], Field(max_length=2000)] = ()
+
+
+DATABASE_ERRORS: dict[str, Callable[[], Exception]] = {
+    "field": lambda: DBAPIError("SELECT 1", None, db_error("P0001", "HK_SETTING_TYPE: x")),
+    "custom_field": lambda: DBAPIError("SELECT 1", None, db_error("P0001", "HK_CF_INVALID_VALUE: x")),
+    "pool": lambda: PoolTimeoutError("QueuePool limit"),
+    "driver": lambda: psycopg.OperationalError("connection refused at db.internal"),
+}
 
 
 def _app(monkeypatch: pytest.MonkeyPatch) -> FastAPI:
@@ -46,6 +77,14 @@ def _app(monkeypatch: pytest.MonkeyPatch) -> FastAPI:
     async def raise_status(status: int) -> None:
         raise HTTPException(status, detail="raised detail", headers={"X-HK-Test": "kept"})
 
+    async def ordered(body: _Order) -> dict[str, int]:
+        return {"lines": len(body.lines)}
+
+    async def database(kind: str) -> None:
+        raise DATABASE_ERRORS[kind]()
+
+    app.add_api_route("/t/order", ordered, methods=["POST"])
+    app.add_api_route("/t/database/{kind}", database, methods=["GET"])
     app.add_api_route("/t/boom", boom, methods=["GET"])
     app.add_api_route("/t/http/{status}", raise_status, methods=["GET"])
     app.add_api_route("/t/problem", conflict, methods=["GET"])
@@ -72,17 +111,7 @@ def _assert_problem(resp: Response, code: ErrorCode) -> dict[str, object]:
     return dict(body)
 
 
-def test_catalog_codes_follow_r_err() -> None:
-    for code, definition in CATALOG.items():
-        assert CODE_RE.fullmatch(code.value)
-        assert code.value.startswith("core.")
-        is_internal = code.value.split(".")[1] == "internal"
-        assert is_internal == (definition.status == 500) == (definition.category == "internal")
-        assert definition.title_fa
-        assert definition.title_en
-    assert set(CATALOG) == set(ErrorCode)
-
-
+@pytest.mark.inv("INV-API-04")
 def test_unknown_route_is_problem_404_in_persian_by_default(client: TestClient) -> None:
     body = _assert_problem(client.get("/api/v1/nope"), ErrorCode.RESOURCE_NOT_FOUND)
     assert body["title"] == CATALOG[ErrorCode.RESOURCE_NOT_FOUND].title_fa
@@ -132,6 +161,7 @@ def test_method_not_allowed(client: TestClient) -> None:
     _assert_problem(client.post("/healthz"), ErrorCode.REQUEST_METHOD_NOT_ALLOWED)
 
 
+@pytest.mark.inv("INV-API-04")
 def test_unexpected_exception_has_no_stack_or_message(client: TestClient) -> None:
     resp = client.get("/t/boom")
     body = _assert_problem(resp, ErrorCode.INTERNAL_UNEXPECTED)
@@ -155,6 +185,142 @@ def test_validation_errors_point_at_fields(client: TestClient) -> None:
     pointers = {e["pointer"] for e in errors}
     assert pointers == {"/amount", "/note"}
     assert all(CODE_RE.fullmatch(e["code"]) for e in errors)
+
+
+@pytest.mark.parametrize("content", ["{", "", '{"amount": 1,}', "[" * 100_000], ids=["cut", "empty", "comma", "deep"])
+def test_a_body_that_is_not_json_is_a_bad_request(client: TestClient, content: str) -> None:
+    """جای خطای تجزیه شمارهٔ نویسه است؛ پیش‌تر مثل فیلدی به نام `1` به فرم می‌رسید."""
+    resp = client.post("/t/validated", content=content, headers={"Content-Type": "application/json"})
+    if content:
+        assert "errors" not in _assert_problem(resp, ErrorCode.REQUEST_INVALID)
+    else:
+        body: dict[str, Any] = _assert_problem(resp, ErrorCode.VALIDATION_FAILED)
+        assert [(e["pointer"], e["code"]) for e in body["errors"]] == [("", "core.validation.missing")]
+
+
+def test_an_error_of_the_whole_body_has_the_empty_pointer(client: TestClient) -> None:
+    """RFC 6901: رشتهٔ خالی کل سند است و `/` کلیدی با نام خالی."""
+    body: dict[str, Any] = _assert_problem(client.post("/t/validated", json=[]), ErrorCode.VALIDATION_FAILED)
+    assert [e["pointer"] for e in body["errors"]] == [""]
+
+
+@pytest.mark.parametrize(
+    ("kind", "code", "field"),
+    [
+        ("field", ErrorCode.VALIDATION_FAILED, ("/value", "core.setting.invalid_value")),
+        ("custom_field", ErrorCode.VALIDATION_FAILED, ("/custom_fields", "core.custom_field.invalid_value")),
+        ("pool", ErrorCode.DB_BUSY, None),
+        ("driver", ErrorCode.DB_UNAVAILABLE, None),
+    ],
+)
+def test_a_database_error_outside_a_unit_of_work_has_the_same_answer(
+    client: TestClient, kind: str, code: ErrorCode, field: tuple[str, str] | None
+) -> None:
+    resp = client.get(f"/t/database/{kind}")
+    body: dict[str, Any] = _assert_problem(resp, code)
+    assert [(e["pointer"], e["code"]) for e in body.get("errors", [])] == ([field] if field else [])
+    assert "db.internal" not in resp.text
+
+
+# هر بدنه حدود ۲ مگابایت یا کمتر است (سقف JSON، ۰۱ §۵) و بیشترین خطای ممکن را می‌سازد
+_WRONG_LINE = {"qty": "x", "price": "x", "tags": ["x"] * 20} | {f"k{i}": 0 for i in range(20)}
+HOSTILE_BODIES: dict[str, Any] = {
+    "unknown_keys": {f"k{i}": 0 for i in range(150_000)},
+    "too_many_items": {"mobile": "x", "lines": [0] * 700_000},
+    "every_item_wrong": {"mobile": "x", "lines": [_WRONG_LINE] * 2000},
+    "bad_text": {"mobile": "x", "lines": [{"qty": "\x00"}] * 2000},
+}
+
+
+@pytest.mark.parametrize("kind", HOSTILE_BODIES)
+def test_a_hostile_body_costs_little(client: TestClient, kind: str) -> None:
+    """پیش‌تر یک بدنهٔ ۲ مگابایتی پاسخ ۱۲۴ مگابایتی می‌ساخت و حلقهٔ رویداد را ۱۳ ثانیه نگه می‌داشت."""
+    content = json.dumps(HOSTILE_BODIES[kind])
+    assert len(content) < 3 * 1024 * 1024
+    started = time.perf_counter()
+    resp = client.post("/t/order", content=content, headers={"Content-Type": "application/json"})
+    elapsed = time.perf_counter() - started
+    body: dict[str, Any] = _assert_problem(resp, ErrorCode.VALIDATION_FAILED)
+    assert 0 < len(body["errors"]) <= MAX_PROBLEM_ERRORS
+    assert body.get("errors_truncated", False) is (kind == "every_item_wrong")
+    assert len(resp.content) < 32 * 1024
+    assert elapsed < 2, elapsed
+
+
+def test_the_errors_list_says_when_it_was_cut(client: TestClient) -> None:
+    def post(wrong: int) -> dict[str, Any]:
+        lines = [{"qty": "x", "price": 1}] * wrong
+        return dict(client.post("/t/order", json={"mobile": "x", "lines": lines}).json())
+
+    whole, cut = post(MAX_PROBLEM_ERRORS), post(MAX_PROBLEM_ERRORS + 1)
+    assert len(whole["errors"]) == len(cut["errors"]) == MAX_PROBLEM_ERRORS
+    assert "errors_truncated" not in whole
+    assert cut["errors_truncated"] is True
+    assert cut["errors"][0]["pointer"] == "/lines/0/qty"
+
+
+TRACE = "4bf92f3577b34da6a3ce929d0e0e4736"
+SPAN = "00f067aa0ba902b7"
+
+
+@pytest.mark.parametrize(
+    ("header", "kept"),
+    [
+        (f"00-{TRACE}-{SPAN}-01", True),
+        (f"cc-{TRACE}-{SPAN}-01-future", True),
+        (f"00-{TRACE}-{SPAN}-01-extra", False),
+        (f"ff-{TRACE}-{SPAN}-01", False),
+        (f"00-{'0' * 32}-{SPAN}-01", False),
+        (f"00-{TRACE}-{'0' * 16}-01", False),
+        (f"00-{TRACE.upper()}-{SPAN}-01", False),
+        (f"00-{TRACE}", False),
+        ("", False),
+    ],
+)
+@pytest.mark.inv("INV-API-04")
+def test_an_unexpected_error_carries_the_trace_id_of_its_log(
+    client: TestClient, header: str, kept: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """۰۱ §۵-۵: پاسخ ۵۰۰ stack ندارد و `trace_id` آن همان است که در لاگ آمده است."""
+    logged: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        "hesabketab.kernel.http.middleware.log.error",
+        lambda *_, **__: logged.append(structlog.contextvars.get_contextvars()),
+    )
+    body = _assert_problem(client.get("/t/boom", headers={"traceparent": header}), ErrorCode.INTERNAL_UNEXPECTED)
+    assert (body["trace_id"] == TRACE) is kept
+    assert re.fullmatch(r"(?!0{32})[0-9a-f]{32}", str(body["trace_id"]))
+    assert [context["trace_id"] for context in logged] == [body["trace_id"]]
+
+
+@pytest.mark.inv("INV-TEN-08")
+async def test_context_reset_after_request() -> None:
+    """دو درخواست پیاپی در یک task (اتصال keep-alive): زمینهٔ لاگ درخواست نخست به دومی و به بیرون نمی‌رسد."""
+    seen: list[dict[str, Any]] = []
+
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        seen.append(structlog.contextvars.get_contextvars())
+        structlog.contextvars.bind_contextvars(request_id="changed inside")
+        if scope["path"] == "/boom":
+            raise RuntimeError("x")
+        await send({"type": "http.response.start", "status": 204, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    async def receive() -> Message:
+        return {"type": "http.disconnect"}
+
+    sent: list[Message] = []
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    structlog.contextvars.clear_contextvars()
+    middleware = RequestContextMiddleware(app)
+    for path in ("/ok", "/boom", "/ok"):
+        await middleware({"type": "http", "path": path, "method": "GET", "headers": []}, receive, send)
+        assert structlog.contextvars.get_contextvars() == {}
+    assert [m["status"] for m in sent if m["type"] == "http.response.start"] == [204, 500, 204]
+    assert len({context["request_id"] for context in seen}) == len({context["trace_id"] for context in seen}) == 3
 
 
 def test_request_id_is_echoed_when_valid_and_generated_otherwise(client: TestClient) -> None:

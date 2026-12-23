@@ -90,8 +90,8 @@ jobهای `lint-rust`، `rust-test`، `android` و `desktop-win` با همان �
    (`trunc(16.6, 2)` ← `16.60`) و همین بردارهای `pricing_returns_v1.json` و `line_math` را **بایت‌به‌بایت** برابر SQL و
    Python می‌کند؛ و bundle صندوق ~۱۲ KB gzip سبک‌تر است. `decimal.js` در `deploy/versions.lock.toml` در
    `[npm.planned]` با یادداشت «برنامه‌ریزی‌نشده» آمده است.
-2. **`@hk/jalali` الگوریتم Borkowski را خودش پیاده می‌کند، نه dayjs و jalaliday.** آزمون برابری هر روز ۱۳۰۰ تا ۱۴۹۹
-   با همتای پایتونی (`jdatetime 5.3.0`، بردار تولیدی `test/vectors/jalali_years_1300_1499.json`) نشان داد jalaliday 3.1.1
+2. **`@hk/jalali` الگوریتم Borkowski را خودش پیاده می‌کند، نه dayjs و jalaliday.** آزمون برابری هر روز ۱۳۰۰ تا ۱۴۹۹ (اکنون تا ۱۵۰۰)
+   با همتای پایتونی (`jdatetime 5.3.0`، بردار تولیدی `testdata/jalali/vectors.json`) نشان داد jalaliday 3.1.1
    تبدیل میلادی به جلالی را در **۲٬۹۴۰ روز از ۷۳٬۰۴۹** یک روز جابه‌جا می‌کند: همهٔ ژانویه و فوریهٔ سال‌های کبیسهٔ
    میلادی (مثلاً ۲۰۲۸-۰۱-۰۱ را ۱۴۰۶/۱۰/۱۲ می‌دهد به‌جای ۱۴۰۶/۱۰/۱۱). علت: در `toJalaali` شرط `year > 2` به‌جای
    `month > 2`. جهت جلالی به میلادی آن (Borkowski) درست بود. پیاده‌سازی ما همان الگوریتم را در هر دو جهت دارد و قالب‌بندی
@@ -113,14 +113,14 @@ jobهای `lint-rust`، `rust-test`، `android` و `desktop-win` با همان �
 
 - **ESLint 10 (flat، `eslint.config.ts`):** `typescript-eslint` با `strictTypeChecked` و projectService، `eslint-plugin-vue`
   (`flat/recommended`، فقط `<script setup lang="ts">`)، `@intlify/vue-i18n` (`no-raw-text`، `no-missing-keys` روی
-  `packages/i18n/src/locales/*.json`)، و سه قاعدهٔ `hk/*` با آزمون خودشان در `packages/config-eslint`:
+  `packages/i18n/src/locales/<lang>/<module>.json`)، و سه قاعدهٔ `hk/*` با آزمون خودشان در `packages/config-eslint`:
   `no-physical-direction` (§۵-۲۳-۶)، `no-bare-outline-none` (§۵-۲۳-۱۰)، `no-amount-arithmetic` (D-29؛ نوع‌دار؛ حساب،
   مقایسهٔ ترتیبی، برابری رشته‌ای دو `Amount` و تبدیل به `number`). قاعدهٔ آخر در همین فاز یک خطای واقعی (`!==` بین دو
   `Amount` در `HkAmountInput`) را گرفت. `prettier --check` بخشی از `lint` هر بسته است.
 - **نویسهٔ نامرئی** (ZWNJ، کنترل جهت، فاصله‌های یونیکد) در رشته و regex فقط با `\u{…}` نوشته می‌شود، نه به‌صورت
   نویسهٔ خام (بازبینی‌پذیری؛ و U+2028 خام regex را می‌شکند).
 - **بردارهای طلایی** از مسیر واقعی `docs/design/sql/tests/*.json` خوانده می‌شوند (کپی نمی‌شوند) و همان چیزی است که
-  SQL و Python می‌خوانند: `fa_text_norm_v1` (۱۹)، `iran_id_vectors_v1` (۵۷)، `mig_header_norm_v1` (۲۷)،
+  SQL و Python می‌خوانند: `fa_text_norm_v1` (۲۷؛ از `testdata/text/fa_norm_v1.json`)، `iran_id_vectors_v1` (۵۷)، `mig_header_norm_v1` (۲۷)،
   `moadian_taxid_vectors_v1` (ساخت، مرز، بیرون از بازه، پذیرفته، نامعتبر و `line_math`)، `mig_taxid_v1` (۱۹) و
   `pricing_returns_v1` (۱۲). انتقال به `testdata/` ریشه (§۵-۲۵) کار ساختار مخزن است.
 - **برابری تصادفی با SQL** (`packages/text/test/sql-parity.spec.ts`، فقط با `HK_TEST_PG_DSN`): پایگاه موقت با دستور

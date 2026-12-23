@@ -1,0 +1,199 @@
+# کاتالوگ خطای قواعد قانونی (R-ERR، ۰۱ §۵-۲۲-۲). فقط‌افزودنی؛ hk lint errors قواعد را می‌سنجد.
+module: rules
+errors:
+  - code: rules.parameter.unavailable
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "قاعدهٔ قانونی در دسترس نیست", en: "Rule value unavailable"}
+    detail:
+      fa: "برای این تاریخ مقدار قانونی نصب نشده است. بستهٔ قواعد را به‌روز کنید."
+      en: "No legal value is installed for this date. Update the rules package."
+    params: {key: string}
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_RULES_NO_ACTIVE_PACKAGE, HK_RULES_NO_VALUE]
+  - code: rules.parameter.unknown
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "پارامتر ناشناخته است", en: "Unknown parameter"}
+    detail:
+      fa: "چنین پارامتری تعریف نشده است."
+      en: "No such parameter is defined."
+    params: {key: string}
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_RULES_KEY_UNKNOWN]
+  - code: rules.package.stale
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "بستهٔ قواعد قدیمی است", en: "Rules package is stale"}
+    detail:
+      fa: "پیش از این محاسبه، بستهٔ قواعد تازه را نصب کنید."
+      en: "Install the current rules package before this calculation."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_RULES_PACKAGE_STALE]
+  - code: rules.package.not_accepted
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "بستهٔ قواعد پذیرفته نشد", en: "Rules package rejected"}
+    detail:
+      fa: "بسته با این نسخهٔ برنامه یا بسته‌های نصب‌شده نمی‌خواند."
+      en: "The package does not fit this version or the installed packages."
+    params: {reason: string}
+    since: "2026.12.0"
+    db:
+      message_prefix:
+        - HK_RULES_ENGINE_TOO_OLD
+        - HK_RULES_ENGINE_VERSION_UNKNOWN
+        - "HK_RULES_GOLDEN_*"
+        - "HK_RULES_PACKAGE_*"
+        - HK_RULES_KEY_NOT_OWNED
+        - HK_RULES_KEY_DEPRECATED
+  - code: rules.definition.fixed
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "تعریف پارامتر تغییر نمی‌کند", en: "Definition is fixed"}
+    detail:
+      fa: "تعریف پارامتر ثابت است؛ پارامتر تازه تعریف کنید."
+      en: "A parameter definition is fixed; define a new parameter."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_RULES_DEF_IMMUTABLE, HK_RULES_OBLIGATION_GATE]
+  - code: rules.override.below_statutory_floor
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "از حداقل قانونی کمتر است", en: "Below the legal minimum"}
+    detail:
+      fa: "مقدار نمی‌تواند از حداقل قانونی کمتر باشد."
+      en: "The value cannot be below the legal minimum."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_RULES_OVERRIDE_BELOW_FLOOR]
+  - code: rules.override.above_statutory_ceiling
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "از سقف قانونی بیشتر است", en: "Above the legal maximum"}
+    detail:
+      fa: "مقدار نمی‌تواند از سقف قانونی بیشتر باشد."
+      en: "The value cannot be above the legal maximum."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_RULES_OVERRIDE_ABOVE_CEILING]
+  - code: rules.override.second_approver_required
+    status: 403
+    category: forbidden
+    retryable: false
+    title: {fa: "تأیید نفر دوم لازم است", en: "Second approver required"}
+    detail:
+      fa: "تغییر مقدار قانونی را باید شخص دیگری تأیید کند."
+      en: "Another person must approve a change to a legal value."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_RULES_OVERRIDE_SOD]
+  - code: rules.override.not_allowed
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "جایگزینی این مقدار مجاز نیست", en: "Override not allowed"}
+    detail:
+      fa: "این مقدار در این سطح جایگزین نمی‌شود یا جایگزین آن بسته شده است."
+      en: "This value cannot be overridden at this level, or the override is closed."
+    params: {reason: string}
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_RULES_OVERRIDE_NOT_ALLOWED, HK_RULES_OVERRIDE_IMMUTABLE, HK_RULES_OVERRIDE_NO_STATUTORY]
+  - code: rules.value.invalid
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "مقدار قاعده پذیرفته نیست", en: "Invalid rule value"}
+    detail:
+      fa: "مقدار با نوع پارامتر نمی‌خواند."
+      en: "The value does not fit the type of the parameter."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_RULES_VALUE_INVALID, HK_RULES_QUALIFIER]
+  - code: rules.value.unit_unsupported
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "واحد پشتیبانی نمی‌شود", en: "Unit not supported"}
+    detail:
+      fa: "مقایسه با این واحد پول ممکن نیست."
+      en: "A comparison in this currency unit is not possible."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_RULES_UNIT_UNSUPPORTED]
+  - code: rules.snapshot.stale
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "قواعد محاسبه تازه نیست", en: "Rules snapshot is stale"}
+    detail:
+      fa: "قواعد از زمان محاسبه تغییر کرده است. دوباره محاسبه کنید."
+      en: "The rules changed since the calculation. Recalculate."
+    params: {reason: string}
+    since: "2026.12.0"
+    db:
+      message_prefix: ["HK_RULES_SNAPSHOT_*"]
+  - code: rules.proposal.state_invalid
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "وضعیت پیشنهاد اجازه نمی‌دهد", en: "Invalid proposal state"}
+    detail:
+      fa: "این پیشنهاد بازمحاسبه بسته شده یا دیگر لازم نیست."
+      en: "The recalculation proposal is closed or no longer needed."
+    since: "2026.12.0"
+    db:
+      message_prefix: ["HK_RULES_PROPOSAL_*"]
+  - code: rules.compliance.item_fixed
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "تکلیف بسته تغییر نمی‌کند", en: "Compliance item is closed"}
+    detail:
+      fa: "تکلیف انجام‌شده ثابت است و سررسید فقط به جلو می‌رود."
+      en: "A finished item is fixed, and due dates only move forward."
+    since: "2026.12.0"
+    db:
+      message_prefix: ["HK_RULES_COMPLIANCE_*"]
+  - code: rules.request.reason_required
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "دلیل لازم است", en: "Reason required"}
+    detail:
+      fa: "دلیل را با دست‌کم ۱۰ نویسه بنویسید."
+      en: "Give a reason of at least 10 characters."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_RULES_REASON_REQUIRED]
+  - code: rules.internal.fanout_invalid
+    status: 500
+    category: internal
+    retryable: false
+    title: {fa: "خطای داخلی انتشار قواعد", en: "Fan-out invariant violated"}
+    detail:
+      fa: "کاری ذخیره نشد. شناسهٔ درخواست را به پشتیبانی بدهید."
+      en: "Nothing was saved. Quote the request id to support."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_RULES_FANOUT_EVENT]
+  - code: rules.internal.invariant
+    status: 500
+    category: internal
+    retryable: false
+    title: {fa: "خطای داخلی قواعد", en: "Rules invariant violated"}
+    detail:
+      fa: "کاری ذخیره نشد. شناسهٔ درخواست را به پشتیبانی بدهید."
+      en: "Nothing was saved. Quote the request id to support."
+    since: "2026.12.0"

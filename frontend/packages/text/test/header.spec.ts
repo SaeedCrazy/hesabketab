@@ -16,6 +16,7 @@ describe('mig_header_norm_v1 golden vectors (parity with migration.norm_header)'
   })
   it.each(golden.vectors)('«$input» → «$expected»', (v) => {
     expect(normHeader(v.input)).toBe(v.expected)
+    expect(normHeader(v.expected)).toBe(v.expected)
   })
   it("treats null like coalesce(p, '')", () => {
     expect(normHeader(null)).toBe('')

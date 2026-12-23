@@ -19,6 +19,7 @@
     "@hk/text": "workspace:*",
     "@hk/ui": "workspace:*",
     "@lucide/vue": "catalog:",
+    "@tanstack/vue-query": "catalog:",
     "pinia": "catalog:",
     "vue": "catalog:",
     "vue-i18n": "catalog:",

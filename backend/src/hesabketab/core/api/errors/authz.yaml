@@ -1,0 +1,55 @@
+# کاتالوگ خطای نقش و مجوز (R-ERR، ۰۱ §۵-۲۲-۲). فقط‌افزودنی؛ hk lint errors قواعد را می‌سنجد.
+module: core
+errors:
+  - code: core.role.system_locked
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "نقش آماده تغییر نمی‌کند", en: "System role is locked"}
+    detail:
+      fa: "مجوزهای نقش‌های آمادهٔ برنامه را خود برنامه نگه می‌دارد. یک نقش تازه بسازید."
+      en: "Permissions of built-in roles are managed by the product. Create your own role."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_CORE_SYSTEM_ROLE_LOCKED]
+  - code: core.role.unknown_permission
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "مجوز ناشناخته", en: "Unknown permission"}
+    detail:
+      fa: "یکی از مجوزها در برنامه نیست."
+      en: "One of the permissions does not exist."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_CORE_UNKNOWN_PERMISSION]
+  - code: core.sod.violation
+    status: 403
+    category: forbidden
+    retryable: false
+    title: {fa: "تأیید کار خودتان مجاز نیست", en: "Separation of duties"}
+    detail:
+      fa: "کسی که درخواست را ساخته نمی‌تواند خودش آن را تأیید کند."
+      en: "The person who made the request cannot approve it."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_SOD_VIOLATION]
+  - code: core.sod.conflict
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "این دو نقش با هم نمی‌آیند", en: "Conflicting roles"}
+    detail:
+      fa: "این انتساب با قاعدهٔ تفکیک وظیفه نمی‌خواند."
+      en: "This assignment breaks a separation-of-duties rule."
+    since: "2026.12.0"
+  - code: core.field.write_denied
+    status: 403
+    category: forbidden
+    retryable: false
+    title: {fa: "این فیلد برای شما قفل است", en: "Field is protected"}
+    detail:
+      fa: "اجازهٔ تغییر این فیلد را ندارید."
+      en: "You are not allowed to change this field."
+    params: {field: string}
+    since: "2026.12.0"

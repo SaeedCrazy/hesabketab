@@ -1,0 +1,69 @@
+# کاتالوگ خطای ورود پشتیبانی به‌جای کاربر (R-ERR، ۰۱ §۵-۲۲-۲). فقط‌افزودنی؛ hk lint errors قواعد را می‌سنجد.
+module: core
+errors:
+  - code: core.impersonation.ended
+    status: 401
+    category: auth
+    retryable: false
+    title: {fa: "جلسهٔ پشتیبانی تمام شده است", en: "Support session ended"}
+    detail:
+      fa: "جلسهٔ پشتیبانی پایان یافته یا اجازهٔ آن پس گرفته شده است."
+      en: "The support session has ended or its consent was withdrawn."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_IMP_NOT_ACTIVE]
+  - code: core.impersonation.no_consent
+    status: 403
+    category: forbidden
+    retryable: false
+    title: {fa: "اجازهٔ مشتری لازم است", en: "Consent required"}
+    detail:
+      fa: "کسب‌وکار برای این جلسه اجازهٔ فعالی نداده است."
+      en: "The workspace has not given an active consent for this session."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_IMP_NO_CONSENT, HK_IMP_WRITE_NOT_CONSENTED]
+  - code: core.impersonation.too_long
+    status: 403
+    category: forbidden
+    retryable: false
+    title: {fa: "مدت جلسه بیش از اجازه است", en: "Session too long"}
+    detail:
+      fa: "مدت جلسه از بازهٔ اجازهٔ مشتری بیشتر است."
+      en: "The session is longer than the consent allows."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_IMP_TOO_LONG]
+  - code: core.impersonation.tenant_status
+    status: 403
+    category: forbidden
+    retryable: false
+    title: {fa: "ورود پشتیبانی در این وضعیت مجاز نیست", en: "Not allowed in this state"}
+    detail:
+      fa: "وضعیت کسب‌وکار اجازهٔ این جلسهٔ پشتیبانی را نمی‌دهد."
+      en: "The state of the workspace does not allow this support session."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_IMP_TENANT_STATUS]
+  - code: core.impersonation.export_forbidden
+    status: 403
+    category: forbidden
+    retryable: false
+    title: {fa: "خروجی گرفتن در جلسهٔ پشتیبانی ممنوع است", en: "No export in a support session"}
+    detail:
+      fa: "پشتیبان فقط کمک می‌کند و نمی‌تواند داده را بیرون ببرد."
+      en: "Support staff can help but cannot take data out."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_IMP_EXPORT_FORBIDDEN]
+  - code: core.impersonation.invalid
+    status: 403
+    category: forbidden
+    retryable: false
+    title: {fa: "جلسهٔ پشتیبانی پذیرفته نشد", en: "Support session rejected"}
+    detail:
+      fa: "زمان یا وضعیت آغاز جلسه درست نیست."
+      en: "The start time or state of the session is not valid."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_IMP_CLOCK, HK_IMP_INVALID]

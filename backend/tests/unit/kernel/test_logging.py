@@ -55,6 +55,23 @@ def log(request: pytest.FixtureRequest) -> Iterator[Any]:
         {"signing-private-key": SECRET},
         {"accessToken": SECRET},
         {"otp": 123456, "note": "x"},
+        {"otp_code": SECRET},
+        {"smsOtpCode": SECRET},
+        {"totp": 123456},
+        {"mfa_response": SECRET},
+        {"body": {"recovery_codes": [SECRET, f"{SECRET} 2"]}},
+        {"backup_code": SECRET},
+        {"verification_code": SECRET},
+        {"passcode": SECRET},
+        {"assertion": {"clientData": SECRET}},
+        {"challenge": SECRET},
+        {"webhook_signature": SECRET},
+        {"totp_seed": SECRET},
+        {"token_value": SECRET},
+        {"refresh_tokens": [SECRET]},
+        {"message_text": f"body={{'otp_code': '{SECRET}', 'recovery_codes': ['{SECRET}', 'x {SECRET}']}}"},
+        {"form": f"mobile=x&otp_code={SECRET}&totp={SECRET}"},
+        {"cut_text": f"{{'token': 'first {SECRET}"},
         {"url": f"https://files.example.ir/a?x=1&token={SECRET}&y=2"},
         {"url": f"/api/v1/files?access_token={SECRET}"},
         {"dsn_text": f"connect postgresql://hk_app:{SECRET}@db/hk failed"},
@@ -129,7 +146,7 @@ def test_stdlib_records_are_redacted() -> None:
     )  # fmt: skip
     assert (
         formatter.format(access)
-        == f'INFO [uvicorn.access] 127.0.0.1:5000 - "GET /api/v1/files?token={REDACTED} HTTP/1.1" 200'
+        == f'INFO [uvicorn.access] 127.0.0.1:5000 - "GET /api/v1/files?{REDACTED} HTTP/1.1" 200'
     )
     try:
         raise RuntimeError(f"cannot reach postgresql://hk_app:{SECRET}@db/hk")
@@ -147,14 +164,53 @@ def test_configured_root_handler_redacts(monkeypatch: pytest.MonkeyPatch) -> Non
     structlog.reset_defaults()
 
 
-@pytest.mark.parametrize(
-    "hostile",
-    ["token" * 13_000, "a." * 32_000, "x://a:" * 11_000, "?token" * 11_000, "'token':" * 8_000, "cookie:" * 9_000],
-)
+HOSTILE = [
+    "token", "a.", "x://a:", "?token", "'token':", "cookie:", " \n", "\nDETAIL: x", "[parameters: ", "'token':'\\",
+    "%25", "+", "'otp':[", "1 ", "9 1 2 ", "IR",
+]  # fmt: skip
+
+
+def _fastest(text: str) -> float:
+    times = []
+    for _ in range(5):
+        started = time.perf_counter()
+        redact_text(text)
+        times.append(time.perf_counter() - started)
+    return min(times)
+
+
+@pytest.mark.parametrize("hostile", HOSTILE)
 def test_hostile_text_is_redacted_in_linear_time(hostile: str) -> None:
-    started = time.perf_counter()
-    redact_text(hostile)
-    assert time.perf_counter() - started < 2
+    """طول دو برابر، زمان نزدیک دو برابر؛ درجهٔ دو نزدیک چهار برابر می‌شد. یک میلی‌ثانیه خطای ساعت را می‌پوشاند."""
+    short, long = (_fastest((hostile * length)[:length]) for length in (15_000, 60_000))
+    assert long < 9 * short + 0.001, (short, long)
+
+
+def test_a_long_text_is_cut_before_and_after_redaction() -> None:
+    """کلاینت طول متن خطا را تعیین می‌کند؛ نه زمان پوشاندن با آن بزرگ می‌شود و نه حجم لاگ، و علت پایان متن می‌ماند."""
+    assert _fastest(" \n" * 5_000_000) < 1
+    cleaned = redact_text("first " + "x " * 20_000 + "last")
+    assert len(cleaned) < 17 * 1024
+    assert cleaned.startswith("first x")
+    assert cleaned.endswith("x last")
+    # شماره‌ای که درست روی مرز بریده می‌شود نیمه نمی‌ماند
+    for shift in range(520, 500, -1):
+        text = "ب" * (64 * 1024 - shift) + "09123456789 " + "ب" * 2000
+        assert "0912" not in redact_text(text)
+
+
+def test_mapping_keys_are_data_too(log: Any, capsys: pytest.CaptureFixture[str]) -> None:
+    log.info("sent", results={"09123456789": "ok", 9123456789: "ok"}, **{"6037991111111112": 1})
+    out = capsys.readouterr().out
+    for number in ("9123456789", "6037991111111112"):
+        assert number not in out
+    assert "****6789" in out
+
+
+def test_bytes_are_read_as_text(log: Any, capsys: pytest.CaptureFixture[str]) -> None:
+    log.info("body", raw="موبایل ۰۹۱۲۳۴۵۶۷۸۹".encode(), text=repr("۰۹۱۲۳۴۵۶۷۸۹".encode()))
+    out = capsys.readouterr().out
+    assert out.count("****6789") == 2
 
 
 def test_every_engine_hides_parameters() -> None:

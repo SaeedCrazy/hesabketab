@@ -1,0 +1,116 @@
+# کاتالوگ خطای شماره‌گذاری (R-ERR، ۰۱ §۵-۲۲-۲). فقط‌افزودنی؛ hk lint errors قواعد را می‌سنجد.
+module: core
+errors:
+  - code: core.numbering.fiscal_year_not_found
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "سال مالی پیدا نشد", en: "No fiscal year"}
+    detail:
+      fa: "برای این تاریخ سال مالی تعریف نشده است."
+      en: "No fiscal year is defined for this date."
+    params: {date: date}
+    since: "2026.12.0"
+  - code: core.numbering.series_not_found
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "سری شماره پیدا نشد", en: "Number series not found"}
+    detail:
+      fa: "سری شمارهٔ فعالی برای این سند نیست."
+      en: "There is no active number series for this document."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_NUM_SERIES_NOT_FOUND]
+  - code: core.numbering.series_inactive
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "سری شماره فعال نیست", en: "Number series is inactive"}
+    detail:
+      fa: "سری شماره را فعال کنید یا سری دیگری بسازید."
+      en: "Activate the number series or create another one."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_NUM_SERIES_INACTIVE]
+  - code: core.numbering.series_in_use
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "سری در حال استفاده است", en: "Number series is in use"}
+    detail:
+      fa: "ساختار سری‌ای که شماره داده تغییر نمی‌کند. سری تازه بسازید."
+      en: "The structure of a used series cannot change. Create a new series."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_NUM_SERIES_IN_USE]
+  - code: core.numbering.already_issued
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "شماره پیش‌تر داده شده است", en: "Number already issued"}
+    detail:
+      fa: "این شماره یا بازه پیش‌تر استفاده یا باطل شده است."
+      en: "The number or range is already used or voided."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_NUM_ALREADY_ISSUED]
+  - code: core.numbering.reservation_invalid
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "بازهٔ رزرو معتبر نیست", en: "Invalid reservation"}
+    detail:
+      fa: "بازهٔ رزرو فعال نیست یا این شماره در آن نیست."
+      en: "The reservation is not active or does not contain this number."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_NUM_RESERVATION, HK_NUM_NOT_IN_RESERVATION, HK_NUM_RESERVED]
+  - code: core.numbering.device_mismatch
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "شماره برای دستگاه دیگری است", en: "Wrong device"}
+    detail:
+      fa: "این سری یا بازه برای دستگاه دیگری است."
+      en: "The series or range belongs to another device."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_NUM_DEVICE]
+  - code: core.numbering.allocation_mode
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "روش شماره‌گذاری نمی‌خواند", en: "Wrong allocation mode"}
+    detail:
+      fa: "این سری با روش دیگری شماره می‌دهد."
+      en: "This series issues numbers in another way."
+    since: "2026.12.0"
+    db:
+      message_prefix:
+        - HK_NUM_NOT_RANGE_ALLOCATED
+        - HK_NUM_NOT_SERVER_ALLOCATED
+        - HK_NUM_SERVER_ALLOCATED
+        - HK_NUM_DOC_TYPE
+  - code: core.numbering.out_of_range
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "شماره بیرون از بازه است", en: "Number out of range"}
+    detail:
+      fa: "شماره بیرون از بازهٔ مجاز است."
+      en: "The number is outside the allowed range."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_NUM_OUT_OF_RANGE, HK_NUM_OUT_OF_WINDOW, HK_NUM_RANGE_SIZE]
+  - code: core.numbering.void_reason_required
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "دلیل ابطال لازم است", en: "Reason required"}
+    detail:
+      fa: "برای ابطال شماره دلیل بنویسید."
+      en: "Give a reason for voiding the number."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_NUM_VOID_REASON]

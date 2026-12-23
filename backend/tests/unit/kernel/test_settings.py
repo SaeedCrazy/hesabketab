@@ -132,7 +132,7 @@ def test_secret_ref_resolution(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
     with pytest.raises(SecretResolutionError) as missing:
         SecretRef.parse("env://HK_T_ABSENT").resolve()
     assert "s3cr3t" not in str(missing.value)
-    with pytest.raises(SecretResolutionError, match="phase 1"):
+    with pytest.raises(SecretResolutionError, match="KeyManager"):
         SecretRef.parse("openbao://kv/cells/cell-01/db#dsn").resolve()
 
 
@@ -188,11 +188,17 @@ def test_onprem_and_edge_never_use_pgbouncer(deployment: str) -> None:
         Settings(deployment=deployment, role=Role.API, db=_db("file:///run/secrets/db", via_pgbouncer=True))  # type: ignore[arg-type]
 
 
+@pytest.mark.inv("INV-SEC-01")
 def test_reject_insecure_db_tls_in_saas(tmp_path: Path) -> None:
     """INV-SEC-01: در SaaS هیچ اتصال پایگاه داده‌ای بدون sslmode=verify-full پذیرفته نمی‌شود."""
-    for dsn in ("host=db.cell-01 dbname=hk user=hk_app", "postgresql://hk_app@db.cell-01/hk?sslmode=require"):
-        with pytest.raises(InsecureDatabaseConnectionError, match="verify-full"):
-            _saas(tmp_path, dsn).runtime_dsn()
+    for number, mode in enumerate((None, "disable", "allow", "prefer", "require", "verify-ca", "VERIFY-FULL")):
+        dsns = [f"host=db.cell-01 dbname=hk user=hk_app{f' sslmode={mode}' if mode else ''}",
+                f"postgresql://hk_app@db.cell-01/hk{f'?sslmode={mode}' if mode else ''}"]  # fmt: skip
+        for form, dsn in enumerate(dsns):
+            folder = tmp_path / f"{number}-{form}"
+            folder.mkdir()
+            with pytest.raises(InsecureDatabaseConnectionError, match="verify-full"):
+                _saas(folder, dsn).runtime_dsn()
     good = "postgresql://hk_app@db.cell-01/hk?sslmode=verify-full&sslrootcert=/run/ca.pem"
     assert _saas(tmp_path, good).runtime_dsn() == good
 
@@ -251,7 +257,14 @@ def test_transport_errors_never_repeat_the_dsn(dsn: str) -> None:
     assert "S3cret" not in "".join(traceback.format_exception(caught.value))
 
 
-_SECRET_FIELDS = ["db.url_primary", "db.url_replica", "db.url_direct", "valkey_url", "glitchtip_dsn"]
+_SECRET_FIELDS = [
+    "db.url_primary",
+    "db.url_replica",
+    "db.url_direct",
+    "db.url_dispatcher",
+    "valkey_url",
+    "glitchtip_dsn",
+]
 
 
 @pytest.mark.parametrize("field", _SECRET_FIELDS)

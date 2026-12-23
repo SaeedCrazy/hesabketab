@@ -852,7 +852,7 @@ BEGIN
   -- قفل دورهٔ ۱ پس از قطعی شدن
   UPDATE ledger.fiscal_period SET status = 'locked' WHERE fiscal_year_id = fy AND period_no = 1;
   PERFORM expect_error(format($q$UPDATE ledger.fiscal_period SET status = 'closed' WHERE fiscal_year_id = %L AND period_no = 1$q$, fy),
-     'HK_LEDGER_UNLOCK_APPROVAL', 'T10 unlock needs approval reference');
+     '^HK_LEDGER_UNLOCK_APPROVAL: unlocking a period requires', 'T10 unlock needs approval reference');
   -- بازبینی پیش از قطعی شدن (پیکربندی)
   UPDATE ledger.company_config SET require_review_before_finalize = true WHERE company_id = CA;
   PERFORM expect_error(format($q$SELECT ledger.finalize_through(%L, '2026-07-01')$q$, fy),
@@ -1354,11 +1354,11 @@ BEGIN
      '^HK_LEDGER_DIM_MERGE: a merge can only be re-pointed', 'T20 a merge is re-pointed only along its chain');
   -- توابع definer و provision بدون زمینهٔ مستأجر
   PERFORM t_ctx('');
-  PERFORM expect_error($q$SELECT ledger.provision_tenant()$q$, '^HK_LEDGER_TENANT_CONTEXT', 'T20 provision requires a tenant context');
+  PERFORM expect_error($q$SELECT ledger.provision_tenant()$q$, '^HK_LEDGER_TENANT_CONTEXT: tenant context is required', 'T20 provision requires a tenant context');
   PERFORM expect_error(format($q$SELECT ledger.compact_balance_buckets(%L, uuidv7())$q$, CA2),
-     '^HK_LEDGER_TENANT_CONTEXT', 'T20 compaction requires a tenant context');
+     '^HK_LEDGER_TENANT_CONTEXT: tenant context is required', 'T20 compaction requires a tenant context');
   PERFORM expect_error(format($q$SELECT ledger.rebuild_balance_buckets(%L, uuidv7())$q$, CA2),
-     '^HK_LEDGER_TENANT_CONTEXT', 'T20 rebuild requires a tenant context');
+     '^HK_LEDGER_TENANT_CONTEXT: tenant context is required', 'T20 rebuild requires a tenant context');
   PERFORM t_ctx('A');
   -- منشأ پیش‌نویس (INV-LED-45)
   INSERT INTO ledger.journal_draft (tenant_id, company_id, journal_date, created_via)
@@ -2309,6 +2309,9 @@ BEGIN
      status_approval_ref = uuidv7() WHERE fiscal_year_id = %L AND period_no = 1$q$, fy),
      '^HK_LEDGER_UNLOCK_APPROVAL: the approval reference must be an approved request',
      'T28 an unknown approval reference does not unlock');
+  PERFORM expect_error(format($q$UPDATE ledger.fiscal_period SET status = 'closed', status_reason = NULL,
+     status_approval_ref = '0a000000-0000-7000-8000-00000000ab13' WHERE fiscal_year_id = %L AND period_no = 1$q$, fy),
+     '^HK_LEDGER_UNLOCK_APPROVAL: unlocking a period requires', 'T28 an approved request without a reason does not unlock');
   UPDATE ledger.fiscal_period SET status = 'closed', status_reason = 'اصلاح سند دوره', status_approval_ref = '0a000000-0000-7000-8000-00000000ab13'
    WHERE fiscal_year_id = fy AND period_no = 1;
   PERFORM assert_true((SELECT approval_ref FROM ledger.period_status_event e JOIN ledger.fiscal_period p ON p.id = e.period_id
@@ -2630,5 +2633,141 @@ BEGIN
                               t_fy('0a000000-0000-7000-8000-0000000000c3', '1406')),
      '^HK_LEDGER_PERIOD_COVERAGE: periods must partition the fiscal year', 'T19 the owner cannot leave a hole in a fiscal year');
 END $$;
+
+-- =====================================================================
+-- T31: قالب نقش‌ها برای مجوزهای دفتر کل؛ حسابدار مستأجر تازه تراز آزمایشی را می‌بیند
+-- =====================================================================
+RESET ROLE;
+DO $$
+DECLARE v_all text[] := ARRAY(SELECT code FROM core.permission WHERE module = 'ledger' ORDER BY code); v_read text[]; r record;
+BEGIN
+  v_read := ARRAY(SELECT code FROM core.permission WHERE module = 'ledger' AND code ~ '\.read$' ORDER BY code);
+  PERFORM assert_true(v_read = ARRAY['ledger.account.read','ledger.dimension.read','ledger.fiscal.read','ledger.journal.read',
+                                     'ledger.mapping.read','ledger.report.read'], 'T31 read permissions of the ledger');
+  FOR r IN SELECT * FROM (VALUES
+      ('admin', v_all),
+      ('accountant', ARRAY(SELECT p FROM unnest(v_all) p WHERE p <> ALL (ARRAY[
+         'ledger.coa.setup','ledger.account.manage','ledger.dimension.manage','ledger.fiscal.manage','ledger.period.reopen','ledger.period.lock','ledger.period.unlock','ledger.journal.finalize',
+         'ledger.year.close','ledger.year.reopen','ledger.year.lock','ledger.mapping.manage','ledger.opening.import','ledger.eledger.export']) ORDER BY p)),
+      ('auditor', ARRAY(SELECT p FROM unnest(v_read || ARRAY['ledger.report.export','ledger.integrity.verify']) p ORDER BY p)),
+      ('support_readonly', v_read),
+      ('integration', ARRAY(SELECT code FROM core.permission WHERE module = 'ledger' AND allow_service_account
+                                                               AND code <> 'ledger.opening.import' ORDER BY code)),
+      ('owner', '{}'::text[]), ('member', '{}'::text[]), ('cashier', '{}'::text[]), ('sales_clerk', '{}'::text[]),
+      ('purchaser', '{}'::text[]), ('warehouse_keeper', '{}'::text[]), ('payroll_officer', '{}'::text[])) v(template, expected)
+  LOOP
+    PERFORM assert_true(ARRAY(SELECT permission_code FROM core.role_template_permission
+                               WHERE template_code = r.template AND permission_code LIKE 'ledger.%' ORDER BY permission_code) = r.expected,
+                        format('T31 ledger grants of template %s', r.template));
+  END LOOP;
+  -- نقش سرویس هرگز مجوزی نمی‌گیرد که حساب سرویس نباید داشته باشد
+  PERFORM assert_true(NOT EXISTS (SELECT 1 FROM core.role_template_permission tp JOIN core.permission p ON p.code = tp.permission_code
+                                   WHERE tp.template_code = 'integration' AND p.module = 'ledger' AND NOT p.allow_service_account),
+                      'T31 the integration template respects allow_service_account');
+END $$;
+
+BEGIN;
+SET LOCAL ROLE hk_app;
+SELECT set_config('app.tenant_id', '0f000000-0000-7000-8000-000000000001', true), set_config('app.user_id', '', true) \gset
+SELECT owner_user_id AS t31_owner, company_id AS t31_company
+  FROM core.provision_tenant('0f000000-0000-7000-8000-0000000c0001', 'tenant-t31', 'مستأجر تازه', '09125556677', 'مالک تازه', 'C1', 'شرکت تازه') \gset
+SELECT set_config('app.user_id', :'t31_owner', true) \gset
+-- مالک حسابدار را عضو می‌کند و نقش سیستمی «accountant» می‌دهد
+RESET ROLE;
+INSERT INTO core.app_user (id, display_name) VALUES ('0f000000-0000-7000-8000-00000000a002', 'حسابدار تازه');
+INSERT INTO core.tenant_membership (tenant_id, id, user_id, status, joined_at)
+VALUES ('0f000000-0000-7000-8000-000000000001', '0f000000-0000-7000-8000-00000000e002', '0f000000-0000-7000-8000-00000000a002', 'active', now());
+SET LOCAL ROLE hk_app;
+INSERT INTO core.role_assignment (tenant_id, membership_id, role_id, granted_by)
+SELECT '0f000000-0000-7000-8000-000000000001', '0f000000-0000-7000-8000-00000000e002', id, :'t31_owner'
+  FROM core.role WHERE template_code = 'accountant';
+DO $$
+DECLARE c uuid; n integer;
+BEGIN
+  SELECT id INTO c FROM core.company;
+  PERFORM ledger.provision_tenant();
+  PERFORM ledger.apply_coa_template(c, 'ir.general', 1);
+  PERFORM t_make_year(c, '1405', '2026-03-21', NULL);
+  PERFORM t_post(c, '2026-04-10', '[{"a":"5201","dr":1500000},{"a":"5101","cr":1500000}]');
+  SET CONSTRAINTS ALL IMMEDIATE;
+  -- نشست حسابدار: مجوز مؤثر از نقش سیستمی، نه از grants_all
+  PERFORM set_config('app.user_id', '0f000000-0000-7000-8000-00000000a002', true);
+  SELECT count(*) INTO n
+    FROM core.tenant_membership m
+    JOIN core.role_assignment ra ON ra.membership_id = m.id AND ra.revoked_at IS NULL
+    JOIN core.role r ON r.id = ra.role_id AND r.is_active AND NOT r.grants_all
+    JOIN core.role_permission rp ON rp.role_id = r.id
+   WHERE m.user_id = core.current_user_id() AND rp.permission_code IN ('ledger.report.read', 'ledger.journal.post', 'ledger.year.close',
+     'ledger.journal.finalize', 'ledger.account.manage', 'ledger.dimension.manage', 'ledger.mapping.manage');
+  PERFORM assert_true(n = 2, 'T31 a new accountant reads reports and posts, but does not close the year, finalize or change the chart');
+  PERFORM assert_true((SELECT sum(period_debit) = 1500000 AND sum(period_credit) = 1500000 AND count(*) = 2
+                         FROM ledger.trial_balance(c, '2026-03-21', '2027-03-20')), 'T31 a new accountant reads the trial balance');
+END $$;
+ROLLBACK;
+
+-- =====================================================================
+-- T32: محل‌های خطایی که گام mutation:ledger بی آزمون یافت (دروازهٔ موج ۰ فاز ۱)
+-- =====================================================================
+BEGIN;
+INSERT INTO ledger.coa_template (code, version, industry_pack, extends_code, extends_version, name_fa, code_mode, levels, source, confidence)
+SELECT c, v, 'test', 'ir.general', 1, 'آزمون افزونهٔ معیوب', 'hierarchical', '[{"level":1,"name_fa":"گروه","segment_length":1}]', 'test', 'low'
+  FROM (VALUES ('test.cafe', 2), ('test.ext_parent', 1), ('test.ext_dim', 1), ('test.ext_map', 1), ('test.ext_taken', 1)) t(c, v);
+INSERT INTO ledger.coa_template_account (template_code, template_version, code, parent_code, level, name_fa, kind, account_type, nature, dimension_rules) VALUES
+  ('test.ext_parent', 1, '9991', '999', 3, 'بی‌والد', 'posting', 'income', 'credit', '{}'),
+  ('test.ext_dim', 1, '6191', '61', 3, 'بُعد ناشناخته', 'posting', 'income', 'credit', '{"no_such_type":"optional"}');
+INSERT INTO ledger.coa_template_posting_rule (template_code, template_version, posting_key, priority, conditions, account_code) VALUES
+  ('test.ext_map', 1, 'sales.revenue', 60, '{"attr:item_posting_group":"x"}', '6999'),
+  ('test.ext_taken', 1, 'sales.revenue', 100, '{}', '5201');
+SET LOCAL ROLE hk_app;
+DO $$
+DECLARE CA6 uuid := '0a000000-0000-7000-8000-0000000000c6'; k record;
+BEGIN
+  PERFORM t_ctx('');
+  PERFORM expect_error(format($q$SELECT ledger.apply_coa_extension(%L, 'test.cafe', 1)$q$, CA6),
+     '^HK_LEDGER_TENANT_CONTEXT: tenant context is required', 'T32 an extension requires a tenant context');
+  PERFORM t_ctx('A');
+  FOR k IN SELECT * FROM (VALUES
+      ('no.such', 1, 'HK_LEDGER_TEMPLATE_NOT_FOUND: template no.such v1 not found', 'an unknown extension'),
+      ('test.cafe', 2, 'HK_LEDGER_TEMPLATE_EXTENSION_APPLIED: extension test.cafe v1 is already applied', 'another version of an applied extension'),
+      ('test.ext_parent', 1, 'HK_LEDGER_TEMPLATE_PARENT: parent 999 missing', 'an extension account without its parent'),
+      ('test.ext_dim', 1, 'HK_LEDGER_DIM_TYPE_MISSING: dimension type no_such_type', 'an extension with an unknown dimension type'),
+      ('test.ext_map', 1, 'HK_LEDGER_TEMPLATE_PARENT: mapped account 6999 missing', 'an extension rule to a missing account'),
+      ('test.ext_taken', 1, 'HK_LEDGER_TEMPLATE_CONFLICT: company already maps sales.revenue', 'an extension that moves a mapping of the company')
+    ) v(code, version, message, label)
+  LOOP
+    PERFORM expect_error(format('SELECT ledger.apply_coa_extension(%L, %L, %s)', CA6, k.code, k.version), '^' || k.message, 'T32 ' || k.label || ' is refused');
+  END LOOP;
+  PERFORM expect_error(format($q$SELECT * FROM ledger.fx_revaluation_preview(%L, '1990-01-01', %L)$q$, CA6,
+     (SELECT id FROM ledger.rate_type WHERE is_default)), '^HK_LEDGER_NO_FISCAL_YEAR: no fiscal year', 'T32 revaluation needs a fiscal year of that date');
+  PERFORM expect_error($q$INSERT INTO ledger.period_module_lock (tenant_id, period_id, module, reason)
+     VALUES (core.current_tenant_id(), uuidv7(), 'sales', 'دورهٔ ناشناخته')$q$, '^HK_LEDGER_NO_PERIOD: module lock refers', 'T32 a module lock needs its period');
+  PERFORM expect_error(format($q$SELECT ledger.compact_balance_buckets(%L, uuidv7())$q$, CA6),
+     '^HK_LEDGER_NO_PERIOD: period not found for this company', 'T32 compaction needs a period of the company');
+END $$;
+-- وضعیتی که هیچ مسیر برنامه نمی‌سازد (سال در حال بستن با دورهٔ نیمه‌بسته): لایهٔ دوم نگهبان‌ها باید خودش بایستد
+RESET ROLE;
+SET LOCAL session_replication_role = replica;
+UPDATE ledger.fiscal_period SET status = 'soft_closed'
+ WHERE period_no = 12 AND fiscal_year_id = (SELECT id FROM ledger.fiscal_year WHERE company_id = '0a000000-0000-7000-8000-0000000000c3' AND code = '1405' AND status = 'closing');
+SET LOCAL session_replication_role = origin;
+DO $$
+DECLARE CA3 uuid := '0a000000-0000-7000-8000-0000000000c3'; fy uuid;
+BEGIN
+  -- نقش بی‌اعتنا به RLS (نگهداری پایگاه) هم تاریخچهٔ مستأجر دیگر را زیر زمینهٔ نادرست نمی‌نویسد
+  PERFORM t_ctx('B');
+  SELECT p.id INTO fy FROM ledger.fiscal_period p JOIN ledger.fiscal_year f ON f.id = p.fiscal_year_id
+   WHERE p.tenant_id = '0a000000-0000-7000-8000-000000000001' AND p.status = 'open' AND f.status = 'open' LIMIT 1;
+  PERFORM expect_error(format($q$UPDATE ledger.fiscal_period SET status = 'soft_closed' WHERE id = %L$q$, fy),
+     '^HK_LEDGER_TENANT_CONTEXT: period status change outside', 'T32 period history is written only in the context of its tenant');
+  SET LOCAL ROLE hk_app;
+  PERFORM t_ctx('A');
+  fy := t_fy(CA3, '1405');
+  PERFORM assert_true((SELECT status FROM ledger.fiscal_period WHERE fiscal_year_id = fy AND period_no = 12) = 'soft_closed', 'T32 the state is prepared');
+  PERFORM expect_error(format($q$UPDATE ledger.fiscal_period SET status = 'open' WHERE fiscal_year_id = %L AND period_no = 12$q$, fy),
+     '^HK_LEDGER_PERIOD_TRANSITION: cannot reopen', 'T32 a soft-closed period of a year that is not open stays closed');
+  PERFORM expect_error(format($q$SELECT t_post(%L, '2027-03-10', '[{"a":"5101","dr":1},{"a":"5201","cr":1}]', p_soft => true)$q$, CA3),
+     '^HK_LEDGER_YEAR_NOT_OPEN', 'T32 no ordinary journal in a year that is not open');
+END $$;
+ROLLBACK;
 
 \echo 'ALL 20_ledger TESTS PASSED'

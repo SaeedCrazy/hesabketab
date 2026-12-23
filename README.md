@@ -19,7 +19,7 @@
 
 ```bash
 pg_ctlcluster 18 hk start                          # PostgreSQL 18 آزمون (یا متغیرهای PGHOST/PGPORT/PGUSER/PGPASSWORD)
-HK_TOOL_ALLOW_UPSTREAM=1 tools/ci/install-tools.sh  # gitleaks، actionlint، cosign، osv-scanner با sha256 قفل
+HK_TOOL_ALLOW_UPSTREAM=1 tools/ci/install-tools.sh  # gitleaks، actionlint، cosign، osv-scanner، squawk با sha256 قفل
 bash tools/ci/run-local.sh                          # همهٔ jobهای CI به ترتیب، با جدول PASS/FAIL و کد خروج
 ```
 
@@ -34,8 +34,9 @@ job یا گروه)، پیش‌نیازها و عیب‌یابی: [docs/runbooks/
 | `backend/` | مونولیت ماژولار Python 3.13 (uv)، `hk` CLI، migrationهای صفحهٔ داده و کنترل، آزمون‌ها ([راه‌اندازی](docs/runbooks/dev-setup.md)) |
 | `frontend/` | فضای کاری pnpm: `apps/web`، `apps/pos`، بسته‌های `ui`، `money`، `jalali`، `i18n`، `text`، E2E ([راه‌اندازی](docs/runbooks/frontend-dev.md)) |
 | `deploy/` | `versions.lock.toml` (همهٔ نسخه‌ها و checksumها)، Compose توسعه، PgBouncer، `ci/` (سیاست مجوز، waiver، SBOM، ابزار CI)، `mirrors/` (Harbor، devpi، Verdaccio، panamax، Reposilite، aptly، ایستگاه واردات) |
-| `tools/` | `ci/run-local.sh` و `ci/install-tools.sh`، `arch/` (تولید قراردادهای import-linter)، `spikes/` (شاهد R-07 و R-08) |
+| `tools/` | `ci/run-local.sh` و `ci/install-tools.sh`، `arch/` و `codegen/` (فایل‌های تولیدی؛ `hk codegen all`)، `spikes/` (شاهد R-07 و R-08) |
 | `.forgejo/workflows/`، `.github/` | `ci.yml` و `nightly.yml` Forgejo (runner بی‌اینترنت) و آینهٔ GitHub؛ همه فقط `run-local.sh` را صدا می‌زنند |
+| `testdata/` | بردارهای مشترک آزمون پایتون، SQL و TypeScript |
 | `docs/` | تصمیم‌ها، پژوهش، طراحی، `adr/` (تصمیم‌های پیاده‌سازی) و `runbooks/` |
 
 ## اسناد

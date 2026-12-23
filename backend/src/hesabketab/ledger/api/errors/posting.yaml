@@ -1,0 +1,186 @@
+# کاتالوگ خطای سند، ثبت و تسعیر (R-ERR، ۰۱ §۵-۲۲-۲). فقط‌افزودنی؛ hk lint errors قواعد را می‌سنجد.
+module: ledger
+errors:
+  - code: ledger.journal.unbalanced
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "سند تراز نیست", en: "Journal entry is not balanced"}
+    detail:
+      fa: "جمع بدهکار با جمع بستانکار سند برابر نیست."
+      en: "The debit and credit totals of the voucher are not equal."
+    params: {debit: amount, credit: amount}
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_UNBALANCED]
+  - code: ledger.journal.memo_unbalanced
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "حساب‌های انتظامی تراز نیست", en: "Memo accounts not balanced"}
+    detail:
+      fa: "جمع بدهکار و بستانکار سطرهای انتظامی برابر نیست."
+      en: "The memo debit and credit totals are not equal."
+    params: {debit: amount, credit: amount}
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_MEMO_UNBALANCED]
+  - code: ledger.journal.line_count_mismatch
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "تعداد سطرهای سند درست نیست", en: "Line count mismatch"}
+    detail:
+      fa: "تعداد سطرها با سربرگ سند نمی‌خواند."
+      en: "The number of lines does not match the voucher header."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_LINE_COUNT, HK_LEDGER_LINE_SLOT]
+  - code: ledger.journal.immutable
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "سند ثبت‌شده تغییر نمی‌کند", en: "Voucher is immutable"}
+    detail:
+      fa: "سند را ابطال یا برگشت بزنید و سند تازه ثبت کنید."
+      en: "Void or reverse the voucher and post a new one."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_BAD_TRANSITION]
+  - code: ledger.journal.not_found
+    status: 404
+    category: not_found
+    retryable: false
+    title: {fa: "سند پیدا نشد", en: "Voucher not found"}
+    detail:
+      fa: "این سند وجود ندارد یا در دسترس شما نیست."
+      en: "The voucher does not exist or is not visible to you."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_JOURNAL_NOT_FOUND]
+  - code: ledger.journal.void_not_allowed
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "ابطال این سند مجاز نیست", en: "Void not allowed"}
+    detail:
+      fa: "فقط سند موقت و بدون سند برگشت باطل می‌شود."
+      en: "Only a temporary voucher without a reversal can be voided."
+    params: {reason: string}
+    since: "2026.12.0"
+    db:
+      message_prefix: ["HK_LEDGER_VOID_*"]
+  - code: ledger.journal.reversal_not_allowed
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "برگشت این سند مجاز نیست", en: "Reversal not allowed"}
+    detail:
+      fa: "سند برگشت باید آینهٔ کامل سند اصلی و با همان تاریخ یا بعد از آن باشد."
+      en: "A reversal mirrors its original exactly, on the same date or later."
+    params: {reason: string}
+    since: "2026.12.0"
+    db:
+      message_prefix: ["HK_LEDGER_REVERSAL_*", HK_LEDGER_MIRROR]
+  - code: ledger.journal.assistant_cannot_post
+    alias_of: assistant.principal.write_forbidden
+    since: "2026.12.0"
+  - code: ledger.journal_line.amount_invalid
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "مبلغ سطر درست نیست", en: "Invalid line amount"}
+    detail:
+      fa: "مبلغ سطر رقم اعشار بیشتر از ارز دارد یا با مبلغ پایه نمی‌خواند."
+      en: "The amount has too many decimals for the currency or does not match the base amount."
+    params: {line: integer, reason: string}
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_AMOUNT_PRECISION, HK_LEDGER_BASE_MISMATCH, HK_LEDGER_BASE_ONLY_LINE]
+  - code: ledger.finalize.not_allowed
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "قطعی‌کردن ممکن نیست", en: "Finalization not allowed"}
+    detail:
+      fa: "پیش از قطعی‌کردن، اسناد موقت این بازه و سند افتتاحیه را کامل کنید."
+      en: "Complete the temporary vouchers of the range and the opening voucher first."
+    params: {reason: string}
+    since: "2026.12.0"
+    db:
+      message_prefix:
+        - "HK_LEDGER_PERMANENT_*"
+        - "HK_LEDGER_CHAIN_*"
+        - "HK_LEDGER_FINALIZE_*"
+        - HK_LEDGER_DAILY_NO
+        - HK_LEDGER_NOT_REVIEWED
+        - HK_LEDGER_OPENING_PENDING
+  - code: ledger.request.reason_required
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "دلیل لازم است", en: "Reason required"}
+    detail:
+      fa: "برای این کار دلیل بنویسید."
+      en: "Give a reason for this action."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_REASON_REQUIRED]
+  - code: ledger.fx.rate_missing
+    status: 422
+    category: rule
+    retryable: false
+    title: {fa: "نرخ ارز پیدا نشد", en: "Exchange rate missing"}
+    detail:
+      fa: "نرخ این ارز را برای این تاریخ وارد کنید."
+      en: "Enter the rate of this currency for the date."
+    params: {currency: string, last_rate_date: date}
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_FX_RATE_MISSING]
+  - code: ledger.fx.revaluation_mismatch
+    status: 409
+    category: conflict
+    retryable: true
+    title: {fa: "تسعیر با مانده‌ها نمی‌خواند", en: "Revaluation mismatch"}
+    detail:
+      fa: "مانده‌ها هم‌زمان تغییر کرده‌اند. تسعیر را دوباره اجرا کنید."
+      en: "The balances changed at the same time. Run the revaluation again."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_FX_REVALUATION]
+  - code: ledger.import.amount_unit_required
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "واحد مبلغ را تعیین کنید", en: "Amount unit required"}
+    detail:
+      fa: "بگویید مبلغ‌ها به ریال، تومان یا ریال جدید هستند."
+      en: "State whether the amounts are in rial, toman or new rial."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_INPUT_UNIT]
+  - code: ledger.internal.invariant
+    status: 500
+    category: internal
+    retryable: false
+    title: {fa: "خطای داخلی دفتر کل", en: "Ledger invariant violated"}
+    detail:
+      fa: "برای حفظ درستی دفتر، کاری ذخیره نشد. شناسهٔ درخواست را به پشتیبانی بدهید."
+      en: "Nothing was saved, to protect the ledger. Quote the request id to support."
+    since: "2026.12.0"
+    db:
+      message_prefix:
+        - HK_LEDGER_JOURNAL_TYPE
+        - HK_LEDGER_JOURNAL_INSERT
+        - HK_LEDGER_SOURCE_MODULE
+        - HK_LEDGER_SOURCE_REQUIRED
+        - HK_LEDGER_NUMBER_LINK
+        - HK_LEDGER_BASE_CURRENCY
+        - HK_LEDGER_ROUNDING_MODE
+        - HK_LEDGER_TEMPLATE_FORMULA
+        - HK_LEDGER_RUN_IMMUTABLE
+        - HK_LEDGER_RUN_TRANSITION
+  - code: ledger.internal.tenant_context
+    alias_of: core.internal.tenant_isolation
+    since: "2026.12.0"

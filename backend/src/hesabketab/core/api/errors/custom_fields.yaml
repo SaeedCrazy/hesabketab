@@ -1,0 +1,39 @@
+# کاتالوگ خطای فیلد سفارشی (R-ERR، ۰۱ §۵-۲۲-۲). فقط‌افزودنی؛ hk lint errors قواعد را می‌سنجد.
+module: core
+errors:
+  - code: core.custom_field.invalid_value
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "مقدار فیلد سفارشی پذیرفته نیست", en: "Custom field value not accepted"}
+    detail:
+      fa: "مقدار با نوع فیلد نمی‌خواند."
+      en: "The value does not fit the type of the field."
+    since: "2026.12.0"
+    db:
+      pointer: "/custom_fields"
+      message_prefix: [HK_CF_INVALID_VALUE, HK_CF_NOT_OBJECT]
+  - code: core.custom_field.unknown
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "فیلد سفارشی ناشناخته است", en: "Unknown custom field"}
+    detail:
+      fa: "چنین فیلدی برای این بخش تعریف نشده است."
+      en: "No such field is defined for this record type."
+    since: "2026.12.0"
+    db:
+      pointer: "/custom_fields"
+      message_prefix: [HK_CF_UNKNOWN_FIELD, HK_CF_UNKNOWN_ENTITY]
+  - code: core.custom_field.definition_fixed
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "تعریف فیلد تغییر نمی‌کند", en: "Field definition is fixed"}
+    detail:
+      fa: "نوع و کد فیلد پس از ساخت ثابت است و گزینه‌ها فقط غیرفعال می‌شوند."
+      en: "The type and code of a field are fixed; options can only be deactivated."
+    since: "2026.12.0"
+    db:
+      pointer: ""
+      message_prefix: [HK_CF_IMMUTABLE, HK_CF_OPTION_REMOVED]

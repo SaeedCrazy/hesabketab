@@ -63,7 +63,7 @@ jobs:
       - uses: ./.github/actions/toolchain
         with:
           node: "false"
-          tools: actionlint gitleaks
+          tools: actionlint gitleaks squawk-cli
       - run: command -v shellcheck || { sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck; }
       - run: tools/ci/run-local.sh --ci ci-self
 
@@ -95,7 +95,7 @@ jobs:
           retention-days: 14
 
   sql-mutation:
-    # جهش نگهبان core، treasury_pos و commerce (R-QUALITY): job جدا، روی PR و main
+    # جهش نگهبان core، ledger، treasury_pos و commerce (R-QUALITY): job جدا، روی PR و main
     if: github.event_name != 'workflow_dispatch' || inputs.mutation
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -126,7 +126,7 @@ jobs:
           retention-days: 14
 
   backend:
-    # lint-py، type-py، arch-py و test-py (PostgreSQL 18)
+    # lint-py، type-py، arch-py، migrations-lint (squawk) و test-py (PostgreSQL 18)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     services:
@@ -145,6 +145,7 @@ jobs:
         with:
           node: "false"
           postgres-client: "true"
+          tools: squawk-cli
       - run: tools/ci/run-local.sh --ci backend
 
   frontend:

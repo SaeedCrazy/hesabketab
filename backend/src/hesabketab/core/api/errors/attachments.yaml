@@ -1,0 +1,58 @@
+# کاتالوگ خطای پیوست و قالب چاپ (R-ERR، ۰۱ §۵-۲۲-۲). فقط‌افزودنی؛ hk lint errors قواعد را می‌سنجد.
+module: core
+errors:
+  - code: core.attachment.locked
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "پیوست قفل است", en: "Attachment is locked"}
+    detail:
+      fa: "پیوستِ سند قطعی حذف یا جابه‌جا نمی‌شود."
+      en: "An attachment of a final document cannot be removed."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_ATT_LOCKED]
+  - code: core.attachment.not_ready
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "پیوست آماده نیست", en: "Attachment is not ready"}
+    detail:
+      fa: "بارگذاری یا بررسی فایل هنوز تمام نشده است."
+      en: "The upload or scan of the file is not finished."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_ATT_STATE]
+  - code: core.print.official_layout
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "قالب رسمی تغییر نمی‌کند", en: "Official layout"}
+    detail:
+      fa: "قالب رسمی با بستهٔ قواعد به‌روز می‌شود."
+      en: "The official layout is updated by the rules package."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_PRINT_OFFICIAL]
+  - code: core.print.paper_not_allowed
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "اندازهٔ کاغذ پذیرفته نیست", en: "Paper size not allowed"}
+    detail:
+      fa: "این مدل چاپ اندازهٔ کاغذ خواسته‌شده را ندارد."
+      en: "This print model does not support the requested paper size."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_PRINT_PAPER]
+  - code: core.print.template_invalid
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "قالب چاپ پذیرفته نیست", en: "Print template not accepted"}
+    detail:
+      fa: "قالب پایه یا شمارهٔ نسخه درست نیست."
+      en: "The base template or the version number is not correct."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_PRINT_MODEL, HK_PRINT_VERSION]

@@ -20,6 +20,14 @@
     {"id": "latin-case", "input": "LED-A60 ＡＢ", "text": "LED-A60 AB", "ident": "LED-A60 AB", "search": "led-a60 ab"},
     {"id": "heh-goal", "input": "ہال", "text": "هال", "ident": "هال", "search": "هال"},
     {"id": "mixed-national-id", "input": "\u200e۰۰۱۲۳۴۵۶۷۸ ", "text": "۰۰۱۲۳۴۵۶۷۸", "ident": "0012345678", "search": "0012345678"},
+    {"id": "marks-fatha-kashida-fathatan", "input": "م\u064e\u0640\u064bا", "text": "م\u064b\u064eا", "ident": "م\u064b\u064eا", "search": "ما"},
+    {"id": "marks-shadda-kashida-fatha", "input": "محم\u0651\u0640\u064eد", "text": "محم\u064e\u0651د", "ident": "محم\u064e\u0651د", "search": "محمد"},
+    {"id": "marks-superscript-alef-kashida", "input": "رحم\u0670\u0640\u06d6ن", "text": "رحم\u0670\u06d6ن", "ident": "رحم\u0670\u06d6ن", "search": "رحمن"},
+    {"id": "marks-shadda-zwnj-fatha", "input": "ب\u0651\u200c\u064eا", "text": "ب\u0651\u200c\u064eا", "ident": "ب\u064e\u0651ا", "search": "با"},
+    {"id": "hamza-kashida-composes", "input": "ا\u0640\u0654ب", "text": "\u0623ب", "ident": "\u0623ب", "search": "اب"},
+    {"id": "presentation-kashida-with-marks", "input": "ب\u0651\ufe77ا", "text": "ب\u064e\u0651ا", "ident": "ب\u064e\u0651ا", "search": "با"},
+    {"id": "latin-mark-after-hidden", "input": "Cafe\u200b\u0301", "text": "Caf\u00e9", "ident": "Caf\u00e9", "search": "caf\u00e9"},
+    {"id": "latin-case-composes", "input": "J\u030c-2", "text": "J\u030c-2", "ident": "J\u030c-2", "search": "\u01f0-2"},
     {"id": "only-invisibles", "input": "\u200c\u200f ـ", "text": "", "ident": "", "search": ""},
     {"id": "empty", "input": "", "text": "", "ident": "", "search": ""}
   ]

@@ -19,6 +19,7 @@
   },
   "devDependencies": {
     "@hk/config-eslint": "workspace:*",
+    "@lhci/cli": "catalog:",
     "@size-limit/file": "catalog:",
     "eslint": "catalog:",
     "jiti": "catalog:",

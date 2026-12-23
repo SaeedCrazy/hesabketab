@@ -1,0 +1,39 @@
+{
+  "ui": {
+    "modal": {
+      "close": "Close dialog"
+    },
+    "toast": {
+      "region": "Notifications",
+      "dismiss": "Dismiss notification"
+    },
+    "shell": {
+      "skipToContent": "Skip to main content",
+      "openMenu": "Open menu",
+      "closeMenu": "Close menu",
+      "mainNav": "Main menu",
+      "themeToggle": "Toggle light and dark theme",
+      "assistant": "Assistant"
+    },
+    "date": {
+      "placeholder": "1405/08/26",
+      "invalid": "Invalid date; for example 1405/08/26.",
+      "openCalendar": "Open calendar",
+      "calendar": "Calendar",
+      "prevMonth": "Previous month",
+      "nextMonth": "Next month",
+      "today": "Today"
+    },
+    "amount": {
+      "invalid": "Invalid amount.",
+      "precision": "This amount has more decimals than allowed; it is not rounded."
+    },
+    "password": {
+      "show": "Show password",
+      "hide": "Hide password"
+    },
+    "segmented": {
+      "label": "Options"
+    }
+  }
+}

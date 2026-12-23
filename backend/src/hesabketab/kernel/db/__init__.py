@@ -1,10 +1,8 @@
-"""اتصال پایگاه داده و migration (۰۱ D-05، D-14، §۵-۵، §۵-۱۴).
+"""اتصال پایگاه داده و migration (۰۱ D-05, D-14, §۵-۵، §۵-۱۴).
 
-- `engine` (فاز ۰): engine همگام و ناهمگام psycopg 3 از `Settings` (PgBouncer و `prepare_threshold` طبق ADR 0001).
-- `sqlfiles` (فاز ۰): خواندن و اعمال فایل‌های SQL طراحی (`docs/design/sql`) به ترتیب هارنس.
-- `migrate` (فاز ۰): Alembic دو صفحه (صفحهٔ داده با `version_table_schema=core`، صفحهٔ کنترل با `platform`) و
-  `core.deployment_info`.
-- `meta` (فاز ۰): `MigrationMeta` (برچسب فاز expand/data/contract؛ ۰۱ §۵-۱۴-۱).
-- `router`، `uow`، `listeners` (فاز ۱): `TenantRouter`، `UnitOfWork` (یک تراکنش، یک مستأجر) و شنونده‌های
-  `after_begin` و `before_cursor_execute`.
+- `engine`: engineهای psycopg 3 از `Settings` و `DbRouter` (PgBouncer و `prepare_threshold` طبق ADR 0001).
+- `uow`: `unit_of_work()`، یک تراکنش برای یک مستأجر؛ تنها جای تنظیم زمینه در پایگاه داده. `guc`: رجیستری و نگهبان GUC.
+- `fn`: فراخوانی نوع‌دار توابع SQL. `versioned`: هم‌روندی خوش‌بینانه. `retry`: تکرار 40001 و 40P01.
+- `outbox` و `audit`: درج رویداد و ممیزی در پایان تراکنش؛ فقط `uow` صدایشان می‌زند.
+- `sqlfiles`، `migrate`، `meta`: فایل‌های SQL طراحی، Alembic دو صفحه و برچسب فاز migration.
 """

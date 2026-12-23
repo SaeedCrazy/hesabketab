@@ -44,7 +44,9 @@ END $$;
 
 -- =====================================================================
 -- ۱. نرمال‌سازی متن فارسی (fa-norm-v1). همتای پایتون: hesabketab.core.text
---    هر تغییر = نسخهٔ جدید (fa-norm-v2) + بازتولید ستون‌های جست‌وجو.
+--    از نخستین انتشار هر تغییر = نسخهٔ جدید (fa-norm-v2) + بازتولید ستون‌های جست‌وجو.
+--    هر سه تابع خودتوان‌اند (INV-TXT-02): پس از هر translate که نویسه حذف یا عوض می‌کند NFC دوباره اجرا می‌شود؛ وگرنه
+--    حذف کشیده دو اعراب را با ترتیب نامتعارف کنار هم می‌گذارد و CHECK (x = core.fa_normalize_text(x)) متن نرمال‌شده را رد می‌کند.
 -- =====================================================================
 -- متن آزاد (نام، شرح): NFKC؛ ي ى ك ہ → ی ی ک ه؛ ارقام عربی → فارسی؛ حذف کشیده و
 -- نویسه‌های کنترل جهت؛ فاصله‌های گوناگون → فاصله؛ ZWNJ حفظ (تکراری/کنار فاصله حذف).
@@ -56,10 +58,10 @@ SELECT btrim(
     regexp_replace(
      regexp_replace(
       regexp_replace(
-       translate(
+       normalize(translate(
          replace(normalize(p, NFKC), U&'\000D\000A', U&'\000A'),
          U&'\064A\0649\0643\06C1\0660\0661\0662\0663\0664\0665\0666\0667\0668\0669\0009\000B\000C\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\202F\205F\3000\000D\0085\2028\2029\0640\061C\200B\200E\200F\202A\202B\202C\202D\202E\2066\2067\2068\2069\FEFF\00AD',
-         U&'\06CC\06CC\06A9\0647\06F0\06F1\06F2\06F3\06F4\06F5\06F6\06F7\06F8\06F9\0020\0020\0020\0020\0020\0020\0020\0020\0020\0020\0020\0020\0020\0020\0020\0020\0020\0020\0020\000A\000A\000A\000A'),
+         U&'\06CC\06CC\06A9\0647\06F0\06F1\06F2\06F3\06F4\06F5\06F6\06F7\06F8\06F9\0020\0020\0020\0020\0020\0020\0020\0020\0020\0020\0020\0020\0020\0020\0020\0020\0020\0020\0020\000A\000A\000A\000A'), NFC),
        U&'\200C{2,}', U&'\200C', 'g'),
       U&'\200C*([ \000A])\200C*', '\1', 'g'),
      ' {2,}', ' ', 'g'),
@@ -73,9 +75,9 @@ CREATE OR REPLACE FUNCTION core.fa_normalize_ident(p text) RETURNS text
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $fn$
 SELECT btrim(
   regexp_replace(
-    translate(core.fa_normalize_text(p),
+    normalize(translate(core.fa_normalize_text(p),
       U&'\06F0\06F1\06F2\06F3\06F4\06F5\06F6\06F7\06F8\06F9\000A\200C',
-      '0123456789 '),
+      '0123456789 '), NFC),
     ' {2,}', ' ', 'g'),
   ' ')
 $fn$;
@@ -85,11 +87,11 @@ CREATE OR REPLACE FUNCTION core.fa_search_key(p text) RETURNS text
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $fn$
 SELECT btrim(
   regexp_replace(
-    translate(core.fa_normalize_ident(p),
+    normalize(translate(core.fa_normalize_ident(p),
       U&'\0622\0623\0625\0671\0624\0626\06C0\0629ABCDEFGHIJKLMNOPQRSTUVWXYZ'
       || U&'\064B\064C\064D\064E\064F\0650\0651\0652\0653\0654\0655\0656\0657\0658\0659\065A\065B\065C\065D\065E\065F\0670'
       || U&'\06D6\06D7\06D8\06D9\06DA\06DB\06DC\06DF\06E0\06E1\06E2\06E3\06E4\06E5\06E6\06E7\06E8\06EA\06EB\06EC\06ED',
-      U&'\0627\0627\0627\0627\0648\06CC\0647\0647abcdefghijklmnopqrstuvwxyz'),
+      U&'\0627\0627\0627\0627\0648\06CC\0647\0647abcdefghijklmnopqrstuvwxyz'), NFC),
     ' {2,}', ' ', 'g'),
   ' ')
 $fn$;
@@ -4318,6 +4320,37 @@ BEGIN
   RETURN NEXT;
 END $$;
 
+-- همگام‌سازی نقش‌های سیستمی با قالب‌ها پس از ارتقا (hk migrate و hk tenant sync-roles): مجوز تازهٔ قالب به نقش‌های موجود
+-- می‌رسد و مجوز برداشته‌شده از آن‌ها حذف می‌شود. provision_tenant همین کار را فقط هنگام ساخت مستأجر می‌کند. تابع ساده است
+-- (نه SECURITY DEFINER) و EXECUTE آن فقط برای hk_migrator است که با BYPASSRLS همهٔ مستأجران را می‌بیند. فراخوان app.tenant_id
+-- را تنظیم نمی‌کند، پس حصار نوشتن در مستأجر فقط‌خواندنی هم مانع ارتقای نقش‌ها نیست. نقش سفارشی مستأجر دست نمی‌خورد.
+-- خروجی: شمار ردیف‌های افزوده و حذف‌شده (اجرای دوباره = ۰).
+CREATE OR REPLACE FUNCTION core.sync_system_roles(p_tenant uuid DEFAULT NULL) RETURNS integer
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+DECLARE v_removed integer; v_added integer;
+BEGIN
+  PERFORM set_config('app.system_role_sync', 'on', true);
+  DELETE FROM core.role_permission rp
+   USING core.role r
+   WHERE r.tenant_id = rp.tenant_id AND r.id = rp.role_id AND r.is_system
+     AND (p_tenant IS NULL OR r.tenant_id = p_tenant)
+     AND NOT EXISTS (SELECT 1 FROM core.role_template_permission tp
+                      WHERE tp.template_code = r.template_code AND tp.permission_code = rp.permission_code);
+  GET DIAGNOSTICS v_removed = ROW_COUNT;
+  INSERT INTO core.role_permission (tenant_id, role_id, permission_code)
+  SELECT r.tenant_id, r.id, tp.permission_code
+    FROM core.role r
+    JOIN core.role_template_permission tp ON tp.template_code = r.template_code
+   WHERE r.is_system AND (p_tenant IS NULL OR r.tenant_id = p_tenant)
+     AND NOT EXISTS (SELECT 1 FROM core.role_permission rp
+                      WHERE rp.tenant_id = r.tenant_id AND rp.role_id = r.id AND rp.permission_code = tp.permission_code)
+   ORDER BY r.tenant_id, r.id, tp.permission_code
+  ON CONFLICT (tenant_id, role_id, permission_code) DO NOTHING;
+  GET DIAGNOSTICS v_added = ROW_COUNT;
+  PERFORM set_config('app.system_role_sync', '', true);
+  RETURN v_removed + v_added;
+END $$;
+
 -- ---------- قالب چاپ و سربرگ (RV-X3-05؛ پژوهش ۰۶ V1-17، ۰۳ §۲-۱۸) ----------
 -- مدل چاپ نوع‌دار را هر ماژول منتشر می‌کند (فاکتور فروش: sales، رسید: pos، برچسب: catalog، کارت گارانتی: inventory،
 -- صورت‌حساب شخص: treasury، چک: treasury)؛ هسته رجیستری، نسخه‌ها و موتور رندر امن (HTML/CSS بی‌اسکریپت) را دارد.
@@ -5509,6 +5542,8 @@ REVOKE EXECUTE ON FUNCTION core.attach_custom_fields(regclass, text, text) FROM 
 -- کمک‌تابع‌های DDL و ابزار نگهداری (فقط migrator)
 REVOKE EXECUTE ON FUNCTION core.attach_actor_via_guard(regclass), core.purge_tenant(uuid, text), core.import_verify(uuid)
   FROM PUBLIC, hk_app;
+REVOKE EXECUTE ON FUNCTION core.sync_system_roles(uuid) FROM PUBLIC, hk_app;
+GRANT EXECUTE ON FUNCTION core.sync_system_roles(uuid) TO hk_migrator;
 DO $$
 DECLARE f text;
 BEGIN

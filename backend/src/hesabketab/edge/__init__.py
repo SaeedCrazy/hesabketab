@@ -4,10 +4,10 @@
 (docs/design/11-roadmap.md). فاز ۰ فقط شناسنامهٔ ماژول (`SPEC`) و اسکلت زیربسته‌ها را دارد.
 """
 
-from hesabketab.kernel.modules import ModuleSpec, Role
+from hesabketab.kernel.modules import Role, compose_spec
 
-SPEC = ModuleSpec(
-    name="edge",
+SPEC = compose_spec(
+    __name__,
     schema=None,
     layer=9,
     depends_on=frozenset({"catalog", "core", "pos"}),

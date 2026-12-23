@@ -1,0 +1,51 @@
+# کاتالوگ خطای تنظیمات (R-ERR، ۰۱ §۵-۲۲-۲). فقط‌افزودنی؛ hk lint errors قواعد را می‌سنجد.
+module: core
+errors:
+  - code: core.setting.invalid_value
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "مقدار تنظیم پذیرفته نیست", en: "Setting value not accepted"}
+    detail:
+      fa: "مقدار با نوع یا بازهٔ این تنظیم نمی‌خواند."
+      en: "The value does not fit the type or range of this setting."
+    since: "2026.12.0"
+    db:
+      pointer: "/value"
+      message_prefix: [HK_SETTING_TYPE]
+  - code: core.setting.level_not_allowed
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "سطح تنظیم مجاز نیست", en: "Level not allowed"}
+    detail:
+      fa: "این تنظیم در این سطح (شرکت، شعبه یا کاربر) تعیین نمی‌شود."
+      en: "This setting cannot be set at this level."
+    since: "2026.12.0"
+    db:
+      pointer: "/level"
+      message_prefix: [HK_SETTING_LEVEL]
+  - code: core.setting.above_platform_cap
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "از سقف مجاز بیشتر است", en: "Above the allowed cap"}
+    detail:
+      fa: "فقط مقدار مساوی یا کمتر از سقف پذیرفته است."
+      en: "Only a value at or below the cap is accepted."
+    since: "2026.12.0"
+    db:
+      pointer: "/value"
+      message_prefix: [HK_SETTING_ABOVE_PLATFORM_CAP]
+  - code: core.setting.deprecated
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "این تنظیم کنار گذاشته شده است", en: "Setting is retired"}
+    detail:
+      fa: "این تنظیم دیگر به کار نمی‌رود."
+      en: "This setting is no longer used."
+    since: "2026.12.0"
+    db:
+      pointer: "/key"
+      message_prefix: [HK_SETTING_DEPRECATED]

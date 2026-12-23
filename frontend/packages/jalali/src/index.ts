@@ -258,7 +258,7 @@ export function fiscalPeriodOf(iso: string, startMonth = 1): FiscalPeriod {
   return { fiscalYear: jm >= startMonth ? jy : jy - 1, period: offset + 1 }
 }
 
-/** امروز در منطقهٔ زمانی تهران (Asia/Tehran؛ بی ساعت تابستانی از ۱۴۰۱) به ISO */
+/** امروز در منطقهٔ زمانی تهران (Asia/Tehran؛ بی ساعت تابستانی از ۱۴۰۲) به ISO */
 export function todayIso(now: Date = new Date()): IsoDate {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Tehran',

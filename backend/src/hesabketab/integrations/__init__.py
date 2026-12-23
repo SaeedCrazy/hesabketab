@@ -2,13 +2,14 @@
 BankStatementFormat، RemoteSigner و llm.
 
 لایهٔ L1؛ سند طراحی: ۰۱ §۵-۱؛ ساخت: فاز ۱ (پیامک OTP)، ۴ (پرداخت و بانک)، ۵ (مؤدیان)، ۹ (llm)
-(docs/design/11-roadmap.md). فاز ۰ فقط شناسنامهٔ ماژول (`SPEC`) و اسکلت زیربسته‌ها را دارد.
+(docs/design/11-roadmap.md). `SPEC` از هویت
+ماژول و تکه‌های `_spec/<area>.py` ساخته می‌شود؛ این فایل با افزودن ناحیهٔ تازه عوض نمی‌شود.
 """
 
-from hesabketab.kernel.modules import ModuleSpec, Role
+from hesabketab.kernel.modules import Role, compose_spec
 
-SPEC = ModuleSpec(
-    name="integrations",
+SPEC = compose_spec(
+    __name__,
     schema=None,
     layer=1,
     depends_on=frozenset({"core", "ref"}),

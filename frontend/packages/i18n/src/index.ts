@@ -1,9 +1,11 @@
 /**
  * راه‌اندازی vue-i18n برای حساب‌کتاب (D-30، ۰۱ §۵-۲۳-۶): fa پیش‌فرض و RTL؛ en برای توسعه و آینده و تنبل بارگذاری
  * می‌شود. کلیدها به شکل `<module>.<screen>.<element>` و پیام‌ها ICU هستند؛ lint متن خام و کلید ناموجود در fa را رد می‌کند.
+ * هر ماژول فایل خودش `locales/<lang>/<module>.json` را دارد؛ `hk codegen i18n` آن‌ها را به هم می‌پیوندد. متن خطاها
+ * (`errors.<code>.title|detail`) از کاتالوگ backend تولید می‌شود.
  */
 import { createI18n, useI18n, type I18n } from 'vue-i18n'
-import fa from './locales/fa.json'
+import fa from './generated/fa.ts'
 
 export type MessageSchema = typeof fa
 export type HkLocale = 'fa' | 'en'
@@ -51,7 +53,7 @@ export function createHkI18n(options: HkI18nOptions = {}): HkI18n {
 /** بارگذاری تنبل پیام‌های locale و اعمال آن بر سند */
 export async function setLocale(i18n: HkI18n, locale: HkLocale, doc: Document = document): Promise<void> {
   if (locale === 'en' && !i18n.global.availableLocales.includes('en')) {
-    const en = (await import('./locales/en.json')).default
+    const en = (await import('./generated/en.ts')).default
     i18n.global.setLocaleMessage('en', en)
   }
   i18n.global.locale.value = locale

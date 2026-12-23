@@ -3866,6 +3866,25 @@ BEGIN
       ('ledger.integrity.verify',      'ledger', '{company}',        'normal',    true,  false, 'perm.ledger.integrity.verify', '1.0')
     ON CONFLICT (code) DO NOTHING;
   END IF;
+  -- قالب نقش‌ها (بی این، در مستأجر تازه جز مالک هیچ‌کس دفتر کل را نمی‌دید). حسابدار سند می‌زند و گزارش می‌بیند؛ کارهای
+  -- برگشت‌ناپذیر و تنظیمات (کدینگ و حساب، بُعد، سال و دوره، قطعی‌کردن، بستن سال، نگاشت، افتتاحیه، دفتر الکترونیکی) با مدیر است.
+  IF to_regclass('core.role_template_permission') IS NOT NULL THEN
+    INSERT INTO core.role_template_permission (template_code, permission_code)
+    SELECT 'accountant', p.code FROM core.permission p
+     WHERE p.module = 'ledger' AND p.code NOT IN (
+       'ledger.coa.setup', 'ledger.account.manage', 'ledger.dimension.manage', 'ledger.fiscal.manage',
+       'ledger.period.reopen', 'ledger.period.lock', 'ledger.period.unlock', 'ledger.journal.finalize',
+       'ledger.year.close', 'ledger.year.reopen', 'ledger.year.lock', 'ledger.mapping.manage', 'ledger.opening.import',
+       'ledger.eledger.export')
+    UNION ALL SELECT 'admin', p.code FROM core.permission p WHERE p.module = 'ledger'
+    UNION ALL SELECT 'auditor', p.code FROM core.permission p
+     WHERE p.module = 'ledger' AND (p.code LIKE 'ledger.%.read' OR p.code IN ('ledger.report.export', 'ledger.integrity.verify'))
+    UNION ALL SELECT 'support_readonly', p.code FROM core.permission p
+     WHERE p.module = 'ledger' AND p.code LIKE 'ledger.%.read'
+    UNION ALL SELECT 'integration', p.code FROM core.permission p
+     WHERE p.module = 'ledger' AND p.allow_service_account AND p.code <> 'ledger.opening.import'
+    ON CONFLICT DO NOTHING;
+  END IF;
 END $$;
 
 -- =====================================================================

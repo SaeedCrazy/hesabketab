@@ -1,0 +1,20 @@
+# حساب‌کتاب — ایمنی قفل migrationها با squawk (job migrations-lint؛ ۰۱ §۵-۱۴-۱، ADR 0010)
+# ورودی: SQL آفلاین revisionهای پس از baseline از `hk migrations lint --sql-dir`. استثنای یک دستور با
+# «-- squawk-ignore <rule>» و دلیل، کنار همان دستور در revision است، نه این‌جا.
+pg_version = "18.0"
+assume_in_transaction = false
+
+excluded_rules = [
+  # نوع ستون را طراحی تعیین می‌کند (docs/design/sql)؛ row_version و شماره‌ها عمداً integer و smallint هستند
+  "prefer-bigint-over-int",
+  "prefer-bigint-over-smallint",
+  # خود hk migrate برای همهٔ دستورها lock_timeout می‌گذارد (kernel/db/migrate.py)
+  "require-timeout-settings",
+  # فاز و فراداده را hk migrations lint دقیق‌تر می‌داند: این‌ها در contract مجازند و در expand رد می‌شوند، و
+  # SET NOT NULL با CHECK از پیش تأییدشده جدول را نمی‌خواند
+  "ban-drop-column",
+  "ban-drop-table",
+  "renaming-column",
+  "renaming-table",
+  "adding-not-nullable-field",
+]

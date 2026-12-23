@@ -6,7 +6,5 @@ pnpm-lock.yaml
 test-results/
 playwright-report/
 *.woff2
-# خروجی مولد بردار (بازتولید بایت‌به‌بایت با اسکریپت خودش)
-packages/jalali/test/vectors/
 coverage/
 dist-*/

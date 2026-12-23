@@ -1,4 +1,4 @@
-"""فرادادهٔ اجباری هر revision (۰۱ §۵-۱۴-۱؛ بررسی با `hk migrations lint` در فاز ۱)."""
+"""فرادادهٔ اجباری هر revision (۰۱ §۵-۱۴-۱؛ بررسی با `hk migrations lint`)."""
 
 from __future__ import annotations
 

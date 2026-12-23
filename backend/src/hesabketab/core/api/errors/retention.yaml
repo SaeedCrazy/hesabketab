@@ -1,0 +1,48 @@
+# کاتالوگ خطای نگهداری و حذف داده (R-ERR، ۰۱ §۵-۲۲-۲). فقط‌افزودنی؛ hk lint errors قواعد را می‌سنجد.
+module: core
+errors:
+  - code: core.retention.period_out_of_range
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "مدت نگهداری پذیرفته نیست", en: "Retention period not accepted"}
+    detail:
+      fa: "مدت باید میان حداقل و سقف این دسته باشد."
+      en: "The period must be between the minimum and maximum of this class."
+    since: "2026.12.0"
+    db:
+      pointer: "/period"
+      message_prefix: [HK_RET_TOO_SHORT, HK_RET_TOO_LONG]
+  - code: core.retention.legal_class
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "مدت قانونی تغییر نمی‌کند", en: "Legal retention is fixed"}
+    detail:
+      fa: "مدت نگهداری قانونی را بستهٔ قواعد تعیین می‌کند."
+      en: "Legal retention is set by the rules package."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_RET_LEGAL]
+  - code: core.legal_hold.fixed
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "توقیف قانونی تغییر نمی‌کند", en: "Legal hold is fixed"}
+    detail:
+      fa: "توقیف از همان لحظه آغاز و فقط یک بار آزاد می‌شود."
+      en: "A hold starts now and can only be released once."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_RET_HOLD]
+  - code: core.data_request.state_invalid
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "وضعیت درخواست اجازه نمی‌دهد", en: "Invalid request state"}
+    detail:
+      fa: "این درخواست پایان یافته یا در وضعیت دیگری است."
+      en: "The request is finished or in another state."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_RET_DSR_STATE]

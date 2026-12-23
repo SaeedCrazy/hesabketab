@@ -1,14 +1,24 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { fromJalali, isJalaliLeapYear, jalaliMonthLength, toJalali, type JalaliDate } from '../src/index.ts'
+import {
+  formatJalali,
+  fromJalali,
+  isJalaliLeapYear,
+  jalaliMonthLength,
+  toJalali,
+  todayIso,
+  type JalaliDate,
+} from '../src/index.ts'
 
-interface YearVectors {
+interface JalaliVectors {
   source: string
   years: { jy: number; farvardin1: string; days: number }[]
+  tehran_days: { utc: string; date: string; jalali: string }[]
 }
+// همان فایلی که پایتون می‌خواند: tools/codegen/gen_jalali_vectors.py آن را با jdatetime می‌سازد
 const golden = JSON.parse(
-  readFileSync(new URL('./vectors/jalali_years_1300_1499.json', import.meta.url), 'utf8'),
-) as YearVectors
+  readFileSync(new URL('../../../../testdata/jalali/vectors.json', import.meta.url), 'utf8'),
+) as JalaliVectors
 
 const addDays = (iso: string, n: number): string => {
   const d = new Date(`${iso}T00:00:00Z`)
@@ -16,9 +26,9 @@ const addDays = (iso: string, n: number): string => {
   return d.toISOString().slice(0, 10)
 }
 
-describe(`@hk/jalali == ${golden.source} for every day of 1300..1499 (D-30)`, () => {
-  it('covers 200 years', () => {
-    expect(golden.years).toHaveLength(200)
+describe(`@hk/jalali == ${golden.source} for every day of 1300..1500 (D-30, INV-FE-03)`, () => {
+  it('covers 201 years', () => {
+    expect(golden.years).toHaveLength(201)
   })
   it('agrees on leap years and month lengths', () => {
     const bad = golden.years.filter(
@@ -47,5 +57,13 @@ describe(`@hk/jalali == ${golden.source} for every day of 1300..1499 (D-30)`, ()
     }
     expect(mismatches.slice(0, 10)).toEqual([])
     expect(days).toBe(golden.years.reduce((s, y) => s + y.days, 0))
+  })
+})
+
+describe('today in Tehran is the same day as in Python (INV-FE-03)', () => {
+  it.each(golden.tehran_days)('$utc is $jalali', ({ utc, date, jalali }) => {
+    const today = todayIso(new Date(utc))
+    expect(today).toBe(date)
+    expect(formatJalali(today, 'YYYY-MM-DD', { digits: 'latin' })).toBe(jalali)
   })
 })

@@ -4,10 +4,10 @@
 شناسنامهٔ ماژول (`SPEC`) و اسکلت زیربسته‌ها را دارد.
 """
 
-from hesabketab.kernel.modules import ModuleSpec, Role
+from hesabketab.kernel.modules import Role, compose_spec
 
-SPEC = ModuleSpec(
-    name="reports",
+SPEC = compose_spec(
+    __name__,
     schema="reports",
     layer=7,
     depends_on=frozenset(

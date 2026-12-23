@@ -1,0 +1,14 @@
+# کاتالوگ خطای گزارش‌های دفتر کل (R-ERR، ۰۱ §۵-۲۲-۲). فقط‌افزودنی؛ hk lint errors قواعد را می‌سنجد.
+module: ledger
+errors:
+  - code: ledger.report.invalid_range
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "بازهٔ گزارش درست نیست", en: "Invalid report range"}
+    detail:
+      fa: "بازهٔ گزارش باید درون یک سال مالی باشد."
+      en: "The range must lie inside one fiscal year."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_REPORT_RANGE]

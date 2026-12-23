@@ -52,6 +52,16 @@ uvloop = "0.22.1"
 httptools = "0.8.0"
 structlog = "25.5.0"
 typer = "0.26.4"
+# فاز ۱ (S01؛ ADR 0010)
+pyyaml = "6.0.3"
+httpx2 = "2.12.0"           # C-06؛ کلاینت خروجی و TestClient در Starlette (به‌جای httpx؛ ADR 0004)
+valkey = "6.1.1"
+cryptography = "50.0.0"     # C-06
+argon2-cffi = "25.1.0"
+joserfc = "1.7.6"           # C-06
+openpyxl = "3.1.5"
+cronsim = "2.7"
+rfc8785 = "0.1.4"
 
 [python.backend-dev]
 pytest = "9.0.3"
@@ -59,25 +69,36 @@ pytest-asyncio = "1.4.0"
 pytest-xdist = "3.8.0"
 coverage = "7.14.1"
 hypothesis = "6.155.1"
-httpx2 = "2.12.0"           # C-06؛ کلاینت TestClient در Starlette (به‌جای httpx؛ ADR 0004)
 ruff = "0.15.15"
 mypy = "2.1.0"
 import-linter = "2.11"
+schemathesis = "4.21.0"
+freezegun = "1.5.5"
+jdatetime = "5.3.0"         # فقط شاهد آزمون تقویم؛ jalali-core آن LGPL است و تحویل نمی‌شود (ADR 0010)
+pyotp = "2.9.0"             # فقط شاهد آزمون TOTP
+types-pyyaml = "6.0.12.20260518"
+types-openpyxl = "3.1.5.20260518"
 
 [python.build]
 uv_build = "0.11.17"
 
 # کف وصله‌های امنیتی backend که پس از selection_cutoff منتشر شده‌اند (C-06؛ ADR 0004 §۱). کلیدها همان کلیدهای
 # exclude-newer-package در backend/pyproject.toml هستند و deploy/ci/lock_check.py نسخهٔ uv.lock را با کف می‌سنجد.
-# certifi دیگر در قفل نیست: httpx2 از 2.12 مخزن گواهی سیستم را با truststore می‌خواند.
+# certifi فقط در گروه dev است (requests و httpx در schemathesis)؛ httpx2 مخزن گواهی سیستم را با truststore می‌خواند.
 [python.security_floor]
 anyio = "4.14.2"            # GHSA-82r6-8w77-94w6، GHSA-5p39-cfhj-2xmp
 starlette = "1.3.1"         # GHSA-82w8-qh3p-5jfq، GHSA-jp82-jpqv-5vv3
+certifi = "2026.10.18"      # GHSA-6q48-6c7w-9gw2 (فقط dev)
+cryptography = "50.0.0"     # GHSA-537c-gmf6-5ccf، GHSA-g6cj-pr64-35w5، GHSA-jwv3-5hgf-82ww، GHSA-m2h6-j472-rp4c
+graphql-core = "3.2.12"     # GHSA-r77w-qph3-7vf8، GHSA-vj8h-fx38-h3vc (فقط dev)
 httpcore2 = "2.12.0"        # GHSA-7mj9-2mp8-4m2p (کف 2.10.0؛ httpx2 همان نسخهٔ خودش را پین می‌کند)
 httpx2 = "2.12.0"           # GHSA-8xx6-hgc6-gc2m، GHSA-h4x7-gw46-3wm6، GHSA-pf96-p4fj-6566
 idna = "3.18"               # یافته ندارد؛ کف httpx2 2.12.0
+joserfc = "1.7.6"           # GHSA-jpxq-7h8p-2q76، GHSA-9pg5-8c7x-5hfx
 mako = "1.4.2"              # GHSA-5639-2j2p-m4mx
 pydantic-settings = "2.14.2" # GHSA-4xgf-cpjx-pc3j
+urllib3 = "2.8.0"           # GHSA-8988-9cw3-xx77، GHSA-gh4c-6fx4-qh6g، GHSA-vxq7-64xx-v4gw (فقط dev)
+werkzeug = "3.1.9"          # GHSA-g6x2-hccm-hh4m (فقط dev)
 
 # ابزار زنجیرهٔ تأمین و CI (deploy/ci/pyproject.toml و uv.lock؛ هرگز تحویلی نیست؛ ADR 0008)
 [python.ci]
@@ -93,26 +114,17 @@ types-pyyaml = "6.0.12.20260518"
 
 # بسته‌های طراحی‌شده که هنوز در هیچ فاز ساخته‌شده‌ای وارد نشده‌اند (۰۱ §۳-ب)؛ با ورودشان به pyproject منتقل می‌شوند
 [python.planned]
-valkey = "6.1.1"
 aiobotocore = "3.7.0"
 hvac = "2.4.0"
-cryptography = "48.0.0"
-argon2-cffi = "25.1.0"
 webauthn = "2.7.1"
-pyotp = "2.9.0"
-joserfc = "1.6.8"
 opentelemetry-sdk = "1.42.1"
 opentelemetry-instrumentation = "0.63b1"
 prometheus-client = "0.25.0"
 sentry-sdk = "2.61.0"
-jdatetime = "5.3.0"
-openpyxl = "3.1.5"
 jinja2 = "3.1.6"
 weasyprint = "68.1"
 testcontainers = "4.14.2"
-schemathesis = "4.21.0"
 respx = "0.23.1"
-freezegun = "1.5.5"
 polyfactory = "3.3.0"
 locust = "2.44.0"
 cython = "3.2.5"
@@ -127,6 +139,8 @@ vue = "3.5.42"                              # C-06 (ADR 0007 §۲)
 vue-router = "4.6.4"                        # pinned_older (هم‌خوان با ONE CAFE)
 pinia = "3.0.4"
 vue-i18n = "11.4.22"                        # C-06
+"@tanstack/vue-query" = "5.100.14"
+openapi-fetch = "0.17.0"
 "@lucide/vue" = "1.17.0"
 vazirmatn = "33.0.3"
 vite = "8.1.7"                              # C-06
@@ -165,11 +179,11 @@ acorn-walk = "8.3.5"
 "@mdn/browser-compat-data" = "8.1.8" # فقط هنگام build صندوق (اسکنر Chromium 88)
 size-limit = "12.1.0"
 "@size-limit/file" = "12.1.0"
+openapi-typescript = "7.13.0"
+"@lhci/cli" = "0.17.0"                      # C-06 و مجوز (ADR 0010)
 
 # بسته‌های طراحی‌شده (۰۱ §۳-ب) که هنوز در catalog نیستند؛ با ورودشان به catalog منتقل می‌شوند (ADR 0007 §۳)
 [npm.planned]
-"@tanstack/vue-query" = "5.100.14"
-"@lhci/cli" = "0.15.1"
 "decimal.js" = "10.6.0"                    # برنامه‌ریزی‌نشده: @hk/money روی BigInt است (ADR 0007 §۳-۱)
 
 # ---------------------------------------------------------------- Native (منبع اجرایی: Cargo.lock، verification-metadata.xml)
@@ -242,13 +256,17 @@ asset = "osv-scanner_linux_amd64"          # linux-amd64؛ خزانه: <HK_TOOL_
 sha256 = "bc98e15319ed0d515e3f9235287ba53cdc5535d576d24fd573978ecfe9ab92dc"
 upstream = "https://github.com/google/osv-scanner/releases/download/v2.3.8/"
 
-[tools.oasdiff]
+[tools.oasdiff]            # مقایسهٔ دو نسخهٔ OpenAPI (job openapi)
 version = "1.18.1"
-sha256 = "TODO-pin"
+asset = "oasdiff_1.18.1_linux_amd64.tar.gz"          # linux-amd64؛ خزانه: <HK_TOOL_VAULT_URL>/oasdiff/1.18.1/<asset>
+sha256 = "5174ba660d559684e67e8ab44ca6d45919114f8c57de5a1e32b91d4e5347705d"
+upstream = "https://github.com/oasdiff/oasdiff/releases/download/v1.18.1/"
 
-[tools.squawk-cli]
+[tools.squawk-cli]         # lint قفل و ایمنی migration (job migrations-lint؛ ADR 0010)
 version = "2.55.0"
-sha256 = "TODO-pin"
+asset = "squawk-linux-x64"          # linux-amd64؛ خزانه: <HK_TOOL_VAULT_URL>/squawk-cli/2.55.0/<asset>
+sha256 = "83e9679d231d7640c6dccc355742b29531c03dbb2cde642336af137a1869a160"
+upstream = "https://github.com/sbdchd/squawk/releases/download/v2.55.0/"
 
 [tools.forgejo]
 version = "15.0.2"

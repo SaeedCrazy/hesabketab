@@ -60,7 +60,7 @@ def composite(uses: str) -> str:
     return f"name: x\ndescription: x\nruns:\n  using: composite\n  steps:\n    - uses: {uses}\n"
 
 
-def test_repository_is_consistent() -> None:
+def test_inv_ops_11_repository_is_consistent() -> None:
     assert lc.run(REPO) == []
 
 
@@ -78,7 +78,7 @@ MUTATIONS: dict[str, tuple[Callable[[Path], None], str]] = {
         "[npm] left-pad",
     ),
     "planned already in catalog": (
-        lambda r: edit(r, LOCK, '"@lhci/cli" = "0.15.1"', '"vite" = "8.1.7"'),
+        lambda r: edit(r, LOCK, '"decimal.js" = "10.6.0"', '"vite" = "8.1.7"'),
         "[npm.planned] vite",
     ),
     "node version drift": (lambda r: edit(r, "frontend/.node-version", "24.16.0", "24.17.0"), "runtime.node"),
@@ -88,7 +88,12 @@ MUTATIONS: dict[str, tuple[Callable[[Path], None], str]] = {
         "not pinned exactly",
     ),
     "ci pin not in versions.lock": (
-        lambda r: edit(r, LOCK, 'pyyaml = "6.0.3"', 'pyyaml = "6.0.2"'),
+        lambda r: edit(
+            r,
+            LOCK,
+            'cyclonedx-python-lib = "11.7.0"\npyyaml = "6.0.3"',
+            'cyclonedx-python-lib = "11.7.0"\npyyaml = "6.0.2"',
+        ),
         "[python.ci]",
     ),
     "uv floor drift": (

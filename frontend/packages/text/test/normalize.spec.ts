@@ -1,19 +1,21 @@
 import fc from 'fast-check'
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { NORMALIZER_VERSION, faSearchKey, normalizeFa, normalizeFaIdent, normalizeFaText } from '../src/index.ts'
-import { readGolden } from './golden.ts'
 
 interface NormVectors {
   normalizer: string
   vectors: { id: string; input: string; text: string; ident: string; search: string }[]
 }
 
-const golden = readGolden('fa_text_norm_v1.json') as NormVectors
+const golden = JSON.parse(
+  readFileSync(new URL('../../../../testdata/text/fa_norm_v1.json', import.meta.url), 'utf8'),
+) as NormVectors
 
-describe('fa_text_norm_v1 golden vectors (parity with core.fa_normalize_* and hesabketab.core.text)', () => {
+describe('fa-norm-v1 golden vectors: SQL, Python and TypeScript give the same text (INV-TXT-01, INV-FE-03)', () => {
   it('targets the same normalizer version', () => {
     expect(golden.normalizer).toBe(NORMALIZER_VERSION)
-    expect(golden.vectors.length).toBeGreaterThanOrEqual(19)
+    expect(golden.vectors.length).toBeGreaterThanOrEqual(27)
   })
   it.each(golden.vectors)('$id', (v) => {
     expect(normalizeFaText(v.input)).toBe(v.text)
@@ -37,15 +39,25 @@ const faChars = fc.constantFrom(
   '\n',
   '\r',
   '\u{00A0}',
+  '\u{064B}',
   '\u{064E}',
   '\u{0651}',
+  '\u{0654}',
+  '\u{0301}',
+  '\u{030C}',
   'A',
+  'J',
   'z',
   '7',
 )
 const faString = fc.array(faChars, { maxLength: 40 }).map((a) => a.join(''))
 
-describe('normalizer properties', () => {
+describe('normalizer properties (INV-TXT-02)', () => {
+  it.each(golden.vectors)('$id: the output is already normalized', (v) => {
+    expect(normalizeFaText(v.text)).toBe(v.text)
+    expect(normalizeFaIdent(v.ident)).toBe(v.ident)
+    expect(faSearchKey(v.search)).toBe(v.search)
+  })
   it('every mode is idempotent', () => {
     fc.assert(
       fc.property(faString, (s) => {

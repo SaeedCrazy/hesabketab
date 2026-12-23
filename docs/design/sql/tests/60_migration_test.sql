@@ -386,6 +386,13 @@ END $$;
 -- T02: بردارهای مشترک با همتای پایتون (نرمال‌سازی سرستون و taxid)
 SELECT public.mg_assert(bool_and(migration.norm_header(x.input) IS NOT DISTINCT FROM x.expected), 'T02 norm_header vectors')
   FROM jsonb_to_recordset((:'hdr_vectors')::jsonb -> 'vectors') AS x(input text, expected text);
+SELECT public.mg_assert(bool_and(migration.norm_header(x.expected) = x.expected), 'T02 norm_header is idempotent')
+  FROM jsonb_to_recordset((:'hdr_vectors')::jsonb -> 'vectors') AS x(input text, expected text);
+-- نویسهٔ پنهان یا اعرابِ حذف‌شده میان حرف و نشانه نباید خروجی‌ای بسازد که اجرای بعدی عوضش کند (CHECK مترادف سرستون)
+SELECT public.mg_assert(bool_and(migration.norm_header(migration.norm_header(v.s)) = migration.norm_header(v.s)),
+                        'T02 norm_header is idempotent for letter + removed character + mark')
+  FROM (SELECT chr(c) || chr(gap) || chr(mark) AS s
+          FROM generate_series(65, 1610) c, unnest(ARRAY[1600, 1611, 8206, 8207]) gap, unnest(ARRAY[769, 776, 780, 807, 1619, 1620]) mark) v;
 SELECT public.mg_assert(count(*) >= 20, 'T02 norm_header vector count')
   FROM jsonb_to_recordset((:'hdr_vectors')::jsonb -> 'vectors') AS x(input text, expected text);
 SELECT public.mg_assert(bool_and(migration.taxid_is_valid(x.taxid) = x.valid), 'T02 taxid Verhoeff vectors')

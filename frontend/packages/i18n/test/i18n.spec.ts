@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import en from '../src/locales/en.json'
-import fa from '../src/locales/fa.json'
+import en from '../src/generated/en.ts'
+import fa from '../src/generated/fa.ts'
 import { applyDocumentLocale, createHkI18n, directionOf, setLocale } from '../src/index.ts'
 
 type Tree = { [k: string]: string | Tree }
@@ -18,11 +18,13 @@ describe('message catalogs', () => {
   it('fa and en have exactly the same keys', () => {
     expect(keys(en).sort()).toEqual(keys(fa).sort())
   })
-  it('keys follow <module>.<screen>.<element> (at least three segments, camelCase)', () => {
-    const bad = keys(fa).filter(
-      (k) => !/^[a-z][a-zA-Z0-9]*(?:\.[a-zA-Z][a-zA-Z0-9]*){1,}$/u.test(k) || k.split('.').length < 2,
+  it('keys follow <module>.<screen>.<element> (at least two segments, camelCase)', () => {
+    const { errors, ...own } = fa
+    expect(keys(own).filter((k) => !/^[a-z][a-zA-Z0-9]*(?:\.[a-zA-Z][a-zA-Z0-9]*)+$/u.test(k))).toEqual([])
+    // متن خطا با خود کد کاتالوگ (<module>.<area>.<reason>) نشانی‌دهی می‌شود
+    expect(keys(errors).filter((k) => !/^[a-z][a-z_]*(?:\.[a-z][a-z0-9_]*){2,}\.(?:title|detail)$/u.test(k))).toEqual(
+      [],
     )
-    expect(bad).toEqual([])
   })
   it('has no empty, HTML or untrimmed messages', () => {
     for (const v of [...values(fa), ...values(en)]) {

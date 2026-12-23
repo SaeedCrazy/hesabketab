@@ -61,7 +61,8 @@
 3. **`plan_cache_mode=force_custom_plan`** همچنان با `ALTER ROLE` در `00_foundation.sql`؛ هیچ تنظیم سمت برنامه یا
    PgBouncer لازم نیست. `hk verify roles` (فاز ۱) آن را می‌سنجد.
 4. **context فقط با `set_config(…, true)`** (هم‌ارز `SET LOCAL`، ولی پارامتردار) در اولین دستورهای تراکنش؛ هیچ `SET`
-   نشستی، هیچ شنوندهٔ `connect` که SET بفرستد، و هیچ `DISCARD ALL`. ruff `begin_nested` را هم ممنوع کرده است.
+   نشستی، هیچ شنوندهٔ `connect` که SET بفرستد، و هیچ `DISCARD ALL`. savepoint فقط با `uow.savepoint()`؛
+   `tests/unit/arch/test_gucs.py` فراخوانی `begin_nested` را در هر جای دیگر رد می‌کند.
 5. **engine برنامه** با `async_creator` از DSN خام libpq، `QueuePool` و `pool_pre_ping=True`
    ([`kernel/db/engine.py`](../../backend/src/hesabketab/kernel/db/engine.py)).
 6. **اتصال مستقیم (نه PgBouncer)** برای `hk migrate`، `LISTEN hk_wake`، قفل‌های نشستی و `CREATE INDEX CONCURRENTLY`.
