@@ -3425,6 +3425,11 @@ BEGIN
       PERFORM core.raise_hk('HK_JOB_LEASE_LOST', 'job lock token mismatch');
     END IF;
   END IF;
+  -- INV-JOB-06: برداشتن فقط کار core.job_claim با hk_dispatcher است. hk_app همین ردیف را در مستأجر خودش به‌روز می‌کند
+  -- (پایان کار، تمدید lease)، پس بی این سنجش می‌توانست سقف هم‌روندی را دور بزند یا کاری را با lease دور از دسترس نگه دارد
+  IF NEW.status = 'running' AND current_user <> 'hk_dispatcher' THEN
+    PERFORM core.raise_hk('HK_JOB_STATE', 'only the dispatcher claims jobs');
+  END IF;
   IF NEW.status = 'running' AND NEW.attempts <> OLD.attempts + 1 THEN
     PERFORM core.raise_hk('HK_JOB_STATE', 'claim must increment attempts by one');
   END IF;
@@ -3623,6 +3628,9 @@ BEGIN
   IF NEW.status <> OLD.status AND NOT ((OLD.status, NEW.status) IN
        (('pending','running'),('running','done'),('running','pending'),('running','dead'),('dead','pending'))) THEN
     PERFORM core.raise_hk('HK_CORE_INVALID_TRANSITION', format('delivery %s -> %s', OLD.status, NEW.status));
+  END IF;
+  IF OLD.status = 'pending' AND NEW.status = 'running' AND current_user <> 'hk_dispatcher' THEN   -- INV-JOB-06
+    PERFORM core.raise_hk('HK_OUTBOX_STATE', 'only the dispatcher claims deliveries');
   END IF;
   IF OLD.status = 'done' AND NEW IS DISTINCT FROM OLD THEN
     PERFORM core.raise_hk('HK_CORE_IMMUTABLE_FIELD', 'done delivery is final');
@@ -4625,10 +4633,12 @@ END $$;
 -- زمان‌بندی‌های سررسیده (قفل SKIP LOCKED تا پایان تراکنش زمان‌بند). زمان‌بندی مستأجر غیر active/provisioning فقط وقتی
 -- سررسیده است که kind آن در core.tenant_write_allowlist با همان وضعیت باشد (RV-ARCH-03)؛ بقیه آتش نمی‌شوند و
 -- next_fire_at جلو نمی‌رود، پس پس از بازگشت به active طبق سیاست misfire یک بار اجرا می‌شوند.
-CREATE OR REPLACE FUNCTION core.schedule_due(p_limit integer DEFAULT 100) RETURNS SETOF core.job_schedule
+-- p_skip: ردیف‌هایی که همین گردش نتوانست نوبتشان را حساب کند؛ وگرنه p_limit ردیف خراب جلوی همهٔ مستأجرها را می‌گرفت.
+CREATE OR REPLACE FUNCTION core.schedule_due(p_limit integer DEFAULT 100, p_skip uuid[] DEFAULT '{}') RETURNS SETOF core.job_schedule
 LANGUAGE sql AS $$
   SELECT s.* FROM core.job_schedule s JOIN core.tenant tn ON tn.id = s.tenant_id
    WHERE s.is_enabled AND s.next_fire_at <= now() AND core.tenant_executor_allowed('job', s.kind, tn.status)
+     AND s.id <> ALL (p_skip)
    ORDER BY s.next_fire_at LIMIT p_limit FOR UPDATE OF s SKIP LOCKED
 $$;
 
@@ -4890,7 +4900,7 @@ BEGIN
   END LOOP;
   -- توابع صف و پاک‌سازی فقط برای نقش dispatcher
   FOREACH f IN ARRAY ARRAY['core.job_claim(text[],text,integer,integer,integer)', 'core.job_reap_expired(integer)',
-                           'core.outbox_claim(text[],text,integer,integer,integer)', 'core.schedule_due(integer)',
+                           'core.outbox_claim(text[],text,integer,integer,integer)', 'core.schedule_due(integer,uuid[])',
                            'core.schedule_fire(uuid,timestamptz,timestamptz,boolean)', 'core.purge_ephemeral(integer)']
   LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC', f);
@@ -5548,7 +5558,7 @@ DO $$
 DECLARE f text;
 BEGIN
   FOREACH f IN ARRAY ARRAY['core.job_claim(text[],text,integer,integer,integer)', 'core.job_reap_expired(integer)',
-                           'core.outbox_claim(text[],text,integer,integer,integer)', 'core.schedule_due(integer)',
+                           'core.outbox_claim(text[],text,integer,integer,integer)', 'core.schedule_due(integer,uuid[])',
                            'core.schedule_fire(uuid,timestamptz,timestamptz,boolean)', 'core.purge_ephemeral(integer)']
   LOOP
     EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM hk_app, PUBLIC', f);

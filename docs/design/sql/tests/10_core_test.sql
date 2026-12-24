@@ -596,6 +596,9 @@ BEGIN
   PERFORM public.expect_error('T11 delivery starts pending',
     format($q$INSERT INTO core.outbox_delivery (tenant_id, event_id, subscriber, event_seq, aggregate_id, status, lease_owner, lease_expires_at)
               VALUES ('0a000000-0000-7000-8000-000000000001', %L, 'uplink', %s, %L, 'running', 'x', now())$q$, e1.id, e1.seq, agg), 'HK_OUTBOX_STATE');
+  PERFORM public.expect_error('T11 app cannot claim a delivery by a direct update (INV-JOB-06)',
+    format($q$UPDATE core.outbox_delivery SET status = 'running', attempts = attempts + 1, lease_owner = 'x', lease_expires_at = now() + interval '1 year' WHERE event_id = %L$q$, e1.id),
+    'HK_OUTBOX_STATE: only the dispatcher');
   -- رله‌گر روی نقش dispatcher (بدون زمینهٔ مستأجر)
   SET LOCAL ROLE hk_dispatcher;
   PERFORM set_config('app.tenant_id', '', true);
@@ -668,6 +671,9 @@ BEGIN
   -- پایان کار در تراکنش handler (نقش برنامه و زمینهٔ مستأجر)
   SET LOCAL ROLE hk_app;
   PERFORM set_config('app.tenant_id', '0a000000-0000-7000-8000-000000000001', true);
+  -- INV-JOB-06: hk_app ردیف مستأجر خودش را می‌بیند و به‌روز می‌کند، ولی حتی با شکل درست claim آن را برنمی‌دارد
+  PERFORM public.expect_error('T11 app cannot claim a job by a direct update',
+    $q$UPDATE core.job SET status = 'running', lock_token = gen_random_uuid(), lease_owner = 'rogue', lease_expires_at = now() + interval '1 year', attempts = attempts + 1 WHERE kind = 'test.dedupe'$q$, 'HK_JOB_STATE: only the dispatcher');
   PERFORM public.expect_error('T11 completion without lock token',
     format($q$UPDATE core.job SET status = 'succeeded', finished_at = now(), lock_token = NULL, lease_owner = NULL, lease_expires_at = NULL WHERE id = %L$q$, k1), 'HK_JOB_LEASE_LOST');
   PERFORM set_config('app.job_lock_token', (SELECT lock_token::text FROM core.job WHERE id = k1), true);
@@ -718,6 +724,8 @@ BEGIN
   RETURNING id INTO sid;
   SET LOCAL ROLE hk_dispatcher;
   PERFORM public.assert_true(EXISTS (SELECT 1 FROM core.schedule_due(100) s WHERE s.id = sid), 'T11 schedule due');
+  PERFORM public.assert_true((SELECT count(*) FROM core.schedule_due(100)) = (SELECT count(*) + 1 FROM core.schedule_due(100, ARRAY[sid])),
+                             'T11 a skipped schedule does not take a place of the batch');
   -- RV-CORE-11: فقط همان next_fire_at ردیف شلیک می‌شود؛ زمان دلخواه گذشته رد می‌شود
   PERFORM public.expect_error('T11 arbitrary past fire time rejected',
     format($q$SELECT core.schedule_fire(%L, '2026-01-01 00:00:00+00', '2026-01-02 00:00:00+00')$q$, sid), 'HK_SCHEDULE_FIRE_MISMATCH');
