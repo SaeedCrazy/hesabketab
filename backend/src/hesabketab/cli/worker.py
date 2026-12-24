@@ -51,6 +51,7 @@ async def run_process(settings: Settings, role: Role, *, worker: WorkerOptions |
     بسته می‌شوند و فرایند با خطا تمام می‌شود تا ناظر آن را دوباره بالا بیاورد.
     """
     from hesabketab.app import modules_for
+    from hesabketab.core.api import configure_services, open_services
     from hesabketab.kernel.db.engine import DbRouter
     from hesabketab.kernel.db.uow import configure_db_router
     from hesabketab.kernel.jobs.scheduler import Scheduler
@@ -65,6 +66,8 @@ async def run_process(settings: Settings, role: Role, *, worker: WorkerOptions |
         settings = _with_pool(settings, worker.concurrency + _RELAY_CONNECTIONS)
     modules = modules_for(Plane.DATA, role)
     wire(modules)
+    # کار پیامک، ایمیل، پیوست و webhook؛ نصب واقعیِ بی سرویس‌دهندهٔ پیامک همین‌جا بالا نمی‌آید
+    outer = configure_services(open_services(settings) if worker is not None else None)
     router = DbRouter(settings)
     previous = configure_db_router(router)
     stop, wake, worker_id = asyncio.Event(), Wake(), _worker_id()
@@ -102,15 +105,20 @@ async def run_process(settings: Settings, role: Role, *, worker: WorkerOptions |
     try:
         await _run_all(parts, shut_down)
     finally:
-        for task in background:
-            task.cancel()
-        await asyncio.gather(*background, return_exceptions=True)
-        for number in (signal.SIGTERM, signal.SIGINT):
-            loop.remove_signal_handler(number)
+        await _settle(loop, background)
         configure_db_router(previous)
+        configure_services(outer)
         configure_sse_hub(quiet)
         await hub.aclose()
         await router.dispose()
+
+
+async def _settle(loop: asyncio.AbstractEventLoop, background: list[asyncio.Task[None]]) -> None:
+    for task in background:
+        task.cancel()
+    await asyncio.gather(*background, return_exceptions=True)
+    for number in (signal.SIGTERM, signal.SIGINT):
+        loop.remove_signal_handler(number)
 
 
 _RELAY_CONNECTIONS = 10

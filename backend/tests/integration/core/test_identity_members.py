@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from tests.support.authz import assign, new_role
 from tests.support.concurrency import race
 from tests.support.database import Database
 from tests.support.identity import (
@@ -45,9 +46,9 @@ type Allow = Callable[..., object]
 
 @pytest.mark.inv("INV-IAM-15")
 async def test_inv_iam_15_an_invited_person_joins_only_by_proving_the_number(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
-    allow_permissions({*MANAGE, "core.role.assign"})
+    members_can({*MANAGE, "core.role.assign"})
     boss, phone = person(db, tenant_a, owner=True), fake_mobile()
     async with signing_in(unlimited(app_settings), fake_sms, app_domain="hesab.example") as app:
         admin = await sign_in(app, tenant_a, boss)
@@ -87,10 +88,10 @@ async def test_inv_iam_15_an_invited_person_joins_only_by_proving_the_number(
 
 @pytest.mark.inv("INV-IAM-15")
 async def test_inv_iam_15_a_leaked_link_does_not_let_someone_else_in(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
     """کسی که پیوند را دیده نه با حساب خودش عضو می‌شود و نه با شمارهٔ خودش کد می‌گیرد."""
-    allow_permissions(MANAGE)
+    members_can(MANAGE)
     boss, phone, thief = person(db, tenant_a, owner=True), fake_mobile(), person(db, tenant_a)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         admin = await sign_in(app, tenant_a, boss)
@@ -115,9 +116,9 @@ async def test_an_invitation_of_another_workspace_does_not_exist_here(
     tenant_a: SeedTenant,
     tenant_b: SeedTenant,
     fake_sms: FakeSms,
-    allow_permissions: Allow,
+    members_can: Allow,
 ) -> None:
-    allow_permissions(MANAGE)
+    members_can(MANAGE)
     boss, phone = person(db, tenant_a, owner=True), fake_mobile()
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         admin = await sign_in(app, tenant_a, boss)
@@ -138,9 +139,9 @@ async def test_an_invitation_of_another_workspace_does_not_exist_here(
 
 
 async def test_one_invitation_joins_once_under_concurrency(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
-    allow_permissions({*MANAGE, "core.role.assign"})
+    members_can({*MANAGE, "core.role.assign"})
     boss, phone = person(db, tenant_a, owner=True), fake_mobile()
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         admin = await sign_in(app, tenant_a, boss)
@@ -160,9 +161,9 @@ async def test_one_invitation_joins_once_under_concurrency(
 
 
 async def test_an_invitation_ends_with_its_time_its_successor_and_its_author(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
-    allow_permissions(MANAGE)
+    members_can(MANAGE)
     boss, helper = person(db, tenant_a, owner=True), person(db, tenant_a)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         admin, assistant = await sign_in(app, tenant_a, boss), await sign_in(app, tenant_a, helper)
@@ -197,9 +198,9 @@ async def test_an_invitation_ends_with_its_time_its_successor_and_its_author(
 
 
 async def test_inviting_an_active_or_malformed_number(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
-    allow_permissions(MANAGE)
+    members_can(MANAGE)
     boss, colleague = person(db, tenant_a, owner=True), person(db, tenant_a)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         admin = await sign_in(app, tenant_a, boss)
@@ -207,14 +208,15 @@ async def test_inviting_an_active_or_malformed_number(
         assert (active.status_code, active.json()["code"]) == (409, "core.member.already_member")
         malformed = await invite(admin, "0212345")
         assert [e["pointer"] for e in malformed.json()["errors"]] == ["/phone"]
-        ungranted = await invite(admin, fake_mobile(), role_ids=[str(uuid4())])
+        helper = await sign_in(app, tenant_a, person(db, tenant_a))
+        ungranted = await invite(helper, fake_mobile(), role_ids=[str(uuid4())])
         assert ungranted.status_code == 403  # بی مجوز core.role.assign نقشی همراه دعوت نمی‌رود
 
 
 async def test_only_an_owner_hands_out_the_role_with_every_permission(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
-    allow_permissions({*MANAGE, "core.role.assign"})
+    members_can({*MANAGE, "core.role.assign"})
     helper = person(db, tenant_a)
     everything = value(db, "SELECT id FROM core.role WHERE tenant_id = %s AND grants_all", tenant_a.id)
     assert everything is not None
@@ -227,9 +229,9 @@ async def test_only_an_owner_hands_out_the_role_with_every_permission(
 
 
 async def test_repeating_an_invitation_with_its_key_sends_one_message(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
-    allow_permissions(MANAGE)
+    members_can(MANAGE)
     boss, phone = person(db, tenant_a, owner=True), fake_mobile()
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         admin = await sign_in(app, tenant_a, boss)
@@ -252,9 +254,9 @@ async def test_inv_ten_09_nothing_of_another_workspace_is_visible(
     tenant_a: SeedTenant,
     tenant_b: SeedTenant,
     fake_sms: FakeSms,
-    allow_permissions: Allow,
+    members_can: Allow,
 ) -> None:
-    allow_permissions(MANAGE)
+    members_can(MANAGE)
     shared, theirs = person(db, tenant_a, "مشترک"), person(db, tenant_b, "دیگری")
     other_side = enter(db, tenant_b, shared.user_id)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
@@ -280,10 +282,10 @@ async def test_inv_iam_15_an_invited_member_has_no_name_and_no_other_workspaces(
     tenant_a: SeedTenant,
     tenant_b: SeedTenant,
     fake_sms: FakeSms,
-    allow_permissions: Allow,
+    members_can: Allow,
 ) -> None:
     """پاسخ دعوت کسی که حساب دارد و کسی که ندارد یکی است؛ مدیر از راه دعوت نمی‌فهمد شماره کجا عضو است."""
-    allow_permissions(MANAGE)
+    members_can(MANAGE)
     boss, known, unknown = person(db, tenant_a, owner=True), person(db, tenant_b, "شناخته‌شده"), fake_mobile()
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         admin = await sign_in(app, tenant_a, boss)
@@ -303,26 +305,26 @@ async def test_inv_iam_15_an_invited_member_has_no_name_and_no_other_workspaces(
 
 
 async def test_contact_details_are_masked_without_their_permission(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
     who = person(db, tenant_a, "پوشیده")
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         browser = await sign_in(app, tenant_a, who, strong=False)
-        allow_permissions({"core.member.read"})
+        members_can({"core.member.read"})
         masked = await browser.get("/core/members")
         assert who.phone not in masked.text
         row = next(m for m in masked.json()["data"] if m["id"] == str(who.membership_id))
         assert row["contact_masked"] is True
         assert row["phone"] == f"****{who.phone[-4:]}"
-        allow_permissions({"core.member.read", "core.member.contact.read"})
+        members_can({"core.member.read", "core.member.contact.read"})
         full = next(m for m in (await browser.get("/core/members")).json()["data"] if m["id"] == str(who.membership_id))
         assert (full["phone"], full["contact_masked"], full["display_name"]) == (who.phone, False, "کاربر پوشیده")
 
 
 async def test_the_list_cannot_be_searched_by_contact(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
-    allow_permissions({"core.member.read"})
+    members_can({"core.member.read"})
     who = person(db, tenant_a)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         browser = await sign_in(app, tenant_a, who, strong=False)
@@ -335,9 +337,9 @@ async def test_the_list_cannot_be_searched_by_contact(
 
 
 async def test_every_member_route_needs_its_permission(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
-    allow_permissions({"core.branch.read"})
+    members_can({"core.role.read"})
     who, target = person(db, tenant_a), person(db, tenant_a)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         browser = await sign_in(app, tenant_a, who)
@@ -355,23 +357,19 @@ async def test_every_member_route_needs_its_permission(
 
 
 async def test_a_critical_change_needs_a_fresh_second_factor(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
-    allow_permissions(MANAGE)
+    members_can(MANAGE)
     admin, target = person(db, tenant_a), person(db, tenant_a)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
-        browser = await sign_in(app, tenant_a, admin, strong=False)
+        browser = await sign_in(app, tenant_a, admin)
+        app.age_second_factor(db, admin)
         path = f"/core/members/{target.membership_id}"
         asked = await browser.patch(path, {"status": "suspended"}, version=1)
         assert (asked.status_code, asked.json()["code"]) == (401, "core.auth.mfa_step_up_required")
         await app.step_up(browser, admin)
         assert (await browser.patch(path, {"status": "suspended"}, version=1)).status_code == 200
-        execute(
-            db,
-            "UPDATE core.user_session SET mfa_at = now() - interval '16 minutes' WHERE user_id = %s",
-            admin.user_id,
-        )
-        app.uncached()
+        app.age_second_factor(db, admin)
         old = await browser.patch(path, {"status": "active"}, version=2)
         assert old.json()["code"] == "core.auth.mfa_step_up_required"
 
@@ -382,9 +380,9 @@ async def test_suspending_closes_the_workspace_and_removing_ends_every_right(
     tenant_a: SeedTenant,
     tenant_b: SeedTenant,
     fake_sms: FakeSms,
-    allow_permissions: Allow,
+    members_can: Allow,
 ) -> None:
-    allow_permissions(MANAGE)
+    members_can(MANAGE)
     boss, target = person(db, tenant_a, owner=True), person(db, tenant_a)
     enter(db, tenant_b, target.user_id)
     execute(
@@ -397,6 +395,7 @@ async def test_suspending_closes_the_workspace_and_removing_ends_every_right(
     )
     path = f"/core/members/{target.membership_id}"
     active_roles = "SELECT count(*) FROM core.role_assignment WHERE membership_id = %s AND revoked_at IS NULL"
+    assert value(db, active_roles, target.membership_id) == 2
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         admin, member = await sign_in(app, tenant_a, boss), await sign_in(app, tenant_a, target)
         elsewhere = await sign_in(app, tenant_b, target)
@@ -408,7 +407,7 @@ async def test_suspending_closes_the_workspace_and_removing_ends_every_right(
         assert (await member.get("/me")).status_code == 200  # حساب خودش بسته نشده است
         assert (await elsewhere.get("/core/members")).status_code == 200
         assert (await (await app.browser(tenant_a.ref)).login(target)).status_code == 401
-        assert value(db, active_roles, target.membership_id) == 1
+        assert value(db, active_roles, target.membership_id) == 2
         assert (await admin.patch(path, {"status": "suspended"}, version=2)).json()["code"] == (
             "core.state.invalid_transition"
         )
@@ -438,10 +437,10 @@ async def leaving(
 
 @pytest.mark.inv("INV-IAM-07")
 async def test_inv_iam_07_two_owners_leaving_together_leave_one_behind(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
     """هر دو مالک هم‌زمان می‌روند، چند بار: همیشه دست‌کم یکی می‌ماند و بازنده خطای روشن می‌گیرد."""
-    allow_permissions(MANAGE)
+    members_can(MANAGE)
     first, second = person(db, tenant_a, owner=True), person(db, tenant_a, owner=True)
     # مالک آمادهٔ مستأجر کنار می‌رود تا فقط این دو بمانند
     execute(
@@ -470,14 +469,16 @@ async def test_inv_iam_07_two_owners_leaving_together_leave_one_behind(
                     " row_version = row_version + 1 WHERE id = ANY(%s)",
                     ([who.membership_id for who in people],),
                 )
+            for who in people:
+                assign(db, tenant_a, who.membership_id, "owner")
             app.uncached()
 
 
 @pytest.mark.inv("INV-IAM-07")
 async def test_inv_iam_07_the_last_owner_cannot_leave(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
-    allow_permissions(MANAGE)
+    members_can(MANAGE)
     boss = person(db, tenant_a, owner=True)
     execute(db, "UPDATE core.tenant_membership SET is_owner = false WHERE id = %s", owner_membership(db, tenant_a))
     async with signing_in(unlimited(app_settings), fake_sms) as app:
@@ -491,9 +492,9 @@ async def test_inv_iam_07_the_last_owner_cannot_leave(
 
 @pytest.mark.inv("INV-IAM-15")
 async def test_inv_iam_15_only_an_owner_decides_who_owns(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
-    allow_permissions(MANAGE)
+    members_can(MANAGE)
     boss, helper, heir = person(db, tenant_a, owner=True), person(db, tenant_a), person(db, tenant_a)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         assistant = await sign_in(app, tenant_a, helper)
@@ -515,13 +516,16 @@ async def test_inv_iam_15_only_an_owner_decides_who_owns(
         assert value(db, flags, heir.membership_id) is True
         # مالک تازه همان لحظه باید عامل دوم داشته باشد؛ مالک پیشین دیگر مالکیت نمی‌دهد
         again = await owner.patch(f"/core/members/{helper.membership_id}", {"ownership": "grant"}, version=1)
+        assert again.json()["code"] == "core.auth.forbidden"  # نقش «همهٔ مجوزها» با مالکیت رفت
+        assign(db, tenant_a, boss.membership_id, new_role(db, tenant_a, *MANAGE))
+        again = await owner.patch(f"/core/members/{helper.membership_id}", {"ownership": "grant"}, version=1)
         assert again.json()["code"] == "core.member.owner_grant_forbidden"
 
 
 async def test_ownership_never_goes_to_a_service_account_or_a_guest(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
-    allow_permissions({*MANAGE, "core.api_key.manage"})
+    members_can({*MANAGE, "core.api_key.manage"})
     boss = person(db, tenant_a, owner=True)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         owner = await sign_in(app, tenant_a, boss)
@@ -538,9 +542,9 @@ async def test_ownership_never_goes_to_a_service_account_or_a_guest(
 
 
 async def test_a_body_with_two_changes_or_none_is_refused(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
-    allow_permissions(MANAGE)
+    members_can(MANAGE)
     who = person(db, tenant_a)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         browser = await sign_in(app, tenant_a, who, strong=False)

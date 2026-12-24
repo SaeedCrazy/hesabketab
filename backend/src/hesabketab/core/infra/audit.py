@@ -12,7 +12,6 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     ColumnElement,
-    RowMapping,
     Select,
     SmallInteger,
     Text,
@@ -22,7 +21,6 @@ from sqlalchemy import (
     cast,
     column,
     extract,
-    false,
     func,
     literal,
     or_,
@@ -37,10 +35,9 @@ from hesabketab.core.infra.tables_audit import AUDIT_ANCHOR, AUDIT_CHAIN_HEAD, A
 from hesabketab.kernel.context import TenantRef, TenantStatus
 from hesabketab.kernel.db.fn import DbFn, call_one
 from hesabketab.kernel.db.uow import UnitOfWork
-from hesabketab.kernel.http.authorizer import ScopeFilter
 from hesabketab.kernel.time.clock import TEHRAN
 
-__all__ = ["AuditRepository", "CheckpointRow", "HoursRule", "SqlVerdict", "outside_hours", "scope_clause"]
+__all__ = ["AuditRepository", "CheckpointRow", "HoursRule", "SqlVerdict", "outside_hours"]
 
 _L = AUDIT_LOG.c
 # زمان دست‌کاری‌شدهٔ بیرون از تقویم پایتون (infinity، سال ۱۲۰۰۰) باید ناهمخوانی hash شود، نه خطای خواندن
@@ -70,20 +67,6 @@ class CheckpointRow:
 
 
 CHECKPOINT_CREATE = DbFn("core.audit_checkpoint_create", {"p_full": Boolean()}, returns=CheckpointRow)
-
-
-def scope_clause(scope: ScopeFilter, **columns: ColumnElement[Any]) -> ColumnElement[bool]:
-    """شرط دامنهٔ مجاز روی ستون‌های یک فهرست؛ نام‌ها همان فیلدهای `ScopeRef` است.
-
-    بُعدی که انتساب محدود کرده و این جدول ندارد (یا در ردیف خالی است) بیرون از دامنه است (fail-closed).
-    """
-    if scope.is_unrestricted:
-        return true()
-    grants = [
-        and_(*(columns[dim].in_(sorted(allowed)) if dim in columns else false() for dim, allowed in grant.items()))
-        for grant in scope.grants
-    ]
-    return or_(false(), *grants)
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,16 +118,14 @@ class SqlVerdict:
 
 
 class AuditRepository:
-    def entries(self, scope: ScopeFilter) -> Select[Any]:
-        """فهرست بی متن `details` و بی hash؛ آن‌ها در نمای یک ردیف می‌آیند."""
+    def entries(self) -> Select[Any]:
+        """فهرست بی متن `details` و بی hash؛ آن‌ها در نمای یک ردیف می‌آیند. دامنه را سرویس می‌گذارد (`ScopedQuery`)."""
         shown = [c for c in AUDIT_LOG.c if c.name not in {"tenant_id", "chain_no", "details", "details_sha256"}]
         columns = [c for c in shown if c.name not in {"prev_hash", "row_hash", "session_id"}]
-        return select(*columns).where(scope_clause(scope, company_id=_L.company_id, branch_id=_L.branch_id))
+        return select(*columns)
 
-    async def get(self, uow: UnitOfWork, entry_id: UUID, scope: ScopeFilter) -> RowMapping | None:
-        inside = scope_clause(scope, company_id=_L.company_id, branch_id=_L.branch_id)
-        stmt = select(AUDIT_LOG).where(_L.id == entry_id, inside)
-        return (await uow.session.execute(stmt)).mappings().one_or_none()
+    def entry(self, entry_id: UUID) -> Select[Any]:
+        return select(AUDIT_LOG).where(_L.id == entry_id)
 
     def checkpoints(self) -> Select[Any]:
         """checkpointها با لنگرهای بیرونی هر کدام."""

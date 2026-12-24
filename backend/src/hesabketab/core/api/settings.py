@@ -24,6 +24,7 @@ from sqlalchemy import RowMapping, Select
 
 from hesabketab.contracts.dto import Dto
 from hesabketab.contracts.events.core import SettingChanged
+from hesabketab.core.api.authz import ScopeColumns, ScopedQuery
 from hesabketab.core.domain.settings import (
     MAX_JSON_BYTES,
     SECRET_MASK,
@@ -37,6 +38,7 @@ from hesabketab.core.domain.settings import (
     value_problems,
 )
 from hesabketab.core.infra.settings import SettingsRepository
+from hesabketab.core.infra.tables_settings import SETTING_HISTORY
 from hesabketab.kernel.canonical import canonical_json, decimal_text
 from hesabketab.kernel.db.uow import AuditEntry, UnitOfWork
 from hesabketab.kernel.http.authorizer import ScopeRef, current_authorizer
@@ -60,6 +62,7 @@ __all__ = [
 ]
 
 READ = "core.setting.read"
+_HISTORY_SCOPE = ScopeColumns(company_id=SETTING_HISTORY.c.company_id, branch_id=SETTING_HISTORY.c.branch_id)
 SELF = "core.setting.self"
 
 type SettingLevel = Literal["tenant", "company", "branch"]
@@ -354,8 +357,9 @@ class SettingsService:
         تعریفی که مجوز خواندن جدا دارد فقط در شرکت و شعبه‌ای دیده می‌شود که کاربر هر دو مجوز را در آن دارد.
         """
         definition = await self._definition(uow, key)
-        needed = [READ] if definition.read_permission is None else [READ, definition.read_permission]
-        stmt = self._settings.history(key, [await current_authorizer().scope_filter(uow, p) for p in needed])
+        stmt = await ScopedQuery(READ, _HISTORY_SCOPE).apply(uow, self._settings.history(key))
+        if definition.read_permission is not None:
+            stmt = await ScopedQuery(definition.read_permission, _HISTORY_SCOPE).apply(uow, stmt)
         return stmt, SettingHistoryOut.masked if definition.is_secret else SettingHistoryOut.from_row
 
     # ------------------------------------------------------------ تنظیم شخصی
@@ -512,20 +516,10 @@ class SettingsService:
         for definition in definitions:
             permission = definition.read_permission
             if permission is not None and permission not in verdicts:
-                verdicts[permission] = await _holds(uow, permission, scope)
+                verdicts[permission] = await current_authorizer().holds(uow, permission, scope)
             if permission is None or verdicts[permission]:
                 readable.append(definition)
         return readable
-
-
-async def _holds(uow: UnitOfWork, permission: str, scope: ScopeRef) -> bool:
-    try:
-        await current_authorizer().require(uow, permission, scope)
-    except ProblemError as exc:
-        if exc.code is not ErrorCode.AUTH_FORBIDDEN:
-            raise
-        return False
-    return True
 
 
 def _refused(pointer: str, code: ErrorCode) -> ProblemError:

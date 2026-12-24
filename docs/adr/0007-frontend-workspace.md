@@ -120,7 +120,7 @@ jobهای `lint-rust`، `rust-test`، `android` و `desktop-win` با همان �
 - **نویسهٔ نامرئی** (ZWNJ، کنترل جهت، فاصله‌های یونیکد) در رشته و regex فقط با `\u{…}` نوشته می‌شود، نه به‌صورت
   نویسهٔ خام (بازبینی‌پذیری؛ و U+2028 خام regex را می‌شکند).
 - **بردارهای طلایی** از مسیر واقعی `docs/design/sql/tests/*.json` خوانده می‌شوند (کپی نمی‌شوند) و همان چیزی است که
-  SQL و Python می‌خوانند: `fa_text_norm_v1` (۲۷؛ از `testdata/text/fa_norm_v1.json`)، `iran_id_vectors_v1` (۵۷)، `mig_header_norm_v1` (۲۷)،
+  SQL و Python می‌خوانند: `fa_text_norm_v1` (۲۸؛ از `testdata/text/fa_norm_v1.json`)، `iran_id_vectors_v1` (۵۷)، `mig_header_norm_v1` (۲۷)،
   `moadian_taxid_vectors_v1` (ساخت، مرز، بیرون از بازه، پذیرفته، نامعتبر و `line_math`)، `mig_taxid_v1` (۱۹) و
   `pricing_returns_v1` (۱۲). انتقال به `testdata/` ریشه (§۵-۲۵) کار ساختار مخزن است.
 - **برابری تصادفی با SQL** (`packages/text/test/sql-parity.spec.ts`، فقط با `HK_TEST_PG_DSN`): پایگاه موقت با دستور

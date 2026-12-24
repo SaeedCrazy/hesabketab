@@ -31,6 +31,9 @@ class PermissionScopes:
             raise ProblemError(ErrorCode.AUTH_FORBIDDEN)
         return self.grants[permission]
 
+    async def holds(self, uow: UnitOfWork, permission: str, scope: ScopeRef | None = None) -> bool:
+        return permission in self.grants and (scope is None or self.grants[permission].allows(scope))
+
 
 def allow_scopes(allow: Callable[..., Any], monkeypatch: pytest.MonkeyPatch, grants: Mapping[str, UUID | None]) -> None:
     """هر مجوز یا در یک شرکت (`company_id`) یا همه‌جا (`None`).

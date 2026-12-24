@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from hesabketab.contracts.dto import Dto
 from hesabketab.contracts.events.core import AuditChainBroken, AuditCheckpointCreated
+from hesabketab.core.api.authz import ScopeColumns, ScopedQuery
 from hesabketab.core.api.settings import SettingKey
 from hesabketab.core.domain.audit import (
     AuditRow,
@@ -39,6 +40,7 @@ from hesabketab.core.domain.audit import (
 from hesabketab.core.domain.settings import Level
 from hesabketab.core.infra.audit import AuditRepository, CheckpointRow, HoursRule, outside_hours
 from hesabketab.core.infra.settings import SettingsRepository
+from hesabketab.core.infra.tables_audit import AUDIT_LOG
 from hesabketab.kernel.context import TenantRef
 from hesabketab.kernel.db.uow import AuditEntry, UnitOfWork
 from hesabketab.kernel.http.authorizer import ScopeRef, current_authorizer
@@ -66,6 +68,7 @@ __all__ = [
 
 READ = "core.audit.read"
 EXPORT = "core.audit.export"
+_ENTRIES = ScopedQuery(READ, ScopeColumns(company_id=AUDIT_LOG.c.company_id, branch_id=AUDIT_LOG.c.branch_id))
 MAX_PROBLEMS = 100  # زنجیرهٔ سراسر خراب میلیون‌ها ناهمخوانی دارد؛ شمارش کامل می‌آید و فهرست فقط آغاز آن است
 MAX_EXPORT_ROWS = 20_000
 MAX_EXPORT_BYTES = 32 * 1024 * 1024
@@ -224,14 +227,15 @@ class AuditService:
 
     async def list_entries(self, uow: UnitOfWork, *, outside_business_hours: bool | None = None) -> Select[Any]:
         """رد کارها در دامنهٔ مجاز کاربر. کسی که به یک شرکت یا شعبه محدود است ردهای بی شرکت را نمی‌بیند."""
-        stmt = self._audit.entries(await current_authorizer().scope_filter(uow, READ))
+        stmt = await _ENTRIES.apply(uow, self._audit.entries())
         if outside_business_hours is None:
             return stmt
         outside = outside_hours(*await self._hours(uow))
         return stmt.where(outside if outside_business_hours else ~outside)
 
     async def get(self, uow: UnitOfWork, entry_id: UUID) -> AuditEntryDetail:
-        row = await self._audit.get(uow, entry_id, await current_authorizer().scope_filter(uow, READ))
+        found = await uow.session.execute(await _ENTRIES.apply(uow, self._audit.entry(entry_id)))
+        row = found.mappings().one_or_none()
         if row is None:
             raise ProblemError(ErrorCode.RESOURCE_NOT_FOUND)
         return AuditEntryDetail.from_row(row)

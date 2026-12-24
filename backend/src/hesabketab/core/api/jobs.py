@@ -137,14 +137,12 @@ class JobService:
 
     async def _owner(self, uow: UnitOfWork) -> UUID | None:
         """None یعنی مجوز دیدن همهٔ کارها؛ هرگز به معنای «کاربر ناشناس» نیست."""
-        try:
-            await current_authorizer().scope_filter(uow, READ_ALL)
-        except ProblemError as exc:
-            owner = uow.ctx.principal.user_id
-            if exc.code is not ErrorCode.AUTH_FORBIDDEN or owner is None:  # گواهی بی کاربر کار خودی ندارد
-                raise
-            return owner
-        return None
+        if await current_authorizer().holds(uow, READ_ALL):
+            return None
+        owner = uow.ctx.principal.user_id
+        if owner is None:  # گواهی بی کاربر کار خودی ندارد
+            raise ProblemError(ErrorCode.AUTH_FORBIDDEN)
+        return owner
 
     @staticmethod
     def _audit(uow: UnitOfWork, action: str, job: JobOut) -> None:

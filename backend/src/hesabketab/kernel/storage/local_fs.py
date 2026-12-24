@@ -98,6 +98,18 @@ class LocalFsObjectStore(ObjectStore):
             raise ObjectStoreError(f"{key}: {exc.strerror}") from exc
         return ObjectStat(key, found.st_size, datetime.fromtimestamp(found.st_mtime, UTC))
 
+    @override
+    async def listing(self, prefix: str) -> AsyncIterator[ObjectStat]:
+        folders = [self._path(prefix)]
+        while folders:
+            entries = await asyncio.to_thread(_entries, folders.pop())
+            for path, found in entries:
+                if found is None:
+                    folders.append(path)
+                    continue
+                key = path.relative_to(self._root).as_posix()
+                yield ObjectStat(key, found.st_size, datetime.fromtimestamp(found.st_mtime, UTC))
+
     def _path(self, key: str) -> Path:
         return self._root / check_key(key)
 
@@ -115,6 +127,19 @@ class LocalFsObjectStore(ObjectStore):
             with contextlib.suppress(FileNotFoundError):
                 if leftover.stat().st_mtime < oldest:
                     leftover.unlink()
+
+
+def _entries(folder: Path) -> list[tuple[Path, os.stat_result | None]]:
+    """پرونده‌ها با مشخصاتشان و پوشه‌ها با None. پیوند نمادین دنبال نمی‌شود و پروندهٔ همین حالا پاک‌شده نادیده است."""
+    found: list[tuple[Path, os.stat_result | None]] = []
+    with contextlib.suppress(FileNotFoundError), os.scandir(folder) as entries:
+        for entry in entries:
+            with contextlib.suppress(FileNotFoundError):
+                if entry.is_dir(follow_symlinks=False):
+                    found.append((Path(entry.path), None))
+                elif entry.is_file(follow_symlinks=False):
+                    found.append((Path(entry.path), entry.stat(follow_symlinks=False)))
+    return found
 
 
 async def _chunks(data: bytes | AsyncIterable[bytes]) -> AsyncIterator[bytes]:

@@ -25,7 +25,7 @@ from uuid import UUID
 import httpx
 from tests.support.database import Database
 from tests.support.sms import FakeSms
-from tests.support.tenants import Member, SeedTenant, fake_mobile
+from tests.support.tenants import Member, SeedTenant, fake_mobile, joined
 
 from hesabketab.app import create_app
 from hesabketab.core.domain.identity_secrets import PasswordHashes, totp_code
@@ -93,16 +93,23 @@ def enter(
         )
         if owner:
             make_owner(conn, tenant, membership_id)
+    if not owner:
+        joined(tenant, membership_id)
     return membership_id
 
 
 def make_owner(conn: Any, tenant: SeedTenant, membership_id: UUID) -> None:
-    """مالک دوم را مالک کنونی می‌افزاید؛ تریگر جز او را نمی‌پذیرد (INV-IAM-15)."""
+    """مالک دوم را مالک کنونی می‌افزاید؛ تریگر جز او را نمی‌پذیرد (INV-IAM-15). نقش «همهٔ مجوزها» همراه مالکیت است."""
     conn.execute(
         "SELECT set_config('app.tenant_id', %s, true), set_config('app.user_id', %s, true)",
         (str(tenant.id), str(tenant.owner.user_id)),
     )
     conn.execute("UPDATE core.tenant_membership SET is_owner = true WHERE id = %s", (membership_id,))
+    conn.execute(
+        "INSERT INTO core.role_assignment (tenant_id, membership_id, role_id, granted_by)"
+        " SELECT tenant_id, %s, id, %s FROM core.role WHERE tenant_id = %s AND code = 'owner'",
+        (membership_id, tenant.owner.user_id, tenant.id),
+    )
 
 
 def owner_membership(db: Database, tenant: SeedTenant) -> UUID:
@@ -274,6 +281,13 @@ class IdentityApp:
         """همان اثر گذشتن ۳۰ ثانیه: گواهی بعدی از پایگاه داده خوانده می‌شود."""
         CREDENTIALS.clear()
 
+    def age_second_factor(self, db: Database, who: Person) -> None:
+        """همان اثر گذشتن ۱۶ دقیقه از عامل دوم همهٔ نشست‌های این کاربر."""
+        execute(
+            db, "UPDATE core.user_session SET mfa_at = now() - interval '16 minutes' WHERE user_id = %s", who.user_id
+        )
+        self.uncached()
+
     async def step_up(self, client: Browser | NativeApp, who: Person) -> None:
         """عامل دوم تازه با کد پیامکی، که کارهای بحرانی می‌خواهند."""
         asked = await client.post("/auth/otp/request", {"purpose": "mfa"})
@@ -329,7 +343,7 @@ def totp_secret(started: httpx.Response) -> bytes:
 
 
 async def sign_in(app: IdentityApp, tenant: SeedTenant, who: Person, *, strong: bool = True) -> Browser:
-    """نشست تازه؛ `strong` یعنی با عامل دوم. مالک همیشه عامل دوم می‌خواهد."""
+    """نشست تازه؛ `strong` یعنی با عامل دوم. مالک و کسی که مجوز بحرانی دارد همیشه عامل دوم می‌دهند."""
     browser = await app.browser(tenant.ref)
     response = await browser.login(who)
     assert response.status_code == 200, response.text

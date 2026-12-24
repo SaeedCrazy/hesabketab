@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 import structlog
 
@@ -17,13 +17,23 @@ from hesabketab.kernel.http.errors import ErrorCode, ProblemError
 from hesabketab.kernel.ports import Port, declare_port
 from hesabketab.kernel.settings import Settings
 
-__all__ = ["SmsOutbox", "SmsResult", "SmsSender", "SmsSenderFactory", "open_senders", "sms_senders"]
+__all__ = [
+    "SmsLookup",
+    "SmsOutbox",
+    "SmsOutcomeUnknownError",
+    "SmsRefusedError",
+    "SmsResult",
+    "SmsSender",
+    "SmsSenderFactory",
+    "open_senders",
+    "sms_senders",
+]
 
 log = structlog.get_logger(__name__)
-_SEND_TIMEOUT_S = 5.0
+_SEND_TIMEOUT_S = 12.0  # یک فرستنده خودش میان سرویس‌دهنده‌ها جابه‌جا می‌شود؛ سقف هر کدام در تنظیمات است
 _SENDERS_TRIED = 2  # سرویس‌دهندهٔ اول و یک جایگزین
 _MAX_PARALLEL_SENDS = 20
-_DRAIN_S = 15.0  # بیش از بدترین حالت یک پیام: دو سرویس‌دهنده، هر کدام ۵ ثانیه
+_DRAIN_S = 15.0  # بیش از بدترین حالت یک پیام
 _MAX_WAITING = 1000  # وقتی سرویس‌دهنده کند است سیل درخواست حافظه را پر نمی‌کند
 
 
@@ -33,6 +43,30 @@ class SmsResult:
 
     provider: str
     message_id: str
+
+
+class SmsRefusedError(Exception):
+    """پیام نرفت و این معلوم است: نشانی در دسترس نبود یا همهٔ سرویس‌دهنده‌ها نپذیرفتند. تلاش دوباره امن است."""
+
+
+class SmsOutcomeUnknownError(Exception):
+    """درخواست رفت و پاسخی نیامد؛ شاید پیام رسیده باشد. همان کلید نباید از راه دیگری فرستاده شود.
+
+    `final=True`: پرسیدن دوباره هم چیزی نمی‌گوید، چون سرویس‌دهنده استعلام ندارد.
+    """
+
+    def __init__(self, message: str, *, final: bool = False) -> None:
+        super().__init__(message)
+        self.final = final
+
+
+@runtime_checkable
+class SmsLookup(Protocol):
+    """فرستنده‌ای که می‌تواند بگوید پیام یک کلید رفته است یا نه؛ برای کاری که پس از فرستادن کشته شده است."""
+
+    async def find(self, idem_key: str) -> SmsResult | None:
+        """`None` یعنی قطعاً نرفته است. نامعلوم: `SmsOutcomeUnknownError`."""
+        ...
 
 
 class SmsSender(Protocol):
@@ -104,11 +138,13 @@ class SmsOutbox:
                 log.error("sms_work_failed", reason=type(exc).__name__)
 
     async def deliver(self, to: str, pattern: str, params: Mapping[str, str], idem_key: str) -> bool:
-        """فرستندهٔ اول با مهلت ۵ ثانیه و در صورت شکست یک جایگزین؛ کلید یکسان جلوی دو پیام یک سرویس‌دهنده را می‌گیرد."""
+        """فرستندهٔ اول با مهلت، و در صورت شکست یک جایگزین؛ کلید یکسان جلوی دو پیام یک سرویس‌دهنده را می‌گیرد."""
         for number, sender in enumerate((self._senders or ())[:_SENDERS_TRIED], start=1):
             try:
                 async with asyncio.timeout(self._timeout_s):
                     await sender.send_pattern(to, pattern, params, idem_key)
+            except SmsOutcomeUnknownError:  # شاید رفته باشد؛ کاربر پس از یک دقیقه کد تازه می‌خواهد
+                break
             except Exception as exc:  # noqa: BLE001 — هر شکست سرویس‌دهنده؛ متن آن نوشته نمی‌شود
                 log.warning("sms_failed", attempt=number, pattern=pattern, reason=type(exc).__name__)
                 continue

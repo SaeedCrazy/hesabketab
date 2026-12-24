@@ -77,6 +77,10 @@ class ObjectStore(Protocol):
 
     async def stat(self, key: str) -> ObjectStat | None: ...
 
+    def listing(self, prefix: str) -> AsyncIterator[ObjectStat]:
+        """شیءهای زیر یک پوشه (`t/<tenant>/2026/12`)، بی ترتیب. فقط برای نگهداری: پیدا کردن شیء بی‌ردیف."""
+        ...
+
 
 def check_key(key: str) -> str:
     """کلید مسیر نسبی با بخش‌های سادهٔ ASCII است؛ نام پروندهٔ کاربر هرگز در کلید نیست."""

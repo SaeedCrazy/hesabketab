@@ -53,9 +53,9 @@ type Allow = Callable[..., object]
 @pytest.mark.parametrize("alg", ["ed25519", "ecdsa_p256"])
 @pytest.mark.inv("INV-IAM-09")
 async def test_inv_iam_09_a_device_enrols_once_and_signs_in_with_its_key(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow, alg: str
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow, alg: str
 ) -> None:
-    allow_permissions(CASHIER)
+    members_can(CASHIER)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         browser = await sign_in(app, tenant_a, person(db, tenant_a), strong=False)
         created = await register(browser, tenant_a)
@@ -89,9 +89,9 @@ async def test_inv_iam_09_a_device_enrols_once_and_signs_in_with_its_key(
 
 @pytest.mark.inv("INV-IAM-09")
 async def test_inv_iam_09_two_devices_race_for_one_code(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
-    allow_permissions(CASHIER)
+    members_can(CASHIER)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         browser = await sign_in(app, tenant_a, person(db, tenant_a), strong=False)
         created = (await register(browser, tenant_a)).json()
@@ -113,9 +113,9 @@ async def test_inv_iam_09_every_bad_enrolment_gets_one_answer(
     tenant_a: SeedTenant,
     tenant_b: SeedTenant,
     fake_sms: FakeSms,
-    allow_permissions: Allow,
+    members_can: Allow,
 ) -> None:
-    allow_permissions(CASHIER)
+    members_can(CASHIER)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         browser = await sign_in(app, tenant_a, person(db, tenant_a), strong=False)
         fresh, old = (await register(browser, tenant_a)).json(), (await register(browser, tenant_a)).json()
@@ -150,10 +150,10 @@ async def test_inv_iam_05_a_device_challenge_works_once_for_one_minute(
     tenant_a: SeedTenant,
     tenant_b: SeedTenant,
     fake_sms: FakeSms,
-    allow_permissions: Allow,
+    members_can: Allow,
     frozen_clock: Any,
 ) -> None:
-    allow_permissions(CASHIER)
+    members_can(CASHIER)
     async with signing_in(unlimited(app_settings), fake_sms, clock=frozen_clock) as app:
         browser = await sign_in(app, tenant_a, person(db, tenant_a), strong=False)
         till = await working_till(app, browser, tenant_a)
@@ -193,9 +193,9 @@ async def test_inv_iam_06_a_pin_works_only_on_a_registered_device(
     tenant_a: SeedTenant,
     tenant_b: SeedTenant,
     fake_sms: FakeSms,
-    allow_permissions: Allow,
+    members_can: Allow,
 ) -> None:
-    allow_permissions(CASHIER)
+    members_can(CASHIER)
     cashier, elsewhere = person(db, tenant_a), person(db, tenant_b)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         browser = await sign_in(app, tenant_a, cashier, strong=False)
@@ -232,11 +232,11 @@ async def test_inv_iam_06_a_pin_session_cannot_change_the_account(
     db: Database,
     tenant_a: SeedTenant,
     fake_sms: FakeSms,
-    allow_permissions: Allow,
+    members_can: Allow,
     tmp_path: Path,
 ) -> None:
     """صندوق بازمانده: رهگذر نه رمز و PIN را عوض می‌کند، نه عامل دوم می‌گیرد و نه نشست‌های دیگر صاحبش را می‌بندد."""
-    allow_permissions({*CASHIER, "core.member.manage"})
+    members_can({*CASHIER, "core.member.manage"})
     cashier, colleague = person(db, tenant_a), person(db, tenant_a)
     totp_keys = LocalKeyManager(bytes(range(32)), KekState(tmp_path / "keks.json"))
     async with signing_in(unlimited(app_settings), fake_sms, keys=lambda: totp_keys) as app:
@@ -262,9 +262,9 @@ async def test_inv_iam_06_a_pin_session_cannot_change_the_account(
 
 @pytest.mark.inv("INV-IAM-06")
 async def test_inv_iam_06_guessing_a_pin_locks_it_twice_and_then_for_good(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
-    allow_permissions(CASHIER)
+    members_can(CASHIER)
     cashier = person(db, tenant_a)
     state = "SELECT failed_count FROM core.member_pin WHERE membership_id = %s"
     async with signing_in(unlimited(app_settings), fake_sms) as app:
@@ -291,12 +291,13 @@ async def test_inv_iam_06_guessing_a_pin_locks_it_twice_and_then_for_good(
 
 
 async def test_who_may_set_a_pin(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
-    allow_permissions({*CASHIER, "core.member.manage"})
+    members_can({*CASHIER, "core.member.manage"})
     boss, manager, cashier = person(db, tenant_a, owner=True), person(db, tenant_a), person(db, tenant_a)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
-        weak = await sign_in(app, tenant_a, manager, strong=False)
+        weak = await sign_in(app, tenant_a, manager)
+        app.age_second_factor(db, manager)
         assert (await set_pin(weak, cashier)).json()["code"] == "core.auth.mfa_step_up_required"
         browser = await sign_in(app, tenant_a, manager)
         assert (await set_pin(browser, cashier)).status_code == 204
@@ -306,11 +307,11 @@ async def test_who_may_set_a_pin(
             refused = await set_pin(browser, manager, bad)
             assert refused.status_code == 422, bad
             assert bad not in refused.text
-        allow_permissions(CASHIER)
+        members_can(CASHIER)
         assert (await set_pin(browser, cashier)).json()["code"] == "core.auth.forbidden"
         assert (await set_pin(browser, manager, "۵۹۳۷")).status_code == 204
         execute(db, "UPDATE core.tenant_membership SET status = 'suspended' WHERE id = %s", cashier.membership_id)
-        allow_permissions({*CASHIER, "core.member.manage"})
+        members_can({*CASHIER, "core.member.manage"})
         assert (await set_pin(browser, cashier)).json()["code"] == "core.state.invalid_transition"
     stored = value(db, "SELECT pin_hash FROM core.member_pin WHERE membership_id = %s", manager.membership_id)
     assert stored.startswith("$argon2id$")
@@ -327,10 +328,10 @@ async def test_inv_iam_06_a_lost_device_takes_its_sessions_with_it(
     db: Database,
     tenant_a: SeedTenant,
     fake_sms: FakeSms,
-    allow_permissions: Allow,
+    members_can: Allow,
     status: str,
 ) -> None:
-    allow_permissions(CASHIER)
+    members_can(CASHIER)
     cashier = person(db, tenant_a)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         browser = await sign_in(app, tenant_a, cashier, strong=False)
@@ -355,9 +356,9 @@ async def test_inv_iam_06_a_lost_device_takes_its_sessions_with_it(
 
 @pytest.mark.inv("INV-IAM-09")
 async def test_inv_iam_09_a_pending_device_can_be_cancelled(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
-    allow_permissions(CASHIER)
+    members_can(CASHIER)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         browser = await sign_in(app, tenant_a, person(db, tenant_a), strong=False)
         created = (await register(browser, tenant_a)).json()
@@ -381,7 +382,7 @@ async def test_devices_stay_inside_the_branches_of_the_manager(
     tenant_a: SeedTenant,
     tenant_b: SeedTenant,
     fake_sms: FakeSms,
-    allow_permissions: Allow,
+    members_can: Allow,
 ) -> None:
     other_branch = uuid7()
     execute(
@@ -392,7 +393,7 @@ async def test_devices_stay_inside_the_branches_of_the_manager(
         tenant_a.company_id,
     )
     async with signing_in(unlimited(app_settings), fake_sms) as app:
-        allow_permissions(CASHIER)
+        members_can(CASHIER)
         browser = await sign_in(app, tenant_a, person(db, tenant_a), strong=False)
         mine = (await register(browser, tenant_a)).json()["id"]
         hidden = (await register(browser, tenant_a, branch_id=str(other_branch))).json()["id"]
@@ -401,7 +402,7 @@ async def test_devices_stay_inside_the_branches_of_the_manager(
         everything = {d["id"] for d in (await browser.get("/core/devices")).json()["data"]}
         assert everything == {mine, hidden}
 
-        allow_permissions(CASHIER, scopes={"branch_id": {tenant_a.branch_id}})
+        members_can(CASHIER, scopes={"branch_id": {tenant_a.branch_id}})
         listed = (await browser.get("/core/devices")).json()["data"]
         assert [d["id"] for d in listed] == [mine]
         assert "enrollment_code" not in listed[0]
@@ -411,15 +412,15 @@ async def test_devices_stay_inside_the_branches_of_the_manager(
         for unknown in (foreign, str(uuid4())):
             missing = await browser.post(f"/core/devices/{unknown}/revoke", reason)
             assert (missing.status_code, missing.json()["code"]) == (404, "core.resource.not_found")
-        allow_permissions(CASHIER)
+        members_can(CASHIER)
         wrong = await register(browser, tenant_a, company_id=str(tenant_b.company_id))
         assert wrong.status_code in {404, 409, 422}, wrong.text
 
 
 async def test_every_device_route_needs_its_permission(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
-    allow_permissions({"core.member.read"})
+    members_can({"core.member.read"})
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         browser = await sign_in(app, tenant_a, person(db, tenant_a), strong=False)
         answers = [
@@ -432,9 +433,9 @@ async def test_every_device_route_needs_its_permission(
 
 @pytest.mark.inv("INV-IDEM-03")
 async def test_inv_idem_03_a_repeated_registration_does_not_show_the_code_again(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
-    allow_permissions(CASHIER)
+    members_can(CASHIER)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         browser = await sign_in(app, tenant_a, person(db, tenant_a), strong=False)
         body = {"company_id": str(tenant_a.company_id), "kind": "windows", "name": "رایانهٔ دفتر"}
@@ -460,9 +461,9 @@ async def test_a_device_of_a_member_in_two_workspaces_opens_only_its_own(
     tenant_a: SeedTenant,
     tenant_b: SeedTenant,
     fake_sms: FakeSms,
-    allow_permissions: Allow,
+    members_can: Allow,
 ) -> None:
-    allow_permissions(CASHIER)
+    members_can(CASHIER)
     both = person(db, tenant_a)
     enter(db, tenant_b, both.user_id)
     async with signing_in(unlimited(app_settings), fake_sms) as app:

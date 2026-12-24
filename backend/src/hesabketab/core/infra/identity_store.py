@@ -36,6 +36,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from hesabketab.contracts.storable import replace_unstorable
 from hesabketab.core.domain.identity_login import LoginId
 from hesabketab.core.domain.identity_policy import MembershipStatus, lock_after
+from hesabketab.core.infra.tables_authz import PERMISSION, ROLE, ROLE_ASSIGNMENT, ROLE_PERMISSION
 from hesabketab.core.infra.tables_identity import (
     APP_USER,
     AUTH_EVENT,
@@ -43,11 +44,7 @@ from hesabketab.core.infra.tables_identity import (
     MEMBER_PIN,
     MEMBERSHIP,
     OTP_CHALLENGE,
-    PERMISSION,
     RECOVERY_CODE,
-    ROLE,
-    ROLE_ASSIGNMENT,
-    ROLE_PERMISSION,
     USER_CREDENTIAL,
     USER_SESSION,
 )

@@ -15,19 +15,28 @@ from sqlalchemy import Select, exists, func, select, update
 
 from hesabketab.contracts.dto import Dto
 from hesabketab.contracts.events.core import AuthzChanged, MemberInvited, MemberJoined, MemberRemoved, MemberSuspended
-from hesabketab.core.api.identity_sessions import require_live_actor, require_recent_mfa
-from hesabketab.core.domain.identity_login import mask_login, normalize_phone
+from hesabketab.core.api.authz import begin_access_change
+from hesabketab.core.api.authz_roles import RoleService
+from hesabketab.core.api.authz_sod import SodConflictOut, SodService, sod_warnings
+from hesabketab.core.api.identity_sessions import actor_id, require_live_actor
+from hesabketab.core.api.notifications import business_locale
+from hesabketab.core.api.notifications_identity import (
+    email_available,
+    reserve_invitation_sms,
+    send_invitation_email,
+    settle_invitation_sms,
+)
+from hesabketab.core.domain.identity_login import mask_login, normalize_phone, parse_login
 from hesabketab.core.domain.identity_names import DisplayName
 from hesabketab.core.domain.identity_policy import MEMBERSHIP_TRANSITIONS, MembershipStatus
 from hesabketab.core.domain.identity_secrets import INVITATION as INVITATION_TOKEN
 from hesabketab.core.domain.identity_secrets import new_token, sha256
+from hesabketab.core.infra.authz_roles import find_roles, lock_authz
 from hesabketab.core.infra.identity_cache import CREDENTIALS
 from hesabketab.core.infra.identity_invitations import find_open_invitation, revoke_invitations
 from hesabketab.core.infra.identity_members import (
     Ended,
     Member,
-    assign_roles,
-    grantable_roles,
     insert_invitation,
     invite_member,
     is_active_owner,
@@ -42,6 +51,7 @@ from hesabketab.core.infra.identity_members import (
 )
 from hesabketab.core.infra.identity_runtime import Charges, IdentityRuntime, identity_runtime
 from hesabketab.core.infra.tables_identity import INVITATION, LOGIN_IDENTIFIER, MEMBERSHIP
+from hesabketab.kernel.context import TenantRef
 from hesabketab.kernel.db.uow import AuditEntry, UnitOfWork
 from hesabketab.kernel.http.authorizer import ScopeRef, current_authorizer
 from hesabketab.kernel.http.errors import ErrorCode, FieldError, ProblemError
@@ -55,8 +65,6 @@ __all__ = [
     "MemberPatch",
     "MemberService",
     "MembershipStatus",
-    "actor_id",
-    "guard_critical",
 ]
 
 MemberKind = Literal["human", "service"]
@@ -74,12 +82,25 @@ class InviteMember(Dto):
         max_length=20,
         description="Roles the member gets on acceptance, without a scope limit. Needs `core.role.assign`.",
     )
+    channel: Literal["sms", "email"] = Field(
+        default="sms", description="How the link is sent. The member still confirms the mobile number with a code."
+    )
+    email: str | None = Field(default=None, max_length=254, description="Only with `channel=email`; it is not stored.")
+
+    @model_validator(mode="after")
+    def _address_of_channel(self) -> Self:
+        if (self.channel == "email") != (self.email is not None):
+            raise ValueError("email goes with channel=email")
+        return self
 
 
 class InvitationOut(Dto):
     id: UUID
     membership_id: UUID
     expires_at: datetime
+    warnings: list[SodConflictOut] = Field(
+        description="Separation-of-duties rules of kind `warn` that the roles of this invitation break."
+    )
 
 
 class MemberOut(Dto):
@@ -127,35 +148,18 @@ class MemberPatch(Dto):
         return self
 
 
-def actor_id(uow: UnitOfWork) -> UUID:
-    user_id = uow.ctx.principal.user_id
-    if user_id is None:
-        raise ProblemError(ErrorCode.AUTH_UNAUTHENTICATED)
-    return user_id
-
-
-async def guard_critical(uow: UnitOfWork, *, beside: UUID | None = None) -> UUID:
-    """کنشگر کار بحرانی: عامل دوم در ۱۵ دقیقهٔ گذشته، نشست باز و عضویت فعال در همین لحظه. `beside`: عضویتی که همین کار
-    عوض می‌کند (`require_live_actor`)."""
-    require_recent_mfa(uow.ctx)
-    await require_live_actor(uow, beside=beside)
-    return actor_id(uow)
-
-
 class MemberService:
+    def __init__(self) -> None:
+        self._roles = RoleService()
+        self._sod = SodService()
+
     # ------------------------------------------------------------ خواندن
 
     def list_members(self, uow: UnitOfWork) -> Select[Any]:
         return member_listing(uow.tenant_id)
 
     async def may_read_contact(self, uow: UnitOfWork) -> bool:
-        try:
-            await current_authorizer().require(uow, "core.member.contact.read", ScopeRef())
-        except ProblemError as exc:
-            if exc.code is not ErrorCode.AUTH_FORBIDDEN:
-                raise
-            return False
-        return True
+        return await current_authorizer().holds(uow, "core.member.contact.read", ScopeRef())
 
     async def get(self, uow: UnitOfWork, membership_id: UUID) -> MemberOut:
         row = await read_member(uow, membership_id)
@@ -171,7 +175,7 @@ class MemberService:
         rt = identity_runtime()
         rt.sms.require()
         if cmd.role_ids:
-            by = await guard_critical(uow)
+            by = await begin_access_change(uow, None)
         else:
             await require_live_actor(uow)
             by = actor_id(uow)
@@ -179,10 +183,8 @@ class MemberService:
         if phone is None:
             error = FieldError(pointer="/phone", code=ErrorCode.IDENTITY_PHONE_INVALID)
             raise ProblemError(ErrorCode.VALIDATION_FAILED, errors=[error])
-        if cmd.role_ids:
-            await current_authorizer().require(uow, "core.role.assign", ScopeRef())
-            if not await grantable_roles(uow, cmd.role_ids, by_owner=await is_active_owner(uow, by)):
-                raise ProblemError(ErrorCode.MEMBER_ROLE_NOT_GRANTABLE)
+        email = _email(cmd)
+        warnings = await self._roles.check_new_member(uow, cmd.role_ids) if cmd.role_ids else []
         charges = charges or Charges()
         await charges.limit(RateClass.AUTH_OTP_SEND, f"invitation:{phone}")
         await charges.limit(
@@ -199,29 +201,40 @@ class MemberService:
         token = new_token(INVITATION_TOKEN)
         values = {
             "membership_id": membership_id,
-            "channel": "sms",
-            "destination": phone,
+            "channel": cmd.channel,
+            "destination": phone,  # شماره‌ای که هنگام پذیرش کد می‌گیرد، در هر دو کانال
             "token_hash": sha256(token),
             "role_ids": list(dict.fromkeys(cmd.role_ids)),
             "created_by": by,
         }
         invitation_id = await insert_invitation(uow, values, ttl=_INVITATION_TTL)
-        _record(uow, member, "invited", {"invitation_id": invitation_id, "role_ids": cmd.role_ids})
+        broken = {"sod_warnings": [c.rule_code for c in warnings]} if warnings else {}
+        _record(uow, member, "invited", {"invitation_id": invitation_id, "role_ids": cmd.role_ids, **broken})
         event = MemberInvited(membership_id=membership_id)
         uow.record_event(event, aggregate_type="core.member", aggregate_id=membership_id)
-        params = {"link": _link(rt, uow, invitation_id, token)}
+        link = _link(rt, uow, invitation_id, token)
+        tenant = uow.ctx.tenant
+        assert tenant is not None  # noqa: S101 — uow.tenant_id پیش از این خوانده شده است
+        locale = await business_locale(uow)
+        if email is None:
+            await reserve_invitation_sms(uow, invitation_id, link, recipient=member.user_id)
 
         async def send() -> None:
-            rt.sms.spawn(_deliver(rt, phone, params, invitation_id))
+            if email is not None:
+                rt.sms.spawn(_mail(email, link, invitation_id, locale))
+            else:
+                rt.sms.spawn(_deliver(rt, tenant, phone, link, invitation_id))
 
         uow.run_after_commit(send)
         return invitation_id
 
     async def invitation(self, uow: UnitOfWork, invitation_id: UUID) -> InvitationOut:
         i = INVITATION.c
-        stmt = select(i.id, i.membership_id, i.expires_at).where(i.id == invitation_id)
-        row = (await uow.session.execute(stmt)).mappings().one()
-        return InvitationOut(**row)
+        stmt = select(i.id, i.membership_id, i.expires_at, i.role_ids).where(i.id == invitation_id)
+        row = (await uow.session.execute(stmt)).one()
+        roles = await find_roles(uow, row.role_ids) if row.role_ids else []
+        warnings = await self._roles.conflicts_between(uow, roles)
+        return InvitationOut(id=row.id, membership_id=row.membership_id, expires_at=row.expires_at, warnings=warnings)
 
     async def accept(self, uow: UnitOfWork, invitation_id: UUID, token: str) -> UUID:
         """کاربر دعوت‌شده عضو فعال می‌شود و نقش‌های دعوت را می‌گیرد. تراکنش، مستأجر میزبان و هویت خود او را دارد.
@@ -234,6 +247,7 @@ class MemberService:
             raise ProblemError(ErrorCode.MEMBER_INVITATION_INVALID)
         if not await _owns_number(uow, user_id, seen.destination):
             raise ProblemError(ErrorCode.MEMBER_NOT_INVITEE)
+        await lock_authz(uow)
         await lock_number(uow, seen.destination)
         moved = seen.user_id != user_id
         if moved:
@@ -255,9 +269,12 @@ class MemberService:
             .values(status=MembershipStatus.ACTIVE.value)
         )
         await uow.session.execute(update(INVITATION).where(INVITATION.c.id == found.id).values(accepted_at=func.now()))
-        assignments = await assign_roles(uow, own.id, found.role_ids, granted_by=found.created_by)
+        given = await self._roles.give(uow, own.id, found.role_ids, granted_by=found.created_by)
         member = Member(own.id, user_id, MembershipStatus.ACTIVE, is_owner=False)
-        _record(uow, member, "joined", {"invitation_id": invitation_id, "role_assignment_ids": assignments})
+        details = {"invitation_id": invitation_id, "role_assignment_ids": given.assignment_ids}
+        if given.withheld_role_ids:
+            details["withheld_role_ids"] = given.withheld_role_ids
+        _record(uow, member, "joined", details)
         event = MemberJoined(membership_id=member.id, user_id=user_id)
         uow.record_event(event, aggregate_type="core.member", aggregate_id=member.id)
         _authz_changed(uow, member)
@@ -299,13 +316,15 @@ class MemberService:
     async def _change(
         self, uow: UnitOfWork, membership_id: UUID, to: MembershipStatus, *, expected_version: int | None
     ) -> Member:
-        by = await guard_critical(uow, beside=membership_id)
+        by = await begin_access_change(uow, None, beside=membership_id)
         member = await lock_member(uow, membership_id)
         accepting = member.status is MembershipStatus.INVITED and to is MembershipStatus.ACTIVE
         if (member.status, to) not in MEMBERSHIP_TRANSITIONS or accepting:  # پذیرش فقط کار خود دعوت‌شده است
             raise ProblemError(ErrorCode.STATE_INVALID_TRANSITION)
         if member.is_owner and not await is_active_owner(uow, by):
             raise ProblemError(ErrorCode.MEMBER_OWNER_PROTECTED)
+        if to is MembershipStatus.ACTIVE:  # نقش‌هایش با او برمی‌گردند، پس مثل دادن همان نقش‌هاست
+            await self._roles.require_not_above(uow, member.id)
         values: dict[str, Any] = {"status": to.value}
         if member.is_owner:  # مالک همیشه عضو فعال است (INV-IAM-07)؛ بازگشت از تعلیق مالکیت را برنمی‌گرداند
             values["is_owner"] = False
@@ -313,10 +332,15 @@ class MemberService:
         changed: dict[str, Any] = {"status": [member.status, to]}
         if member.is_owner:
             changed["is_owner"] = [True, False]
-        if to is not MembershipStatus.ACTIVE:
-            ended = await strip_privileges(uow, member, by=by, removed=to is MembershipStatus.REMOVED)
-            changed |= ended.details()
-        await set_member(uow, member.id, values, expected_version=expected_version)
+        # بستن دسترسی هرگز به قاعدهٔ تفکیک وظیفه گیر نمی‌کند؛ ترکیبی که معافیت مالک پنهانش می‌کرد در ممیزی می‌ماند
+        async with self._sod.watch(uow, [member.id] if member.is_owner else [], refuse=False) as found:
+            if to is not MembershipStatus.ACTIVE:
+                ended = await strip_privileges(uow, member, by=by, removed=to is MembershipStatus.REMOVED)
+                changed |= ended.details()
+            if member.is_owner:
+                await self._roles.follow_ownership(uow, member.id, owner=False, by=by)
+            await set_member(uow, member.id, values, expected_version=expected_version)
+        changed |= sod_warnings(found)
         _record(uow, member, {"active": "reactivated"}.get(to.value, to.value), changed)
         _authz_changed(uow, member)
         _forget(uow, member.user_id, *ended.api_keys)
@@ -325,17 +349,21 @@ class MemberService:
     # ------------------------------------------------------------ مالکیت
 
     async def grant_ownership(self, uow: UnitOfWork, membership_id: UUID, *, expected_version: int | None) -> None:
-        await self._guard_owner(uow, membership_id)
-        await self._make_owner(uow, membership_id, expected_version=expected_version)
+        by = await self._guard_owner(uow, membership_id)
+        await self._make_owner(uow, membership_id, by=by, expected_version=expected_version)
 
     async def revoke_ownership(self, uow: UnitOfWork, membership_id: UUID, *, expected_version: int | None) -> None:
-        """عضو می‌ماند و مالک نیست. مالک آخر را پایگاه داده نگه می‌دارد، حتی اگر دو مالک هم‌زمان بروند (INV-IAM-07)."""
-        await self._guard_owner(uow, membership_id)
+        """عضو می‌ماند و مالک نیست؛ فقط نقش‌های دیگرش می‌مانند. مالک آخر را پایگاه داده نگه می‌دارد، حتی اگر دو مالک هم‌زمان
+        بروند (INV-IAM-07). اگر نقش‌های مانده با هم ممنوع باشند و فقط معافیت مالک جایشان داده بود، اول یکی پس گرفته
+        می‌شود."""
+        by = await self._guard_owner(uow, membership_id)
         member = await lock_member(uow, membership_id)
         if not member.is_owner:
             raise ProblemError(ErrorCode.STATE_INVALID_TRANSITION)
-        await set_member(uow, member.id, {"is_owner": False}, expected_version=expected_version)
-        _record(uow, member, "ownership_revoked", {"is_owner": [True, False]})
+        async with self._sod.watch(uow, [member.id]) as found:
+            await set_member(uow, member.id, {"is_owner": False}, expected_version=expected_version)
+            await self._roles.follow_ownership(uow, member.id, owner=False, by=by)
+        _record(uow, member, "ownership_revoked", {"is_owner": [True, False], **sod_warnings(found)})
         _authz_changed(uow, member)
         _forget(uow, member.user_id)
 
@@ -347,26 +375,33 @@ class MemberService:
         )
         if own is None or own == membership_id:
             raise ProblemError(ErrorCode.STATE_INVALID_TRANSITION)
-        await self._make_owner(uow, membership_id, expected_version=expected_version)
-        await uow.session.execute(update(MEMBERSHIP).where(MEMBERSHIP.c.id == own).values(is_owner=False))
+        await self._make_owner(uow, membership_id, by=by, expected_version=expected_version)
+        async with self._sod.watch(uow, [own]) as found:
+            await uow.session.execute(update(MEMBERSHIP).where(MEMBERSHIP.c.id == own).values(is_owner=False))
+            await self._roles.follow_ownership(uow, own, owner=False, by=by)
         mine = Member(own, by, MembershipStatus.ACTIVE, is_owner=True)
-        _record(uow, mine, "ownership_transferred", {"to_membership_id": membership_id})
+        _record(uow, mine, "ownership_transferred", {"to_membership_id": membership_id, **sod_warnings(found)})
         _authz_changed(uow, mine)
         _forget(uow, by)
 
     async def _guard_owner(self, uow: UnitOfWork, membership_id: UUID) -> UUID:
-        by = await guard_critical(uow, beside=membership_id)
+        by = await begin_access_change(uow, None, beside=membership_id)
         if not await is_active_owner(uow, by):
             raise ProblemError(ErrorCode.MEMBER_OWNER_GRANT_FORBIDDEN)
         return by
 
-    async def _make_owner(self, uow: UnitOfWork, membership_id: UUID, *, expected_version: int | None) -> None:
+    async def _make_owner(
+        self, uow: UnitOfWork, membership_id: UUID, *, by: UUID, expected_version: int | None
+    ) -> None:
         member = await lock_member(uow, membership_id)
         out = await self.get(uow, membership_id)
         if member.is_owner or member.status is not MembershipStatus.ACTIVE or out.kind != "human":
             raise ProblemError(ErrorCode.STATE_INVALID_TRANSITION)
-        await set_member(uow, member.id, {"is_owner": True}, expected_version=expected_version)
-        _record(uow, member, "ownership_granted", {"is_owner": [False, True]})
+        # مالک همهٔ مجوزها را دارد، پس هر قاعدهٔ بی معافیت مالک را می‌شکند. رد کردنش یعنی کسب‌وکار دیگر مالک تازه نداشت
+        async with self._sod.watch(uow, [member.id], refuse=False) as found:
+            await set_member(uow, member.id, {"is_owner": True}, expected_version=expected_version)
+            await self._roles.follow_ownership(uow, member.id, owner=True, by=by)
+        _record(uow, member, "ownership_granted", {"is_owner": [False, True], **sod_warnings(found)})
         _authz_changed(uow, member)
         _forget(uow, member.user_id)
 
@@ -406,5 +441,22 @@ def _link(rt: IdentityRuntime, uow: UnitOfWork, invitation_id: UUID, token: str)
     return f"{host}/invitation/{invitation_id}#{token}"
 
 
-async def _deliver(rt: IdentityRuntime, phone: str, params: Mapping[str, str], invitation_id: UUID) -> None:
-    await rt.sms.deliver(phone, "invitation", params, str(invitation_id))
+async def _deliver(rt: IdentityRuntime, tenant: TenantRef, phone: str, link: str, invitation_id: UUID) -> None:
+    sent = await rt.sms.deliver(phone, "invitation", {"link": link}, str(invitation_id))
+    await settle_invitation_sms(tenant, invitation_id, sent=sent)
+
+
+async def _mail(address: str, link: str, invitation_id: UUID, locale: str) -> None:
+    await send_invitation_email(address, link, invitation_id, locale=locale)
+
+
+def _email(cmd: InviteMember) -> str | None:
+    if cmd.email is None:
+        return None
+    login = parse_login(cmd.email)
+    if login is None or login.kind != "email":
+        error = FieldError(pointer="/email", code=ErrorCode.VALIDATION_INVALID)
+        raise ProblemError(ErrorCode.VALIDATION_FAILED, errors=[error])
+    if not email_available():
+        raise ProblemError(ErrorCode.NOTIFICATION_CHANNEL_OFF)
+    return login.value

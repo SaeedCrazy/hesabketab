@@ -5,9 +5,16 @@ from __future__ import annotations
 from typing import ClassVar, Literal
 from uuid import UUID
 
+from hesabketab.contracts.dto import Dto
 from hesabketab.contracts.events import DomainEvent
 
 __all__ = [
+    "ApprovalApproved",
+    "ApprovalCancelled",
+    "ApprovalExpired",
+    "ApprovalRejected",
+    "ApprovalRequested",
+    "AttachmentScanned",
     "AuditChainBroken",
     "AuditCheckpointCreated",
     "AuthzChanged",
@@ -20,6 +27,9 @@ __all__ = [
     "MemberSuspended",
     "NumberReservationClosed",
     "SettingChanged",
+    "SmsSent",
+    "WebhookEndpointDisabled",
+    "WebhookEndpointTested",
 ]
 
 
@@ -128,6 +138,39 @@ class AuthzChanged(DomainEvent):
     ids: tuple[UUID, ...]
 
 
+class _ApprovalRef(Dto):
+    """فیلدهای مشترک رویدادهای درخواست تأیید. aggregate همان درخواست است؛ ماژول صاحب سند `subject_type` را می‌خواند."""
+
+    request_id: UUID
+    subject_type: str
+    subject_id: UUID
+    company_id: UUID
+
+
+class ApprovalRequested(_ApprovalRef, DomainEvent):
+    """یک گام تأیید باز شد: گام ۱ با ساخت درخواست و هر گام بعد با پر شدن حد نصاب گام پیش. تأییدکنندگانش خبر می‌شوند."""
+
+    EVENT_TYPE: ClassVar[str] = "core.approval.requested"
+
+    step_no: int = 1
+
+
+class ApprovalApproved(_ApprovalRef, DomainEvent):
+    EVENT_TYPE: ClassVar[str] = "core.approval.approved"
+
+
+class ApprovalRejected(_ApprovalRef, DomainEvent):
+    EVENT_TYPE: ClassVar[str] = "core.approval.rejected"
+
+
+class ApprovalCancelled(_ApprovalRef, DomainEvent):
+    EVENT_TYPE: ClassVar[str] = "core.approval.cancelled"
+
+
+class ApprovalExpired(_ApprovalRef, DomainEvent):
+    EVENT_TYPE: ClassVar[str] = "core.approval.expired"
+
+
 class DeviceActivated(DomainEvent):
     """دستگاه کلیدش را ثبت کرد. aggregate همان دستگاه است."""
 
@@ -147,3 +190,41 @@ class DeviceRevoked(DomainEvent):
     kind: str
     branch_id: UUID | None
     status: Literal["revoked", "lost"]
+
+
+class SmsSent(DomainEvent):
+    """یک پیامک خط پلتفرم رفت؛ مصرف برای صفحهٔ کنترل (۰۹ §۵-۱۱). شماره و متن در آن نیست. aggregate خود اعلان است، و
+    برای کد ورود چالش همان کد."""
+
+    EVENT_TYPE: ClassVar[str] = "core.sms.sent"
+
+    notification_id: UUID | None = None
+    parts: int
+    security: bool  # از سهمیهٔ پلتفرم؛ از اعتبار مشتری کم نمی‌شود (D3-5)
+
+
+class AttachmentScanned(DomainEvent):
+    """بررسی ضدویروس یک پیوست تمام شد. نام و نوع فایل در آن نیست. aggregate همان پیوست است."""
+
+    EVENT_TYPE: ClassVar[str] = "core.attachment.scanned"
+
+    attachment_id: UUID
+    status: Literal["clean", "infected", "scan_failed"]
+
+
+class WebhookEndpointDisabled(DomainEvent):
+    """مقصد webhook یک هفته پیوسته جواب نداد و خاموش شد. aggregate همان endpoint است."""
+
+    EVENT_TYPE: ClassVar[str] = "core.webhook_endpoint.disabled"
+
+    endpoint_id: UUID
+    reason: str
+
+
+class WebhookEndpointTested(DomainEvent):
+    """پیام آزمایشی به خواست مدیر؛ فقط به همان endpoint می‌رود و در فهرست رویدادهای انتخابی نیست."""
+
+    EVENT_TYPE: ClassVar[str] = "core.webhook_endpoint.tested"
+    SUBSCRIBABLE: ClassVar[bool] = False
+
+    endpoint_id: UUID

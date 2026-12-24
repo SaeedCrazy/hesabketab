@@ -15,6 +15,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from tests.support.authz import assign, new_role
 from tests.support.database import Database
 from tests.support.identity import PASSWORD, WIDE, Browser, Person, enter, person
 from tests.support.tenants import SeedTenant
@@ -123,11 +124,11 @@ async def status_of(browser: Browser) -> int:
 
 
 async def known(browser: Browser) -> bool:
-    """آیا این فرایند نشست را می‌شناسد؟ `/me` همیشه ردیف تازه می‌خواند؛ این مسیر فقط به کش نشست تکیه می‌کند. تا پیش از
-    authorizer (S06) پاسخ کاربر شناخته ۴۰۳ است و با آن ۲۰۰."""
+    """آیا این فرایند نشست را می‌شناسد؟ `/me` همیشه ردیف تازه می‌خواند؛ این مسیر برای کسی که نقشی دارد فقط به کش نشست تکیه
+    می‌کند. کسی که هیچ نقشی ندارد هنگام رد شدن هم نشستش از نو خوانده می‌شود."""
     status = (await browser.get("/core/members")).status_code
-    assert status in {200, 401, 403}
-    return status != 401
+    assert status in {200, 401}
+    return status == 200
 
 
 async def test_login_and_handoff_cross_the_processes(
@@ -169,6 +170,7 @@ async def test_inv_iam_16_logout_everywhere_reaches_a_process_that_cached_the_se
 ) -> None:
     """فرایند دوم نشست را در کش دارد: تا ۳۰ ثانیه می‌شناسدش، ولی کار حساس و `/me` همان لحظه رد می‌شود و سپس همه‌چیز."""
     who = person(db, tenant_a)
+    assign(db, tenant_a, who.membership_id, new_role(db, tenant_a, "core.member.read"))
     here, office, phone = (servers.browser(tenant_a) for _ in range(3))
     for browser in (here, office, phone):
         assert (await browser.login(who)).json()["status"] == "ok"

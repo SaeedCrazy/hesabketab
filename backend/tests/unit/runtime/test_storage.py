@@ -153,3 +153,24 @@ def test_the_store_follows_the_settings(tmp_path: Path) -> None:
     assert isinstance(object_store_for(settings(kind="fs", fs_root=tmp_path)), LocalFsObjectStore)
     with pytest.raises(ObjectStoreError, match="s3"):
         object_store_for(settings(kind="s3"))
+
+
+async def test_a_listing_stays_under_its_prefix(store: LocalFsObjectStore, tmp_path: Path) -> None:
+    keys = ["t/a/2026/03/x", "t/a/2026/03/y", "t/a/2026/04/z", "t/ab/2026/03/w"]
+    for key in keys:
+        await store.put(key, b"abc")
+
+    async def listed(prefix: str) -> list[tuple[str, int]]:
+        return sorted([(found.key, found.size) async for found in store.listing(prefix)])
+
+    assert await listed("t/a/2026/03") == [("t/a/2026/03/x", 3), ("t/a/2026/03/y", 3)]
+    assert [key for key, _ in await listed("t/a")] == keys[:3]
+    assert await listed("t/nothing") == []
+    (tmp_path / "outside").mkdir()
+    (tmp_path / "outside" / "secret").write_bytes(b"x")
+    (tmp_path / "objects/t/a/2026/03/link").symlink_to(tmp_path / "outside" / "secret")
+    (tmp_path / "objects/t/a/2026/dir").symlink_to(tmp_path / "outside")
+    assert [key for key, _ in await listed("t/a")] == keys[:3]
+    for wrong in ("../outside", "/etc", "t//a", ""):
+        with pytest.raises(ValueError, match="invalid object key"):
+            await listed(wrong)

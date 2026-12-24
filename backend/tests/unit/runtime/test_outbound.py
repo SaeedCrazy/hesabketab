@@ -407,3 +407,28 @@ def test_an_error_never_shows_the_full_address() -> None:
         asyncio.run(OutboundHttpClient(LOCAL).request("GET", f"https://evil.example/?{secret}"))
     assert secret not in str(error.value)
     assert isinstance(SystemClock().now(), datetime)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://10.0.0.1/x", "https://192.168.1.4", "https://127.0.0.1", "https://localhost/x", "https://a.localhost",
+        "https://localhost./x", "https://127.1/x", "https://2130706433/x", "https://0x7f000001/x", "https://0177.0.0.1",
+        "https://169.254.169.254/latest", "https://100.64.0.1", "https://[::1]/", "https://[::ffff:10.0.0.1]/",
+        "https://[fe80::1%25eth0]/", "https://0.0.0.0", "https://user:pw@example.com/", "http://example.com/",
+        "ftp://example.com/", "https:///x", "https://example.com:99999/", "http://8.8.8.8/",
+    ],
+)  # fmt: skip
+def test_an_address_is_checked_when_it_is_registered(url: str) -> None:
+    """همان سنجش تماس، بی DNS (INV-SEC-04)."""
+    with pytest.raises(EgressDeniedError):
+        OutboundHttpClient(EgressPolicy(hosts=None)).check(url)
+
+
+@pytest.mark.parametrize(
+    "url", ["https://example.com/x?a=1", "https://8.8.8.8/x", "https://نمونه.ایران/", "https://e.com:8443"]
+)
+def test_a_public_address_can_be_registered(url: str) -> None:
+    OutboundHttpClient(EgressPolicy(hosts=None)).check(url)
+    with pytest.raises(EgressDeniedError):
+        OutboundHttpClient(EgressPolicy(hosts=frozenset({"other.example"}))).check(url)

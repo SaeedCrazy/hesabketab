@@ -16,6 +16,10 @@
         }
       },
       "approval": {
+        "already_pending": {
+          "title": "Already waiting for approval",
+          "detail": "This document already has an open approval request. Cancel it first or wait for the decision."
+        },
         "closed": {
           "title": "Approval is closed",
           "detail": "This request has already been decided."
@@ -32,6 +36,10 @@
           "title": "Invalid approval change",
           "detail": "This change does not follow the approval steps."
         },
+        "no_approver": {
+          "title": "Nobody can approve",
+          "detail": "Step {step} of the approval policy “{policy}” does not have enough approvers. Ask an administrator to change the policy or the roles."
+        },
         "not_eligible": {
           "title": "Not an approver",
           "detail": "Another person or role approves this step."
@@ -39,6 +47,10 @@
         "not_found": {
           "title": "Approval not found",
           "detail": "There is no approval request for this document."
+        },
+        "policy_exceeds_scope": {
+          "title": "Overrides the workspace policy",
+          "detail": "You manage the approval policies of one company. Only someone who manages them for the whole workspace may set a policy that takes the place of the workspace policy or lets the requester approve."
         },
         "policy_mismatch": {
           "title": "Policy does not match",
@@ -58,6 +70,18 @@
         }
       },
       "attachment": {
+        "empty": {
+          "title": "Empty file",
+          "detail": "The file has no content."
+        },
+        "infected": {
+          "title": "Infected file",
+          "detail": "Malware was found in this file. It cannot be opened or attached."
+        },
+        "length_required": {
+          "title": "File size is missing",
+          "detail": "The request must state the size of the file first."
+        },
         "locked": {
           "title": "Attachment is locked",
           "detail": "An attachment of a final document cannot be removed."
@@ -65,6 +89,14 @@
         "not_ready": {
           "title": "Attachment is not ready",
           "detail": "The upload or scan of the file is not finished."
+        },
+        "type_mismatch": {
+          "title": "Name and content differ",
+          "detail": "The extension or stated type of the file does not match its content."
+        },
+        "type_not_allowed": {
+          "title": "File type is not accepted",
+          "detail": "Only PDF, images, Excel without macros and CSV are accepted. Save an old Excel file in the new Excel format."
         }
       },
       "audit": {
@@ -458,11 +490,23 @@
       "notification": {
         "category_mandatory": {
           "title": "Mandatory category",
-          "detail": "Security and support notifications are always on."
+          "detail": "The channels of security, support and billing notifications are fixed."
+        },
+        "channel_off": {
+          "title": "E-mail is not set up",
+          "detail": "This installation does not send e-mail yet. Use a text message."
+        },
+        "sms_credit_exhausted": {
+          "title": "Not enough SMS credit",
+          "detail": "There is not enough SMS credit to send this invitation. Add credit and invite again."
         },
         "template_fixed": {
           "title": "Template is fixed",
           "detail": "This template is sent with its registered text."
+        },
+        "template_variable": {
+          "title": "Text variable is not correct",
+          "detail": "The text accepts only the variables of this template, and each brace pair must hold a variable name."
         }
       },
       "numbering": {
@@ -612,9 +656,21 @@
         }
       },
       "role": {
+        "already_assigned": {
+          "title": "Already has this role",
+          "detail": "This member already has this role with the same limits for this period. Take the current one back first to change the period."
+        },
+        "exceeds_own_access": {
+          "title": "More than your own access",
+          "detail": "You cannot give or take back permissions, companies or a period that you do not have. Ask an owner."
+        },
+        "self_assignment": {
+          "title": "Not for yourself",
+          "detail": "Someone else must give you a role."
+        },
         "system_locked": {
           "title": "System role is locked",
-          "detail": "Permissions of built-in roles are managed by the product. Create your own role."
+          "detail": "Built-in roles are managed by the product. Create your own role."
         },
         "unknown_permission": {
           "title": "Unknown permission",
@@ -684,11 +740,11 @@
       "sod": {
         "conflict": {
           "title": "Conflicting roles",
-          "detail": "This assignment breaks a separation-of-duties rule."
+          "detail": "This breaks the rule \"{rule}\": one person may not hold both permissions."
         },
         "violation": {
-          "title": "Separation of duties",
-          "detail": "The person who made the request cannot approve it."
+          "title": "Someone else must do this",
+          "detail": "You did the previous step of this document yourself, or a service account did whose key you made. Someone else must do this one."
         }
       },
       "state": {
@@ -805,6 +861,32 @@
         "uuid": {
           "title": "Invalid identifier",
           "detail": "The identifier is not valid."
+        }
+      },
+      "webhook": {
+        "delivery_running": {
+          "title": "Being sent right now",
+          "detail": "This message is being sent right now. Look at the result in a moment."
+        },
+        "event_type_unknown": {
+          "title": "Unknown event type",
+          "detail": "The chosen event is not in the list of event types."
+        },
+        "limit_reached": {
+          "title": "Too many endpoints",
+          "detail": "A business can have at most {max} webhook endpoints. Remove one first."
+        },
+        "not_active": {
+          "title": "Endpoint is not active",
+          "detail": "Turn the webhook endpoint on first, then send again."
+        },
+        "private_network_unavailable": {
+          "title": "No access to a local network",
+          "detail": "Sending to a local network is only possible on your own server installation."
+        },
+        "url_not_allowed": {
+          "title": "Address is not allowed",
+          "detail": "The address must start with https and be on the public internet, not on a local network, and hold no user name or password."
         }
       }
     },

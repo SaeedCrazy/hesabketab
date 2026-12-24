@@ -13,6 +13,7 @@ from tests.support.tenants import SeedTenant
 
 from hesabketab import __version__
 from hesabketab.contracts.events import DomainEvent
+from hesabketab.contracts.events.core import WebhookEndpointTested
 from hesabketab.kernel.db.migrate import expected_head
 from hesabketab.kernel.http import meta
 from hesabketab.kernel.http.errors import CATALOG
@@ -96,7 +97,10 @@ async def test_event_types_need_the_webhook_permission(
     path = "/api/v1/meta/event-types"
     assert (await api.get(path)).status_code == 403
     allow_permissions({"core.webhook.read"})
-    models: dict[str, type[DomainEvent]] = {DepositMade.EVENT_TYPE: DepositMade}
+    models: dict[str, type[DomainEvent]] = {
+        DepositMade.EVENT_TYPE: DepositMade,
+        WebhookEndpointTested.EVENT_TYPE: WebhookEndpointTested,  # پیام آزمایشی انتخاب‌کردنی نیست
+    }
     monkeypatch.setattr(meta, "event_models", lambda: models)
     ((entry),) = (await api.get(path)).json()["data"]
     assert (entry["type"], entry["version"]) == ("core.deposit.made", 1)

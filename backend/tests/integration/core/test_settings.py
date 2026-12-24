@@ -13,14 +13,14 @@ from uuid import UUID, uuid4
 import httpx
 import psycopg
 import pytest
+from tests.support.authz import StandingRole
 from tests.support.concurrency import failures, race
 from tests.support.database import Database
 from tests.support.http import EdgeUnderTest, serving
 from tests.support.problems import raises_problem
 from tests.support.runtime import rows
-from tests.support.scopes import allow_scopes
 from tests.support.settings import FIRST, define, entitle, history, replacing, scoped, store
-from tests.support.tenants import SeedTenant, add_member, ctx_for
+from tests.support.tenants import Member, SeedTenant, add_member, ctx_for
 
 from hesabketab.core.api.audit import BUSINESS_HOURS, BusinessHours
 from hesabketab.core.api.settings import Level, SettingKey, SettingScope, SettingsService
@@ -47,9 +47,9 @@ async def edge(app_settings: Settings) -> AsyncIterator[EdgeUnderTest]:
 
 
 @pytest.fixture
-async def api(edge: EdgeUnderTest, tenant_a: SeedTenant, allow_permissions: Allow) -> httpx.AsyncClient:
-    allow_permissions(MANAGER)
-    return await edge.client(tenant_a.owner)
+async def api(edge: EdgeUnderTest, tenant_a: SeedTenant, members_can: Allow, worker: Member) -> httpx.AsyncClient:
+    members_can(MANAGER)
+    return await edge.client(worker)
 
 
 def code_of(response: httpx.Response) -> tuple[int, str]:
@@ -95,9 +95,9 @@ def test_the_table_refuses_a_wrong_value_by_itself(db: Database, tenant_a: SeedT
 
 @pytest.mark.inv("INV-SET-02")
 async def test_every_change_leaves_one_row_of_history(
-    db: Database, db_router: DbRouter, tenant_a: SeedTenant, allow_permissions: Allow
+    db: Database, db_router: DbRouter, tenant_a: SeedTenant, members_can: Allow
 ) -> None:
-    allow_permissions(MANAGER)
+    members_can(MANAGER)
 
     async def write(value: int | None, version: int | None) -> int | None:
         async with unit_of_work(ctx_for(tenant_a.owner), TxMode.WRITE) as uow:
@@ -185,9 +185,9 @@ async def test_a_write_says_which_version_it_replaces(api: httpx.AsyncClient) ->
 
 @pytest.mark.inv("INV-SET-02")
 async def test_two_managers_at_once_do_not_overwrite_each_other(
-    db: Database, db_router: DbRouter, tenant_a: SeedTenant, allow_permissions: Allow
+    db: Database, db_router: DbRouter, tenant_a: SeedTenant, members_can: Allow
 ) -> None:
-    allow_permissions(MANAGER)
+    members_can(MANAGER)
 
     async def write(index: int, version: int | None) -> int:
         value = 1000 + index + 100 * (version or 0)
@@ -246,9 +246,9 @@ class Colour(StrEnum):
 
 
 async def test_typed_keys_round_trip_through_the_service(
-    db: Database, db_router: DbRouter, tenant_a: SeedTenant, allow_permissions: Allow
+    db: Database, db_router: DbRouter, tenant_a: SeedTenant, members_can: Allow
 ) -> None:
-    allow_permissions(MANAGER)
+    members_can(MANAGER)
     samples: list[tuple[SettingKey[Any], Any, Any]] = [
         (SettingKey.boolean(define(db, "bool", default=False)), False, True),
         (SettingKey.decimal(define(db, "decimal", "0")), Decimal(0), Decimal("12.5000")),
@@ -291,10 +291,10 @@ async def test_a_value_is_read_once_in_a_transaction(
 
 @pytest.mark.inv("INV-SET-03")
 async def test_a_value_read_before_a_write_is_not_answered_after_it(
-    db: Database, db_router: DbRouter, tenant_a: SeedTenant, allow_permissions: Allow
+    db: Database, db_router: DbRouter, tenant_a: SeedTenant, members_can: Allow
 ) -> None:
     """کش مال تراکنش است، نه مال یک نمونهٔ سرویس؛ و نوشتنی که با savepoint برگشت در آن نمی‌ماند."""
-    allow_permissions(MANAGER)
+    members_can(MANAGER)
     reader, writer = SettingsService(), SettingsService()
     async with unit_of_work(ctx_for(tenant_a.owner), TxMode.WRITE) as uow:
         assert await reader.get(uow, WINDOW) == 10_000
@@ -311,9 +311,9 @@ async def test_a_value_read_before_a_write_is_not_answered_after_it(
 
 
 async def test_nobody_writes_the_choice_of_another_person(
-    db: Database, db_router: DbRouter, tenant_a: SeedTenant, allow_permissions: Allow
+    db: Database, db_router: DbRouter, tenant_a: SeedTenant, members_can: Allow
 ) -> None:
-    allow_permissions(MANAGER)
+    members_can(MANAGER)
     peer = add_member(db, tenant_a, "peer")
     async with unit_of_work(ctx_for(tenant_a.owner), TxMode.WRITE) as uow:
         with raises_problem(ErrorCode.AUTH_FORBIDDEN):
@@ -332,7 +332,9 @@ async def test_nobody_writes_the_choice_of_another_person(
 # ---------------------------------------------------------------- HTTP
 
 
-async def test_a_value_is_inherited_overridden_and_removed(api: httpx.AsyncClient, tenant_a: SeedTenant) -> None:
+async def test_a_value_is_inherited_overridden_and_removed(
+    api: httpx.AsyncClient, tenant_a: SeedTenant, worker: Member
+) -> None:
     path = f"{SETTINGS}/{WINDOW.name}"
     company = {"company_id": str(tenant_a.company_id)}
     branch = company | {"branch_id": str(tenant_a.branch_id)}
@@ -369,7 +371,7 @@ async def test_a_value_is_inherited_overridden_and_removed(api: httpx.AsyncClien
         ("company", "insert", None, 600),
         ("tenant", "insert", None, 500),
     ]
-    assert {r["changed_by"] for r in log} == {str(tenant_a.owner.user_id)}
+    assert {r["changed_by"] for r in log} == {str(worker.user_id)}
 
 
 async def test_a_put_replayed_with_its_key_is_answered_from_memory(
@@ -433,14 +435,14 @@ async def test_a_secret_is_never_shown(api: httpx.AsyncClient, db: Database, ten
 
 
 async def test_a_setting_with_its_own_read_permission_is_seen_only_by_its_holder(
-    api: httpx.AsyncClient, db: Database, allow_permissions: Allow
+    api: httpx.AsyncClient, db: Database, members_can: Allow
 ) -> None:
     key = define(db, "int", 1, read_permission="core.audit.read", write_permission="core.audit.export")
     assert key not in by_key(await api.get(SETTINGS))
     assert code_of(await api.get(f"{SETTINGS}/{key}/history")) == (403, "core.auth.forbidden")
     denied = await api.put(f"{SETTINGS}/{key}", json={"level": "tenant", "value": 2}, headers=FIRST)
     assert code_of(denied) == (403, "core.auth.forbidden")
-    allow_permissions(MANAGER | {"core.audit.read", "core.audit.export"})
+    members_can(MANAGER | {"core.audit.read", "core.audit.export"})
     assert by_key(await api.get(SETTINGS))[key]["value"] == 1
     allowed = await api.put(f"{SETTINGS}/{key}", json={"level": "tenant", "value": 2}, headers=FIRST)
     assert allowed.status_code == 200
@@ -495,8 +497,7 @@ async def test_personal_settings(
 
 async def test_permission_scope_and_tenant_of_every_route(
     edge: EdgeUnderTest, api: httpx.AsyncClient, db: Database, tenant_a: SeedTenant, tenant_b: SeedTenant,
-    allow_permissions: Allow,
-) -> None:  # fmt: skip
+    members_can: Allow, worker: Member) -> None:  # fmt: skip
     path = f"{SETTINGS}/{WINDOW.name}"
     company, branch = str(tenant_a.company_id), str(tenant_a.branch_id)
     at_company = {"level": "company", "company_id": company}
@@ -517,14 +518,14 @@ async def test_permission_scope_and_tenant_of_every_route(
     assert code_of(await foreigner.get(SETTINGS, params=mixed))[0] == 404
     assert code_of(await foreigner.get(SETTINGS, params={"branch_id": branch}))[0] == 422
 
-    allow_permissions(MANAGER, scopes={"company_id": [uuid4()]})
-    outside = await every(await edge.client(tenant_a.owner))
+    members_can(MANAGER, scopes={"company_id": [uuid4()]})
+    outside = await every(await edge.client(worker))
     assert [status for status, _ in outside] == [404, 404, 403, 403]
     assert (await api.get(SETTINGS)).status_code == 403  # کاربر محدود باید شرکتش را نام ببرد
     assert (await api.get(f"{path}/history")).json()["data"] == []
 
-    allow_permissions({"core.numbering.read"})
-    nobody = await edge.client(tenant_a.owner)
+    members_can({"core.numbering.read"})
+    nobody = await edge.client(worker)
     me = f"{MINE}/core.locale"
     denied = [*await every(nobody)] + [
         code_of(r)
@@ -542,19 +543,18 @@ async def test_permission_scope_and_tenant_of_every_route(
 
 
 async def test_personal_settings_show_no_value_of_a_company_the_user_cannot_see(
-    api: httpx.AsyncClient, db: Database, tenant_a: SeedTenant, allow_permissions: Allow,
-    monkeypatch: pytest.MonkeyPatch,
+    api: httpx.AsyncClient, db: Database, tenant_a: SeedTenant, members_can: StandingRole,
 ) -> None:  # fmt: skip
     """`core.setting.self` را همهٔ اعضا دارند؛ نباید راه خواندن تنظیم شرکت دیگر یا تنظیم محرمانه شود."""
     path, company = f"{MINE}/core.amount_display_unit", {"company_id": str(tenant_a.company_id)}
     in_company = {"level": "company", "value": "IRT"} | company
     assert (await api.put(f"{SETTINGS}/core.amount_display_unit", json=in_company, headers=FIRST)).status_code == 200
-    allow_scopes(allow_permissions, monkeypatch, {"core.setting.self": None, "core.setting.read": uuid4()})
+    members_can.within({"core.setting.self": None, "core.setting.read": uuid4()})
     assert code_of(await api.get(path, params=company)) == (404, "core.resource.not_found")
     assert (await api.get(path)).json()["value"] == "IRR"
-    allow_scopes(allow_permissions, monkeypatch, {"core.setting.self": None})  # عضو ساده بی مجوز دیدن تنظیمات هیچ شرکتی
+    members_can.within({"core.setting.self": None})  # عضو ساده بی مجوز دیدن تنظیمات هیچ شرکتی
     assert code_of(await api.get(path, params=company)) == (403, "core.auth.forbidden")
-    allow_scopes(allow_permissions, monkeypatch, {"core.setting.self": None, "core.setting.read": tenant_a.company_id})
+    members_can.within({"core.setting.self": None, "core.setting.read": tenant_a.company_id})
     assert (await api.get(path, params=company)).json()["value"] == "IRT"
 
     hidden = define(db, "int", 7, read_permission="core.audit.read")
@@ -562,13 +562,12 @@ async def test_personal_settings_show_no_value_of_a_company_the_user_cannot_see(
         store(conn, tenant_a.id, hidden, SettingScope(Level.TENANT), 8)
     refused = await api.get(f"{MINE}/{hidden}")
     assert code_of(refused) == (403, "core.auth.forbidden")
-    allow_scopes(allow_permissions, monkeypatch, {"core.setting.self": None, "core.audit.read": None})
+    members_can.within({"core.setting.self": None, "core.audit.read": None})
     assert (await api.get(f"{MINE}/{hidden}")).json()["value"] == 8
 
 
 async def test_the_history_keeps_to_the_scope_of_both_permissions(
-    api: httpx.AsyncClient, db: Database, tenant_a: SeedTenant, allow_permissions: Allow,
-    monkeypatch: pytest.MonkeyPatch,
+    api: httpx.AsyncClient, db: Database, tenant_a: SeedTenant, members_can: StandingRole,
 ) -> None:  # fmt: skip
     """کسی که تنظیمات همهٔ شرکت‌ها و ممیزی فقط یک شرکت را می‌بیند، تاریخچهٔ تنظیم ممیزی را فقط در همان شرکت می‌بیند."""
     key = define(db, "int", 1, read_permission="core.audit.read")
@@ -578,7 +577,7 @@ async def test_the_history_keeps_to_the_scope_of_both_permissions(
         store(conn, tenant_a.id, key, SettingScope(Level.BRANCH, tenant_a.company_id, tenant_a.branch_id), 4)
 
     async def seen(read: UUID | None, audit: UUID | None) -> list[Any]:
-        allow_scopes(allow_permissions, monkeypatch, {"core.setting.read": read, "core.audit.read": audit})
+        members_can.within({"core.setting.read": read, "core.audit.read": audit})
         return sorted(r["new_value"] for r in (await api.get(f"{SETTINGS}/{key}/history")).json()["data"])
 
     assert await seen(None, None) == [2, 3, 4]

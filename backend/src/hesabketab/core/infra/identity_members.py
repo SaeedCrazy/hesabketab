@@ -8,10 +8,11 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Select, Text, exists, func, insert, literal, or_, select, update
+from sqlalchemy import Select, Text, exists, func, insert, or_, select, update
 
 from hesabketab.core.domain.identity_policy import MembershipStatus
 from hesabketab.core.infra.identity_invitations import revoke_invitations
+from hesabketab.core.infra.tables_authz import ROLE_ASSIGNMENT
 from hesabketab.core.infra.tables_identity import (
     API_KEY,
     APP_USER,
@@ -19,8 +20,6 @@ from hesabketab.core.infra.tables_identity import (
     LOGIN_IDENTIFIER,
     MEMBER_PIN,
     MEMBERSHIP,
-    ROLE,
-    ROLE_ASSIGNMENT,
 )
 from hesabketab.kernel.db.fn import DbFn, call_one
 from hesabketab.kernel.db.uow import UnitOfWork
@@ -31,9 +30,8 @@ __all__ = [
     "DISABLED_PIN",
     "Ended",
     "Member",
-    "assign_roles",
+    "active_users",
     "find_member",
-    "grantable_roles",
     "insert_invitation",
     "invite_member",
     "is_active_owner",
@@ -132,6 +130,14 @@ async def is_active_owner(uow: UnitOfWork, user_id: UUID | None) -> bool:
     return await uow.session.scalar(stmt) is not None
 
 
+async def active_users(uow: UnitOfWork, user_ids: Collection[UUID]) -> set[UUID]:
+    """آن‌ها که همین حالا عضو فعال این مستأجرند."""
+    stmt = select(_M.user_id).where(
+        _M.tenant_id == uow.tenant_id, _M.user_id.in_(user_ids), _M.status == MembershipStatus.ACTIVE.value
+    )
+    return set(await uow.session.scalars(stmt)) if user_ids else set()
+
+
 async def invite_member(uow: UnitOfWork, kind: str, value: str, display_name: str) -> UUID:
     """کاربر موجود (با شناسهٔ تأییدشده) یا تازه، و عضویتش. عضو فعال یا معلق دست نمی‌خورد."""
     membership_id = await call_one(uow, _INVITE, p_kind=kind, p_value=value, p_display_name=display_name)
@@ -143,35 +149,6 @@ async def insert_invitation(uow: UnitOfWork, values: Mapping[str, Any], *, ttl: 
     stmt = insert(INVITATION).values(tenant_id=uow.tenant_id, expires_at=func.now() + ttl, **values)
     invitation_id: UUID = (await uow.session.execute(stmt.returning(INVITATION.c.id))).scalar_one()
     return invitation_id
-
-
-async def grantable_roles(uow: UnitOfWork, role_ids: Collection[UUID], *, by_owner: bool) -> bool:
-    """همهٔ نقش‌ها فعال‌اند و نقش «همهٔ مجوزها» را فقط مالک می‌دهد."""
-    stmt = select(func.count()).where(
-        ROLE.c.tenant_id == uow.tenant_id,
-        ROLE.c.id.in_(role_ids),
-        ROLE.c.is_active,
-        or_(~ROLE.c.grants_all, literal(by_owner)),
-    )
-    return await uow.session.scalar(stmt) == len(set(role_ids))
-
-
-async def assign_roles(
-    uow: UnitOfWork, membership_id: UUID, role_ids: Collection[UUID], *, granted_by: UUID
-) -> list[UUID]:
-    """نقش‌های دعوت پذیرفته‌شده. نقشی که در این میان غیرفعال شده، یا نقش «همهٔ مجوزها» از کسی که دیگر مالک نیست، داده
-    نمی‌شود."""
-    if not role_ids:
-        return []
-    by_owner = await is_active_owner(uow, granted_by)
-    allowed = select(ROLE.c.tenant_id, literal(membership_id), ROLE.c.id, literal(granted_by)).where(
-        ROLE.c.tenant_id == uow.tenant_id,
-        ROLE.c.id.in_(role_ids),
-        ROLE.c.is_active,
-        or_(~ROLE.c.grants_all, literal(by_owner)),
-    )
-    stmt = insert(ROLE_ASSIGNMENT).from_select(["tenant_id", "membership_id", "role_id", "granted_by"], allowed)
-    return list((await uow.session.execute(stmt.returning(ROLE_ASSIGNMENT.c.id))).scalars())
 
 
 @dataclass(frozen=True, slots=True)

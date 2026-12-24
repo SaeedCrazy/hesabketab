@@ -31,16 +31,33 @@ from hesabketab.kernel.http.errors import ErrorCode, ProblemError
 from hesabketab.kernel.http.state import ANONYMOUS
 from hesabketab.kernel.time.clock import SystemClock
 
-__all__ = ["SessionResolver", "require_live_actor", "require_recent_mfa"]
+__all__ = [
+    "SessionResolver",
+    "actor_id",
+    "has_recent_mfa",
+    "require_live_actor",
+    "require_recent_mfa",
+]
 
 _TOUCH_AFTER = timedelta(seconds=60)
 _CLOCK = SystemClock()
 
 
+def has_recent_mfa(ctx: RequestContext, max_age: timedelta = timedelta(minutes=15)) -> bool:
+    return ctx.mfa_at is not None and _CLOCK.now() - ctx.mfa_at <= max_age
+
+
 def require_recent_mfa(ctx: RequestContext, max_age: timedelta = timedelta(minutes=15)) -> None:
     """کنشگر در `max_age` گذشته عامل دوم داده است؛ وگرنه ۴۰۱ «تأیید دوباره» (`POST /auth/mfa/verify`)."""
-    if ctx.mfa_at is None or _CLOCK.now() - ctx.mfa_at > max_age:
+    if not has_recent_mfa(ctx, max_age):
         raise ProblemError(ErrorCode.AUTH_MFA_STEP_UP_REQUIRED)
+
+
+def actor_id(uow: UnitOfWork) -> UUID:
+    user_id = uow.ctx.principal.user_id
+    if user_id is None:
+        raise ProblemError(ErrorCode.AUTH_UNAUTHENTICATED)
+    return user_id
 
 
 async def require_live_actor(uow: UnitOfWork, *, beside: UUID | None = None) -> None:

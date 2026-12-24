@@ -44,7 +44,7 @@
 | موضوع | مالک |
 |---|---|
 | رجیستری اصلی مستأجر، جای‌گذاری، پلن، اشتراک، صورتحساب، لایسنس، کارکنان پلتفرم، نمایندگان، انتشار قواعد | بخش پنل مالک (پایگاه دادهٔ کنترل، اسکیمای `platform`) |
-| آداپترهای پیامک، ایمیل، درگاه، انتقال مؤدیان، بانک | بخش integrations (این بخش فقط رابط `SmsGateway`/`EmailGateway` را مصرف می‌کند) |
+| آداپترهای پیامک، ایمیل، درگاه، انتقال مؤدیان، بانک | بخش integrations (این بخش فقط رابط `SmsSender`/`EmailSender` را مصرف می‌کند) |
 | سال مالی، دوره، سند، `PostingRequest` | بخش دفتر کل (`ledger`). این بخش فقط کلید دوره `fy:<uuid>` را می‌پذیرد |
 | پارامترهای قانونی تاریخ‌دار (از جمله مدت قانونی نگهداری دفاتر) | بخش موتور قواعد (`rules`) |
 | پیکربندی پایانهٔ صندوق، پروتکل فرمان آفلاین (`cmd_id`، `device_seq`) | بخش صندوق (`pos`). این بخش هویت دستگاه، ورود PIN و سری شمارهٔ دستگاه را می‌دهد |
@@ -287,8 +287,8 @@ erDiagram
 |---|---|
 | `core.sod_rule` | قاعدهٔ `static_conflict` (دو مجوز) یا `distinct_actor` (نوع موضوع + دو کنش)؛ `block`/`warn`؛ `exempt_owner`؛ دامنهٔ شرکت اختیاری. شکل قاعده با CHECK اجبار می‌شود. |
 | `core.approval_policy`، `core.approval_policy_step` | سیاست: نوع موضوع، شرکت، اولویت، بازهٔ مبلغ (`core.amount` به ارز پایه)، `condition` (v2)، `enforce_sod`، `distinct_approvers`، مهلت. گام: شماره ۱ تا ۱۰، نوع تأییدکننده (`role`/`user`/`permission`) با ستون هم‌نام، حد نصاب. |
-| `core.approval_request` | درخواست: موضوع، مبلغ و ارز، درخواست‌دهنده، سازندهٔ موضوع، snapshot گام‌ها و پرچم‌ها، وضعیت، گام جاری، مهلت. تریگر `approval_request_guard` در INSERT سیاست را می‌خواند (فعال، هم‌نوع موضوع، شرکت سازگار) و **snapshot، `policy_version`، `enforce_sod`، `distinct_approvers` و `expires_at` (از ساعت پایگاه داده) را خودش می‌سازد** و مقدار ارسالی برنامه را نادیده می‌گیرد (RV-CORE-06)؛ تغییر گام‌های سیاست نسخهٔ آن را بالا می‌برد. نمایهٔ یکتای جزئی «یک درخواست باز برای هر موضوع» و قید `approval_request_subject_key UNIQUE (tenant_id, id, subject_type, subject_id)` برای FK چهارستونی مصرف‌کننده‌ها (RV-CORE-26). |
-| `core.approval_decision` | تصمیم (فقط‌افزودنی): گام، تصمیم‌گیرنده، `approve/reject` (رد با توضیح). تریگر `approval_decision_guard`: تصمیم‌گیرنده همیشه عضو **فعال**، و برای هر سه نوع گام صلاحیت در پایگاه داده سنجیده می‌شود (`user`: همان کاربر؛ `role`: انتساب فعال و معتبر؛ `permission`: داشتن مجوز از راه انتساب فعال با `core.member_holds_permission`؛ دامنهٔ شرکت در `AuthzService`)؛ گام بی‌نوع رد می‌شود (RV-CORE-07). |
+| `core.approval_request` | درخواست: موضوع، مبلغ و ارز، درخواست‌دهنده، سازندهٔ موضوع، snapshot گام‌ها و پرچم‌ها، وضعیت، گام جاری، مهلت، اثرانگشت محتوا (`subject_fingerprint`). تریگر `approval_request_guard` در INSERT سیاست و گام‌هایش را با یک دستور می‌خواند (فعال، هم‌نوع موضوع، شرکت سازگار) و **snapshot، `policy_version`، `enforce_sod`، `distinct_approvers`، `expires_at` (از ساعت پایگاه داده) و `key_makers` را خودش می‌سازد** و مقدار ارسالی برنامه را نادیده می‌گیرد (RV-CORE-06)؛ تغییر گام‌های سیاست نسخهٔ آن را بالا می‌برد. نمایهٔ یکتای جزئی «یک درخواست باز برای هر موضوع» و قید `approval_request_subject_key UNIQUE (tenant_id, id, subject_type, subject_id)` برای FK چهارستونی مصرف‌کننده‌ها (RV-CORE-26). |
+| `core.approval_decision` | تصمیم (فقط‌افزودنی): گام، تصمیم‌گیرنده، `approve/reject` (رد با توضیح). تریگر `approval_decision_guard`: تصمیم‌گیرنده همیشه عضو **فعال** و با `enforce_sod` نه درخواست‌دهنده، نه سازندهٔ موضوع و نه سازندهٔ کلید آن‌ها، و برای هر سه نوع گام صلاحیت در پایگاه داده سنجیده می‌شود (`user`: همان کاربر؛ `role`: انتساب فعال و معتبر؛ `permission`: داشتن مجوز از راه انتساب فعال با `core.member_holds_permission`؛ دامنهٔ شرکت در `AuthzService`)؛ گام بی‌نوع رد می‌شود (RV-CORE-07). |
 
 ### ۴.۶ پشتیبانی و ورود به‌جای کاربر
 
@@ -622,35 +622,38 @@ class LoginResult(BaseModel):
 ```python
 @dataclass(frozen=True, slots=True)
 class Grant:                      # یک انتساب نقش، صاف‌شده
-    assignment_id: UUID
-    permissions: frozenset[str] | Literal["*"]
+    permissions: frozenset[str] | None          # None = همهٔ مجوزها
     scopes: Mapping[str, frozenset[UUID]]       # بُعد → مقادیر مجاز؛ بُعد غایب = همه
+    valid_to: datetime | None
 
 @dataclass(frozen=True, slots=True)
-class EffectivePermissions:
-    tenant_id: UUID
-    user_id: UUID
-    grants: tuple[Grant, ...]
-    version: int                                # نسخهٔ کش authz مستأجر
+class EffectivePermissions:       # کنشگر، انتساب‌ها، کاتالوگ و محدودیت‌های خود درخواست
+    def holds(self, permission: str) -> bool: ...                       # جایی آن را دارد؟
+    def allows(self, permission: str, scope: ScopeRef) -> bool: ...
+    def scope_filter(self, permission: str) -> ScopeFilter | None: ...   # None = هیچ‌جا
 
-    def allows(self, permission: str, scope: ScopeRef, catalog: PermissionCatalog) -> bool: ...
-    def scope_filter(self, permission: str, catalog: PermissionCatalog) -> ScopeFilter: ...
+class AuthzService:               # پیاده‌سازی درگاه kernel.http.authorizer.Authorizer
+    async def effective(self, uow: UnitOfWork, *, fresh: bool = False) -> EffectivePermissions: ...
+    async def holds(self, uow: UnitOfWork, permission: str, scope: ScopeRef | None = None) -> bool: ...   # پرسش بی خطا و بی ممیزی
+    async def require(self, uow: UnitOfWork, permission: str, scope: ScopeRef) -> None: ...
+    async def scope_filter(self, uow: UnitOfWork, permission: str) -> ScopeFilter: ...
+    def mask(self, perms: EffectivePermissions, resource: str, data: Mapping[str, Any], scope: ScopeRef | None = None) -> dict[str, Any]: ...
 
-class AuthzService:
-    async def effective(self, uow: UnitOfWork, ctx: RequestContext) -> EffectivePermissions: ...
-    async def require(self, uow: UnitOfWork, ctx: RequestContext, permission: str, scope: ScopeRef) -> None: ...
-    def mask(self, perms: EffectivePermissions, ctx: RequestContext, resource: str, data: dict[str, Any]) -> dict[str, Any]: ...
+class ScopedQuery:                # تنها راه فهرست گرفتن از دادهٔ دارای دامنه (INV-AUTHZ-05)
+    def __init__(self, permission: str, columns: ScopeColumns) -> None: ...
+    async def apply(self, uow: UnitOfWork, stmt: Select) -> Select: ...
 ```
 
 الگوریتم `allows(p, s)` (مرجع آزمون خاصیت‌محور):
 
 ```
 اگر p در کاتالوگ نیست → False
+اگر principal.kind == device یا کنشگر کاربر ندارد (و نشست پشتیبانی هم نیست) → False
 اگر ctx.api_key_permissions و p ∉ آن → False
 اگر principal.kind == service و not catalog[p].allow_service_account → False
 اگر impersonation و p مجوز خروجی داده است (به .export یا .download ختم شود، یا core.export.*) → False      (تصمیم مالک D4-2: پشتیبان فقط کمک می‌کند)
 اگر impersonation.mode == read_only و p به .read/.view/.list ختم نشود → False
-اگر impersonation.mode == read_write و not catalog[p].allow_impersonation_write → False
+اگر impersonation.mode == read_write و نه (p به .read/.view/.list ختم شود یا catalog[p].allow_impersonation_write) → False
 برای هر grant g:
    اگر g.permissions != "*" و p ∉ g.permissions → ادامه
    ok = True
@@ -662,39 +665,52 @@ class AuthzService:
 False
 ```
 
-`effective()` از `role_assignment` فعال (`revoked_at IS NULL`، بازهٔ اعتبار)، `role_permission` و `role_assignment_scope` عضو فعال ساخته می‌شود؛ کش با کلید `(tenant, user, authz_version)`؛ `authz_version` با رویداد `core.authz.changed` (هر تغییر نقش/مجوز/انتساب/عضویت) زیاد می‌شود؛ TTL ایمنی ۶۰ ثانیه. ورود به‌جای کاربر با `target_user_id = NULL` مجوزهای قالب `support_readonly` را می‌گیرد. `mask()`: برای هر `field_guard` منبع، اگر مجوز خواندن نیست، با `mask_style` پوشانده می‌شود؛ در ورود به‌جای کاربر، فیلدهای `is_secret` همیشه `omit`. نوشتن فیلد محافظت‌شده بدون مجوز نوشتن → `403 core.field.write_denied`.
+`effective()` از `role_assignment` فعال (`revoked_at IS NULL`، بازهٔ اعتبار)، `role_permission` و `role_assignment_scope` عضو فعال ساخته می‌شود. **کش (ADR 0016 §۳):** انتساب‌ها و دامنه‌ها در هر تراکنش با یک دستور خوانده می‌شوند، پس پس‌گرفتن نقش و تعلیق عضو از درخواست بعدی در همهٔ فرایندها کار می‌کند؛ فقط مجموعهٔ مجوز هر نقش با کلید `(tenant, role, row_version)` در حافظه می‌ماند و برای مجوز `critical` همیشه از پایگاه داده خوانده می‌شود. مشترک `core.authz.cache_invalidate` (رویداد `core.authz.changed`) و TTL ۶۰ ثانیه تور ایمنی‌اند، نه شرط درستی. رد مجوز `sensitive`، `critical` یا ناشناخته یک ردیف ممیزی `denied` با نام همان مجوز می‌سازد. ورود به‌جای کاربر با `target_user_id = NULL` مجوزهای قالب `support_readonly` را می‌گیرد. `mask()`: برای هر `field_guard` منبع، اگر مجوز خواندن نیست، با `mask_style` پوشانده می‌شود؛ در ورود به‌جای کاربر، فیلدهای `is_secret` همیشه `omit`. نوشتن فیلد محافظت‌شده بدون مجوز نوشتن → `403 core.field.write_denied`.
 
-تفکیک وظایف ایستا: هنگام انتساب نقش، مجموعهٔ مجوز مؤثر جدید با `sod_rule(kind='static_conflict', is_active)` مقایسه می‌شود؛ `block` → `409 core.sod.conflict`، `warn` → انتساب انجام و در پاسخ و ممیزی هشدار. پویا: `SodService.assert_distinct(uow, subject_type, action, actor_user_id, prior: Mapping[str, UUID | None])` پیش از کنش B؛ مثلاً ثبت سند: `prior={"create": doc.created_by}`. اگر عضو مالک باشد و `exempt_owner=true` → مجاز با ممیزی.
+**دادن دسترسی:** هر مجوز نقش باید با یک انتساب خود کنشگر، در همان دامنه و تا همان زمان، پوشیده باشد (`core.role.exceeds_own_access`)؛ جز مالک کسی به خودش نقش نمی‌دهد (`core.role.self_assignment`) و نقش `grants_all` را فقط مالک فعال می‌دهد و می‌گیرد. `scopes` در انتساب اجباری است: `null` یعنی همهٔ کسب‌وکار و شیء خالی خطاست؛ محدودیت به شعبه، شرکت آن را هم می‌افزاید. همین سنجش سر راه کارهایی هم هست که دسترسی را غیرمستقیم می‌دهند: فعال کردن دوبارهٔ عضو، ساختن کلید حساب سرویس و گذاشتن PIN برای دیگری (ADR 0016 §۵). نقش‌های سیستمی را `core.sync_system_roles` هر کسب‌وکار در تراکنش کوتاه خودش با قالب یکی می‌کند (`hk migrate`، `hk tenant sync-roles`). همهٔ این کارها زیر یک قفل مشورتی کسب‌وکارند و مجوز کنشگر پس از قفل از نو خوانده می‌شود.
+
+تفکیک وظایف ایستا: پیش و پس از هر تغییر دسترسی (انتساب، مجوز نقش، دعوت و پذیرش آن) مجموعهٔ مجوز عضو با `sod_rule(kind='static_conflict', is_active)` مقایسه می‌شود و فقط ترکیب تازه شمرده می‌شود؛ `block` → `409 core.sod.conflict`، `warn` → انتساب انجام و در پاسخ و ممیزی هشدار. هنگام پذیرش دعوت، عضو بی نقش‌های ممنوع‌شده وارد می‌شود و ممیزی `withheld_role_ids` را دارد. پویا: `SodService.check_actor(uow, rule_code, actor=…, previous_actor=…, company_id=…)` پیش از کنش دوم؛ مثلاً ثبت سند: `previous_actor=doc.created_by`. قاعده‌ای که کسب‌وکار نساخته یا خاموش کرده محدودیتی ندارد. اگر عضو مالک باشد و `exempt_owner=true` → مجاز با ممیزی.
 
 ### ۵.۴ گردش تأیید
 
 ```python
-class ApprovalSubject(BaseModel):
+class ApprovalSubject(Dto):
     subject_type: str                 # "treasury.payment"
     subject_id: UUID
-    subject_ref: str                  # برای نمایش: «پرداخت ۱۴۰۵-۰۰۱۲»
+    subject_ref: str                  # برای نمایش: «پرداخت ۱۴۰۵-۰۰۱۲»؛ اجباری
     company_id: UUID
-    amount_base: Decimal | None       # به ارز پایهٔ شرکت
+    fingerprint: str                  # content_fingerprint(...) روی هر چه تأییدکننده به آن رأی می‌دهد
+    amount_base: Decimal | None       # به ارز پایهٔ شرکت؛ منفی نیست
     currency: str | None
     created_by: UUID | None
-    attributes: dict[str, Any] = {}   # برای condition در v2
+
+def content_fingerprint(content: Mapping[str, Any]) -> str: ...   # SHA-256 روی JSON متعارف (مبلغ رشته است)
 
 class ApprovalService:
     async def requirement(self, uow, subject: ApprovalSubject) -> ApprovalPolicyRef | None: ...   # سیاست منطبق یا None
-    async def request(self, uow, ctx, subject: ApprovalSubject) -> UUID: ...                      # درخواست + رویداد requested + اعلان
-    async def decide(self, uow, ctx, request_id: UUID, decision: Literal["approve", "reject"], comment: str | None) -> ApprovalState: ...
-    async def cancel(self, uow, ctx, request_id: UUID, reason: str) -> None: ...
-    async def require_approved(self, uow, subject_type: str, subject_id: UUID) -> None: ...         # ApprovalRequired (409) اگر نه
+    async def request(self, uow, subject: ApprovalSubject) -> UUID: ...                           # درخواست + رویداد requested
+    async def decide(self, uow, request_id: UUID, body: DecisionIn) -> ApprovalRequestOut: ...     # step_no، decision، comment
+    async def cancel(self, uow, request_id: UUID, reason: str) -> ApprovalRequestOut: ...
+    async def withdraw(self, uow, subject_type: str, subject_id: UUID, reason: str) -> UUID | None: ...   # خود سند عوض شد
+    async def require_approved(self, uow, subject: ApprovalSubject) -> UUID: ...   # سند، همان‌طور که هنگام قطعی‌کردن هست
+
+class ApprovalHandler(Protocol):      # درگاه approval_handler؛ هر ماژول صاحب سند یکی می‌دهد
+    subject_type: str
+    async def on_decided(self, uow, request: ApprovalRequestOut) -> None: ...   # در همان تراکنش بسته شدن
 ```
 
-انتخاب سیاست: سیاست‌های فعال با `subject_type` برابر و (`company_id` برابر یا NULL) و `min_amount ≤ amount < max_amount` (NULL = بی‌کران)؛ بالاترین `priority`، سپس شرکت‌خاص بر سراسری، سپس جدیدتر. ماژول پیش از قطعی‌کردن: `if await approvals.requirement(...)` ← سند `submitted` می‌ماند و درخواست ساخته می‌شود؛ پس از `core.approval.approved`، handler ماژول (اشتراک رویداد) قطعی‌کردن را با کنشگر اصلی و `causation_id` انجام می‌دهد.
+انتخاب سیاست: سیاست‌های فعال با `subject_type` برابر و (`company_id` برابر یا NULL) و `min_amount ≤ amount < max_amount` (NULL = بی‌کران)؛ بالاترین `priority`، سپس شرکت‌خاص بر سراسری، سپس جدیدتر. ماژول پیش از قطعی‌کردن: `if await approvals.requirement(...)` ← سند `submitted` می‌ماند و درخواست ساخته می‌شود؛ با بسته شدن درخواست، `ApprovalHandler` ماژول در **همان تراکنش** صدا زده می‌شود و سند را قطعی می‌کند (ADR 0016 §۷). اگر ماژول نپذیرد تصمیم هم برمی‌گردد. سندی که مبلغ ندارد با کف و سقف مبلغ از تأیید بیرون نمی‌ماند، و درخواستی که گام‌هایش با تأییدکننده‌های امروز به پایان نمی‌رسد با `409 core.approval.no_approver` رد می‌شود.
+
+**تأیید مال محتواست (ADR 0016 §۷):** اثرانگشت، شرکت، مبلغ و ارز سند با درخواست ذخیره می‌شود (`subject_fingerprint`، تغییرناپذیر) و `require_approved` سند روز را با **تازه‌ترین** درخواست مقایسه می‌کند؛ سندی که پس از تأیید عوض شده `409 core.approval.required` می‌گیرد. `core.approval_assert_approved` فقط وضعیت را می‌سنجد و تور دوم است. اگر درخواست‌دهنده یا سازندهٔ سند حساب سرویس باشد، سازندگان کلیدهای آن (`key_makers`، کلید باطل‌شده هم) تصمیم نمی‌گیرند. مدیر سیاست‌های یک شرکت نمی‌تواند از سیاست سراسری همان نوع سند جلو بزند یا تفکیک وظیفه را خاموش کند (`403 core.approval.policy_exceeds_scope`).
+
+**خبر:** مشترک `core.approval.notify` با `core.approval.requested` به تأییدکنندگان همان گام (`core.approval_needed`) و با `core.approval.rejected` به درخواست‌دهنده (`core.approval_rejected`) اعلان درون‌برنامه می‌سازد؛ برای هر نفر و هر گام یک بار. گامی که هنگام رسیدن رویداد گذشته باشد خبر ندارد.
 
 ماشین حالت درخواست:
 
 | از | به | شرط | اثر جانبی |
 |---|---|---|---|
 | — | `pending` (گام ۱) | snapshot معتبر | رویداد `core.approval.requested`؛ اعلان به تأییدکنندگان گام ۱ |
-| `pending` | `pending` (گام k+1) | حد نصاب گام k | اعلان به گام بعد |
+| `pending` | `pending` (گام k+1) | حد نصاب گام k | `core.approval.requested` دوباره، با `step_no` گام تازه؛ اعلان به گام بعد |
 | `pending` | `approved` | همهٔ گام‌ها به حد نصاب، بدون رد | `core.approval.approved` |
 | `pending` | `rejected` | وجود تصمیم رد (با توضیح) | `core.approval.rejected`؛ اعلان به درخواست‌دهنده |
 | `pending` | `cancelled` | درخواست‌دهنده یا تغییر سند (با دلیل) | `core.approval.cancelled` |
@@ -886,16 +902,20 @@ class CustomFieldService:
 ### ۵.۱۱ پیوست
 
 ```python
-class AttachmentService:
-    async def upload(self, uow, ctx, *, stream: AsyncIterator[bytes], file_name: str, declared_type: str | None,
-                     company_id: UUID | None) -> AttachmentRef: ...   # جریانی: sha256، اندازه، sniff، رمزنگاری، put
-    async def link(self, uow, ctx, attachment_id: UUID, owner: OwnerRef, role: str = "attachment") -> UUID: ...
+class AttachmentService:                # امضای کامل در کد: core/api/attachments.py؛ دلیل تصمیم‌ها در ADR 0015 §۷
+    async def upload(self, uow, *, stream: AsyncIterable[bytes], file_name: str, declared_type: str | None = None,
+                     company_id: UUID | None = None, purpose: str = "attachment") -> AttachmentOut: ...   # جریانی: sha256، اندازه، sniff، رمزنگاری، put
+    async def require_linkable(self, uow, attachment_id: UUID, *, pointer: str) -> None: ...   # پیش از ثبت سند
+    async def link(self, uow, attachment_id: UUID, owner: OwnerRef, role: str = "attachment") -> AttachmentLinkOut: ...
     async def lock_links(self, uow, owner: OwnerRef) -> int: ...       # ماژول هنگام قطعی‌کردن سند صدا می‌زند
-    async def open(self, uow, ctx, attachment_id: UUID) -> DownloadTicket: ...   # فقط clean (یا scan_failed با تنظیم)
-    async def delete(self, uow, ctx, attachment_id: UUID) -> None: ...
+    async def release_links(self, uow, owner: OwnerRef) -> None: ...   # پیش‌نویس کنار گذاشته شد
+    async def open(self, uow, attachment_id: UUID) -> DownloadTicket: ...   # فقط clean (یا scan_failed با تنظیم)
+    async def delete(self, uow, attachment_id: UUID, expected_version: int) -> None: ...
+
+def register_attachment_owner(owner_type: str, owner: AttachmentOwner) -> None: ...   # هر ماژول می‌گوید چه کسی سندش را می‌بیند و ویرایش می‌کند
 ```
 
-جریان: ردیف `pending_upload` ← جریان به ذخیره‌ساز (`ObjectStore` با پیاده‌سازی S3 برای SeaweedFS/RustFS و `fs` برای On-prem) با AES-256-GCM و DEK مستأجر ← `uploaded` ← job `core.attachment.scan` (صف `default`) با clamd ← `clean/infected/scan_failed` ← رویداد `core.attachment.scanned`. نوع مجاز با فهرست سفید (PDF، تصویر، اکسل، CSV، zip فقط برای مهاجرت). دانلود از API با `Content-Disposition: attachment` و `X-Content-Type-Options: nosniff`.
+جریان: ردیف `pending_upload` ← جریان به ذخیره‌ساز (`ObjectStore` با پیاده‌سازی S3 برای SeaweedFS/RustFS و `fs` برای On-prem) با AES-256-GCM و کلید تصادفی خود فایل که با کلید مستأجر مهر شده ← `uploaded` ← job `core.attachment.scan` (صف `default`) با clamd ← `clean/infected/scan_failed` ← رویداد `core.attachment.scanned`؛ فایل آلوده به فرستنده و مالکان اعلان می‌شود (`core.attachment_infected`). نوع مجاز از محتوای فایل و با فهرست سفید است (PDF، تصویر، اکسل بی ماکرو، CSV؛ zip فقط برای مهاجرت). پیوست را فقط فرستنده، بینندهٔ سند صاحبش و دارندهٔ مجوز حذف پیوست می‌بیند. کار روزانهٔ `core.attachment.cleanup` فایل‌های بی‌نتیجه را دوباره به اسکن می‌دهد و شیء بی‌ردیف را پاک می‌کند. دانلود از API با `Content-Disposition: attachment` و `X-Content-Type-Options: nosniff`.
 
 ### ۵.۱۲ outbox، رله‌گر، job و زمان‌بند
 
@@ -978,7 +998,7 @@ execute(job):
      commit
   JobFailed ← تراکنش جدا: status='failed' + اعلان به سازنده
   Retryable/Exception ← تراکنش جدا: status = attempts >= max_attempts ? 'dead' : 'queued',
-        run_after = now() + backoff(attempts), last_error = problem(e)؛ dead ← رویداد core.job.dead_lettered + هشدار
+        run_after = now() + backoff(attempts), last_error = problem(e)؛ dead ← رویداد core.job.dead_lettered + هشدار + اعلان core.job_dead به مالکان (از هر kind روزی یکی)
 backoff(a) = min(cap, base · 2^(a-1)) · U(0.8, 1.2)        -- پیش‌فرض base=15s، cap=6h
   25006 (حصار نوشتن؛ مستأجر وسط اجرا غیرفعال شد) ← «مکث»، نه شکست: تراکنش جدا: status='queued' و attempts = attempts − 1
         (تحویل: 'pending')؛ هرگز dead (۰۱ §۵-۶، ::test_status_change_mid_run_pauses_without_attempt)
@@ -990,7 +1010,7 @@ reaper (کار سیستمی ops.reap_leases هر ۳۰ ثانیه): SELECT core.j
 
 قرارداد handler: (۱) اثر پایگاه داده‌ای در همان UoW که کار/تحویل را `succeeded/done` می‌کند، پس دقیقاً یک‌بار است. (۲) اثر بیرونی (پیامک، webhook، مؤدیان) با کلید idempotency سرویس بیرونی (`job.id`/`dedupe_key`) یا «اول استعلام، بعد ارسال دوباره». (۳) کار بلندتر از lease فقط با heartbeat. (۴) برای کارهای ترتیبی یک منبع بیرونی (مثل ارسال مؤدیان برای یک شناسهٔ حافظه)، `concurrency_key` (مثل `moadian:<memory_id>`) اجرای هم‌زمان را سخت مهار می‌کند و ترتیب انتخاب `priority, run_after, id` است.
 
-سقف‌ها: `core.job_queue.per_tenant_cap` (default ۴، heavy ۱، report ۲، moadian ۱، notify ۸، sync ۲، migration ۱، webhook ۸، maintenance ۱)؛ پنل مالک می‌تواند با `core.job_tenant_state.max_running` برای هر مستأجر/صف بر پایهٔ پلن تغییر دهد (از کانال «حالت مطلوب» بخش ۰۱ D-09). webhook طبق Standard Webhooks: سرآیندهای `webhook-id` (= `outbox_event.id`)، `webhook-timestamp`، `webhook-signature: v1,<base64 HMAC-SHA256(secret, id.timestamp.body)>`؛ مهلت ۱۰ ثانیه؛ ۲xx موفق؛ جلوگیری از SSRF (حل DNS هنگام ارسال و رد loopback، خصوصی و link-local مگر `allow_private_network` در On-prem)؛ دنبال‌نکردن redirect؛ پس از شکست‌های پیاپی `disabled` با دلیل و اعلان.
+سقف‌ها: `core.job_queue.per_tenant_cap` (default ۴، heavy ۱، report ۲، moadian ۱، notify ۸، sync ۲، migration ۱، webhook ۸، maintenance ۱)؛ پنل مالک می‌تواند با `core.job_tenant_state.max_running` برای هر مستأجر/صف بر پایهٔ پلن تغییر دهد (از کانال «حالت مطلوب» بخش ۰۱ D-09). webhook طبق Standard Webhooks: سرآیندهای `webhook-id` (= `outbox_event.id`)، `webhook-timestamp`، `webhook-signature: v1,<base64 HMAC-SHA256(secret, id.timestamp.body)>`؛ مهلت ۱۰ ثانیه؛ ۲xx موفق؛ جلوگیری از SSRF (حل DNS هنگام ارسال و رد loopback، خصوصی و link-local مگر `allow_private_network` در On-prem)؛ دنبال‌نکردن redirect؛ ۱۳ تلاش در هفت روز و پس از هفت روز بی هیچ جواب درست، `disabled` با دلیل و اعلان `core.webhook_disabled` به مالکان (ADR 0015 §۸).
 
 **زمان‌بند** (`hk_dispatcher`، هر ۵ ثانیه + jitter، چند نسخه بی‌خطر):
 
@@ -1007,7 +1027,7 @@ COMMIT
    ← اگر درج شد، همین نسخه اجرا می‌کند و finished_at/outcome را می‌نویسد
 ```
 
-زمان‌بندی‌های سیستمی هر مستأجر (`is_system`، هنگام ایجاد مستأجر و در هر ارتقا همگام می‌شوند): `core.audit.verify` (روزانه ۰۲:۴۰ تهران)، `core.approval.expire` (هر ۱۰ دقیقه)، `core.notification.cleanup` (روزانه). کارهای سیستمی سلول (کد، `system_task_run`): `maintenance.purge_ephemeral` (ساعتی؛ `core.purge_ephemeral`: idempotency منقضی، job موفق >۳۰ روز و ناموفق/مرده/لغو >۱۸۰ روز، تحویل‌های `done` >۹۰ روز و سپس رویدادهای بی‌تحویل، OTP، توکن دستگاه، رخداد امنیتی >۳۶۵ روز، شمارندهٔ نرخ، و ردیف‌های پایان‌یافتهٔ `core.system_task_run`: موفق >۷ روز، ناموفق >۹۰ روز، در حال اجرا هرگز؛ RV-ARCH-24)، `ops.reap_leases` (۳۰ ثانیه)، و بقیهٔ کارهای فهرست بخش ۰۱.
+زمان‌بندی‌های سیستمی هر مستأجر (`is_system`، هنگام ایجاد مستأجر و در هر ارتقا همگام می‌شوند): `core.audit.verify` (روزانه ۰۲:۴۰ تهران)، `core.approval.expire` (هر ۱۰ دقیقه)، `core.notification.cleanup` و `core.attachment.cleanup` (روزانه). کارهای سیستمی سلول (کد، `system_task_run`): `maintenance.purge_ephemeral` (ساعتی؛ `core.purge_ephemeral`: idempotency منقضی، job موفق >۳۰ روز و ناموفق/مرده/لغو >۱۸۰ روز، تحویل‌های `done` >۹۰ روز و سپس رویدادهای بی‌تحویل، OTP، توکن دستگاه، رخداد امنیتی >۳۶۵ روز، شمارندهٔ نرخ، و ردیف‌های پایان‌یافتهٔ `core.system_task_run`: موفق >۷ روز، ناموفق >۹۰ روز، در حال اجرا هرگز؛ RV-ARCH-24)، `ops.reap_leases` (۳۰ ثانیه)، و بقیهٔ کارهای فهرست بخش ۰۱.
 
 ### ۵.۱۳ اعلان
 
@@ -1015,18 +1035,22 @@ COMMIT
 class NotificationService:
     async def notify(self, uow, *, category: str, template_code: str, params: Mapping[str, Any],
                      recipients: Sequence[Recipient], resource: ResourceRef | None = None,
-                     dedupe_key: str | None = None, channels: set[Channel] | None = None) -> list[UUID]: ...
-    async def inbox(self, uow, ctx, cursor: str | None, limit: int = 50) -> Page[NotificationOut]: ...
-    async def mark_read(self, uow, ctx, ids: Sequence[UUID] | Literal["all"]) -> int: ...
+                     dedupe_key: str | None = None, channels: Collection[Channel] | None = None,
+                     company_id: UUID | None = None, branch_id: UUID | None = None,
+                     expires_in: timedelta | None = None) -> list[UUID]: ...
+    async def notify_owners(self, uow, **notice) -> list[UUID]: ...      # همان، برای مالکان فعال
+    def inbox(self, uow) -> Select: ...                                  # صفحه‌بندی با ScopedPage مسیر
+    async def mark_read(self, uow, ids: Sequence[UUID] | Literal["all"]) -> int: ...
+    async def release_held(self, uow) -> int: ...                        # رسیدن اعتبار تازه (S08)
 
-class SmsGateway(Protocol):            # پیاده‌سازی در integrations؛ failover بین سرویس‌دهندگان
+class SmsSender(Protocol):             # پیاده‌سازی در integrations؛ failover بین سرویس‌دهندگان
     async def send_pattern(self, to: str, pattern_code: str, params: Mapping[str, str], idem_key: str) -> SmsResult: ...
     async def send_text(self, to: str, text: str, idem_key: str) -> SmsResult: ...
 ```
 
 **اعتبار پیامک خط پلتفرم (تصمیم مالک D3-5؛ ۰۹ §۵-۱۱، 09:CR-PLT-06).** سلول پیامک خط پلتفرم را فقط تا سقف تجمعی `credit.sms_parts` حالت مطلوب می‌فرستد و مصرف (شمار بخش‌ها) را با رویداد idempotent به uplink می‌دهد؛ صفحهٔ کنترل برای هر پیامک صدا زده نمی‌شود. job `core.notification.send` پیش از ارسال با خط پلتفرم مصرف را با سقف می‌سنجد: (۱) دستهٔ `is_security` (فقط `core.security`: OTP، هشدار ورود و تغییر امنیتی) **همیشه** ارسال می‌شود، از سهمیهٔ اضطراری پلتفرم، و پایگاه داده `held` شدن آن را رد می‌کند (`HK_NTF_SECURITY_HELD`)؛ (۲) پیامک دیگر اگر اعتبار کافی نیست `held` با `held_reason = sms_credit_exhausted` می‌شود و job بی‌ارسال `succeeded` می‌شود؛ (۳) با افزایش `credit.sms_parts` در سند تازه، `held`ها به ترتیب `created_at` به `pending` برمی‌گردند و تریگر `notification_enqueue` دوباره job می‌سازد (idempotent با `ON CONFLICT DO NOTHING`)؛ `held` منقضی (`expires_at`) ← `cancelled`. هشدار پیش از تمام شدن: با عبور مصرف از `core.notification.sms_credit_warn_percent` (پیش‌فرض ۸۰٪) و از ۹۵٪ یک بار در هر سند اعتبار، اعلان درون‌برنامهٔ `core.sms_credit_low` و هنگام نخستین `held` اعلان `core.sms_credit_exhausted` به مالکان (دستهٔ اجباری `core.billing`؛ پیامک نمی‌رود). پنل پیامک خود مستأجر (BYO، `sms.byo`) این سقف را ندارد.
 
-کانال‌ها: دستهٔ اجباری همیشه ارسال؛ بقیه طبق `notification_preference` و سپس `default_channels`. رندر: فقط `{var}` با متغیرهای مجاز تعریف؛ ارقام به فارسی در `fa-IR`؛ مبالغ با واحد نمایش تنظیم (`core.amount_display_unit`). پیامک غیرالگو فقط اگر `core.notification.sms_enabled`؛ هزینهٔ پیامک SaaS رویداد مصرف `usage.sms_sent` برای پنل مالک می‌سازد. درون‌برنامه: `GET /notifications` و جریان SSE اختیاری.
+کانال‌ها: دستهٔ اجباری همیشه ارسال؛ بقیه طبق `notification_preference` و سپس `default_channels`. رندر: فقط `{var}` با متغیرهای مجاز تعریف؛ ارقام به فارسی در `fa-IR`؛ مبالغ با واحد نمایش تنظیم (`core.amount_display_unit`). پیامک غیرالگو فقط اگر `core.notification.sms_enabled`؛ مصرف پیامک خط پلتفرم رویداد `core.sms.sent` برای پنل مالک می‌سازد (نوع رویداد سه بخش دارد، پس نه `usage.sms_sent`). هر قالب درون‌برنامه متن فارسی و انگلیسی دارد. درون‌برنامه: `GET /core/notifications` و موضوع `notification` در `/events/stream`. قالب پیامک برای خبر ورود تازه و ورود پشتیبانی هنوز نیست: دومی با مسیر پشتیبانی (S08) می‌آید و اولی پرسش صاحب محصول است (برنامهٔ فاز ۱، ۴.۳).
 
 ### ۵.۱۴ نرمال‌سازی فارسی (fa-norm-v1)
 
@@ -1231,12 +1255,12 @@ class ModuleSpec:
 
 | GUC | مالک (`ModuleSpec.gucs`) | چه کسی و کجا تنظیم می‌کند |
 |---|---|---|
-| `app.tenant_id`، `app.user_id`، `app.request_id` | core | فقط `UnitOfWork` (R-TX) |
+| `app.tenant_id`، `app.user_id`، `app.request_id` | core | فقط `UnitOfWork` (R-TX)؛ تنها استثنا `app.tenant_id` در تریگر `core.role_sync_effects` است که در `hk migrate` برای هر مستأجر عوض‌شده ممیزی و رویداد می‌نویسد و مقدار پیشین را برمی‌گرداند (ADR 0016) |
 | `app.actor_via` (`direct`\|`assistant`\|`assistant_confirm`) | core | `UnitOfWork` از `RequestContext` (10:C-AS-02) |
 | `app.impersonation_session_id` | core | `UnitOfWork` در ورود به‌جای کاربر (10:C-AS-03) |
 | `app.job_lock_token`، `app.worker_id` | core | `UnitOfWork` کار (`JobScope`) و تحویل (lease)؛ حصار نوشتن و `job_guard` آن را می‌سنجند |
 | `hk.tenant_write_scope` (`job:<id>`\|`delivery:<event>:<subscriber>`\|`route:<name>`\|`desired_state`) | core | `UnitOfWork` از `JobSpec`، `SubscriptionSpec` یا `hk_route(allow_in_read_only_tenant=True)`؛ `desired_state` فقط درون `core.apply_desired_state` (D-27؛ RV-ARCH-07) |
-| `app.system_role_sync` | core | فقط migration همگام‌سازی نقش‌های سیستمی و `core.provision_tenant` |
+| `app.system_role_sync` | core | فقط `core.sync_system_roles` و `core.provision_tenant`. `on` ویرایش مجوز نقش سیستمی را باز می‌کند؛ آرایهٔ JSON فهرست تغییرهای همان همگام‌سازی برای `core.role_sync_effects` است و چیزی را باز نمی‌کند |
 | `hk.catalog_allow_backdate` | catalog (۰۴) | فقط UoW مهاجرت با مجوز `catalog.price.backdate`؛ فقط درج تاریخچهٔ قیمت و فعال‌سازی BOM پس‌تاریخ (04:CR-10) |
 | `hk.migration_purge` | migration (۰۸) | فقط سرویس پاک‌سازی مهاجرت |
 | `hk.migration_dry_run` (`on`) | migration (۰۸) | فقط `DryRunService`؛ تراکنشی که آن را دارد هرگز commit نمی‌شود (`trg_dry_run_sentinel` در 60؛ 08:CR-MG23، RV-MG-22) |
@@ -1256,7 +1280,7 @@ class ModuleSpec:
 | `core.member.invited` | `membership_id` | اعلان. شناسهٔ کاربر ندارد: تا پذیرش دعوت، کسب‌وکار نباید بفهمد این شماره از پیش حساب داشته است (ADR 0014) |
 | `core.member.joined/suspended/removed` | `membership_id, user_id` (در `removed` دعوتِ پذیرفته‌نشده `user_id` تهی است) | اعلان؛ بی‌اعتبارسازی authz |
 | `core.authz.changed` | `scope: role/assignment/membership, ids` | کش authz |
-| `core.approval.requested/approved/rejected/cancelled/expired` | `request_id, subject_type, subject_id, company_id` | ماژول صاحب موضوع (`core.approval.*` با فیلتر `subject_type`) |
+| `core.approval.requested/approved/rejected/cancelled/expired` | `request_id, subject_type, subject_id, company_id` | ماژول صاحب موضوع (`core.approval.*` با فیلتر `subject_type`)؛ اعلان (`core.approval.notify`؛ فقط `requested` و `rejected`) |
 | `core.support_access.granted/revoked/shortened` | `grant_id, grantee_kind, access_mode, starts_at, expires_at, max_session_minutes, revoked_at` | اعلان؛ **uplink** ← آینهٔ `platform.support_consent` (RV-X1-05) |
 | `core.impersonation.started/ended` | `session_id, grant_id, staff_id, mode, reason` | اعلان اجباری؛ **uplink** (ack نشست) |
 | `core.support_ticket.opened` | `ticket_ref, category, created_by` | **uplink** (09:CR-PLT-05) |
@@ -1265,7 +1289,9 @@ class ModuleSpec:
 | `core.audit.checkpoint_created/chain_broken` | `chain_no, seq, hash, result` | لنگر در پنل مالک؛ هشدار |
 | `core.number.reservation_closed` | `reservation_id, voided_count` | POS، گزارش |
 | `core.setting.changed` | `key, level, scope, version` | کش تنظیمات |
-| `core.attachment.scanned` | `attachment_id, status` | اعلان به بارگذار |
+| `core.attachment.scanned` | `attachment_id, status` | صفحهٔ باز بارگذار (SSE)؛ اعلان فایل آلوده را خود کار اسکن می‌نویسد |
+| `core.sms.sent` | `notification_id, parts, security` (`notification_id` برای کد ورود تهی است) | **uplink** ← `meter.sms_parts` یا `meter.sms_security_parts` (09 §۵-۱۱) |
+| `core.webhook_endpoint.disabled/tested` | `endpoint_id, reason` / `endpoint_id` | ممیزی؛ `tested` در فهرست رویدادهای قابل اشتراک نیست |
 | `core.export.completed/failed` | `export_id, purpose` | پنل مالک؛ اعلان |
 | `core.device.activated/revoked` | `device_id, kind, branch_id` | POS |
 | `core.data_request.completed` | `request_id, request_type` | ممیزی |
@@ -1353,10 +1379,10 @@ class TenantProvisioningService:
 | POST | `/core/members/invitations` | دعوت با موبایل/ایمیل و نقش | `core.member.invite` | پشتیبانی |
 | POST | `/core/members/invitations/{id}/accept` | پذیرش دعوت | کاربر دعوت‌شده | — |
 | PATCH | `/core/members/{id}` | تعلیق/فعال‌سازی/حذف/مالکیت | `core.member.manage` | — |
-| PUT | `/core/members/{id}/pin` | تعیین/بازنشانی PIN | خود عضو یا `core.member.manage` | — |
-| GET | `/core/members/{id}/effective-permissions` | مجوزها و دامنه‌های مؤثر | `core.role.read` | — |
+| PUT | `/core/members/{id}/pin` | تعیین/بازنشانی PIN | خود عضو یا `core.member.manage` که همهٔ نقش‌های او را هم خودش دارد | — |
+| GET | `/core/members/{id}/effective-permissions` | مجوزها و دامنه‌های مؤثر | خود عضو / `core.role.read`؛ کلید API همیشه `core.role.read` | — |
 | GET | `/core/permissions` | کاتالوگ مجوز | `core.role.read` | — |
-| GET/POST/PATCH/DELETE | `/core/roles` · `/core/roles/{id}` | نقش‌ها | `core.role.manage` | پشتیبانی |
+| GET/POST/PATCH/DELETE | `/core/roles` · `/core/roles/{id}` | نقش‌ها (حذف = خاموش کردن و پایان انتساب‌ها) | `core.role.read` / `core.role.manage` | پشتیبانی |
 | PUT | `/core/roles/{id}/permissions` | مجموعهٔ مجوز نقش (غیرسیستمی) | `core.role.manage` | — |
 | POST/DELETE | `/core/members/{id}/role-assignments` · `/core/role-assignments/{id}` | انتساب با دامنه / ابطال | `core.role.assign` (دامنه: شرکت/شعبه) | پشتیبانی |
 | GET/POST/PATCH | `/core/sod-rules` | قواعد تفکیک وظایف | `core.sod.manage` | — |
@@ -1364,8 +1390,8 @@ class TenantProvisioningService:
 | GET/POST/PATCH | `/core/approval-policies` | سیاست‌ها و گام‌ها | `core.approval.policy.manage` | — |
 | GET | `/core/approval-requests?inbox=true` | صندوق تأیید من | `core.approval.request.read` | — |
 | GET | `/core/approval-requests/{id}` | جزئیات و تصمیم‌ها | `core.approval.request.read` | — |
-| POST | `/core/approval-requests/{id}/decisions` | تأیید/رد | `core.approval.request.decide` + صلاحیت گام | **اجباری** |
-| POST | `/core/approval-requests/{id}/cancel` | لغو | درخواست‌دهنده یا `core.approval.policy.manage` | پشتیبانی |
+| POST | `/core/approval-requests/{id}/decisions` | تأیید/رد | `core.approval.request.decide` + صلاحیت گام؛ نشست PIN: عامل دوم تازه | **اجباری** |
+| POST | `/core/approval-requests/{id}/cancel` | لغو | درخواست‌دهنده (کلید API با `core.approval.request.read`) یا `core.approval.policy.manage`؛ پشتیبانی هیچ‌وقت | پشتیبانی |
 | GET/POST | `/core/support-access-grants` | رضایت پشتیبانی | `core.support_access.grant` (critical) | پشتیبانی |
 | POST | `/core/support-access-grants/{id}/revoke` | لغو رضایت | `core.support_access.grant` | — |
 | GET | `/core/impersonation-sessions` | نشست‌های پشتیبانی (قابل‌دید برای مستأجر) | `core.impersonation.read` | — |
@@ -1391,8 +1417,8 @@ class TenantProvisioningService:
 | POST | `/core/attachments` | بارگذاری پیوست سند (همان مسیر `/uploads` با `purpose=attachment`) | `core.attachment.upload` | پشتیبانی |
 | GET | `/core/attachments/{id}` · `/core/attachments/{id}/content` | فراداده / دانلود | `core.attachment.read` | — |
 | POST/DELETE | `/core/attachments/{id}/links` · `/core/attachment-links/{id}` | پیوند/برداشتن (اگر قفل نیست) | `core.attachment.upload` + مجوز ویرایش سند مالک | — |
-| DELETE | `/core/attachments/{id}` | حذف | `core.attachment.delete` | — |
-| GET | `/core/notifications` · `/core/notifications/stream` | صندوق اعلان / SSE | `core.notification.self` | — |
+| DELETE | `/core/attachments/{id}` | حذف (`If-Match` اجباری) | `core.attachment.delete` | — |
+| GET | `/core/notifications` · `/events/stream?topics=notification` | صندوق اعلان / SSE | `core.notification.self` | — |
 | POST | `/core/notifications/read` | علامت خوانده | `core.notification.self` | — |
 | GET/PUT | `/core/notification-preferences` | ترجیح‌ها | `core.notification.self` | — |
 | GET/PUT/DELETE | `/core/notification-templates/{code}/{channel}/{locale}` | بازنویسی قالب | `core.notification.template.manage` | — |
@@ -1465,7 +1491,7 @@ class TenantProvisioningService:
 | INV-AUTHZ-05 | هر فهرست/جست‌وجو/گزارش شرط دامنهٔ رکورد را اعمال می‌کند | `ScopedQuery` | `test_every_list_endpoint_uses_scoped_query`، `test_scope_filter_property` |
 | INV-AUTHZ-06 | فیلد محافظت‌شده بدون مجوز خواندن از API بیرون نمی‌رود و بدون مجوز نوشتن تغییر نمی‌کند؛ فیلد `is_secret` در ورود به‌جای کاربر همیشه پوشیده است | `AuthzService.mask`، serializer | `test_field_masking_*`، `test_impersonation_masks_secrets` |
 | INV-AUTHZ-07 | کنش با مجوز `critical` فقط با `mfa_at` کمتر از ۱۵ دقیقه | `AuthzService.require` | `test_critical_requires_step_up` |
-| INV-SOD-01 | با `enforce_sod`، درخواست‌دهنده یا سازندهٔ موضوع هرگز روی درخواست تصمیم نمی‌گیرد | `approval_decision_guard` | `T09 SoD: creator cannot approve` |
+| INV-SOD-01 | با `enforce_sod`، درخواست‌دهنده، سازندهٔ موضوع و سازندهٔ کلید حساب سرویس آن‌ها هرگز روی درخواست تصمیم نمی‌گیرد | `approval_decision_guard` | `T09 SoD: creator cannot approve`، `T09 a key maker does not decide what the key sent` |
 | INV-SOD-02 | با `distinct_approvers` هر شخص حداکثر یک تصمیم در هر درخواست دارد؛ در هر حال یک تصمیم در هر گام | تریگر + UNIQUE | `test_distinct_approvers_across_steps` |
 | INV-SOD-03 | قاعدهٔ `distinct_actor` فعال کنش B را برای انجام‌دهندهٔ کنش A مسدود (یا ممیزی) می‌کند؛ قاعدهٔ `static_conflict` با `block` انتساب متعارض را رد می‌کند | `SodService` | `test_sod_distinct_actor_blocks_post`، `test_static_conflict_blocks_assignment` |
 | INV-APR-01 | درخواست تازه `pending` در گام ۱ است و snapshot گام‌ها دقیقاً ۱..n با حد نصاب ≥۱ است | `approval_request_guard` | `T09 snapshot steps must be 1..n` |
@@ -1533,7 +1559,7 @@ class TenantProvisioningService:
 | INV-TEN-09 | در زمینهٔ مستأجر X هیچ ردیف `tenant_membership`/`tenant` مستأجر دیگری دیده نمی‌شود، حتی با `app.user_id` کاربر چندمستأجری | سیاست‌های `member_self_select`/`tenant_member_read` فقط بی‌زمینه | `T22 shared accountant sees no foreign membership inside tenant A`، T18 با `app.user_id` |
 | INV-TEN-10 | `core.tenant.status` در زمان اجرا فقط با سند حالت مطلوب نسخهٔ بالاتر عوض می‌شود؛ سقف سخت حق استفاده در خود پایگاه داده | `apply_desired_state`، `tenant_desired_state_guard`، `entitlement_limit_check` | `T27 desired state sets read_only (dunning)`، `T27 rollback to an older version ignored`، `T27 hard member limit enforced in the database` |
 | INV-NUM-07 | `hk_app` هیچ نوشتن مستقیمی در شمارنده/رزرو/دفتر شماره ندارد؛ شمارهٔ دستگاه بی‌دستگاه یا بیرون از پنجره پذیرفته نمی‌شود؛ عدد درون رزرو فعال ابطال نمی‌شود؛ رزرو بسته پایانی است | GRANTها، توابع definer، `number_reservation_guard` | `T06 app cannot advance a counter (gap)`، `T23 device series needs the issuing device (NULL device)`، `T23 closed reservation accepts no number` |
-| INV-APR-05 | snapshot/نسخه/پرچم‌ها/مهلت درخواست تأیید را پایگاه داده از سیاست می‌سازد؛ هر سه نوع گام صلاحیت پایگاه داده‌ای دارند؛ مصرف‌کننده فقط درخواست `approved` همان سند را می‌پذیرد | `approval_request_guard`، `approval_decision_guard`، `approval_assert_approved`، `approval_request_subject_key` | `T09 app-supplied snapshot/version/flags are replaced`، `T24 *` |
+| INV-APR-05 | snapshot/نسخه/پرچم‌ها/مهلت درخواست تأیید را پایگاه داده از سیاست می‌سازد؛ هر سه نوع گام صلاحیت پایگاه داده‌ای دارند؛ مصرف‌کننده فقط تازه‌ترین درخواست `approved` همان سند با همان محتوا را می‌پذیرد | `approval_request_guard`، `approval_decision_guard`، `approval_assert_approved`، `approval_request_subject_key`، `ApprovalService.require_approved` | `T09 app-supplied snapshot/version/flags are replaced`، `T24 *`، `test_inv_apr_05_*` |
 | INV-AUD-06 | checkpoint فقط با hash ردیف واقعی و از تابع definer؛ بازنویسی زنجیره در راستی‌آزمایی روزانه و دست‌کاری محتوای پوشیده در راستی‌آزمایی هفتگی آشکار است؛ `chain_no = 0` در v1 | `audit_checkpoint_guard`، `audit_checkpoint_create`، `audit_verify` | `T25 *`، `T20 daily incremental verify detects a rewritten chain through the checkpoint` |
 | INV-OBX-04 | برای هر (مستأجر، aggregate) ترتیب `seq` همان ترتیب commit است؛ claim هزینهٔ انباشت را ندارد | `outbox_event_order`، `outbox_claim` | `T26 the producing transaction holds the per-aggregate ordering lock`، `T20 second producer of the same aggregate waits for the first to commit` |
 | INV-JOB-07 | هر نوبت زمان‌بند دقیقاً یک job (کلید UTC)؛ `next_fire_at` فقط جلو؛ هر صف مرده یک اعلان | `schedule_fire`، `job_schedule_guard`، `job_dead_letter_notice` | `T11 arbitrary past fire time rejected`، `T26 dead-lettering is never silent` |
@@ -1554,7 +1580,7 @@ class TenantProvisioningService:
 1. **PgBouncer و زمینه:** `set_config(...,true)` در حالت transaction امن است؛ `prepared statement` سطح پروتکل با `max_prepared_statements > 0`. آزمون `test_pgbouncer_context_isolation` دو درخواست هم‌زمان با مستأجر متفاوت روی یک pool را می‌سنجد. اگر تراکنشی بدون زمینه آغاز شود: `TenantContextMissing` پیش از هر پرس‌وجو.
 2. **رشتهٔ خالی در `current_setting`:** پس از یک‌بار تنظیم در نشست، مقدار رشتهٔ خالی است، نه NULL؛ `NULLIF` در `current_tenant_id()` لازم است (پایه). **یک تراکنش، یک مستأجر (R-TX):** تنظیم دوبارهٔ `app.tenant_id` با مقدار دیگر در یک تراکنش خطاست؛ کارگر برای هر مستأجر یک UoW جدا باز می‌کند، و تراکنش‌های برداشت بین‌مستأجری dispatcher و رله‌گر با نقش `hk_dispatcher` و **بدون** زمینهٔ مستأجر اجرا می‌شوند. دلیل افزوده: تریگرهای deferred (مالکیت، سقف حق استفاده، idempotency) در COMMIT با زمینهٔ همان لحظه اجرا می‌شوند. تنها استثنا چند UoW کوتاه پشت سر هم در مسیر stream دستیار است (C-AS-15) که هر کدام یک مستأجر دارد (RV-CORE-31).
 3. **کانال پنهان یکتایی:** یکتایی‌های سراسری قلمرو (`user_login_identifier`، `api_key.prefix`، `device.public_key`، `attachment` کلید شیء، `token_hash` نشست/دستگاه/پشتیبان) بین مستأجرها مشترک‌اند. ثبت‌نام و دعوت هرگز «این موبایل قبلاً ثبت شده» برنمی‌گرداند؛ OTP به هر حال ارسال و مالک شماره با OTP ادعا می‌کند: یکتایی فقط برای شناسهٔ **تأییدشده** است، پس شمارهٔ ثبت‌شده‌ای که تأیید نشده کسی را بیرون نمی‌کند و صاحب واقعی با OTP مصرف‌شده آن را برای خودش تأیید می‌کند؛ از آن پس `auth_resolve_login` فقط به او حل می‌شود (RV-CORE-25). دعوت با `core.member_invite` فقط عضویت `invited` می‌سازد و تا پذیرش، مستأجر دعوت‌کننده نه نام و نه هیچ شناسهٔ ورود شخص را می‌بیند (RV-CORE-04). پیشوند/کلید/hash تصادفی‌اند و برخورد عملاً رخ نمی‌دهد؛ اگر رخ دهد، تولید دوباره.
-4. **حسابدار مشترک:** کاربر عضو مستأجرهای A و B: نشست فقط یک `active_tenant_id` دارد و کوکی به میزبان هر مستأجر محدود است؛ تغییر مستأجر توکن را می‌چرخاند؛ کش authz کلید `(tenant, user)` دارد. اگر عضویت او در A تعلیق شود، اولین درخواست بعدی (حداکثر ۶۰ ثانیه با کش، یا فوری با رویداد `core.authz.changed`) رد می‌شود و نشستش برای B سالم می‌ماند.
+4. **حسابدار مشترک:** کاربر عضو مستأجرهای A و B: نشست فقط یک `active_tenant_id` دارد و کوکی به میزبان هر مستأجر محدود است؛ تغییر مستأجر توکن را می‌چرخاند؛ انتساب‌های او در هر درخواست از نو خوانده می‌شوند. اگر عضویت او در A تعلیق شود، اولین درخواست بعدی رد می‌شود و نشستش برای B سالم می‌ماند.
 5. **حذف آخرین مالک یا تنزل هم‌زمان دو مالک:** تریگر deferred با قفل ردیف مستأجر یکی را رد می‌کند (`409 core.member.last_owner`). انتقال مالکیت در یک تراکنش (افزودن مالک جدید سپس تنزل قبلی) مجاز است.
 6. **ساعت دستگاه صندوق غلط:** challenge سرور یک‌بارمصرف و ۶۰ ثانیه‌ای است، پس ساعت دستگاه در احراز نقشی ندارد؛ `deployment_info.max_seen_at` و کار `ops.clock_guard` عقب‌کشیدن ساعت سرور On-prem را آشکار می‌کنند؛ دستگاه با ساعت غلط پیام «ساعت دستگاه را تنظیم کنید» می‌گیرد؛ در آفلاین، زمان رویداد از ساعت دستگاه است و `recorded_at` سرور جدا ثبت می‌شود.
 7. **دستگاه گم‌شده:** `revoke` با `lost`؛ تریگر definer `device_revoke_sessions` همان لحظه نشست‌های PIN و توکن‌های دستگاه را باطل می‌کند (مدیر مستأجر به نشست کاربر دیگر دسترسی مستقیم ندارد) و `auth_resolve_token` هم نشست دستگاه‌دار را فقط با دستگاه و عضویت `active` حل می‌کند؛ نشست تازه روی دستگاه گم‌شده ممکن نیست (RV-CORE-02)؛ شماره‌های رزروشدهٔ مصرف‌نشده با `close_reservation('device lost')` ابطال؛ شماره‌های سری دستگاه که هرگز نرسیده‌اند پس از بررسی با `void` بسته می‌شوند و در گزارش «شماره‌های ابطالی» می‌آیند.
@@ -1662,8 +1688,8 @@ class TenantProvisioningService:
 | `test_hkx_identity_conflict_invites` | شمارهٔ موبایل عضو در مقصد مال کاربر دیگری است ← عضویت `invited` و گزارش تعارض |
 | `test_purge_tenant_replica_mode` | پاک‌سازی نهایی ← صفر ردیف در همهٔ جدول‌های رجیستری؛ مستأجر دیگر دست‌نخورده |
 | `test_worker_lease_lost_rolls_back` | کارگر یخ‌زده پس از بازصف شدن نمی‌تواند پایان دهد و اثرش برمی‌گردد |
-| `test_webhook_signature_and_ssrf` | امضای HMAC قابل‌تأیید؛ نشانی `10.0.0.1` و `localhost` رد |
-| `test_attachment_pipeline` | بارگذاری ← اسکن (clamd آزمایشی با EICAR) ← `infected`، دانلود ممنوع |
+| `test_standard_webhooks_vectors`، `test_the_local_network_of_a_customer_opens_only_on_request` | امضای HMAC قابل‌تأیید؛ نشانی `10.0.0.1` و `localhost` رد |
+| `test_an_infected_file_links_to_nothing_new`، `test_download_requires_clean` | بارگذاری ← اسکن (اسکنر آزمون) ← `infected`، پیوند تازه و دانلود ممنوع؛ clamd واقعی با ایمیج آن در فاز ۱۱ |
 | `test_catalog_matches_code` | رجیستری ماژول‌ها = کاتالوگ پایگاه داده |
 
 ### ۹.۵ فرانت‌اند (vitest) و سرتاسری (Playwright)

@@ -28,7 +28,6 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.types import TypeEngine
 
 from hesabketab.core.domain.numbering import Allocation, Codes, ResetPolicy, SeriesScope
-from hesabketab.core.infra.audit import scope_clause
 from hesabketab.core.infra.tables_numbering import (
     BRANCH_CODE,
     COMPANY_CODE,
@@ -41,7 +40,6 @@ from hesabketab.core.infra.tables_numbering import (
 from hesabketab.kernel.db.fn import DbFn, call_many, call_one
 from hesabketab.kernel.db.uow import UnitOfWork
 from hesabketab.kernel.db.versioned import update_versioned
-from hesabketab.kernel.http.authorizer import ScopeFilter
 from hesabketab.kernel.http.errors import ErrorCode
 
 __all__ = [
@@ -174,8 +172,9 @@ def _select() -> Select[Any]:
 
 
 class NumberingRepository:
-    def listing(self, scope: ScopeFilter) -> Select[Any]:
-        return select(NUMBER_SERIES).where(scope_clause(scope, company_id=_S.company_id, branch_id=_S.branch_id))
+    def listing(self) -> Select[Any]:
+        """همهٔ سری‌های مستأجر؛ دامنه را سرویس می‌گذارد (`ScopedQuery`)."""
+        return select(NUMBER_SERIES)
 
     async def get(self, uow: UnitOfWork, series_id: UUID) -> SeriesRow | None:
         row = (await uow.session.execute(_select().where(_S.id == series_id))).mappings().one_or_none()

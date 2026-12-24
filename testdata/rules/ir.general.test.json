@@ -1,0 +1,109 @@
+{
+  "format": "hkrules/1",
+  "package_id": "0f000000-0000-7000-8000-000000000003",
+  "code": "ir.general",
+  "version": "1405.1",
+  "seq": 1,
+  "jurisdiction": "IR",
+  "covers_from": "2024-03-20",
+  "covers_to": null,
+  "min_engine_version": "2026.11.0",
+  "authored_by": "گروه توسعه",
+  "approved_by": [
+    "آزمون خودکار"
+  ],
+  "review_due_on": null,
+  "changelog_fa": "بستهٔ آزمایشی پارامترهای عمومی برای توسعه و آزمون. هیچ مقدار آن مبنای قانونی ندارد.",
+  "values": [
+    {
+      "key": "retention.accounting_records.years",
+      "qualifier": "",
+      "effective_from": "2024-03-20",
+      "effective_to": null,
+      "value": {
+        "v": 10
+      },
+      "source_ref": "دادهٔ آزمایشی حساب‌کتاب؛ ارزش قانونی ندارد",
+      "confidence": "unverified"
+    },
+    {
+      "key": "currency.redenomination.factor",
+      "qualifier": "",
+      "effective_from": "2026-03-21",
+      "effective_to": null,
+      "value": {
+        "v": "10000"
+      },
+      "source_ref": "دادهٔ آزمایشی حساب‌کتاب؛ ارزش قانونی ندارد",
+      "confidence": "unverified"
+    },
+    {
+      "key": "migration.hesabfa.max_rps",
+      "qualifier": "",
+      "effective_from": "2024-03-20",
+      "effective_to": null,
+      "value": {
+        "v": "1"
+      },
+      "source_ref": "دادهٔ آزمایشی حساب‌کتاب؛ ارزش قانونی ندارد",
+      "confidence": "unverified"
+    }
+  ],
+  "golden_tests": [
+    {
+      "code": "retention-years",
+      "calculator": "rules.lookup",
+      "as_of": "2026-01-01",
+      "input": {
+        "key": "retention.accounting_records.years"
+      },
+      "expected": {
+        "value": {
+          "v": 10
+        }
+      },
+      "signed_by": "آزمون خودکار"
+    },
+    {
+      "code": "no-factor-yet",
+      "calculator": "rules.lookup",
+      "as_of": "2026-03-20",
+      "input": {
+        "key": "currency.redenomination.factor"
+      },
+      "expected": {
+        "error": "rules.parameter.unavailable"
+      },
+      "signed_by": "آزمون خودکار"
+    },
+    {
+      "code": "factor-first-day",
+      "calculator": "rules.lookup",
+      "as_of": "2026-03-21",
+      "input": {
+        "key": "currency.redenomination.factor"
+      },
+      "expected": {
+        "value": {
+          "v": "10000"
+        }
+      },
+      "signed_by": "آزمون خودکار"
+    },
+    {
+      "code": "import-pace",
+      "calculator": "rules.lookup",
+      "as_of": "2026-01-01",
+      "input": {
+        "key": "migration.hesabfa.max_rps"
+      },
+      "expected": {
+        "value": {
+          "v": "1"
+        }
+      },
+      "signed_by": "آزمون خودکار"
+    }
+  ],
+  "reference_snapshots": []
+}

@@ -1,0 +1,17 @@
+{
+  "notice": "TEST ONLY. The private halves were thrown away. Only deployment dev and test accept these roots.",
+  "roots": [
+    {
+      "name": "dev-root-1",
+      "pub": "14deaff1f29e86b87998f77428bc0d09373b341ab07da4c92300c5631d064d53"
+    },
+    {
+      "name": "dev-root-2",
+      "pub": "01c0d167335b47ecb98a6aab4a5d26a13f726618516948d025380d8cbd74eee0"
+    },
+    {
+      "name": "dev-root-3",
+      "pub": "6140a194172e62ff91535d6b5664bf731714545ab2b1c51f96c094a6912ba3d2"
+    }
+  ]
+}

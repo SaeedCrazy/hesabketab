@@ -39,3 +39,4 @@ class DomainEvent(Dto):
 
     EVENT_TYPE: ClassVar[str]
     VERSION: ClassVar[int] = 1
+    SUBSCRIBABLE: ClassVar[bool] = True  # False: پیامی که خودش گیرنده دارد و مشتری آن را برای webhook انتخاب نمی‌کند

@@ -3,7 +3,9 @@
 from hesabketab.kernel.modules import PermissionSpec, SettingSpec, SpecFragment
 
 _SCOPED = frozenset({"company", "branch"})
-_SELF = ("core.setting.self",)
+# خواندن تنظیم شرکت و شعبه برای همهٔ نقش‌های عادی: صفحهٔ «تنظیمات من» و فرم‌ها به آن نیاز دارند. مقدار راز و تنظیمی که مجوز
+# خواندن جدا دارد پوشیده می‌ماند
+_ORDINARY = ("core.setting.read", "core.setting.self")
 
 FRAGMENT = SpecFragment(
     permissions=(
@@ -23,13 +25,13 @@ FRAGMENT = SpecFragment(
         "admin": ("core.setting.read", "core.setting.manage", "core.setting.self"),
         "auditor": ("core.setting.read",),
         "support_readonly": ("core.setting.read",),
-        "member": _SELF,
-        "accountant": _SELF,
-        "cashier": _SELF,
-        "sales_clerk": _SELF,
-        "purchaser": _SELF,
-        "warehouse_keeper": _SELF,
-        "payroll_officer": _SELF,
+        "member": _ORDINARY,
+        "accountant": _ORDINARY,
+        "cashier": _ORDINARY,
+        "sales_clerk": _ORDINARY,
+        "purchaser": _ORDINARY,
+        "warehouse_keeper": _ORDINARY,
+        "payroll_officer": _ORDINARY,
     },
     settings=(
         SettingSpec("core.locale", "enum", frozenset({"tenant", "user"}), "core.setting.manage"),

@@ -1,0 +1,383 @@
+{
+  "format": "hkrules/1",
+  "package_id": "0f000000-0000-7000-8000-000000000001",
+  "code": "ir.formats",
+  "version": "1405.1",
+  "seq": 1,
+  "jurisdiction": "IR",
+  "covers_from": "2024-03-20",
+  "covers_to": null,
+  "min_engine_version": "2026.11.0",
+  "authored_by": "گروه توسعه",
+  "approved_by": [
+    "آزمون خودکار"
+  ],
+  "review_due_on": null,
+  "changelog_fa": "بستهٔ آزمایشی قالب دفاتر الکترونیکی برای توسعه و آزمون. هیچ مقدار آن برای ارسال رسمی معتبر نیست.",
+  "values": [
+    {
+      "key": "tax.eledger.format",
+      "qualifier": "1403-11-turnover",
+      "effective_from": "2024-03-20",
+      "effective_to": null,
+      "value": {
+        "v": {
+          "requires_books_registration_code": false,
+          "layout": "turnover",
+          "file_type": "xlsx",
+          "date_format": "YYYY/MM/DD",
+          "amount_unit": "IRR",
+          "opening_document_no": null,
+          "columns": [
+            {
+              "field": "kol_code",
+              "title": "کد حساب کل"
+            },
+            {
+              "field": "kol_title",
+              "title": "عنوان حساب کل"
+            },
+            {
+              "field": "moein_code",
+              "title": "کد حساب معین"
+            },
+            {
+              "field": "moein_title",
+              "title": "عنوان حساب معین"
+            },
+            {
+              "field": "detail_code",
+              "title": "کد حساب تفصیلی"
+            },
+            {
+              "field": "detail_title",
+              "title": "عنوان حساب تفصیلی"
+            },
+            {
+              "field": "debit",
+              "title": "گردش بدهکار"
+            },
+            {
+              "field": "credit",
+              "title": "گردش بستانکار"
+            },
+            {
+              "field": "date",
+              "title": "تاریخ"
+            }
+          ]
+        }
+      },
+      "source_ref": "دادهٔ آزمایشی حساب‌کتاب؛ ارزش قانونی ندارد",
+      "confidence": "unverified"
+    },
+    {
+      "key": "tax.eledger.format",
+      "qualifier": "1404-02-document",
+      "effective_from": "2024-03-20",
+      "effective_to": "2026-03-21",
+      "value": {
+        "v": {
+          "requires_books_registration_code": false,
+          "layout": "document",
+          "file_type": "xlsx",
+          "date_format": "YYYY/MM/DD",
+          "amount_unit": "IRR",
+          "opening_document_no": "0",
+          "columns": [
+            {
+              "field": "document_no",
+              "title": "شماره سند"
+            },
+            {
+              "field": "kol_code",
+              "title": "کد حساب کل"
+            },
+            {
+              "field": "kol_title",
+              "title": "عنوان حساب کل"
+            },
+            {
+              "field": "moein_code",
+              "title": "کد حساب معین"
+            },
+            {
+              "field": "moein_title",
+              "title": "عنوان حساب معین"
+            },
+            {
+              "field": "debit",
+              "title": "مبلغ بدهکار"
+            },
+            {
+              "field": "credit",
+              "title": "مبلغ بستانکار"
+            },
+            {
+              "field": "date",
+              "title": "تاریخ سند"
+            },
+            {
+              "field": "description",
+              "title": "شرح سند"
+            }
+          ]
+        }
+      },
+      "source_ref": "دادهٔ آزمایشی حساب‌کتاب؛ ارزش قانونی ندارد",
+      "confidence": "unverified"
+    },
+    {
+      "key": "tax.eledger.format",
+      "qualifier": "1404-02-document",
+      "effective_from": "2026-03-21",
+      "effective_to": null,
+      "value": {
+        "v": {
+          "requires_books_registration_code": true,
+          "layout": "document",
+          "file_type": "xlsx",
+          "date_format": "YYYY/MM/DD",
+          "amount_unit": "IRR",
+          "opening_document_no": "0",
+          "columns": [
+            {
+              "field": "document_no",
+              "title": "شماره سند"
+            },
+            {
+              "field": "kol_code",
+              "title": "کد حساب کل"
+            },
+            {
+              "field": "kol_title",
+              "title": "عنوان حساب کل"
+            },
+            {
+              "field": "moein_code",
+              "title": "کد حساب معین"
+            },
+            {
+              "field": "moein_title",
+              "title": "عنوان حساب معین"
+            },
+            {
+              "field": "debit",
+              "title": "مبلغ بدهکار"
+            },
+            {
+              "field": "credit",
+              "title": "مبلغ بستانکار"
+            },
+            {
+              "field": "date",
+              "title": "تاریخ سند"
+            },
+            {
+              "field": "description",
+              "title": "شرح سند"
+            }
+          ]
+        }
+      },
+      "source_ref": "دادهٔ آزمایشی حساب‌کتاب؛ ارزش قانونی ندارد",
+      "confidence": "unverified"
+    }
+  ],
+  "golden_tests": [
+    {
+      "code": "turnover-layout",
+      "calculator": "rules.lookup",
+      "as_of": "2025-01-01",
+      "input": {
+        "key": "tax.eledger.format",
+        "qualifier": "1403-11-turnover"
+      },
+      "expected": {
+        "value": {
+          "v": {
+            "requires_books_registration_code": false,
+            "layout": "turnover",
+            "file_type": "xlsx",
+            "date_format": "YYYY/MM/DD",
+            "amount_unit": "IRR",
+            "opening_document_no": null,
+            "columns": [
+              {
+                "field": "kol_code",
+                "title": "کد حساب کل"
+              },
+              {
+                "field": "kol_title",
+                "title": "عنوان حساب کل"
+              },
+              {
+                "field": "moein_code",
+                "title": "کد حساب معین"
+              },
+              {
+                "field": "moein_title",
+                "title": "عنوان حساب معین"
+              },
+              {
+                "field": "detail_code",
+                "title": "کد حساب تفصیلی"
+              },
+              {
+                "field": "detail_title",
+                "title": "عنوان حساب تفصیلی"
+              },
+              {
+                "field": "debit",
+                "title": "گردش بدهکار"
+              },
+              {
+                "field": "credit",
+                "title": "گردش بستانکار"
+              },
+              {
+                "field": "date",
+                "title": "تاریخ"
+              }
+            ]
+          }
+        }
+      },
+      "signed_by": "آزمون خودکار"
+    },
+    {
+      "code": "document-before-the-change",
+      "calculator": "rules.lookup",
+      "as_of": "2026-03-20",
+      "input": {
+        "key": "tax.eledger.format",
+        "qualifier": "1404-02-document"
+      },
+      "expected": {
+        "value": {
+          "v": {
+            "requires_books_registration_code": false,
+            "layout": "document",
+            "file_type": "xlsx",
+            "date_format": "YYYY/MM/DD",
+            "amount_unit": "IRR",
+            "opening_document_no": "0",
+            "columns": [
+              {
+                "field": "document_no",
+                "title": "شماره سند"
+              },
+              {
+                "field": "kol_code",
+                "title": "کد حساب کل"
+              },
+              {
+                "field": "kol_title",
+                "title": "عنوان حساب کل"
+              },
+              {
+                "field": "moein_code",
+                "title": "کد حساب معین"
+              },
+              {
+                "field": "moein_title",
+                "title": "عنوان حساب معین"
+              },
+              {
+                "field": "debit",
+                "title": "مبلغ بدهکار"
+              },
+              {
+                "field": "credit",
+                "title": "مبلغ بستانکار"
+              },
+              {
+                "field": "date",
+                "title": "تاریخ سند"
+              },
+              {
+                "field": "description",
+                "title": "شرح سند"
+              }
+            ]
+          }
+        }
+      },
+      "signed_by": "آزمون خودکار"
+    },
+    {
+      "code": "document-from-the-change",
+      "calculator": "rules.lookup",
+      "as_of": "2026-03-21",
+      "input": {
+        "key": "tax.eledger.format",
+        "qualifier": "1404-02-document"
+      },
+      "expected": {
+        "value": {
+          "v": {
+            "requires_books_registration_code": true,
+            "layout": "document",
+            "file_type": "xlsx",
+            "date_format": "YYYY/MM/DD",
+            "amount_unit": "IRR",
+            "opening_document_no": "0",
+            "columns": [
+              {
+                "field": "document_no",
+                "title": "شماره سند"
+              },
+              {
+                "field": "kol_code",
+                "title": "کد حساب کل"
+              },
+              {
+                "field": "kol_title",
+                "title": "عنوان حساب کل"
+              },
+              {
+                "field": "moein_code",
+                "title": "کد حساب معین"
+              },
+              {
+                "field": "moein_title",
+                "title": "عنوان حساب معین"
+              },
+              {
+                "field": "debit",
+                "title": "مبلغ بدهکار"
+              },
+              {
+                "field": "credit",
+                "title": "مبلغ بستانکار"
+              },
+              {
+                "field": "date",
+                "title": "تاریخ سند"
+              },
+              {
+                "field": "description",
+                "title": "شرح سند"
+              }
+            ]
+          }
+        }
+      },
+      "signed_by": "آزمون خودکار"
+    },
+    {
+      "code": "unknown-layout",
+      "calculator": "rules.lookup",
+      "as_of": "2026-03-21",
+      "input": {
+        "key": "tax.eledger.format",
+        "qualifier": "no-such-layout"
+      },
+      "expected": {
+        "error": "rules.parameter.unavailable"
+      },
+      "signed_by": "آزمون خودکار"
+    }
+  ],
+  "reference_snapshots": []
+}

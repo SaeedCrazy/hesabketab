@@ -7,8 +7,8 @@ errors:
     retryable: false
     title: {fa: "این اعلان خاموش نمی‌شود", en: "Mandatory category"}
     detail:
-      fa: "اعلان‌های امنیتی و پشتیبانی همیشه روشن‌اند."
-      en: "Security and support notifications are always on."
+      fa: "کانال‌های اعلان‌های امنیتی، پشتیبانی و مالی ثابت است."
+      en: "The channels of security, support and billing notifications are fixed."
     since: "2026.12.0"
     db:
       message_prefix: [HK_NTF_MANDATORY]
@@ -23,3 +23,30 @@ errors:
     since: "2026.12.0"
     db:
       message_prefix: [HK_NTF_NOT_OVERRIDABLE]
+  - code: core.notification.template_variable
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "متغیر متن درست نیست", en: "Text variable is not correct"}
+    detail:
+      fa: "متن فقط متغیرهای همین قالب را می‌پذیرد و هر آکولاد باید نام یک متغیر را داشته باشد."
+      en: "The text accepts only the variables of this template, and each brace pair must hold a variable name."
+    since: "2026.12.0"
+  - code: core.notification.channel_off
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "ایمیل راه‌اندازی نشده است", en: "E-mail is not set up"}
+    detail:
+      fa: "این نصب هنوز ایمیل نمی‌فرستد. پیام را با پیامک بفرستید."
+      en: "This installation does not send e-mail yet. Use a text message."
+    since: "2026.12.0"
+  - code: core.notification.sms_credit_exhausted
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "اعتبار پیامک کافی نیست", en: "Not enough SMS credit"}
+    detail:
+      fa: "اعتبار پیامک برای فرستادن این دعوت کافی نیست. اعتبار را شارژ کنید و دوباره دعوت کنید."
+      en: "There is not enough SMS credit to send this invitation. Add credit and invite again."
+    since: "2026.12.0"

@@ -20,6 +20,7 @@ from tests.support.identity import (
     events,
     execute,
     person,
+    sign_in,
     signing_in,
     unlimited,
     value,
@@ -321,17 +322,16 @@ async def test_inv_iam_16_a_critical_route_does_not_trust_the_cache(
     db: Database,
     tenant_a: SeedTenant,
     fake_sms: FakeSms,
-    allow_permissions: Callable[..., object],
+    members_can: Callable[..., object],
 ) -> None:
-    """مدیر معلق‌شده در فرایند دیگر تا ۳۰ ثانیه در کش این فرایند هست، ولی کار بحرانی همان لحظه رد می‌شود."""
-    allow_permissions({"core.member.manage", "core.member.read"})
+    """گواهی مدیر معلق‌شده در فرایند دیگر تا ۳۰ ثانیه در کش این فرایند هست، ولی کار بحرانی همان لحظه رد می‌شود."""
+    members_can({"core.member.manage", "core.member.read"})
     admin, target = person(db, tenant_a), person(db, tenant_a)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
-        browser = await signed_in(app, tenant_a, admin)
-        await app.step_up(browser, admin)
+        browser = await sign_in(app, tenant_a, admin)
         assert (await browser.get("/core/members")).status_code == 200
         execute(db, "UPDATE core.tenant_membership SET status = 'suspended' WHERE id = %s", admin.membership_id)
-        assert (await browser.get("/core/members")).status_code == 200  # هنوز در کش
+        assert (await browser.get("/me")).status_code == 200  # گواهی هنوز در کش است
         critical = await browser.patch(f"/core/members/{target.membership_id}", {"status": "suspended"}, version=1)
         assert critical.status_code == 401, critical.text
         assert (await browser.get("/core/members")).status_code == 404  # رد شدن، کش را هم پاک کرد

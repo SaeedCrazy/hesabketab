@@ -18,6 +18,7 @@ from sqlalchemy import Select
 
 from hesabketab.contracts.dto import Dto, IsoDate
 from hesabketab.contracts.events.core import NumberReservationClosed
+from hesabketab.core.api.authz import ScopeColumns, ScopedQuery
 from hesabketab.core.domain.labels import one_line
 from hesabketab.core.domain.numbering import (
     PREFIX_PATTERN,
@@ -36,6 +37,7 @@ from hesabketab.core.domain.numbering import (
     tokens_of,
 )
 from hesabketab.core.infra.numbering import GapRow, NumberingRepository, ReservationRow, SeriesRow
+from hesabketab.core.infra.tables_numbering import NUMBER_SERIES
 from hesabketab.kernel.db.uow import AuditEntry, UnitOfWork
 from hesabketab.kernel.http.authorizer import ScopeRef, current_authorizer
 from hesabketab.kernel.http.errors import ErrorCode, FieldError, ProblemError
@@ -66,6 +68,7 @@ __all__ = [
 
 READ = "core.numbering.read"
 MANAGE = "core.numbering.manage"
+_SERIES = ScopedQuery(READ, ScopeColumns(company_id=NUMBER_SERIES.c.company_id, branch_id=NUMBER_SERIES.c.branch_id))
 RESERVE = "core.numbering.reserve"
 VOID = "core.numbering.void"
 
@@ -505,7 +508,7 @@ class SeriesService:
         self._numbering = NumberingService()
 
     async def list_series(self, uow: UnitOfWork) -> Select[Any]:
-        return self._numbers.listing(await current_authorizer().scope_filter(uow, READ))
+        return await _SERIES.apply(uow, self._numbers.listing())
 
     async def get(self, uow: UnitOfWork, series_id: UUID) -> SeriesOut:
         return SeriesOut.from_row(await self._numbers.row(uow, (await self._visible(uow, series_id)).id))
@@ -624,13 +627,7 @@ class SeriesService:
 
     @staticmethod
     async def _sees(uow: UnitOfWork, series: SeriesRow) -> bool:
-        try:
-            scope = await current_authorizer().scope_filter(uow, READ)
-        except ProblemError as exc:
-            if exc.code is not ErrorCode.AUTH_FORBIDDEN:
-                raise
-            return False
-        return scope.allows(_place(series))
+        return await current_authorizer().holds(uow, READ, _place(series))
 
     async def _check_repeats(self, uow: UnitOfWork, after: SeriesRow, pointer: str) -> None:
         """الگوی تازه نباید در ادامهٔ همان دوره متنی را بسازد که پیش‌تر صادر شده است.

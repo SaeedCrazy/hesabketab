@@ -69,6 +69,7 @@ TEXT = st.text(
 @pytest.mark.parametrize("where", COLUMNS, ids=".".join)
 @given(texts=st.lists(TEXT, min_size=1, max_size=8))
 @example(texts=["علي", "كتاب", "دو  فاصله", " لبه ", "عـــلی", "می\u200cشود", "۱۲۳", "123"])
+@example(texts=["\U0001ccd6\U0001ccf9"])  # حرفی که یونیکد پایتون ۳٫۱۳ ندارد و یونیکد PostgreSQL 18 دارد
 @SHARED
 def test_a_declared_column_keeps_only_normalized_text(
     db: Database, tenant_a: SeedTenant, where: tuple[str, str], texts: list[str]

@@ -10,7 +10,6 @@ from sqlalchemy import ColumnElement, RowMapping, Select, Text, Uuid, and_, dele
 from sqlalchemy.dialects.postgresql import insert
 
 from hesabketab.core.domain.settings import Level, SettingDefinition, SettingScope, StoredSetting
-from hesabketab.core.infra.audit import scope_clause
 from hesabketab.core.infra.tables_settings import (
     BRANCH_REF,
     COMPANY_REF,
@@ -21,7 +20,6 @@ from hesabketab.core.infra.tables_settings import (
 from hesabketab.kernel.db.fn import DbFn, call_one
 from hesabketab.kernel.db.uow import UnitOfWork
 from hesabketab.kernel.db.versioned import update_versioned
-from hesabketab.kernel.http.authorizer import ScopeFilter
 from hesabketab.kernel.http.errors import ErrorCode, ProblemError
 
 __all__ = ["SETTING_EFFECTIVE", "SettingsRepository"]
@@ -156,14 +154,10 @@ class SettingsRepository:
         if await uow.session.scalar(stmt) is None:
             raise ProblemError(ErrorCode.CONCURRENCY_STALE)
 
-    def history(self, key: str, scopes: Iterable[ScopeFilter]) -> Select[Any]:
-        """تاریخچهٔ یک تنظیم در اشتراک دامنه‌های مجاز؛ انتخاب شخصی کاربران در آن نیست."""
+    def history(self, key: str) -> Select[Any]:
+        """تاریخچهٔ یک تنظیم؛ انتخاب شخصی کاربران در آن نیست. دامنه را سرویس می‌گذارد (`ScopedQuery`)."""
         columns = SETTING_HISTORY.c
-        return select(SETTING_HISTORY).where(
-            columns.setting_key == key,
-            columns.level != Level.USER.value,
-            *(scope_clause(scope, company_id=columns.company_id, branch_id=columns.branch_id) for scope in scopes),
-        )
+        return select(SETTING_HISTORY).where(columns.setting_key == key, columns.level != Level.USER.value)
 
     async def scope_exists(self, uow: UnitOfWork, company_id: UUID | None, branch_id: UUID | None) -> bool:
         """آیا این شرکت (و شعبهٔ همان شرکت) در مستأجر جاری هست؟"""

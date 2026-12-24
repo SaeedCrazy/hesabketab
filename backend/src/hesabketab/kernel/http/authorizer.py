@@ -1,4 +1,5 @@
-"""درگاه مجوز (برنامهٔ فاز ۱ §۱.۸؛ D-08): `require` برای فرمان و خواندن یک شیء، `scope_filter` برای فهرست.
+"""درگاه مجوز (برنامهٔ فاز ۱ §۱.۸؛ D-08): `require` برای فرمان و خواندن یک شیء، `scope_filter` برای فهرست و `holds` برای
+پرسیدن بی رد کردن.
 
 تا `core` پیاده‌سازی واقعی را با `ModuleSpec.provides["authorizer"]` نبندد، همه‌چیز منع است: هیچ مسیری اتفاقی باز نمی‌ماند.
 """
@@ -28,6 +29,7 @@ class ScopeRef:
     cash_box_id: UUID | None = None
     pos_terminal_id: UUID | None = None
     cost_center_id: UUID | None = None
+    project_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,10 +52,14 @@ class ScopeFilter:
 
 class Authorizer(Protocol):
     async def require(self, uow: UnitOfWork, permission: str, scope: ScopeRef) -> None:
-        """بی مجوز در این دامنه ← `ProblemError(AUTH_FORBIDDEN)`."""
+        """بی مجوز در این دامنه ← `ProblemError(AUTH_FORBIDDEN)`. رد مجوز حساس یا بحرانی یک ردیف ممیزی دارد."""
 
     async def scope_filter(self, uow: UnitOfWork, permission: str) -> ScopeFilter:
         """دامنهٔ مجاز برای فهرست. کاربری که مجوز را هیچ‌جا ندارد هم `AUTH_FORBIDDEN` می‌گیرد (بررسی کلی hk_route)."""
+
+    async def holds(self, uow: UnitOfWork, permission: str, scope: ScopeRef | None = None) -> bool:
+        """آیا کنشگر مجوز را در این دامنه دارد؟ (بی `scope`: دست‌کم یک جا). برای کدی که پاسخ «نه» را خودش مدیریت می‌کند:
+        نه خطا می‌دهد و نه در ممیزی «ردشده» می‌نویسد."""
 
 
 class DenyAll:
@@ -62,6 +68,9 @@ class DenyAll:
 
     async def scope_filter(self, uow: UnitOfWork, permission: str) -> ScopeFilter:
         raise ProblemError(ErrorCode.AUTH_FORBIDDEN)
+
+    async def holds(self, uow: UnitOfWork, permission: str, scope: ScopeRef | None = None) -> bool:
+        return False
 
 
 _authorizer: Authorizer = DenyAll()

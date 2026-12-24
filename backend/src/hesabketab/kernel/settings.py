@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from ipaddress import ip_address
 from pathlib import Path
 from typing import Literal, Self, override
@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from psycopg import Error as PsycopgError
 from psycopg.conninfo import conninfo_to_dict
-from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, JsonValue, model_validator
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -35,6 +35,7 @@ __all__ = [
     "DEFAULT_CONFIG_FILE",
     "DbSettings",
     "Deployment",
+    "EmailSettings",
     "InsecureDatabaseConnectionError",
     "KmsSettings",
     "ObjectStoreSettings",
@@ -42,6 +43,9 @@ __all__ = [
     "SecretRef",
     "SecretResolutionError",
     "Settings",
+    "SigningSettings",
+    "SmsProviderSettings",
+    "SmsSettings",
     "check_dsn_transport",
 ]
 
@@ -88,6 +92,65 @@ class ObjectStoreSettings(BaseModel):
     fs_root: Path = Path("/var/lib/hesabketab/files")
 
 
+class SigningSettings(BaseModel):
+    """اعتماد به فایل‌های امضاشدهٔ آفلاین (`.hkrules` و مانند آن). ریشه‌ها درون برنامه‌اند، نه در پیکربندی."""
+
+    model_config = _MODEL_CONFIG
+
+    keyring_file: Path = Path("/var/lib/hesabketab/keyring.json")  # آخرین keyring پذیرفته؛ نصب‌کننده می‌نویسد
+    development_roots_file: Path | None = None  # فقط dev و test؛ در deploymentهای دیگر خواندنش خطاست
+
+
+class SmsProviderSettings(BaseModel):
+    """یک سرویس‌دهندهٔ پیامک. آداپتر آن (`integrations.infra.sms`) عمومی است و شکل درخواست و پاسخ را از این‌جا می‌خواند.
+
+    در نشانی، سرآیند و بدنه این نام‌ها پر می‌شوند: `{to}`، `{key}` (کلید یکتای پیام)، `{sender}`، `{credential}`؛ در پیام
+    الگودار `{pattern}` و `{param.<نام>}`، و در پیام متنی `{text}`. برگی از بدنه که تمامش `{params}` است شیء متغیرها و
+    `{params:name:value}` فهرست `[{"name": …, "value": …}]` می‌شود.
+    """
+
+    model_config = _MODEL_CONFIG
+
+    credential: SecretRef
+    sender: str = Field(default="", max_length=32)  # شمارهٔ خط
+    headers: dict[str, str] = Field(default_factory=dict)
+    encoding: Literal["json", "form"] = "json"
+    pattern_url: str
+    pattern_body: dict[str, JsonValue]
+    patterns: dict[str, str]  # نام الگو در برنامه ← کد همان الگو نزد سرویس‌دهنده
+    text_url: str
+    text_body: dict[str, JsonValue]
+    accepted_path: str | None = None  # جای نتیجه در پاسخ 2xx، مثل `return.status`؛ None: خود 2xx یعنی پذیرفته
+    accepted_values: tuple[str, ...] = ()
+    message_id_path: str | None = None
+    lookup_url: str | None = None  # GET؛ «پیام با این کلید را گرفته‌ای؟». بی آن، پیام بی‌پاسخ دوباره فرستاده نمی‌شود
+    lookup_path: str | None = None  # جایی از پاسخ که فقط برای پیام موجود پر است
+    timeout_s: int = Field(default=4, ge=1, le=8)
+    single_part_chars: int = Field(default=70, ge=1, le=160)
+    multi_part_chars: int = Field(default=67, ge=1, le=153)
+
+
+class SmsSettings(BaseModel):
+    """سرویس‌دهنده‌ها و ترتیب جایگزینی. نصب واقعی بی سرویس‌دهنده بالا نمی‌آید (آداپتر آن را می‌سنجد)."""
+
+    model_config = _MODEL_CONFIG
+
+    providers: dict[str, SmsProviderSettings] = Field(default_factory=dict)
+    order: tuple[str, ...] = ()  # نفر دوم فقط وقتی می‌فرستد که معلوم باشد اولی نفرستاده است
+
+    @model_validator(mode="after")
+    def _order_names_providers(self) -> Self:
+        if sorted(self.order) != sorted(self.providers):
+            raise ValueError("sms.order must name every provider of sms.providers exactly once")
+        return self
+
+
+class EmailSettings(BaseModel):
+    model_config = _MODEL_CONFIG
+
+    kind: Literal["none", "fake"] = "none"  # آداپتر SMTP با حساب واقعی می‌آید؛ `fake` فقط در dev و test
+
+
 class PublicSettings(BaseModel):
     model_config = _MODEL_CONFIG
 
@@ -121,8 +184,11 @@ class Settings(BaseSettings):
     platform_db: DbSettings | None = None
     valkey_url: SecretRef | None = None  # None = حالت بدون Valkey
     object_store: ObjectStoreSettings = ObjectStoreSettings()
+    signing: SigningSettings = SigningSettings()
     kms: KmsSettings = KmsSettings()
     public: PublicSettings = PublicSettings()
+    sms: SmsSettings = SmsSettings()
+    email: EmailSettings = EmailSettings()
     http: HttpSettings = HttpSettings()
     egress_allowlist: frozenset[str] = frozenset()
     control_plane_url: AnyHttpUrl | None = None
@@ -237,13 +303,14 @@ class Settings(BaseSettings):
         return self.resolve_dsn(db.url_primary)
 
 
-def _walk_refs(model: BaseModel, prefix: str) -> Iterator[tuple[str, SecretRef]]:
-    for name in type(model).model_fields:
-        value = getattr(model, name)
+def _walk_refs(model: BaseModel | Mapping[str, object], prefix: str) -> Iterator[tuple[str, SecretRef]]:
+    names = model if isinstance(model, Mapping) else type(model).model_fields
+    for name in names:
+        value = model[name] if isinstance(model, Mapping) else getattr(model, name)
         where = f"{prefix}{name}"
         if isinstance(value, SecretRef):
             yield where, value
-        elif isinstance(value, BaseModel):
+        elif isinstance(value, BaseModel | dict):
             yield from _walk_refs(value, where + ".")
 
 

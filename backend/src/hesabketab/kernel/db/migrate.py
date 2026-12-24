@@ -4,8 +4,9 @@
 - صفحهٔ کنترل: بخش `[control]`، پوشهٔ `backend/platform_migrations`، جدول نسخه `platform.alembic_version`.
 
 هر دو فقط رو به جلو هستند: downgrade وجود ندارد و راه برگشت بازیابی پشتیبانِ پیش از ارتقاست (D-14). `hk migrate`
-همیشه اتصال مستقیم (نه PgBouncer) می‌گیرد و پس از ارتقای صفحهٔ داده نقش‌های سیستمی مستأجران را با قالب‌ها یکی و
-`core.deployment_info` را به‌روز می‌کند (۰۱ §۵-۱۴-۱، 07:CR-CMP-10؛ کار `rules.golden.rerun` با صف کار در برش S07 می‌آید).
+همیشه اتصال مستقیم (نه PgBouncer) می‌گیرد و پس از ارتقای صفحهٔ داده `core.deployment_info` را به‌روز می‌کند (۰۱ §۵-۱۴-۱).
+پس از آن خود فرمان `hk migrate` نقش‌های سیستمی مستأجران را با قالب‌ها یکی می‌کند (`cli/roles.py`) و آزمون طلایی بسته‌های
+قواعد را دوباره اجرا می‌کند (07:CR-CMP-10؛ `cli/rules.py`).
 
 روی پایگاه نصب‌شده هیچ دستوری بیش از ۳ ثانیه منتظر قفل نمی‌ماند، تا صف پشت آن سرویس را نخواباند؛ ارتقا پس از رها کردن همهٔ
 قفل‌ها تا ۵ بار با فاصلهٔ فزاینده از همان revision دوباره اجرا می‌شود. دستورهای فاز `data` تا ۱۵ دقیقه فرصت دارند.
@@ -238,7 +239,6 @@ def run_env(plane: Plane) -> None:
             _limit_statements(conn, None)
             conn.commit()
             if plane is Plane.DATA and deployment is not None:
-                _sync_system_roles(conn)
                 _record_deployment(conn, deployment, cell_id, current_revision(conn, plane))
                 conn.commit()
             if installed is None:
@@ -256,12 +256,6 @@ def _guard_database(conn: Connection, plane: Plane) -> None:
     conn.commit()
     if foreign:
         raise WrongDatabaseError(f"{plane}-plane migrations refused: database already has schema(s) {foreign}")
-
-
-def _sync_system_roles(conn: Connection) -> None:
-    """مجوز تازه یا برداشته‌شدهٔ قالب‌ها به نقش‌های سیستمی مستأجران موجود می‌رسد (اجرای دوباره بی‌اثر است)."""
-    changed = conn.execute(text("SELECT core.sync_system_roles()")).scalar_one()
-    log.info("system roles synced with templates: %d permission row(s) changed", changed)
 
 
 def _record_deployment(conn: Connection, deployment: str, cell_id: str | None, head: str | None) -> None:

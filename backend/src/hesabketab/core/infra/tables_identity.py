@@ -29,11 +29,7 @@ __all__ = [
     "MEMBERSHIP",
     "MEMBER_PIN",
     "OTP_CHALLENGE",
-    "PERMISSION",
     "RECOVERY_CODE",
-    "ROLE",
-    "ROLE_ASSIGNMENT",
-    "ROLE_PERMISSION",
     "USER_CREDENTIAL",
     "USER_SESSION",
 ]
@@ -247,48 +243,6 @@ API_KEY = table(
     column("last_used_at", _TIME),
     column("revoked_at", _TIME),
     column("revoked_by", Uuid),
-    schema="core",
-)
-
-ROLE = table(
-    "role",
-    column("tenant_id", Uuid),
-    column("id", Uuid),
-    column("code", Text),
-    column("name", Text),
-    column("grants_all", Boolean),
-    column("is_active", Boolean),
-    schema="core",
-)
-
-ROLE_ASSIGNMENT = table(
-    "role_assignment",
-    column("tenant_id", Uuid),
-    column("id", Uuid),
-    column("membership_id", Uuid),
-    column("role_id", Uuid),
-    column("valid_from", _TIME),
-    column("valid_to", _TIME),
-    column("granted_by", Uuid),
-    column("revoked_at", _TIME),
-    column("revoked_by", Uuid),
-    schema="core",
-)
-
-ROLE_PERMISSION = table(
-    "role_permission",
-    column("tenant_id", Uuid),
-    column("role_id", Uuid),
-    column("permission_code", Text),
-    schema="core",
-)
-
-PERMISSION = table(
-    "permission",
-    column("code", Text),
-    column("risk", Text),
-    column("allow_service_account", Boolean),
-    column("deprecated_at", _TIME),
     schema="core",
 )
 

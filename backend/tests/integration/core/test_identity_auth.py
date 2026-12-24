@@ -471,10 +471,10 @@ async def test_an_account_without_any_second_factor_only_reaches_its_own_setting
     tenant_a: SeedTenant,
     fake_sms: FakeSms,
     keys: LocalKeyManager,
-    allow_permissions: Callable[..., object],
+    members_can: Callable[..., object],
 ) -> None:
     """مالکی که فقط نام کاربری و رمز دارد وارد می‌شود تا رمزساز ثبت کند، ولی کسب‌وکار تا آن وقت بسته است."""
-    allow_permissions({"core.member.read"})
+    members_can({"core.member.read"})
     owner = person(db, tenant_a, owner=True)
     name = f"owner-{uuid4().hex[:8]}"
     execute(db, "DELETE FROM core.user_login_identifier WHERE user_id = %s", owner.user_id)

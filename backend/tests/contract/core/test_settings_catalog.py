@@ -27,8 +27,8 @@ LEGAL_WORDS = frozenset(
         "salary", "seniority", "severance", "stamp", "statutory", "surcharge", "vat", "wage", "withholding",
     }
 )  # fmt: skip
-# کلیدهای هسته که برش دیگری اعلام می‌کند (هویت، پیوست، اعلان)
-OTHER_AREAS = re.compile(r"core\.(security|attachment|notification)\.")
+# کلیدهای هسته که برش دیگری اعلام می‌کند
+OTHER_AREAS = re.compile(r"core\.(security|attachment)\.")
 
 
 def definitions(db: Database) -> dict[str, SettingDefinition]:

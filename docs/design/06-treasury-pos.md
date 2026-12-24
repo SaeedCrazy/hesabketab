@@ -745,7 +745,7 @@ erDiagram
 - **`ledger.dimension_type_catalog`:** `payment_gateway` در جایگاه ۱.
 - **`ledger.subledger_source`:** چهار نوع زیردفتر چک و زیردفتر `party` (`treasury.subledger_party`؛ RV-IT2-04).
 - **`core.permission`:** ۵۱ مجوز (۳۱ `treasury.*` و ۲۰ `pos.*`). شامل `pos.session.open` که بخش ۰۲ برای ورود PIN ارجاع داده است، `treasury.write_off.post` (critical) و `treasury.reminder.send` (C-AS-09).
-- **`core.role_template_permission`:** برای accountant، cashier، sales_clerk و auditor.
+- **`core.role_template_permission`:** برای accountant، cashier، sales_clerk و auditor، و همهٔ ۵۱ مجوز برای admin: کسی بیش از آنچه دارد نقش نمی‌دهد، پس مدیر بی آن‌ها نمی‌توانست صندوق‌دار یا حسابدار بیفزاید (ADR 0016 §۵).
 - **`core.setting_def`:** ۲۱ تنظیم (§۵-۲۸). تنظیم قدیمی `pos.cash_rounding_increment` حذف شد؛ گام گرد کردن `sales.cash_rounding.increment` بخش ۰۵ است (CR-C19).
 - **`core.notification_category`:** ۵ دسته.
 - **`core.event_subscriber` و `core.event_subscription`:** §۵-۲۵.

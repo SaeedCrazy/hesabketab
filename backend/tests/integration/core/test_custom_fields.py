@@ -13,14 +13,14 @@ import psycopg
 import pytest
 from sqlalchemy import Uuid, column, select, table
 from sqlalchemy.dialects.postgresql import JSONB
+from tests.support.authz import StandingRole
 from tests.support.custom_fields import PARTY, add_field, add_party, field_def, scoped
 from tests.support.database import Database
 from tests.support.http import EdgeUnderTest, serving
 from tests.support.problems import raises_problem
 from tests.support.runtime import rows
-from tests.support.scopes import allow_scopes
 from tests.support.settings import replacing
-from tests.support.tenants import SeedTenant, ctx_for
+from tests.support.tenants import Member, SeedTenant, ctx_for, just_now
 
 from hesabketab.core.api.custom_fields import CustomFieldFilter, CustomFieldService
 from hesabketab.kernel.context import TxMode
@@ -46,9 +46,9 @@ async def edge(app_settings: Settings) -> AsyncIterator[EdgeUnderTest]:
 
 
 @pytest.fixture
-async def api(edge: EdgeUnderTest, tenant_a: SeedTenant, allow_permissions: Allow) -> httpx.AsyncClient:
-    allow_permissions(MANAGER)
-    return await edge.client(tenant_a.owner)
+async def api(edge: EdgeUnderTest, tenant_a: SeedTenant, members_can: Allow, worker: Member) -> httpx.AsyncClient:
+    members_can(MANAGER)
+    return await edge.client(worker)
 
 
 def problem(response: httpx.Response) -> tuple[int, list[tuple[str, str]]]:
@@ -192,7 +192,12 @@ async def test_the_code_of_a_field_is_used_once_per_record_type(api: httpx.Async
 
 
 async def test_permission_and_tenant_of_every_route(
-    edge: EdgeUnderTest, api: httpx.AsyncClient, tenant_b: SeedTenant, tenant_a: SeedTenant, allow_permissions: Allow
+    edge: EdgeUnderTest,
+    api: httpx.AsyncClient,
+    tenant_b: SeedTenant,
+    tenant_a: SeedTenant,
+    members_can: Allow,
+    worker: Member,
 ) -> None:
     field = await created(api)
     path, change, version = f"{FIELDS}/{field['id']}", {"position": 2}, replacing(1)
@@ -203,8 +208,8 @@ async def test_permission_and_tenant_of_every_route(
     assert (await foreigner.get(f"{FIELDS}/schema", params={"entity_type": PARTY})).json()["json_schema"][
         "properties"
     ] == {}
-    allow_permissions({"core.setting.read"})
-    nobody = await edge.client(tenant_a.owner)
+    members_can({"core.setting.read"})
+    nobody = await edge.client(worker)
     denied = [
         await nobody.get(FIELDS),
         await nobody.post(FIELDS, json=body()),
@@ -213,8 +218,8 @@ async def test_permission_and_tenant_of_every_route(
         await nobody.get(f"{FIELDS}/schema", params={"entity_type": PARTY}),
     ]
     assert {problem(r)[0] for r in denied} == {403}
-    allow_permissions({"core.custom_field.read"})
-    clerk = await edge.client(tenant_a.owner)
+    members_can({"core.custom_field.read"})
+    clerk = await edge.client(worker)
     assert (await clerk.get(f"{FIELDS}/schema", params={"entity_type": PARTY})).status_code == 200
     assert (await clerk.get(path)).status_code == 403
 
@@ -223,7 +228,7 @@ async def test_permission_and_tenant_of_every_route(
 
 
 async def test_the_schema_shows_only_what_this_user_may_see(
-    api: httpx.AsyncClient, edge: EdgeUnderTest, tenant_a: SeedTenant, allow_permissions: Allow
+    api: httpx.AsyncClient, edge: EdgeUnderTest, tenant_a: SeedTenant, members_can: Allow, worker: Member
 ) -> None:
     await created(
         api,
@@ -246,8 +251,8 @@ async def test_the_schema_shows_only_what_this_user_may_see(
         "type": "integer", "maximum": 5, "title": "", "x-hk-type": "int", "x-hk-label-en": None, "readOnly": True,
     }  # fmt: skip
     assert schema["properties"]["weight"]["x-hk-minimum"] == "0.5"
-    allow_permissions(MANAGER | {"core.audit.read"})
-    auditor = await edge.client(tenant_a.owner)
+    members_can(MANAGER | {"core.audit.read"})
+    auditor = await edge.client(worker)
     seen = (await auditor.get(f"{FIELDS}/schema", params={"entity_type": PARTY})).json()["json_schema"]["properties"]
     assert set(seen) == {"colour", "grade", "weight", "margin"}
     assert "readOnly" not in seen["grade"]
@@ -256,7 +261,7 @@ async def test_the_schema_shows_only_what_this_user_may_see(
 
 @pytest.mark.inv("INV-CF-01")
 async def test_a_hidden_value_survives_an_edit_and_cannot_be_guessed(
-    db_router: DbRouter, tenant_a: SeedTenant, allow_permissions: Allow
+    db_router: DbRouter, members_can: Allow, worker: Member
 ) -> None:
     defs = [
         field_def("size", "text"),
@@ -265,8 +270,8 @@ async def test_a_hidden_value_survives_an_edit_and_cannot_be_guessed(
         field_def("kind", "enum", is_required=True, default_value="a"),
     ]
     stored = {"size": "M", "margin": "12.5", "grade": 3, "kind": "b"}
-    allow_permissions({"core.custom_field.read"})
-    async with unit_of_work(ctx_for(tenant_a.owner), TxMode.WRITE) as uow:
+    members_can({"core.custom_field.read"})
+    async with unit_of_work(ctx_for(worker), TxMode.WRITE) as uow:
 
         async def merge(incoming: dict[str, Any], current: dict[str, Any] | None = stored) -> dict[str, Any]:
             return await SERVICE.merge(uow, defs, incoming, current=current)
@@ -292,9 +297,45 @@ async def test_a_hidden_value_survives_an_edit_and_cannot_be_guessed(
         }
 
 
+@pytest.mark.inv("INV-AUTHZ-07")
+async def test_inv_authz_07_a_custom_field_needs_all_that_its_permission_needs(
+    db: Database, db_router: DbRouter, tenant_a: SeedTenant, members_can: Allow, worker: Member
+) -> None:
+    """حقوق در یک فیلد سفارشی همان حقوق است: دیدن و نوشتنش عامل دوم تازه می‌خواهد و رد شدنش در ممیزی می‌ماند."""
+    salary = "payroll.salary.read"
+    company = ScopeRef(company_id=tenant_a.company_id)
+    defs = [field_def("size", "text"), field_def("pay", "decimal", read_permission=salary, write_permission=salary)]
+    stored = {"size": "M", "pay": "900"}
+    members_can({"core.custom_field.read"})
+    for scope in (None, company):
+        for change, mfa_at, code in (
+            ({"pay": "1"}, None, ErrorCode.AUTH_MFA_STEP_UP_REQUIRED),
+            ({"pay": "900"}, None, ErrorCode.AUTH_MFA_STEP_UP_REQUIRED),
+            ({"pay": "1"}, just_now(), None),
+            ({"size": "L"}, None, None),
+        ):
+            try:
+                async with unit_of_work(ctx_for(tenant_a.owner, mfa_at=mfa_at), TxMode.WRITE) as uow:
+                    await SERVICE.merge(uow, defs, change, current=stored, scope=scope)
+                got = None
+            except ProblemError as exc:
+                got = exc.code
+            assert got is code, (scope, change, mfa_at)
+        async with unit_of_work(ctx_for(tenant_a.owner, mfa_at=None), TxMode.READ) as uow:
+            assert await SERVICE.visible(uow, defs, stored, scope=scope) == {"size": "M"}
+        async with unit_of_work(ctx_for(tenant_a.owner), TxMode.READ) as uow:
+            assert await SERVICE.visible(uow, defs, stored, scope=scope) == stored
+        with raises_problem(ErrorCode.FIELD_WRITE_DENIED) as caught:
+            async with unit_of_work(ctx_for(worker), TxMode.WRITE) as uow:
+                await SERVICE.merge(uow, defs, {"pay": "1"}, current=stored, scope=scope)
+        assert caught.value.params == {"field": "pay"}
+    refused = "SELECT action FROM core.audit_log WHERE tenant_id = %s AND outcome = 'denied'"
+    assert [row["action"] for row in rows(db, refused, tenant_a.id)] == [salary, salary]
+
+
 @pytest.mark.inv("INV-CF-01")
 async def test_a_read_only_value_of_another_type_is_a_change(
-    db_router: DbRouter, tenant_a: SeedTenant, allow_permissions: Allow
+    db_router: DbRouter, members_can: Allow, worker: Member
 ) -> None:
     """در پایتون 1 == True است؛ فیلد فقط‌خواندنی نباید با آن از نوع خودش بیرون برود."""
     locked = "core.audit.read"
@@ -304,8 +345,8 @@ async def test_a_read_only_value_of_another_type_is_a_change(
         field_def("tags", "multi_enum", write_permission=locked),
     ]
     stored = {"grade": 1, "vip": True, "tags": ["a"]}
-    allow_permissions({"core.custom_field.read"})
-    async with unit_of_work(ctx_for(tenant_a.owner), TxMode.WRITE) as uow:
+    members_can({"core.custom_field.read"})
+    async with unit_of_work(ctx_for(worker), TxMode.WRITE) as uow:
         assert await SERVICE.merge(uow, defs, dict(stored), current=stored) == stored
         for change in ({"grade": True}, {"grade": 1.0}, {"vip": 1}, {"tags": "a"}, {"tags": ["a", "b"]}):
             with raises_problem(ErrorCode.FIELD_WRITE_DENIED):
@@ -314,7 +355,7 @@ async def test_a_read_only_value_of_another_type_is_a_change(
 
 @pytest.mark.inv("INV-CF-01")
 async def test_a_field_opens_only_by_someone_who_may_see_it(
-    api: httpx.AsyncClient, edge: EdgeUnderTest, tenant_a: SeedTenant, allow_permissions: Allow
+    api: httpx.AsyncClient, edge: EdgeUnderTest, tenant_a: SeedTenant, members_can: Allow, worker: Member
 ) -> None:
     """مدیر فیلدها که حقوق را نمی‌بیند نمی‌تواند مجوز خواندنش را بردارد و خودش آن را ببیند."""
     wanted = {"read_permission": "core.audit.read", "write_permission": "core.audit.verify"}
@@ -326,22 +367,22 @@ async def test_a_field_opens_only_by_someone_who_may_see_it(
             assert problem(refused) == (403, [("", "core.auth.forbidden")]), (name, value)
     same = await api.patch(path, json=wanted | {"position": 5}, headers=replacing(1))
     assert (same.status_code, same.json()["row_version"]) == (200, 2)  # همان مجوزها، تغییر نیست
-    allow_permissions(MANAGER | set(wanted.values()))
-    auditor = await edge.client(tenant_a.owner)
+    members_can(MANAGER | set(wanted.values()))
+    auditor = await edge.client(worker)
     opened = await auditor.patch(path, json=dict.fromkeys(wanted), headers=replacing(2))
     assert opened.status_code == 200, opened.text
     assert (opened.json()["read_permission"], opened.json()["write_permission"]) == (None, None)
     # محدودتر کردن فیلد آزاد مجوز دیگری نمی‌خواهد
-    allow_permissions(MANAGER)
-    closed = await (await edge.client(tenant_a.owner)).patch(path, json=wanted, headers=replacing(3))
+    members_can(MANAGER)
+    closed = await (await edge.client(worker)).patch(path, json=wanted, headers=replacing(3))
     assert closed.status_code == 200, closed.text
 
 
 async def test_an_old_value_outside_a_new_range_is_named_only_when_the_record_changes(
-    db_router: DbRouter, tenant_a: SeedTenant, allow_permissions: Allow
+    db_router: DbRouter, tenant_a: SeedTenant, members_can: Allow
 ) -> None:
     defs = [field_def("size", "text"), field_def("grade", "int", max_value=Decimal(5))]
-    allow_permissions({"core.custom_field.read"})
+    members_can({"core.custom_field.read"})
     async with unit_of_work(ctx_for(tenant_a.owner), TxMode.WRITE) as uow:
         stored = {"size": "M", "grade": 9}
         assert await SERVICE.merge(uow, defs, {"size": "M"}, current=stored) == stored
@@ -464,20 +505,22 @@ async def test_a_filter_of_another_record_type_is_a_bug(uow: UnitOfWork) -> None
 
 @pytest.mark.inv("INV-CF-01")
 async def test_a_hidden_field_cannot_be_searched(
-    uow: UnitOfWork, tenant_a: SeedTenant, allow_permissions: Allow, monkeypatch: pytest.MonkeyPatch
+    db_router: DbRouter, tenant_a: SeedTenant, members_can: StandingRole, worker: Member
 ) -> None:
     """فهرستی که با «حقوق ≥ ۵۰» کوتاه می‌شود خود مقدار را با چند پرسش لو می‌دهد؛ «خالی است» هم همین‌طور."""
     hidden = field_def("salary", "int", is_indexed=True, read_permission="core.audit.read")
-    allow_permissions(MANAGER)
-    for op, value in ((Op.GTE, 50), (Op.EQ, 50), (Op.ISNULL, True), (Op.ISNULL, False)):
-        with raises_problem(ErrorCode.AUTH_FORBIDDEN):
-            await _search(uow, hidden, op, value)
-    allow_scopes(allow_permissions, monkeypatch, {"core.audit.read": tenant_a.company_id})
+    members_can(MANAGER)
+    async with unit_of_work(ctx_for(worker), TxMode.READ) as uow:
+        for op, value in ((Op.GTE, 50), (Op.EQ, 50), (Op.ISNULL, True), (Op.ISNULL, False)):
+            with raises_problem(ErrorCode.AUTH_FORBIDDEN):
+                await _search(uow, hidden, op, value)
+    members_can.within({"core.audit.read": tenant_a.company_id})
     asked = CustomFieldFilter(hidden, Op.GTE, 50, _PARTY.c.id, _PARTY.c.custom)
-    await SERVICE.filter_clause(uow, PARTY, asked)  # طرف حساب مال همهٔ کسب‌وکار است
-    await SERVICE.filter_clause(uow, PARTY, asked, scope=ScopeRef(company_id=tenant_a.company_id))
-    with raises_problem(ErrorCode.AUTH_FORBIDDEN):
-        await SERVICE.filter_clause(uow, PARTY, asked, scope=ScopeRef(company_id=uuid4()))
+    async with unit_of_work(ctx_for(worker), TxMode.READ) as uow:
+        await SERVICE.filter_clause(uow, PARTY, asked)  # طرف حساب مال همهٔ کسب‌وکار است
+        await SERVICE.filter_clause(uow, PARTY, asked, scope=ScopeRef(company_id=tenant_a.company_id))
+        with raises_problem(ErrorCode.AUTH_FORBIDDEN):
+            await SERVICE.filter_clause(uow, PARTY, asked, scope=ScopeRef(company_id=uuid4()))
 
 
 async def test_turning_the_index_on_makes_old_rows_searchable(

@@ -468,7 +468,7 @@ class ApiKeyService:    async def create(self, uow, cmd: ApiKeyCreate) -> ApiKey
 class SmsSender(Protocol): async def send_pattern(self, to: str, pattern: str, params: Mapping[str, str], idem_key: str) -> SmsResult; async def send_text(...)
 def require_recent_mfa(ctx: RequestContext, max_age: timedelta = timedelta(minutes=15)) -> None: ...
 async def require_live_actor(uow, *, beside=None) -> None: ...     # locks the membership of the actor until COMMIT: for every command that gives access
-async def guard_critical(uow, *, beside=None) -> UUID: ...         # require_live_actor + require_recent_mfa; S06 uses it for roles
+# guard_critical moved into core/api/authz.py as critical_actor (S06): recent second factor + live actor + the permission read again
 device_terminals: Port[DeviceTerminals]                            # core/api/identity_terminal.py; the pos module binds it in Phase 4
 ```
 
@@ -553,15 +553,31 @@ changed, one audit row and the event `core.authz.changed`, in the same transacti
 **Publishes**
 
 ```python
-class AuthzService(Authorizer): async def effective(self, uow) -> EffectivePermissions; require; require_all; scope_filter; def mask(self, perms, resource, data) -> dict
+# Built. core/api/authz.py, authz_roles.py, authz_sod.py, approvals.py, approvals_policies.py; reasons in ADR 0016.
+class AuthzService(Authorizer): effective(uow, *, fresh=False) -> EffectivePermissions; holds; require; require_all; scope_filter; mask(perms, resource, data) -> dict;
+                                require_fields(uow, resource, fields); forget(uow)      # permissions are read once per unit of work; forget drops them
 class ScopedQuery: def __init__(self, permission: str, columns: ScopeColumns); async def apply(self, uow, stmt: Select) -> Select
-class RoleService: create, update, set_permissions, assign, unassign, effective_for_member, sod_conflicts
-class SodService: async def check_actor(self, uow, rule_code: str, *, actor: UUID, previous_actor: UUID | None) -> None
-class ApprovalService: requirement(uow, subject: ApprovalSubject) -> ApprovalPolicyRef | None; request; decide; cancel; require_approved(uow, subject_type, subject_id)
-class ApprovalHandler(Protocol): subject_type: str; async def on_decided(self, uow, request: ApprovalRequestOut) -> None      # ledger registers 'ledger.journal' in S10
+async def critical_actor(uow, permission: str, scope: ScopeRef | None = None) -> UUID   # critical work: recent second factor, live actor, permission read again.
+                                # Call it after the lock on the row of the work, so that a role taken away while the request waited does not count
+async def begin_access_change(uow, permission: str | None, *, beside=None) -> UUID      # the same for work that gives or takes access; also takes the tenant lock
+class RoleService: create, update, set_permissions, delete, assign, unassign, effective_for_member, sod_conflicts, check_new_member
+class SodService: async def check_actor(self, uow, rule_code: str, *, actor: UUID, previous_actor: UUID | None, company_id: UUID | None) -> None
+def content_fingerprint(content: Mapping[str, Any]) -> str      # sha256 of the canonical JSON of everything an approver reads
+class ApprovalSubject(Dto): subject_type, subject_id, subject_ref, company_id, fingerprint, amount_base, currency, created_by
+class ApprovalService: requirement(uow, subject) -> ApprovalPolicyRef | None; request(uow, subject) -> UUID; require_approved(uow, subject) -> UUID;
+                       withdraw(uow, subject_type, subject_id, reason); approvers; decide; cancel; expire_overdue
+class ApprovalHandler(Protocol): async def on_decided(self, uow, request: ApprovalRequestOut) -> None      # port approval_handler, key = subject_type; same transaction as the decision
+async def ensure_approval_schedules(uow) -> None                # core/jobs/approvals.py; S08 calls it for every new tenant
+def sync_system_roles(engine, tenant: UUID | None = None) -> int                         # core/api/authz_roles.py; hk migrate and hk tenant sync-roles run it
 ```
 
-**Endpoints**: `/core/permissions`, `/core/roles*`, `/core/members/{id}/{effective-permissions,role-assignments}`, `/core/role-assignments/{id}`, `/core/sod-rules`, `/core/sod-conflicts`, `/core/approval-policies`, `/core/approval-requests*`.
+A module calls `require_approved` with the subject built from the document as it is now, never from the request: the fingerprint, amount and company are compared with the approved request, and a change of the document makes the approval void.
+A policy for a subject type without a handler is refused with 422, so nobody waits for an approval that no module reads.
+`ModuleSpec.provides` takes one implementation per port and module. A module with several approvable document types binds one handler that dispatches on `request.subject_type`.
+The database triggers of SQL 30 and 40 check only that an approved request exists. That it covers the current content is checked by the service (`require_approved`), so every write path of those modules must call it (Phases 3 and 4).
+
+**Endpoints**: `/core/permissions`, `/core/roles*`, `/core/members/{id}/{effective-permissions,role-assignments}`, `/core/role-assignments/{id}`, `/core/sod-rules*`, `/core/sod-conflicts`, `/core/approval-policies*`, `/core/approval-requests*`.
+`GET /core/permissions` answers `{data}` and `GET /core/sod-conflicts` answers `{data, truncated}`: both are whole answers, not pages.
 
 **Database**: tables `role, role_permission, role_assignment, role_assignment_scope, field_guard, sod_rule, approval_policy, approval_policy_step, approval_request, approval_decision`; functions `approval_assert_approved, sync_system_roles`.
 
@@ -585,14 +601,21 @@ Two independent halves; commit them separately.
 **Publishes**
 
 ```python
-class RulesService:   async def evaluator(self, uow) -> RuleEvaluator; snapshot; overrides; create_override; revoke_override
-class RuleEvaluator(Protocol): async def value(self, key: str, on: date, *, qualifier="", scope=RuleScope()) -> RuleValue; values; money; table
-class RulePackageInstaller: verify; install; run_golden; activate; withdraw; fan_out      # hk_migrator only
-class GoldenCalculator(Protocol): code: str; def run(self, values: RuleTable, as_of: date, input: dict) -> dict       # registered by modules
-class NotificationService: async def notify(self, uow, *, category, template_code, params, recipients, resource=None, dedupe_key=None, channels=None) -> list[UUID]; inbox; mark_read
-class AttachmentService: upload; link; lock_links; open; delete;  class MalwareScanner(Protocol)
-class WebhookService: create_endpoint; rotate_secret; replay
+# Built. Reasons in ADR 0015.
+class RulesService:   async def evaluator(self, uow) -> RuleEvaluator; snapshot; overrides; create_override; approve_override; revoke_override
+class RuleEvaluator(Protocol): async def value(self, key: str, on: date, *, qualifier="", scope=RuleScope()) -> RuleValue; statutory; values; money; rows; preload(keys, from, to); def table(scope) -> RuleTable
+class RulePackageInstaller: verify; install; run_golden; activate; apply (all four); withdraw; withdraw_code; fan_out; announce(engine, *, batch)      # hk_migrator only
+class GoldenCalculator(Protocol): code: str; def run(self, values: RuleTable, as_of: date, input: dict) -> dict       # port golden_calculators; core of S12: ledger.eledger_format
+class NotificationService: async def notify(self, uow, *, category, template_code, params, recipients, resource=None, dedupe_key=None, channels=None, company_id=None, branch_id=None,
+                                            expires_in=None) -> list[UUID]; notify_owners(uow, **the same without recipients); inbox; mark_read; release_held(uow) -> int
+class AttachmentService: upload; get; open; attach; detach; delete;  require_linkable(uow, id, *, pointer); link; lock_links(uow, owner); release_links(uow, owner); of_owners
+def register_attachment_owner(owner_type: str, owner: AttachmentOwner) -> None                 # every module with attachments names who may read and edit its documents
+class MalwareScanner(Protocol)
+class WebhookService: create_endpoint; update; remove; rotate_secret; test; replay             # DomainEvent.SUBSCRIBABLE = False hides an event from webhooks
+async def ensure_notification_schedules(uow) -> None; async def ensure_attachment_schedules(uow) -> None      # S08 calls both for every new tenant
 ```
+
+A new notification template needs a `NotificationTemplateSpec`, a Persian row and, for the in-app channel, an English row in the SQL; `tests/contract/core/test_notification_catalog.py` compares the two sides.
 
 An attachment is streamed: its upload route says `raw_body=<limit>` and reads `request.stream()`; the body is spooled to a temporary file before the transaction starts (ADR 0012 §6).
 A webhook address goes through `EgressPolicy.tenant_supplied(settings, tenant_id)`.
@@ -602,8 +625,8 @@ A webhook address goes through `EgressPolicy.tenant_supplied(settings, tenant_id
 
 `RuleEvaluator.value` is async here (it reads the database); doc 07 shows it as sync. Bulk calculators use `preload(keys, from, to)` and then the sync `table()` view.
 
-**CLI**: `hk rules verify <file>`, `hk rules apply <file>` (verify, install, golden run, activate; name from doc 01), `hk rules withdraw <code>`, `hk rules golden --all`.
-**Endpoints**: `/rules/{packages,params/{key},overrides}` (read, overrides), `/core/notifications*`, `/core/notification-preferences`, `/core/notification-templates/...`, `/core/attachments*`, `/core/attachment-links/{id}`, `/core/webhooks/*`.
+**CLI**: `hk rules verify <file>`, `hk rules apply <file>` (verify, install, golden run, activate; name from doc 01), `hk rules withdraw <code>`, `hk rules golden --all`, `hk rules announce` (finishes a fan-out that was cut off).
+**Endpoints**: `/rules/{packages*,defs,params/{key}*,values,snapshots/{id}}` (read), `/rules/overrides*` (create, and `approve` by a second person, and `revoke`), `/core/notifications*`, `/core/notification-preferences`, `/core/notification-templates/...`, `/core/attachments*`, `/core/attachment-links/{id}`, `/core/webhooks/*`.
 
 **Database**: `rules.version_ge, value_at, effective_value, value_numeric_on, package_fanout, snapshot_*`; tables `param_def, package, param_value, golden_test, golden_run, package_event, param_override, calc_snapshot`; core `notification*, attachment*, webhook*`.
 
@@ -651,8 +674,16 @@ hk hkx export --tenant <slug> --out f.hkx | hk hkx import f.hkx --check | hk hkx
 **Seams of wave 1**: bind `tenant_router` with an implementation on the signed routing snapshot (it replaces `DevTenantRouter`, which exists only in dev and test) and `feature_source` (the features in `/meta/client-config`),
 and repeat INV-ARCH-14 with the real router; add the system task `platform_sync.pull_desired_state`.
 `core.job` has no `progress` column, so the first long job (`.hkx` export) adds it with its SQL test.
-**Seam of S05**: provisioning creates the two audit schedules of every new tenant, by a call of `ensure_audit_schedules(uow)` (`core/api/audit.py`) or by the `on_tenant_provisioned` hook of core; a test proves that a new tenant has both.
+**Seam of S05**: provisioning creates the two audit schedules of every new tenant, by a call of `ensure_audit_schedules(uow)` (`core/jobs/audit.py`) or by the `on_tenant_provisioned` hook of core; a test proves that a new tenant has both.
 Without them no nightly check of the audit chain ever runs (ADR 0013 section 1).
+**Seams of S06 and S07**
+- Provisioning also calls `ensure_approval_schedules`, `ensure_notification_schedules` and `ensure_attachment_schedules` (`core/jobs/{approvals,notifications,attachments}.py`); the test proves every schedule of a new tenant.
+  Without them requests never expire, waiting text messages are not cleaned up and files that were not scanned are never tried again.
+- A desired state with new text message credit calls `NotificationService().release_held(uow)` in the same transaction; otherwise the messages that wait for credit go out only with the next daily cleanup.
+- The support entry tells the owners in the application today (`core.impersonation_start`). Doc 02 §5.7 also wants a text message: S08 adds the SMS template with its provider pattern to SQL 10.
+- The used text message credit is the sum over **all** rows of `core.notification` (`core/infra/notifications.py::credit`), because the granted credit is a running total. Before the retention job may delete notification rows,
+  S08 keeps the parts of the deleted rows in a stored counter and adds it to the sum, with a test that the remaining credit does not grow after a purge.
+- `core.security.manage` is declared with the attachments (`core/_spec/attachments.py`). The slice that builds the security settings page takes it over.
 **Seams of S04**: the installation steps create the master key (`hk keys init-master`) and `HK_HTTP__CURSOR_KEY`; the API refuses to start without them. The first owner has a mobile number and no second factor, so the bootstrap test
 goes on to the enrolment of an authenticator and one business page, not only to the login.
 
@@ -706,6 +737,10 @@ Fake source module `tests/support/fake_module.py` (doc type `fake.invoice`) as t
 
 **Algorithm fixed for all callers**: authorise; `request_hash` = sha256(JCS(request)); `ledger.claim_source` (same hash → replay, other hash → 409); year and period; resolve account, dimension, rate and base per line; optional aggregation; rounding line at most one unit per currency line; pre-checks with
 pointers `/lines/{i}/...`; `NumberingService.allocate(doc_type="ledger.journal")`; insert header, then all lines in one statement; event and audit; checks at COMMIT.
+
+**Seams of S06 and S07**: bind the port `approval_handler` for `ledger.journal`; until then a policy for this type is refused with 422. `submit` calls `ApprovalService.request`, and posting calls `require_approved(uow, subject)` with a
+subject built from the draft as it is stored, with `content_fingerprint` over the header and all lines. A draft that is edited after the request calls `withdraw`. The module names its documents with `register_attachment_owner` and calls
+`lock_links` when a voucher is posted. Every list goes through `ScopedQuery` (the contract test finds a list that does not).
 
 **Endpoints**: `/ledger/journals*` (list, create draft, validate, get, update, delete, submit, review, void, reverse, copy, import).
 A voucher typed by a user is one JSON body: 2 MiB and 50,000 values, about 4,000 lines. `lines` therefore has `max_length=2000`; a longer voucher comes from the file import or from a module in the same process,
@@ -780,6 +815,14 @@ reads everything again after `resync`, and asks every 30 seconds when the stream
 - A handoff between tenants shows the name of the account and waits for a click before it goes on, because a signed-out browser cannot know whose link it opened.
 - A setting is saved with `If-Match`, its first value with `If-None-Match: *`; a value above the platform cap shows source `platform`.
 
+**Seams of S06 and S07** (ADR 0015, 0016)
+- The API gives keys, not texts, for 283 permissions (`perm.<code>`), 20 notification categories (`ntf.<code>`) and 98 legal parameters (`rules.<key>`), and a system role carries its code as `name`. Their Persian and English texts
+  are not in `@hk/i18n` yet: S13 adds the ones its pages show, with a test that compares the catalogue of the database with both languages.
+- 401 `core.auth.mfa_step_up_required` on a critical action asks for the second factor and then sends the same request again with the same idempotency key.
+- The bell reads `/core/notifications` and listens to the topic `notification`; the message says only that something changed. A business member without any role has no bell (the role `member` gives it).
+- The approval inbox shows `/core/approval-requests`; who made the document or the request gets 403 `core.sod.violation` and sees no decision buttons.
+- A file is sent as the raw body of `POST /core/attachments` with its name percent-encoded in `X-HK-File-Name`, not as a form. Delete needs `If-Match`.
+
 **Publishes**: `useCan(permission, scope?)`, `useSession()`, `useCompany()`, `useProblemToast()`, `HkDataTable` with cursor paging, `MoneyInput` and `JalaliDateField` bound to the DTO strings; page pattern for Phase 2.
 
 **Proves**: Phase 1 E2E and accessibility criteria; INV-ARCH-10 (web half), INV-SEC-05 (browser), INV-TXT-01 and Jalali and money vectors in TypeScript; the full route matrix for INV-TEN-03, INV-AUTHZ-04, INV-API-12; closes `hk lint invariants`.
@@ -798,8 +841,8 @@ The roadmap assigns all v1 rows of doc 02 §10 to Phase 1. The exit criteria do 
 |---|---|---|
 | Print templates, designer, letterhead, PDF of statutory books | Phase 3 | first real print models are invoices; Phase 1 gives print view and Excel |
 | Offline PIN and offline device number ranges in a real client | Phase 4 | needs the POS client; the server functions and invariants are done in S04 and S05 |
-| ClamAV container | Phase 11 (image), port and fake in S07 | needs the image pipeline |
-| Real SMTP and real SMS account | when the owner gives accounts | adapter interface and fakes in S07 |
+| ClamAV container | Phase 11 (image), port and fake in S07 | needs the image pipeline. Until then a file stays `scan_failed` and opens only with the setting `core.attachment.allow_unscanned` |
+| Real SMTP and real SMS account, SMS account that belongs to a customer | when the owner gives accounts; the customer's own account needs a table for its sealed key (Phase 8, with the billing of messages) | adapter interface and fakes in S07. Until SMTP exists an invitation by e-mail is refused with 409, and by text message it works |
 | Webhook management pages, data-subject request pages, retention pages, custom-field pages | Phase 6 | the API is complete in Phase 1 |
 | `.hkx` move between cells and export from a replica | Phase 8 | the drain and the round trip are proven in S08 |
 | Support tickets | Phase 8 | needs the owner panel |
@@ -813,6 +856,11 @@ The roadmap assigns all v1 rows of doc 02 §10 to Phase 1. The exit criteria do 
 | Detection of a reused old session token (closes all sessions) | not planned | needs a column for the previous hash that the design does not have; an old token is refused and counted |
 | The Caddyfile: CSP header of the static files, trusted proxy addresses, separate internal listener | before the first staging server | there is no file server in the repository yet. The same policy without `frame-ancestors` is already a `meta` tag of the build and E2E fails on a violation; the exact header is in ADR 0012 §1 |
 | System tasks `ops.backup_freshness` and `ops.cert_expiry` | Phase 11 | they watch the backup and the certificate of the installation package, which do not exist yet |
+| Metric `hk_webhook_deliveries_total` (doc 02 §9) | with the metrics listener above | the state of every delivery is in `core.webhook_delivery` and in its list |
+| Settings page of a webhook endpoint: read it again after 412 | Phase 6 | every failed delivery changes the row, so its `ETag` gets old without an edit by a person |
+| Role sync of an upgrade in groups of tenants | Phase 11, with the upgrade of big installations | `hk migrate` compares the roles of each tenant, about 6 ms each also when nothing changes: 9 s for 1,500 tenants **[measured]** and about one minute for 10,000 |
+| Deliveries of `rules.retro_scan` and `rules.calendar_sync` | Phase 5 | the subscribers belong to tax and payroll; the deliveries wait without losing an attempt |
+| Warning of the platform after a failed golden re-run | Phase 8 | needs the uplink sender; the owners of each tenant are told in the application now |
 | Production root keys (`PRODUCTION_ROOTS`) | key ceremony before Phase 11 (section 5) | the list is empty, so a production build accepts no signed package at all |
 
 ## 3. Traceability
@@ -1106,6 +1154,9 @@ The SQL suite already proves most of these in the database. The slice below adds
   needs the two-person review by its own header. S08 prepares the row (executor `route`, name `core.audit.append`, writes only `core.audit_log`) together with the support route, behind the same switch, for one review.
   The same review decides about the audit export (S05): `POST /core/audit/exports` writes its own audit row, so in a `read_only` or `suspended` tenant it answers 423 today. The owner of such a tenant reads the audit log on the page and
   takes the whole chain with the `.hkx` export, and an operator can run `hk verify audit`; a row for the route name `core.audit.export` would open the file itself.
+- The same review decides about four jobs and one subscriber that a `read_only` or `suspended` tenant does not run today: `core.notification.cleanup`, `core.attachment.scan`,
+  `core.attachment.cleanup`, `core.webhook.deliver` and the subscriber `rules.golden_notice`. They have no row in `core.tenant_write_allowlist`, so they wait and go on when the tenant is active again; nothing is lost. A file uploaded
+  a moment before the suspension stays closed until then.
 - Doc 01 asks the same review for every new or changed `SECURITY DEFINER` function. The plan adds none: `core.sync_system_roles` is a plain function run by `hk_migrator`, which has BYPASSRLS **[verified]**. A slice that believes it needs a definer function stops and asks.
 
 ### 4.3 Questions only the product owner can decide
@@ -1118,6 +1169,8 @@ The SQL suite already proves most of these in the database. The slice below adds
 | ۴ | هر کسب‌وکار نشانی اینترنتی خودش را داشته باشد؟ (مثلاً cafe.example.ir) | بله. کسی که در چند کسب‌وکار کار می‌کند با یک دکمه بین آن‌ها جابه‌جا می‌شود و دوباره رمز نمی‌زند. |
 | ۵ | ورود پشتیبان به حساب مشتری را چه دو نفری بررسی و تأیید می‌کنند؟ | این بخش ساخته می‌شود ولی خاموش می‌ماند تا دو نفر آن را ببینند و تأیید کنند. |
 | ۶ | طراحی قالب چاپ، خروجی PDF دفترها و ورود با رمز کوتاه هنگام قطع اینترنت، به مرحله‌های بعد برود؟ | بله. در این مرحله فقط «چاپ از صفحه» و خروجی اکسل داریم. |
+| ۷ | هر بار که کسی وارد حسابش می‌شود، پیامک هم برایش برود؟ هر پیامک هزینه دارد. | نه. خبرش فقط داخل برنامه می‌آید. |
+| ۸ | «مدیر» هم مثل مالک بتواند حسابدار و صندوق‌دار اضافه کند؟ | بله. ولی دادن نقش «مالک» و اجازه‌های مهم، مثل ورود پشتیبان و خروجی گرفتن از همهٔ اطلاعات، فقط کار مالک است. |
 
 ## 5. Needed from outside, and how the code works without it
 

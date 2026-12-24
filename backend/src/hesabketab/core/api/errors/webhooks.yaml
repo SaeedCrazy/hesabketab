@@ -1,0 +1,58 @@
+# کاتالوگ خطای webhook (R-ERR، ۰۱ §۵-۲۲-۲). فقط‌افزودنی؛ hk lint errors قواعد را می‌سنجد.
+module: core
+errors:
+  - code: core.webhook.delivery_running
+    status: 409
+    category: rule
+    retryable: true
+    title: {fa: "همین حالا در حال ارسال است", en: "Being sent right now"}
+    detail:
+      fa: "این پیام همین حالا در حال ارسال است. چند لحظه بعد نتیجه را ببینید."
+      en: "This message is being sent right now. Look at the result in a moment."
+    since: "2026.12.0"
+  - code: core.webhook.event_type_unknown
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "این رویداد وجود ندارد", en: "Unknown event type"}
+    detail:
+      fa: "رویداد انتخاب‌شده در فهرست رویدادهای برنامه نیست."
+      en: "The chosen event is not in the list of event types."
+    since: "2026.12.0"
+  - code: core.webhook.limit_reached
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "جای نشانی تازه نیست", en: "Too many endpoints"}
+    detail:
+      fa: "هر کسب‌وکار حداکثر {max} نشانی برای ارسال خودکار خبرها دارد. اول یکی را حذف کنید."
+      en: "A business can have at most {max} webhook endpoints. Remove one first."
+    params: {max: integer}
+    since: "2026.12.0"
+  - code: core.webhook.not_active
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "این نشانی خاموش است", en: "Endpoint is not active"}
+    detail:
+      fa: "اول ارسال به این نشانی را روشن کنید، بعد دوباره بفرستید."
+      en: "Turn the webhook endpoint on first, then send again."
+    since: "2026.12.0"
+  - code: core.webhook.private_network_unavailable
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "شبکهٔ داخلی در دسترس نیست", en: "No access to a local network"}
+    detail:
+      fa: "ارسال به شبکهٔ داخلی فقط در نسخهٔ نصب‌شده روی سرور خودتان ممکن است."
+      en: "Sending to a local network is only possible on your own server installation."
+    since: "2026.12.0"
+  - code: core.webhook.url_not_allowed
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "این نشانی پذیرفته نیست", en: "Address is not allowed"}
+    detail:
+      fa: "نشانی باید امن (رمزگذاری‌شده) و روی اینترنت باشد، نه در شبکهٔ داخلی. نام کاربری و رمز در نشانی پذیرفته نیست."
+      en: "The address must start with https and be on the public internet, not on a local network, and hold no user name or password."
+    since: "2026.12.0"

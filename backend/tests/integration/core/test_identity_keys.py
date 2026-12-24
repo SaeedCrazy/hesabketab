@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from tests.support.authz import new_role
 from tests.support.concurrency import race
 from tests.support.database import Database
 from tests.support.identity import (
@@ -58,9 +59,9 @@ async def test_inv_iam_10_a_key_works_until_it_is_revoked(
     tenant_a: SeedTenant,
     tenant_b: SeedTenant,
     fake_sms: FakeSms,
-    allow_permissions: Allow,
+    members_can: Allow,
 ) -> None:
-    allow_permissions({KEYS, READ})
+    members_can({KEYS, READ})
     who = person(db, tenant_a)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         browser = await sign_in(app, tenant_a, who)
@@ -90,9 +91,9 @@ async def test_inv_iam_10_a_key_works_until_it_is_revoked(
 
 
 async def test_inv_iam_10_a_key_lives_at_most_400_days(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
-    allow_permissions({KEYS, READ})
+    members_can({KEYS, READ})
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         browser = await sign_in(app, tenant_a, person(db, tenant_a))
         for expires_at in (ahead(days=400, minutes=1), ahead(days=4000), ahead(seconds=-1)):
@@ -104,9 +105,9 @@ async def test_inv_iam_10_a_key_lives_at_most_400_days(
 
 
 async def test_inv_iam_10_an_expired_key_or_a_suspended_owner_is_refused(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
-    allow_permissions({KEYS, READ})
+    members_can({KEYS, READ})
     who = person(db, tenant_a)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         browser = await sign_in(app, tenant_a, who)
@@ -122,9 +123,9 @@ async def test_inv_iam_10_an_expired_key_or_a_suspended_owner_is_refused(
 
 
 async def test_a_key_works_only_from_its_networks(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
-    allow_permissions({KEYS, READ})
+    members_can({KEYS, READ})
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         browser = await sign_in(app, tenant_a, person(db, tenant_a))
         inside = await make(browser, allowed_cidrs=["10.0.0.0/8", "2001:db8::/32"])
@@ -141,9 +142,9 @@ async def test_a_key_is_not_a_way_to_more_rights(
     tenant_a: SeedTenant,
     tenant_b: SeedTenant,
     fake_sms: FakeSms,
-    allow_permissions: Allow,
+    members_can: Allow,
 ) -> None:
-    allow_permissions({KEYS, READ, "core.member.manage"})
+    members_can({KEYS, READ, "core.member.manage"})
     who, colleague = person(db, tenant_a), person(db, tenant_a)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         browser = await sign_in(app, tenant_a, who)
@@ -176,10 +177,10 @@ async def test_a_key_is_not_a_way_to_more_rights(
 
 
 async def test_a_service_account_works_only_through_its_key(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
-    allow_permissions({KEYS, READ, "core.role.assign"})
-    role = value(db, "SELECT id FROM core.role WHERE tenant_id = %s AND code = 'accountant'", tenant_a.id)
+    members_can({KEYS, READ, "core.role.assign"})
+    role = new_role(db, tenant_a, READ)
     everything = value(db, "SELECT id FROM core.role WHERE tenant_id = %s AND grants_all", tenant_a.id)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         browser = await sign_in(app, tenant_a, person(db, tenant_a))
@@ -196,7 +197,7 @@ async def test_a_service_account_works_only_through_its_key(
         too_much = await browser.post("/core/service-accounts", {"display_name": "x", "role_ids": [str(everything)]})
         assert too_much.json()["code"] == "core.member.role_not_grantable"
         # حذف حساب سرویس کلیدش را هم می‌برد
-        allow_permissions({KEYS, READ, "core.member.manage"})
+        members_can({KEYS, READ, "core.member.manage"})
         gone = await browser.patch(f"/core/members/{membership_id}", {"status": "removed"}, version=1)
         assert gone.status_code == 200, gone.text
         assert (await ask(app, tenant_a, key.json()["api_key"])).status_code == 401
@@ -204,11 +205,13 @@ async def test_a_service_account_works_only_through_its_key(
 
 
 async def test_critical_steps_need_a_fresh_second_factor_and_the_permission(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
-    allow_permissions({KEYS, READ})
+    members_can({KEYS, READ})
     async with signing_in(unlimited(app_settings), fake_sms) as app:
-        browser = await sign_in(app, tenant_a, person(db, tenant_a), strong=False)
+        who = person(db, tenant_a)
+        browser = await sign_in(app, tenant_a, who)
+        app.age_second_factor(db, who)
         paths: list[tuple[str, dict[str, object] | None]] = [
             ("/core/api-keys", {"name": "x", "permissions": [READ], "expires_at": ahead(days=1)}),
             (f"/core/api-keys/{uuid4()}/revoke", None),
@@ -218,7 +221,7 @@ async def test_critical_steps_need_a_fresh_second_factor_and_the_permission(
             for path, body in paths:
                 answered = await browser.post(path, body, headers={"Idempotency-Key": str(uuid4())})
                 assert (answered.status_code, answered.json()["code"]) == (expected, code), path
-            allow_permissions({READ})
+            members_can({READ})
         assert (await browser.get("/core/api-keys")).status_code == 403
 
 
@@ -228,9 +231,9 @@ async def test_a_key_of_another_workspace_does_not_exist(
     tenant_a: SeedTenant,
     tenant_b: SeedTenant,
     fake_sms: FakeSms,
-    allow_permissions: Allow,
+    members_can: Allow,
 ) -> None:
-    allow_permissions({KEYS, READ})
+    members_can({KEYS, READ})
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         here = await sign_in(app, tenant_a, person(db, tenant_a))
         there = await sign_in(app, tenant_b, person(db, tenant_b))
@@ -243,9 +246,9 @@ async def test_a_key_of_another_workspace_does_not_exist(
 
 @pytest.mark.inv("INV-IDEM-03")
 async def test_inv_idem_03_a_repeated_request_does_not_show_the_key_again(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
-    allow_permissions({KEYS, READ})
+    members_can({KEYS, READ})
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         browser = await sign_in(app, tenant_a, person(db, tenant_a))
         body = {"name": "حسابرس", "permissions": [READ], "expires_at": ahead(days=5)}
@@ -267,10 +270,10 @@ async def test_inv_idem_03_a_repeated_request_does_not_show_the_key_again(
 
 
 async def test_a_repeated_request_does_its_work_once(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
     """کلید تکرار در مسیرهایی که اختیاری است: شبکه پاسخ را گم کرده و برنامه همان درخواست را دوباره می‌فرستد."""
-    allow_permissions({KEYS, READ, "core.member.manage", "core.device.manage"})
+    members_can({KEYS, READ, "core.member.manage", "core.device.manage"})
     colleague = person(db, tenant_a)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         browser = await sign_in(app, tenant_a, person(db, tenant_a))
@@ -295,10 +298,10 @@ async def test_a_repeated_request_does_its_work_once(
 
 
 async def test_a_key_reads_no_personal_data_of_its_owner(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
     """کلید را برنامهٔ دیگری نگه می‌دارد؛ شماره و وضعیت عامل‌های ورود صاحبش به کار آن نمی‌آید."""
-    allow_permissions({KEYS, READ})
+    members_can({KEYS, READ})
     who = person(db, tenant_a, "صاحب کلید")
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         secret = (await make(await sign_in(app, tenant_a, who))).json()["api_key"]
@@ -317,12 +320,12 @@ async def test_a_key_in_flight_does_not_outlive_its_author(
     db: Database,
     tenant_a: SeedTenant,
     fake_sms: FakeSms,
-    allow_permissions: Allow,
+    members_can: Allow,
     monkeypatch: pytest.MonkeyPatch,
     change: str,
 ) -> None:
     """کلید در راه است که مدیر دیگری صاحبش را کنار می‌گذارد. حذف باید کلید تازه را هم ببیند و باطل کند."""
-    allow_permissions({KEYS, READ, "core.member.manage"})
+    members_can({KEYS, READ, "core.member.manage"})
     boss, author = person(db, tenant_a, owner=True), person(db, tenant_a)
     writing = asyncio.Event()
 

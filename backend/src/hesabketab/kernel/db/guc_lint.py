@@ -21,6 +21,8 @@ __all__ = ["SQL_SETTERS", "declared_gucs", "python_problems", "sql_problems"]
 SQL_SETTERS: Mapping[str, frozenset[str]] = {
     "hk.tenant_write_scope": frozenset({"core.apply_desired_state"}),
     "app.system_role_sync": frozenset({"core.provision_tenant", "core.sync_system_roles"}),
+    # یک همگام‌سازی همهٔ مستأجران را می‌پیماید و زنجیرهٔ ممیزی هر کدام زمینهٔ خودش را می‌خواهد (ADR 0016)
+    "app.tenant_id": frozenset({"core.role_sync_effects"}),
     "hk.assistant_system": frozenset(
         {"assistant.purge_threads", "assistant.erase_user_content", "assistant.expire_proposals"}
     ),

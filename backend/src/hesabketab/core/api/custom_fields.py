@@ -325,8 +325,7 @@ class CustomFieldService:
             if field.code in incoming:
                 same = _same(normalized_value(field, incoming[field.code]), before.get(field.code))
                 needed = [field.read_permission] if same else [field.read_permission, field.write_permission]
-                if not all([await rights.holds(permission) for permission in needed]):
-                    raise ProblemError(ErrorCode.FIELD_WRITE_DENIED, params={"field": field.code})
+                await rights.require_field(field.code, needed)
                 changed = changed or not same
         return self.validate(defs, before | dict(incoming), pointer=pointer) if changed else before
 
@@ -340,7 +339,7 @@ class CustomFieldService:
     ) -> dict[str, Any]:
         """مقدارهایی که این کاربر می‌بیند؛ فیلد بی‌مجوز از پاسخ حذف می‌شود."""
         rights = _Rights(uow, scope)
-        return {f.code: document[f.code] for f in defs if f.code in document and await rights.holds(f.read_permission)}
+        return {f.code: document[f.code] for f in defs if f.code in document and await rights.sees(f.read_permission)}
 
     # ------------------------------------------------------------ جست‌وجو
 
@@ -398,24 +397,42 @@ class _Rights:
         self._known: dict[str, bool] = {}
 
     async def require(self, permission: str | None) -> None:
-        if not await self.holds(permission):
-            raise ProblemError(ErrorCode.AUTH_FORBIDDEN)
+        """مثل هر کار دیگر: رد مجوز حساس در ممیزی می‌ماند و مجوز بحرانی عامل دوم تازه می‌خواهد."""
+        if permission is None:
+            return
+        if self._scope == ScopeRef():
+            await current_authorizer().scope_filter(self._uow, permission)
+        else:
+            await current_authorizer().require(self._uow, permission, self._scope)
+
+    async def require_field(self, code: str, permissions: Sequence[str | None]) -> None:
+        try:
+            for permission in permissions:
+                await self.require(permission)
+        except ProblemError as exc:
+            if exc.code is not ErrorCode.AUTH_FORBIDDEN:
+                raise
+            raise ProblemError(ErrorCode.FIELD_WRITE_DENIED, params={"field": code}) from exc
 
     async def holds(self, permission: str | None) -> bool:
         if permission is None:
             return True
         if permission not in self._known:
-            self._known[permission] = await self._ask(permission)
+            scope = None if self._scope == ScopeRef() else self._scope
+            self._known[permission] = await current_authorizer().holds(self._uow, permission, scope)
         return self._known[permission]
 
-    async def _ask(self, permission: str) -> bool:
+    async def sees(self, permission: str | None) -> bool:
+        """خود مقدار را می‌بیند. داشتن مجوز بس نیست: دیدن چیزی مثل حقوق عامل دوم تازه هم می‌خواهد."""
+        if not await self.holds(permission):
+            return False
         try:
-            granted = await current_authorizer().scope_filter(self._uow, permission)
+            await self.require(permission)
         except ProblemError as exc:
-            if exc.code is not ErrorCode.AUTH_FORBIDDEN:
+            if exc.code is not ErrorCode.AUTH_MFA_STEP_UP_REQUIRED:
                 raise
             return False
-        return self._scope == ScopeRef() or granted.allows(self._scope)
+        return True
 
 
 def _same(value: Any, stored: Any) -> bool:

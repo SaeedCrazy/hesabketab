@@ -73,14 +73,16 @@ def test_property_sql_accepts_what_it_normalized(sql: psycopg.Connection[tuple[o
 
 @pytest.mark.inv("INV-TXT-01")
 def test_every_character_matches_sql(sql: psycopg.Connection[tuple[object, ...]]) -> None:
-    """همهٔ نویسه‌های BMP، تک‌تک میان دو حرف: تفاوت جدول یونیکد PostgreSQL و Python همین‌جا دیده می‌شود."""
-    characters = [chr(c) for c in range(1, 0x10000) if unicodedata.category(chr(c)) not in {"Cs", "Cn", "Co"}]
+    """تک‌تک نویسه‌ها میان دو حرف: تفاوت جدول یونیکد PostgreSQL و Python همین‌جا دیده می‌شود. کدی که برای Python هنوز
+    نویسه نیست هم می‌آید، چون شاید برای PostgreSQL باشد. صفحه‌های ۴ تا ۱۳ یونیکد هیچ نویسه‌ای ندارند."""
+    planes = (*range(1, 0x40000), *range(0xE0000, 0xF0000))
+    characters = [chr(c) for c in planes if unicodedata.category(chr(c)) not in {"Cs", "Co"}]
     rows = sql.execute(
         "SELECT v, core.fa_normalize_text(v), core.fa_normalize_ident(v), core.fa_search_key(v)"
         "  FROM unnest(%s::text[]) AS v",
         [[f"ب{c}ا" for c in characters]],
     ).fetchall()
-    assert len(rows) == len(characters) > 50_000
+    assert len(rows) == len(characters) > 300_000
     assert [hex(ord(str(row[0])[1])) for row in rows if row[1:] != normalized(str(row[0]))] == []
 
 

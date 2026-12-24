@@ -13,6 +13,7 @@ import httpx
 import psycopg
 import pytest
 from sqlalchemy import text
+from tests.support.authz import StandingRole
 from tests.support.concurrency import failures, race
 from tests.support.database import Database
 from tests.support.http import EdgeUnderTest, serving
@@ -29,9 +30,8 @@ from tests.support.numbering import (
     series_spec,
 )
 from tests.support.runtime import rows
-from tests.support.scopes import allow_scopes
 from tests.support.settings import replacing
-from tests.support.tenants import SeedTenant, ctx_for
+from tests.support.tenants import Member, SeedTenant, ctx_for
 
 from hesabketab.core.api.numbering import (
     AllocatedNumber,
@@ -418,9 +418,9 @@ async def edge(app_settings: Settings) -> AsyncIterator[EdgeUnderTest]:
 
 
 @pytest.fixture
-async def api(edge: EdgeUnderTest, tenant_a: SeedTenant, allow_permissions: Allow) -> httpx.AsyncClient:
-    allow_permissions(MANAGER | {"core.audit.read"})
-    return await edge.client(tenant_a.owner)
+async def api(edge: EdgeUnderTest, tenant_a: SeedTenant, members_can: Allow, worker: Member) -> httpx.AsyncClient:
+    members_can(MANAGER | {"core.audit.read"})
+    return await edge.client(worker)
 
 
 def body(tenant: SeedTenant, **values: Any) -> dict[str, Any]:
@@ -686,8 +686,7 @@ async def test_a_device_series_shows_its_gaps_and_takes_a_reasoned_void(
 
 async def test_permission_scope_and_tenant_of_every_route(
     edge: EdgeUnderTest, api: httpx.AsyncClient, db: Database, tenant_a: SeedTenant, tenant_b: SeedTenant,
-    allow_permissions: Allow, monkeypatch: pytest.MonkeyPatch,
-) -> None:  # fmt: skip
+    members_can: StandingRole, worker: Member) -> None:  # fmt: skip
     device = add_device(db, tenant_a)
     series = await created(api, tenant_a, allocation="reserved_ranges", pattern="A-{seq}")
     path, version = f"{SERIES}/{series['id']}", series["row_version"]
@@ -714,29 +713,29 @@ async def test_permission_scope_and_tenant_of_every_route(
     into_a = await foreigner.post(SERIES, json=body(tenant_a, code="steal"))
     assert code_of(into_a) == (404, "core.resource.not_found")
 
-    allow_permissions(MANAGER, scopes={"company_id": [uuid4()]})
-    outside = await every(await edge.client(tenant_a.owner), "outside")
+    members_can(MANAGER, scopes={"company_id": [uuid4()]})
+    outside = await every(await edge.client(worker), "outside")
     assert {code_of(r) for r in outside} == {(404, "core.resource.not_found")}  # نه ۴۰۳ که می‌گوید چنین سری‌ای هست
     assert (await api.get(SERIES)).json()["data"] == []
     assert (await api.post(SERIES, json=body(tenant_a, code="other"))).status_code == 403
 
-    allow_permissions({"core.company.read"})
-    nobody = await edge.client(tenant_a.owner)
+    members_can({"core.role.read"})
+    nobody = await edge.client(worker)
     denied = [*await every(nobody, "denied"), await nobody.get(SERIES), await nobody.post(SERIES, json=body(tenant_a))]
     assert {code_of(r) for r in denied} == {(403, "core.auth.forbidden")}
-    allow_permissions({"core.numbering.read", "core.numbering.manage"})
-    clerk = await edge.client(tenant_a.owner)
+    members_can({"core.numbering.read", "core.numbering.manage"})
+    clerk = await edge.client(worker)
     assert [r.status_code for r in await every(clerk, "clerk")] == [200, 200, 200, 200, 403, 403, 403]
     # مجوز فرمان به مجوز خواندن وابسته نیست، ولی بی آن هم سری شرکت دیگر دیده نمی‌شود
     only_reserve = "core.numbering.reserve"
-    allow_scopes(allow_permissions, monkeypatch, {only_reserve: tenant_a.company_id})
-    till = await edge.client(tenant_a.owner)
+    members_can.within({only_reserve: tenant_a.company_id})
+    till = await edge.client(worker)
     reserved = await till.post(f"{path}/reservations", json=reserve, headers=key("till"))
     assert reserved.status_code == 201, reserved.text
-    allow_scopes(allow_permissions, monkeypatch, {only_reserve: uuid4()})
+    members_can.within({only_reserve: uuid4()})
     hidden = await till.post(f"{path}/reservations", json=reserve, headers=key("till-outside"))
     assert code_of(hidden) == (404, "core.resource.not_found")
-    allow_scopes(allow_permissions, monkeypatch, {only_reserve: uuid4(), "core.numbering.read": tenant_a.company_id})
+    members_can.within({only_reserve: uuid4(), "core.numbering.read": tenant_a.company_id})
     seen = await till.post(f"{path}/reservations", json=reserve, headers=key("till-reads"))
     assert code_of(seen) == (403, "core.auth.forbidden")
 

@@ -501,7 +501,7 @@
 - **تصمیم:**
   - **کاتالوگ کلید:** `rules_param_catalog` (کدی، با migration) نوع، واحد و بستهٔ مالک هر کلید را دارد.
   - **بسته:** `rules_package` (`code`، `version` جلالی مثل `1405.3`، `seq` یکنوا) شناسهٔ پایدارش همان `rules.package.id` در همهٔ سلول‌ها و نصب‌هاست. پیش‌نویس با کپی بستهٔ قبلی (`based_on_package_id`) ساخته می‌شود.
-  - **مقدار:** شکل بر حسب نوع است. پول `{"amount":"<رشتهٔ دهدهی>","unit":"IRR|IRT|IRR_NEW"}` است و واحد صریح دارد. منبع ≥ ۳ نویسه، `confidence` و `verified_official` (فقط با hash سند رسمی) الزامی‌اند. بازه‌های یک کلید هم‌پوشانی ندارند. diff با بستهٔ قبل هشدار ۱۰× یا ۰٫۱× می‌دهد (دام ریال و تومان) و تأیید آن در `unit_check_ack_by` ثبت می‌شود.
+  - **مقدار:** شکل بر حسب نوع است. پول `{"amount":"<رشتهٔ دهدهی>","unit":"IRR|IRT|IRR_NEW"}` است و واحد صریح دارد. منبع ≥ ۳ نویسه، `confidence` و `verified_official` (فقط با hash سند رسمی و اطمینان `high`؛ همان قاعدهٔ INV-RUL-04) الزامی‌اند. بازه‌های یک کلید هم‌پوشانی ندارند. diff با بستهٔ قبل هشدار ۱۰× یا ۰٫۱× می‌دهد (دام ریال و تومان) و تأیید آن در `unit_check_ack_by` ثبت می‌شود.
   - **بازبینی:**
     - ارسال به بازبینی دست‌کم یک مقدار و یک آزمون طلایی می‌خواهد.
     - هر دور بازبینی شماره دارد.
@@ -1274,6 +1274,7 @@ for item in items:
 | `events: migration.mapping.confirmed` | `migration_dictionary_candidate` و `vote` از `dict_kind` payload: `column` ← `header_synonym`، `value_*` ← `value_alias` (`migration_dict_kind`؛ RV-X1-06). اشتراک صفحهٔ داده را `60_migration.sql` ثبت می‌کند |
 | `events: rules.package.installed` / `.activated` / `.rejected` / `.superseded` / `.withdrawn` / `.golden_verified` (سلولی، `tenant_id` NULL؛ `scope='cell'`) | `rules_distribution` (CR-CMP-24، RV-X1-12): وضعیت فقط از دستهٔ بی مستأجر؛ دستهٔ مستأجری رد می‌شود. رونوشت‌های مستأجری `rules.package_fanout` فقط برای `rules.retro_scan` و `rules.calendar_sync` در سلول‌اند و uplink نمی‌شوند |
 | `events: assistant.run.metered` | `usage_event` با سه meter (`ai.tokens`، `ai.cost` = `assistant.cost_to_irr(cost, cost_unit, ضریب تاریخ‌دار حذف صفر در finished_at)` رو به بالا، `ai.runs` = هر اجرای پایان‌یافته از جمله ناموفق، لغوشده و رهاشده)، هر کدام یک ردیف با همان `event_id` |
+| `events: core.sms.sent` | `usage_event` با `meter.sms_parts`، یا `meter.sms_security_parts` اگر `security` است؛ مقدار = `parts` و کلید همان `event_id` |
 | `usage` با `meter.sms_security_parts` | پیامک امنیتی با هزینهٔ پلتفرم (D3-5)؛ هرگز از رزرو اعتبار مستأجر کم نمی‌کند |
 | `events: assistant.consent.changed` | upsert روی `ai_tenant_consent` (رویداد کهنه بی‌اثر)؛ `v_ai_consent_gap` پیش از فعال‌سازی یا تغییر ارائه‌دهنده مستأجرانی را نشان می‌دهد که رضایتشان اثرانگشت مقصد تازه را ندارد (RV-AST-18) |
 | رویداد ناشناخته | ذخیره در `uplink_batch` و نادیده؛ هرگز دسته را رد نمی‌کند |
@@ -2396,7 +2397,7 @@ return AssistantDesiredState(entitled, enabled, ovr.kill_reason, features, profi
 |---|---|---|---|
 | INV-PRUL-01 | نویسنده مجوز تألیف دارد و کنشگر جاری است. `seq` برای هر کد اکیداً صعودی است | `rules_package_guard` | T21: author needs permission؛ seq strictly increasing |
 | INV-PRUL-02 | کلید مقدار مال بستهٔ همان کد است و منسوخ نیست. شکل مقدار با نوع می‌خواند (پول = رشتهٔ دهدهی + واحد صریح) | `rules_content_guard` | T21: key owned by package code؛ percent value is a decimal string؛ money needs explicit unit؛ money amount is a string؛ enum value allowlisted |
-| INV-PRUL-03 | `verified_official` hash سند رسمی می‌خواهد. بازه‌های یک کلید هم‌پوشانی ندارند | CHECK، EXCLUDE `rules_value_no_overlap` | T21: official verification needs the document hash؛ value ranges do not overlap |
+| INV-PRUL-03 | `verified_official` hash سند رسمی و اطمینان `high` می‌خواهد. بازه‌های یک کلید هم‌پوشانی ندارند | CHECK (`rules_value_official_is_high`)، EXCLUDE `rules_value_no_overlap` | T21: official verification needs the document hash؛ an official value is always high confidence؛ value ranges do not overlap |
 | INV-PRUL-04 | ارسال به بازبینی مقدار و آزمون طلایی می‌خواهد و دور را یکی جلو می‌برد. محتوا و سربرگ پس از draft منجمدند | `rules_package_guard`، `rules_content_guard` | T21: review needs golden tests؛ review round advanced؛ content frozen in review؛ package header frozen in review |
 | INV-PRUL-05 | بازبین ≠ نویسنده و کنشگر جاری است، نقش کارشناسی متناسب با حوزه دارد و فقط در دور جاری بازبینی می‌کند | `rules_review_guard` | T21: author cannot review؛ reviewer must hold the qualification؛ qualification matches domain؛ review of a past round |
 | INV-PRUL-06 | `approved` دست‌کم یک «تأیید» و هیچ «رد» در دور جاری می‌خواهد | `rules_package_guard` | T21: approval needs a review |

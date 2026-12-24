@@ -49,8 +49,9 @@ pytestmark = pytest.mark.db
 
 ENDLESS = "core_event_stream"  # پاسخ جریانی بی‌پایان؛ آزمون خودش در kernel/sse است
 # قاعدهٔ «هر ref یک بار» و «به‌روزرسانی شناسه می‌خواهد» در JSON Schema نیست، پس دادهٔ تولیدشده کم‌وبیش همیشه ۴۲۲ است؛
-# ۴۰۳ این مسیر در integration/http/test_bulk است
-RARELY_VALID = frozenset({"core_deposit_bulk"})
+# ۴۰۳ این مسیر در integration/http/test_bulk است. «فقط همان تأییدکننده‌ای که approver_kind می‌گوید» و «دو مجوز متفاوت» هم
+# همین‌اند و ۴۰۳ آن دو مسیر در integration/core/test_authz_http است
+RARELY_VALID = frozenset({"core_deposit_bulk", "core_approval_policy_create", "core_sod_rule_create"})
 
 
 def _app() -> Any:

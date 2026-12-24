@@ -17,7 +17,10 @@ def migrate(
     revision: Annotated[str, typer.Option(help="target revision")] = "head",
     sql: Annotated[bool, typer.Option("--sql", help="print SQL instead of executing (offline)")] = False,
 ) -> None:
-    """Upgrade the schema (direct connection, never PgBouncer). There is no downgrade (D-14)."""
+    """Upgrade the schema (direct connection, never PgBouncer). There is no downgrade (D-14).
+
+    On the data plane it then brings the system roles of every tenant in line with their templates and runs the golden
+    tests of the active rules packages on the new version."""
     from alembic import command
 
     from hesabketab.kernel.db.engine import migrate_engine
@@ -42,6 +45,12 @@ def migrate(
             typer.echo(f"{plane} plane at revision {current_revision(conn, plane)}")
     finally:
         engine.dispose()
+    if plane is Plane.DATA and revision in {"head", "heads"}:
+        from hesabketab.cli.roles import sync
+        from hesabketab.cli.rules import rerun_after_upgrade
+
+        sync(dsn)
+        rerun_after_upgrade(settings)
 
 
 def register(app: typer.Typer) -> None:

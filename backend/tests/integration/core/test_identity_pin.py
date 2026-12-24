@@ -67,10 +67,10 @@ class Watching(Hasher):
 
 
 async def test_hashing_a_pin_holds_no_lock(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
     """Argon2 ده‌ها میلی‌ثانیه است و در صف نخ‌ها بیشتر؛ در این مدت ردیف عضو نباید قفل باشد."""
-    allow_permissions(CASHIER)
+    members_can(CASHIER)
     cashier = person(db, tenant_a)
     tried: list[bool] = []
 
@@ -91,10 +91,10 @@ async def test_hashing_a_pin_holds_no_lock(
 
 
 async def test_a_member_removed_while_hashing_gets_no_pin(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
     """آنچه پیش از hash سنجیده شده پس از قفل دوباره سنجیده می‌شود."""
-    allow_permissions({*CASHIER, "core.member.manage"})
+    members_can({*CASHIER, "core.member.manage"})
     manager, cashier = person(db, tenant_a), person(db, tenant_a)
 
     def remove() -> None:
@@ -108,9 +108,9 @@ async def test_a_member_removed_while_hashing_gets_no_pin(
 
 
 async def test_a_refused_pin_costs_no_hash(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
-    allow_permissions(CASHIER)
+    members_can(CASHIER)
     manager, cashier = person(db, tenant_a), person(db, tenant_a)
     watching = Watching(lambda: None)
     async with signing_in(unlimited(app_settings), fake_sms, hasher=watching) as app:
@@ -122,10 +122,10 @@ async def test_a_refused_pin_costs_no_hash(
 
 @pytest.mark.inv("INV-IAM-16")
 async def test_inv_iam_16_an_ended_session_cannot_set_the_owners_pin(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
     """نشست در فرایند دیگری بسته شده و کش این فرایند هنوز آن را زنده می‌داند."""
-    allow_permissions(CASHIER)
+    members_can(CASHIER)
     cashier = person(db, tenant_a)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         browser = await sign_in(app, tenant_a, cashier, strong=False)
@@ -141,9 +141,9 @@ async def test_inv_iam_16_an_ended_session_cannot_set_the_owners_pin(
 
 
 async def test_a_session_waiting_for_its_second_factor_sets_no_pin(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
-    allow_permissions(CASHIER)
+    members_can(CASHIER)
     who = person(db, tenant_a)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         browser = await sign_in(app, tenant_a, who, strong=False)
@@ -155,10 +155,10 @@ async def test_a_session_waiting_for_its_second_factor_sets_no_pin(
 
 @pytest.mark.inv("INV-IAM-08")
 async def test_inv_iam_08_a_pin_and_a_till_session_do_not_survive_a_removal(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
     """کسی که حذف شده و با دعوت تازه برگشته PIN تازه می‌خواهد و نشست صندوق پیشینش هم مرده می‌ماند."""
-    allow_permissions({*CASHIER, *MANAGE})
+    members_can({*CASHIER, *MANAGE})
     boss, cashier = person(db, tenant_a, owner=True), person(db, tenant_a)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         admin, browser = await sign_in(app, tenant_a, boss), await sign_in(app, tenant_a, cashier, strong=False)
@@ -173,6 +173,7 @@ async def test_inv_iam_08_a_pin_and_a_till_session_do_not_survive_a_removal(
         assert joined.json()["membership_id"] == str(cashier.membership_id)
         assert (await pin_login(till, cashier.membership_id)).status_code == 401
         app.uncached()
+        members_can(CASHIER)  # نقش پیش از حذف برنمی‌گردد
         assert (await seated.get("/core/members")).status_code == 401
         listed = (await admin.get("/core/members")).json()["data"]
         assert next(m for m in listed if m["id"] == str(cashier.membership_id))["has_pin"] is False
@@ -204,10 +205,10 @@ def unbound_terminals() -> Iterator[None]:
 @pytest.mark.inv("INV-IAM-06")
 @pytest.mark.usefixtures("unbound_terminals")
 async def test_inv_iam_06_a_cashier_opens_only_the_till_of_his_grant(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
     """مجوز باز کردن صندوق به خود پایانه محدود می‌شود، نه فقط به شعبه؛ دو صندوق یک شعبه دو پایانه‌اند."""
-    allow_permissions(CASHIER)
+    members_can(CASHIER)
     cashier = person(db, tenant_a)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         browser = await sign_in(app, tenant_a, cashier, strong=False)
@@ -216,27 +217,27 @@ async def test_inv_iam_06_a_cashier_opens_only_the_till_of_his_grant(
         mine, theirs = uuid4(), uuid4()
         device_terminals.clear()
         device_terminals.bind(Terminals({UUID(own.id): mine, UUID(other.id): theirs}))
-        allow_permissions(CASHIER, scopes={"pos_terminal_id": {mine}})
+        members_can(CASHIER, scopes={"pos_terminal_id": {mine}})
         assert (await pin_login(own, cashier.membership_id)).status_code == 200
         for till in (other, bare):  # صندوق دیگری، و دستگاهی که پایانه ندارد
             refused = await pin_login(till, cashier.membership_id)
             assert (refused.status_code, refused.json()["code"]) == (403, "core.auth.forbidden")
-        allow_permissions(CASHIER, scopes={"branch_id": {tenant_a.branch_id}})
+        members_can(CASHIER, scopes={"branch_id": {tenant_a.branch_id}})
         assert (await pin_login(other, cashier.membership_id)).status_code == 200
 
 
 async def test_without_the_pos_module_a_terminal_grant_opens_nothing(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
-    allow_permissions(CASHIER)
+    members_can(CASHIER)
     cashier = person(db, tenant_a)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         browser = await sign_in(app, tenant_a, cashier, strong=False)
         await set_pin(browser, cashier)
         till = await working_till(app, browser, tenant_a)
-        allow_permissions(CASHIER, scopes={"pos_terminal_id": {uuid4()}})
+        members_can(CASHIER, scopes={"pos_terminal_id": {uuid4()}})
         assert (await pin_login(till, cashier.membership_id)).status_code == 403
-        allow_permissions(CASHIER)
+        members_can(CASHIER)
         assert (await pin_login(till, cashier.membership_id)).status_code == 200
 
 
@@ -250,10 +251,10 @@ async def test_inv_iam_09_one_key_belongs_to_one_device(
     tenant_a: SeedTenant,
     tenant_b: SeedTenant,
     fake_sms: FakeSms,
-    allow_permissions: Allow,
+    members_can: Allow,
 ) -> None:
     """کلیدی که پیش از این ثبت شده، در همین کسب‌وکار یا دیگری، دستگاه دوم نمی‌سازد و کد ثبت هم نمی‌سوزد."""
-    allow_permissions(CASHIER)
+    members_can(CASHIER)
     who = person(db, tenant_a)
     enter(db, tenant_b, who.user_id)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
@@ -270,10 +271,10 @@ async def test_inv_iam_09_one_key_belongs_to_one_device(
 
 @pytest.mark.inv("INV-IAM-09")
 async def test_inv_iam_09_a_device_that_lost_the_answer_goes_on_with_its_key(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
     """پاسخ ثبت در راه گم شد: کد یک بار کار کرده است. دستگاه با همان کلید وارد می‌شود و کد تازه نمی‌خواهد."""
-    allow_permissions(CASHIER)
+    members_can(CASHIER)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         browser = await sign_in(app, tenant_a, person(db, tenant_a), strong=False)
         created = (await register(browser, tenant_a)).json()

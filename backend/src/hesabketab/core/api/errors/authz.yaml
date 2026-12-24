@@ -7,8 +7,8 @@ errors:
     retryable: false
     title: {fa: "نقش آماده تغییر نمی‌کند", en: "System role is locked"}
     detail:
-      fa: "مجوزهای نقش‌های آمادهٔ برنامه را خود برنامه نگه می‌دارد. یک نقش تازه بسازید."
-      en: "Permissions of built-in roles are managed by the product. Create your own role."
+      fa: "نقش‌های آمادهٔ برنامه را خود برنامه نگه می‌دارد. یک نقش تازه بسازید."
+      en: "Built-in roles are managed by the product. Create your own role."
     since: "2026.12.0"
     db:
       message_prefix: [HK_CORE_SYSTEM_ROLE_LOCKED]
@@ -23,14 +23,41 @@ errors:
     since: "2026.12.0"
     db:
       message_prefix: [HK_CORE_UNKNOWN_PERMISSION]
+  - code: core.role.exceeds_own_access
+    status: 403
+    category: forbidden
+    retryable: false
+    title: {fa: "بیش از دسترسی خودتان", en: "More than your own access"}
+    detail:
+      fa: "نمی‌توانید مجوز، شرکت یا مدتی را بدهید یا پس بگیرید که خودتان ندارید. از مالک کسب‌وکار بخواهید."
+      en: "You cannot give or take back permissions, companies or a period that you do not have. Ask an owner."
+    since: "2026.12.0"
+  - code: core.role.self_assignment
+    status: 403
+    category: forbidden
+    retryable: false
+    title: {fa: "به خودتان نقش ندهید", en: "Not for yourself"}
+    detail:
+      fa: "نقش شما را شخص دیگری باید بدهد."
+      en: "Someone else must give you a role."
+    since: "2026.12.0"
+  - code: core.role.already_assigned
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "این نقش را دارد", en: "Already has this role"}
+    detail:
+      fa: "این عضو همین نقش را با همین محدوده و برای همین مدت دارد. برای تغییر مدت، اول نقش کنونی را پس بگیرید."
+      en: "This member already has this role with the same limits for this period. Take the current one back first to change the period."
+    since: "2026.12.0"
   - code: core.sod.violation
     status: 403
     category: forbidden
     retryable: false
-    title: {fa: "تأیید کار خودتان مجاز نیست", en: "Separation of duties"}
+    title: {fa: "این کار را شخص دیگری باید انجام دهد", en: "Someone else must do this"}
     detail:
-      fa: "کسی که درخواست را ساخته نمی‌تواند خودش آن را تأیید کند."
-      en: "The person who made the request cannot approve it."
+      fa: "کار پیشین این سند را خودتان انجام داده‌اید، یا حساب سرویسی که کلیدش را شما ساخته‌اید. این کار را باید کس دیگری انجام دهد."
+      en: "You did the previous step of this document yourself, or a service account did whose key you made. Someone else must do this one."
     since: "2026.12.0"
     db:
       message_prefix: [HK_SOD_VIOLATION]
@@ -40,8 +67,9 @@ errors:
     retryable: false
     title: {fa: "این دو نقش با هم نمی‌آیند", en: "Conflicting roles"}
     detail:
-      fa: "این انتساب با قاعدهٔ تفکیک وظیفه نمی‌خواند."
-      en: "This assignment breaks a separation-of-duties rule."
+      fa: "با قاعدهٔ «{rule}» نمی‌خواند: یک نفر نباید این دو دسترسی را با هم داشته باشد."
+      en: "This breaks the rule \"{rule}\": one person may not hold both permissions."
+    params: {rule: string}
     since: "2026.12.0"
   - code: core.field.write_denied
     status: 403

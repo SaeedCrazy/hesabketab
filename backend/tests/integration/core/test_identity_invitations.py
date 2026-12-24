@@ -12,6 +12,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 from structlog.testing import capture_logs
+from tests.support.authz import new_role
 from tests.support.concurrency import race
 from tests.support.database import Database
 from tests.support.identity import (
@@ -71,10 +72,10 @@ async def test_inv_iam_02_the_account_that_verified_the_number_accepts_the_earli
     tenant_a: SeedTenant,
     tenant_b: SeedTenant,
     fake_sms: FakeSms,
-    allow_permissions: Allow,
+    members_can: Allow,
 ) -> None:
     """دعوت اول یک کاربر موقت ساخته بود. همان شماره بعد در کسب‌وکار دیگری حساب واقعی گرفت؛ دعوت نباید بن‌بست شود."""
-    allow_permissions({*MANAGE, "core.role.assign"})
+    members_can({*MANAGE, "core.role.assign"})
     boss, phone = person(db, tenant_a, owner=True), fake_mobile()
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         admin = await sign_in(app, tenant_a, boss)
@@ -103,10 +104,10 @@ async def test_inv_iam_02_the_account_that_verified_the_number_accepts_the_earli
 
 @pytest.mark.inv("INV-IAM-15")
 async def test_inv_iam_15_moving_an_invitation_still_needs_the_invited_number(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
     """حسابی که شمارهٔ دیگری دارد، عضو باشد یا نه، دعوت را به نام خود نمی‌زند؛ عضو معلق هم با شمارهٔ خودش برنمی‌گردد."""
-    allow_permissions(MANAGE)
+    members_can(MANAGE)
     boss, phone = person(db, tenant_a, owner=True), fake_mobile()
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         admin = await sign_in(app, tenant_a, boss)
@@ -135,9 +136,9 @@ async def test_a_new_invitation_replaces_the_temporary_member_of_the_same_number
     tenant_a: SeedTenant,
     tenant_b: SeedTenant,
     fake_sms: FakeSms,
-    allow_permissions: Allow,
+    members_can: Allow,
 ) -> None:
-    allow_permissions(MANAGE)
+    members_can(MANAGE)
     boss, phone, other = person(db, tenant_a, owner=True), fake_mobile(), fake_mobile()
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         admin = await sign_in(app, tenant_a, boss)
@@ -161,9 +162,9 @@ async def test_a_new_invitation_replaces_the_temporary_member_of_the_same_number
 
 
 async def test_parallel_invitations_of_a_new_number_make_one_member(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
-    allow_permissions(MANAGE)
+    members_can(MANAGE)
     boss = person(db, tenant_a, owner=True)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         admins = [await sign_in(app, tenant_a, boss) for _ in range(4)]
@@ -198,11 +199,11 @@ async def test_a_retried_invitation_counts_once(
     db: Database,
     tenant_a: SeedTenant,
     fake_sms: FakeSms,
-    allow_permissions: Allow,
+    members_can: Allow,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """سقف «یک پیامک در دقیقه» برای درخواست است، نه برای تلاش‌های درونی سرور پس از بن‌بست."""
-    allow_permissions(MANAGE)
+    members_can(MANAGE)
     boss, phone = person(db, tenant_a, owner=True), fake_mobile()
     async with signing_in(app_settings, fake_sms) as app:
         admin = await sign_in(app, tenant_a, boss)
@@ -219,11 +220,11 @@ async def test_accepting_and_removing_at_once_never_deadlock(
     db: Database,
     tenant_a: SeedTenant,
     fake_sms: FakeSms,
-    allow_permissions: Allow,
+    members_can: Allow,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """هر دو اول عضویت و سپس دعوت را قفل می‌کنند. حذف‌کننده میان دو قفل نگه داشته می‌شود تا پذیرنده برسد."""
-    allow_permissions(MANAGE)
+    members_can(MANAGE)
     boss, phone = person(db, tenant_a, owner=True), fake_mobile()
     holding = asyncio.Event()
 
@@ -254,9 +255,9 @@ async def test_accepting_and_removing_at_once_never_deadlock(
 
 
 async def test_two_managers_suspending_each_other_leave_one(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
-    allow_permissions(MANAGE)
+    members_can(MANAGE)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         for _ in range(4):
             pair = [person(db, tenant_a), person(db, tenant_a)]
@@ -287,12 +288,12 @@ async def test_inv_iam_08_an_invitation_in_flight_does_not_outlive_its_author(
     db: Database,
     tenant_a: SeedTenant,
     fake_sms: FakeSms,
-    allow_permissions: Allow,
+    members_can: Allow,
     monkeypatch: pytest.MonkeyPatch,
     change: str,
 ) -> None:
     """دعوت در راه است که مدیر دیگری نویسندهٔ آن را کنار می‌گذارد: یا دعوت هم لغو می‌شود یا اصلاً ثبت نمی‌شود."""
-    allow_permissions(MANAGE)
+    members_can(MANAGE)
     boss, helper = person(db, tenant_a, owner=True), person(db, tenant_a)
     phone, writing = fake_mobile(), asyncio.Event()
 
@@ -320,10 +321,10 @@ async def test_inv_iam_08_an_invitation_in_flight_does_not_outlive_its_author(
 
 @pytest.mark.inv("INV-IAM-08")
 async def test_inv_iam_08_an_invitation_needs_an_author_who_is_still_a_member(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
     """لایهٔ دوم: حتی دعوتی که لغو نشده مانده باشد با نویسندهٔ کنارگذاشته کار نمی‌کند."""
-    allow_permissions(MANAGE)
+    members_can(MANAGE)
     helper, phone = person(db, tenant_a), fake_mobile()
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         await invite(await sign_in(app, tenant_a, helper), phone)
@@ -338,10 +339,10 @@ async def test_inv_iam_08_an_invitation_needs_an_author_who_is_still_a_member(
 
 
 async def test_a_removed_member_does_not_return_with_an_older_invitation_of_his_number(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
     """دعوتی باز به شماره‌ای مانده است که بعدها عضو دیگری آن را تأیید کرد. حذف آن عضو این راه را هم می‌بندد."""
-    allow_permissions(MANAGE)
+    members_can(MANAGE)
     boss, phone = person(db, tenant_a, owner=True), fake_mobile()
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         admin = await sign_in(app, tenant_a, boss)
@@ -355,18 +356,15 @@ async def test_a_removed_member_does_not_return_with_an_older_invitation_of_his_
 
 
 async def test_an_invitation_with_roles_is_critical(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
     """دعوت با نقش یعنی دادن دسترسی؛ مثل انتساب نقش عامل دوم تازه می‌خواهد. دعوت بی نقش نه."""
-    allow_permissions({*MANAGE, "core.role.assign"})
+    members_can({*MANAGE, "core.role.assign"})
     helper = person(db, tenant_a)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         browser = await sign_in(app, tenant_a, helper)
-        execute(
-            db, "UPDATE core.user_session SET mfa_at = now() - interval '16 minutes' WHERE user_id = %s", helper.user_id
-        )
-        app.uncached()
-        roles, phone = [str(role(db, tenant_a, "accountant"))], fake_mobile()
+        app.age_second_factor(db, helper)
+        roles, phone = [str(new_role(db, tenant_a, "core.member.read"))], fake_mobile()
         refused = await invite(browser, phone, role_ids=roles)
         assert (refused.status_code, refused.json()["code"]) == (401, "core.auth.mfa_step_up_required")
         assert (await invite(browser, phone)).status_code == 201
@@ -384,10 +382,10 @@ async def test_inv_ten_09_an_invitation_does_not_tell_whether_the_account_exists
     tenant_a: SeedTenant,
     tenant_b: SeedTenant,
     fake_sms: FakeSms,
-    allow_permissions: Allow,
+    members_can: Allow,
 ) -> None:
     """شناسهٔ کاربر uuidv7 است و زمان ساخت حساب را در خود دارد؛ پیش از پذیرش نه در پاسخ است و نه در رویداد."""
-    allow_permissions(MANAGE)
+    members_can(MANAGE)
     boss, known = person(db, tenant_a, owner=True), person(db, tenant_b)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         admin = await sign_in(app, tenant_a, boss)
@@ -416,11 +414,11 @@ async def test_invitations_of_one_workspace_have_an_hourly_ceiling(
     tenant_a: SeedTenant,
     tenant_b: SeedTenant,
     fake_sms: FakeSms,
-    allow_permissions: Allow,
+    members_can: Allow,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """هر دعوت یک پیامک به شمارهٔ دلخواه است؛ سقف آن از سقف نوشتن‌های عادی خیلی کمتر است و برای هر کسب‌وکار جداست."""
-    allow_permissions(MANAGE)
+    members_can(MANAGE)
     assert identity_members.INVITATIONS_PER_WORKSPACE.quota <= 30
     assert identity_members.INVITATIONS_PER_WORKSPACE.window_s == 3600
     monkeypatch.setattr(
@@ -444,10 +442,10 @@ async def test_the_name_one_workspace_typed_is_not_shown_to_another(
     tenant_a: SeedTenant,
     tenant_b: SeedTenant,
     fake_sms: FakeSms,
-    allow_permissions: Allow,
+    members_can: Allow,
 ) -> None:
     """کاربر موقت میان کسب‌وکارها مشترک است؛ هر که زودتر دعوت کرده نامش را نوشته. نام را خود شخص هنگام پذیرش می‌گوید."""
-    allow_permissions(MANAGE)
+    members_can(MANAGE)
     first, second, phone = person(db, tenant_a, owner=True), person(db, tenant_b, owner=True), fake_mobile()
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         await invite(await sign_in(app, tenant_a, first), phone, display_name="بدهکار بدحساب")
@@ -495,9 +493,9 @@ async def test_inv_iam_08_a_session_from_before_the_removal_stays_dead_after_ret
     tenant_a: SeedTenant,
     tenant_b: SeedTenant,
     fake_sms: FakeSms,
-    allow_permissions: Allow,
+    members_can: Allow,
 ) -> None:
-    allow_permissions(MANAGE)
+    members_can(MANAGE)
     boss, target = person(db, tenant_a, owner=True), person(db, tenant_a)
     execute(
         db,
@@ -516,6 +514,8 @@ async def test_inv_iam_08_a_session_from_before_the_removal_stays_dead_after_ret
         assert (await invite(admin, target.phone)).status_code == 201
         back, joined = await join(app, tenant_a, target.phone)
         assert joined.status_code == 200, joined.text
+        assert (await back.get("/core/members")).status_code == 403  # عضو است و نقش‌های پیش از حذف برنگشته‌اند
+        members_can(MANAGE)
         assert (await back.get("/core/members")).status_code == 200
         app.uncached()
         assert (await lost.get("/core/members")).status_code == 401  # نشست گوشی گم‌شده با بازگشت زنده نمی‌شود

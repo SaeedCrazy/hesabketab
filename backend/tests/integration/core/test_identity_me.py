@@ -101,10 +101,10 @@ async def test_my_account_still_works_in_a_read_only_workspace(
 
 @pytest.mark.inv("INV-IAM-16")
 async def test_inv_iam_16_an_ended_session_cannot_change_the_profile(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
     """نشست در فرایند دیگری بسته شده و کش این فرایند هنوز آن را زنده می‌داند."""
-    allow_permissions({"core.member.read"})
+    members_can({"core.member.read"})
     who = person(db, tenant_a, "پیشین")
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         browser = await sign_in(app, tenant_a, who, strong=False)
@@ -123,11 +123,11 @@ async def test_inv_iam_16_an_ended_session_cannot_change_the_profile(
 
 @pytest.mark.inv("INV-IAM-06")
 async def test_inv_iam_06_a_till_session_sees_only_who_is_seated(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Allow
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Allow
 ) -> None:
     """PIN چهار رقمی پای صندوق مشترک حساب شخصی را باز نمی‌کند: نه نام عوض می‌شود، نه شماره، نشست‌ها و کسب‌وکارهای دیگر
     دیده می‌شود."""
-    allow_permissions(CASHIER)
+    members_can(CASHIER)
     cashier = person(db, tenant_a, "صندوق‌دار")
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         browser = await sign_in(app, tenant_a, cashier, strong=False)

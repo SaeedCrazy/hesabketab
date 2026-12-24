@@ -78,6 +78,7 @@ errors:
     since: "2026.12.0"
     db:
       message_prefix: [HK_APPROVAL_DUPLICATE_APPROVER]
+      constraint: [approval_decision_tenant_id_request_id_step_no_decided_by_key]
   - code: core.approval.quorum_not_met
     status: 409
     category: rule
@@ -111,3 +112,33 @@ errors:
     since: "2026.12.0"
     db:
       message_prefix: [HK_APPROVAL_INVALID]
+  - code: core.approval.already_pending
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "درخواست باز دارد", en: "Already waiting for approval"}
+    detail:
+      fa: "این سند یک درخواست تأیید باز دارد. اول آن را لغو کنید یا منتظر تصمیم بمانید."
+      en: "This document already has an open approval request. Cancel it first or wait for the decision."
+    since: "2026.12.0"
+    db:
+      constraint: [approval_request_one_pending]
+  - code: core.approval.no_approver
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "تأییدکننده‌ای نیست", en: "Nobody can approve"}
+    detail:
+      fa: "برای مرحلهٔ {step} سیاست تأیید «{policy}» به اندازهٔ کافی تأییدکننده نیست. از مدیر بخواهید سیاست یا نقش‌ها را درست کند."
+      en: "Step {step} of the approval policy “{policy}” does not have enough approvers. Ask an administrator to change the policy or the roles."
+    params: {step: integer, policy: string}
+    since: "2026.12.0"
+  - code: core.approval.policy_exceeds_scope
+    status: 403
+    category: forbidden
+    retryable: false
+    title: {fa: "از سیاست همهٔ کسب‌وکار جلو می‌زند", en: "Overrides the workspace policy"}
+    detail:
+      fa: "شما سیاست تأیید یک شرکت را می‌گردانید. سیاستی که جای سیاست همهٔ کسب‌وکار را بگیرد، یا به درخواست‌دهنده اجازهٔ تأیید بدهد، فقط با کسی است که سیاست همهٔ کسب‌وکار را می‌گرداند."
+      en: "You manage the approval policies of one company. Only someone who manages them for the whole workspace may set a policy that takes the place of the workspace policy or lets the requester approve."
+    since: "2026.12.0"

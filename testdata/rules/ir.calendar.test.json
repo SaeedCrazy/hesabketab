@@ -1,0 +1,144 @@
+{
+  "format": "hkrules/1",
+  "package_id": "0f000000-0000-7000-8000-000000000002",
+  "code": "ir.calendar",
+  "version": "1405.1",
+  "seq": 1,
+  "jurisdiction": "IR",
+  "covers_from": "2024-03-20",
+  "covers_to": null,
+  "min_engine_version": "2026.11.0",
+  "authored_by": "گروه توسعه",
+  "approved_by": [
+    "آزمون خودکار"
+  ],
+  "review_due_on": null,
+  "changelog_fa": "بستهٔ آزمایشی تقویم برای توسعه و آزمون. مهلت‌ها و تعطیلی‌های آن واقعی نیستند.",
+  "values": [
+    {
+      "key": "tax.eledger.period",
+      "qualifier": "",
+      "effective_from": "2024-03-20",
+      "effective_to": "2026-03-21",
+      "value": {
+        "v": "semiannual"
+      },
+      "source_ref": "دادهٔ آزمایشی حساب‌کتاب؛ ارزش قانونی ندارد",
+      "confidence": "unverified"
+    },
+    {
+      "key": "tax.eledger.period",
+      "qualifier": "",
+      "effective_from": "2026-03-21",
+      "effective_to": null,
+      "value": {
+        "v": "quarterly"
+      },
+      "source_ref": "دادهٔ آزمایشی حساب‌کتاب؛ ارزش قانونی ندارد",
+      "confidence": "unverified"
+    },
+    {
+      "key": "calendar.due_rule",
+      "qualifier": "tax.eledger",
+      "effective_from": "2024-03-20",
+      "effective_to": null,
+      "value": {
+        "v": {
+          "months_after_period": 1,
+          "days_after": 0,
+          "shift": "next_business_day"
+        }
+      },
+      "source_ref": "دادهٔ آزمایشی حساب‌کتاب؛ ارزش قانونی ندارد",
+      "confidence": "unverified"
+    },
+    {
+      "key": "calendar.official_holidays",
+      "qualifier": "1405",
+      "effective_from": "2026-03-21",
+      "effective_to": "2027-03-21",
+      "value": {
+        "rows": [
+          {
+            "date": "2026-03-21",
+            "title": "نوروز (آزمایشی)"
+          },
+          {
+            "date": "2026-03-22",
+            "title": "نوروز (آزمایشی)"
+          }
+        ]
+      },
+      "source_ref": "دادهٔ آزمایشی حساب‌کتاب؛ ارزش قانونی ندارد",
+      "confidence": "unverified"
+    }
+  ],
+  "golden_tests": [
+    {
+      "code": "period-1404",
+      "calculator": "rules.lookup",
+      "as_of": "2025-03-21",
+      "input": {
+        "key": "tax.eledger.period"
+      },
+      "expected": {
+        "value": {
+          "v": "semiannual"
+        }
+      },
+      "signed_by": "آزمون خودکار"
+    },
+    {
+      "code": "period-1405",
+      "calculator": "rules.lookup",
+      "as_of": "2026-03-21",
+      "input": {
+        "key": "tax.eledger.period"
+      },
+      "expected": {
+        "value": {
+          "v": "quarterly"
+        }
+      },
+      "signed_by": "آزمون خودکار"
+    },
+    {
+      "code": "holidays-last-day",
+      "calculator": "rules.lookup",
+      "as_of": "2027-03-20",
+      "input": {
+        "key": "calendar.official_holidays",
+        "qualifier": "1405"
+      },
+      "expected": {
+        "value": {
+          "rows": [
+            {
+              "date": "2026-03-21",
+              "title": "نوروز (آزمایشی)"
+            },
+            {
+              "date": "2026-03-22",
+              "title": "نوروز (آزمایشی)"
+            }
+          ]
+        }
+      },
+      "signed_by": "آزمون خودکار"
+    },
+    {
+      "code": "holidays-next-year",
+      "calculator": "rules.lookup",
+      "as_of": "2027-03-21",
+      "input": {
+        "key": "calendar.official_holidays",
+        "qualifier": "1405"
+      },
+      "expected": {
+        "error": "rules.parameter.unavailable"
+      },
+      "signed_by": "آزمون خودکار"
+    }
+  ],
+  "reference_snapshots": []
+}

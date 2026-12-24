@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from itertools import product
 from uuid import UUID
@@ -69,10 +69,8 @@ async def app(
     app_settings: Settings,
     db_router: DbRouter,
     fake_sms: FakeSms,
-    allow_permissions: Callable[..., object],
     monkeypatch: pytest.MonkeyPatch,
 ) -> AsyncIterator[IdentityApp]:
-    allow_permissions({"core.member.invite", "core.member.manage", "core.member.read"})
     # همهٔ نمونه‌ها یک کسب‌وکار دارند؛ سقف ساعتی دعوت آزمون خودش را در test_identity_invitations دارد
     monkeypatch.setattr(identity_members, "INVITATIONS_PER_WORKSPACE", RatePolicy(100_000, 3600))
     async with signing_in(unlimited(app_settings), fake_sms) as running:

@@ -19,7 +19,7 @@ import httpx
 import pytest
 import structlog
 from fastapi import APIRouter, FastAPI
-from tests.support.tenants import Member
+from tests.support.tenants import Member, just_now
 
 from hesabketab.app import create_app
 from hesabketab.kernel.context import ClientInfo, Principal, TenantRef
@@ -98,8 +98,9 @@ class EdgeUnderTest:
 
 
 def seed_for(member: Member, **overrides: Any) -> RequestContextSeed:
+    """کاربری که همین حالا عامل دوم داده است؛ `mfa_at=None` یعنی نداده."""
     base = RequestContextSeed(
-        principal=Principal(kind="user", user_id=member.user_id), tenant_id=member.tenant.tenant_id
+        principal=Principal(kind="user", user_id=member.user_id), tenant_id=member.tenant.tenant_id, mfa_at=just_now()
     )
     return replace(base, **overrides)
 

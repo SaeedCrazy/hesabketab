@@ -30,6 +30,7 @@ _GROUP_HELP = {
     "openapi": "OpenAPI contract.",
     "config": "Configuration.",
     "migrations": "Migration tooling.",
+    "tenant": "Tenant maintenance.",
 }
 
 

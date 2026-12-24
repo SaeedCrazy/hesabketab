@@ -136,12 +136,4 @@ async def stream_events(
 
 
 async def _may_read(uow: Uow, permission: str | None) -> bool:
-    if permission is None:
-        return True
-    try:
-        await current_authorizer().scope_filter(uow, permission)
-    except ProblemError as exc:
-        if exc.code is not ErrorCode.AUTH_FORBIDDEN:
-            raise
-        return False
-    return True
+    return permission is None or await current_authorizer().holds(uow, permission)

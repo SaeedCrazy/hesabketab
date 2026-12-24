@@ -175,6 +175,7 @@ async def list_event_types() -> EventTypesOut:
         data=[
             EventTypeOut(type=name, version=model.VERSION, payload_schema=model.model_json_schema())
             for name, model in sorted(models.items())
+            if model.SUBSCRIBABLE
         ]
     )
 

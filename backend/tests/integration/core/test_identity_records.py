@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from tests.support.authz import assign, new_role
 from tests.support.database import Database
 from tests.support.identity import (
     MANAGE,
@@ -18,7 +19,6 @@ from tests.support.identity import (
     enrol,
     enter,
     events,
-    execute,
     invite,
     join,
     person,
@@ -78,8 +78,8 @@ class Trail:
     def events(self) -> list[Trace]:
         found = self._read(
             "SELECT seq, event_type, aggregate_type, aggregate_id, payload FROM core.outbox_event"
-            " WHERE tenant_id = %s AND seq > %s ORDER BY seq",
-            self._sent,
+            " WHERE tenant_id = %s AND seq > %s AND event_type <> 'core.sms.sent' ORDER BY seq",
+            self._sent,  # شمارش پیامک پس از COMMIT و در تراکنش خودش است؛ جایش test_notifications_identity
         )
         self._sent = found[-1][0] if found else self._sent
         return [(name, kind, str(id_), payload) for _, name, kind, id_, payload in found]
@@ -122,10 +122,10 @@ class Seen:
 
 
 async def test_an_invitation_leaves_its_exact_trace(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Any
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Any
 ) -> None:
     """شمارهٔ موبایل در هیچ ردیفی نیست و هویت دعوت‌شده تا پذیرش نه در ممیزی است و نه در رویداد."""
-    allow_permissions({*MANAGE, "core.role.assign"})
+    members_can({*MANAGE, "core.role.assign"})
     boss, phone, accountant = person(db, tenant_a, owner=True), fake_mobile(), str(role(db, tenant_a, "accountant"))
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         admin = await sign_in(app, tenant_a, boss)
@@ -162,9 +162,9 @@ async def test_an_invitation_leaves_its_exact_trace(
 
 
 async def test_every_change_of_a_member_leaves_its_exact_trace(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Any
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Any
 ) -> None:
-    allow_permissions({*MANAGE, "core.role.assign", "core.api_key.manage"})
+    members_can({*MANAGE, "core.role.assign", "core.api_key.manage"})
     boss, member = person(db, tenant_a, owner=True), person(db, tenant_a)
     about = ("core.member", str(member.membership_id))
     whose = {"membership_id": str(member.membership_id), "user_id": str(member.user_id)}
@@ -198,29 +198,24 @@ async def test_every_change_of_a_member_leaves_its_exact_trace(
         member_browser = await sign_in(app, tenant_a, member)
         sent = (await invite(member_browser, fake_mobile())).json()["id"]
         key = (await new_key(member_browser)).json()["id"]
-        assignment = str(uuid4())
-        execute(
+        assign(db, tenant_a, member.membership_id, "accountant")
+        held = value(
             db,
-            "INSERT INTO core.role_assignment (id, tenant_id, membership_id, role_id, granted_by)"
-            " VALUES (%s, %s, %s, %s, %s)",
-            assignment,
-            tenant_a.id,
+            "SELECT array_agg(id::text ORDER BY id) FROM core.role_assignment"
+            " WHERE membership_id = %s AND revoked_at IS NULL",
             member.membership_id,
-            role(db, tenant_a, "accountant"),
-            boss.user_id,
         )
+        assert len(held) == 2
         await patch(status="removed")
-        ended = nothing_ended(
-            ended_invitation_ids=[sent], ended_role_assignment_ids=[assignment], ended_api_key_ids=[key]
-        )
+        ended = nothing_ended(ended_invitation_ids=[sent], ended_role_assignment_ids=held, ended_api_key_ids=[key])
         assert trail.audits() == [("core.member.removed", *about, {"status": ["active", "removed"], **ended})]
         assert trail.events() == [authz, ("core.member.removed", *about, whose)]
 
 
 async def test_a_transfer_of_ownership_is_written_for_both_sides(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Any
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Any
 ) -> None:
-    allow_permissions(MANAGE)
+    members_can(MANAGE)
     boss, heir = person(db, tenant_a, owner=True), person(db, tenant_a)
     given, taken = str(heir.membership_id), str(boss.membership_id)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
@@ -237,10 +232,10 @@ async def test_a_transfer_of_ownership_is_written_for_both_sides(
 
 
 async def test_keys_and_service_accounts_leave_their_exact_trace(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Any
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Any
 ) -> None:
-    allow_permissions({"core.api_key.manage", "core.member.read", "core.role.assign"})
-    who, accountant = person(db, tenant_a), str(role(db, tenant_a, "accountant"))
+    members_can({"core.api_key.manage", "core.member.read", "core.role.assign"})
+    who, reader = person(db, tenant_a), str(new_role(db, tenant_a, "core.member.read"))
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         browser = await sign_in(app, tenant_a, who)
         trail = Trail(db, tenant_a)
@@ -253,10 +248,10 @@ async def test_keys_and_service_accounts_leave_their_exact_trace(
         assert trail.audits() == [("core.api_key.revoked", *about, {})]
         assert trail.events() == []
 
-        body = {"display_name": "اتصال فروشگاه", "role_ids": [accountant]}
+        body = {"display_name": "اتصال فروشگاه", "role_ids": [reader]}
         robot = (await browser.post("/core/service-accounts", body)).json()
         about = ("core.member", robot["membership_id"])
-        details = {"user_id": robot["id"], "role_ids": [accountant]}
+        details = {"user_id": robot["id"], "role_ids": [reader]}
         assert trail.audits() == [("core.service_account.created", *about, details)]
         assert trail.events() == [
             ("core.member.joined", *about, {"membership_id": robot["membership_id"], "user_id": robot["id"]}),
@@ -266,9 +261,9 @@ async def test_keys_and_service_accounts_leave_their_exact_trace(
 
 @pytest.mark.parametrize("end", ["revoked", "lost"])
 async def test_a_device_leaves_its_exact_trace(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Any, end: str
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Any, end: str
 ) -> None:
-    allow_permissions(CASHIER)
+    members_can(CASHIER)
     who = person(db, tenant_a)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         browser, client = await sign_in(app, tenant_a, who, strong=False), await app.native(tenant_a.ref, "pos")
@@ -292,9 +287,9 @@ async def test_a_device_leaves_its_exact_trace(
 
 
 async def test_a_new_pin_is_audited_and_never_shown(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Any
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Any
 ) -> None:
-    allow_permissions(CASHIER)
+    members_can(CASHIER)
     who = person(db, tenant_a)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         browser = await sign_in(app, tenant_a, who, strong=False)
@@ -394,9 +389,9 @@ async def test_a_recovery_code_has_its_own_event(
 
 
 async def test_a_seat_at_the_till_is_a_security_event(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, allow_permissions: Any
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, fake_sms: FakeSms, members_can: Any
 ) -> None:
-    allow_permissions(CASHIER)
+    members_can(CASHIER)
     who = person(db, tenant_a)
     async with signing_in(unlimited(app_settings), fake_sms) as app:
         browser = await sign_in(app, tenant_a, who, strong=False)

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import itertools
 import secrets
+from collections.abc import Callable
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -62,19 +64,29 @@ def provision(db: Database, label: str) -> SeedTenant:
     return SeedTenant(ref=ref, company_id=company_id, branch_id=branch[0], owner=Member(ref, owner_id))
 
 
+JOINED: list[Callable[[SeedTenant, UUID], None]] = []
+
+
+def joined(tenant: SeedTenant, membership_id: UUID) -> None:
+    """عضوی عادی به کسب‌وکار آمد؛ fixtureای که به همهٔ اعضا نقش می‌دهد این را می‌شنود."""
+    for listener in JOINED:
+        listener(tenant, membership_id)
+
+
 def add_member(db: Database, tenant: SeedTenant, label: str) -> Member:
-    """یک کاربر فعال دیگر همان مستأجر، بی نقش."""
-    user_id = uuid7()
+    """یک کاربر فعال دیگر همان مستأجر، بی نقش (نقش: `support.authz.assign`)."""
+    user_id, membership_id = uuid7(), uuid7()
     with db.admin() as conn:
         conn.execute(
             "INSERT INTO core.app_user (id, kind, display_name, created_via) VALUES (%s, 'human', %s, 'provisioning')",
             (user_id, f"کاربر {label}"),
         )
         conn.execute(
-            "INSERT INTO core.tenant_membership (tenant_id, user_id, status, joined_at)"
-            " VALUES (%s, %s, 'active', now())",
-            (tenant.id, user_id),
+            "INSERT INTO core.tenant_membership (id, tenant_id, user_id, status, joined_at)"
+            " VALUES (%s, %s, %s, 'active', now())",
+            (membership_id, tenant.id, user_id),
         )
+    joined(tenant, membership_id)
     return Member(tenant.ref, user_id)
 
 
@@ -85,16 +97,28 @@ def set_status(db: Database, tenant: SeedTenant, status: TenantStatus) -> Tenant
     return replace(tenant.ref, status=status)
 
 
+def just_now() -> datetime:
+    """همین لحظه با ساعت سیستم؛ مهلت عامل دوم با همان سنجیده می‌شود."""
+    return datetime.now(UTC)  # noqa: TID251
+
+
 def ctx_for(member: Member, **overrides: Any) -> RequestContext:
+    """کاربری که همین حالا عامل دوم داده است؛ `mfa_at=None` یعنی نداده."""
     base = RequestContext(
-        request_id=str(uuid7()), tenant=member.tenant, principal=Principal(kind="user", user_id=member.user_id)
+        request_id=str(uuid7()),
+        tenant=member.tenant,
+        principal=Principal(kind="user", user_id=member.user_id),
+        mfa_at=just_now(),
     )
     return replace(base, **overrides)
 
 
-def open_support_session(db: Database, tenant: SeedTenant, mode: str) -> Impersonation:
-    """رضایت مالک و جلسهٔ پشتیبانی فعال؛ `mode` یکی از `read_only` و `read_write` است."""
+def open_support_session(db: Database, tenant: SeedTenant, mode: str, *, target: UUID | None = None) -> Impersonation:
+    """رضایت مالک و جلسهٔ پشتیبانی فعال؛ `mode` یکی از `read_only` و `read_write` است. `target` عضوی است که پشتیبان به‌جای
+    اوست: بی آن، جلسهٔ نوشتنی به‌جای مالک و جلسهٔ خواندنی به‌جای هیچ‌کس است."""
     staff, approver = uuid7(), uuid7()
+    if target is None and mode == "read_write":
+        target = tenant.owner.user_id
     with db.admin() as conn:
         conn.execute("SELECT set_config('app.tenant_id', %s, true)", (str(tenant.id),))  # ممیزی آغاز جلسه
         grant = conn.execute(
@@ -109,7 +133,7 @@ def open_support_session(db: Database, tenant: SeedTenant, mode: str) -> Imperso
             " VALUES (%s, %s, %s, 'پشتیبان', %s, sha256(%s), 'بررسی خطای گزارش تراز', 'T-1', %s,"
             "         now() + interval '30 minutes', %s, %s) RETURNING id",
             (tenant.id, grant[0], staff, str(staff), staff.bytes, mode,
-             approver if mode == "read_write" else None, tenant.owner.user_id if mode == "read_write" else None),
+             approver if mode == "read_write" else None, target),
         ).fetchone()  # fmt: skip
     assert session is not None
     assert isinstance(session[0], UUID)

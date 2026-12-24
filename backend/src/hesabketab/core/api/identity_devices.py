@@ -12,14 +12,14 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from hesabketab.contracts.dto import Dto
 from hesabketab.contracts.events.core import DeviceActivated, DeviceRevoked
-from hesabketab.core.api.identity_members import actor_id, guard_critical
-from hesabketab.core.api.identity_sessions import require_live_actor
+from hesabketab.core.api.authz import ScopeColumns, ScopedQuery, begin_access_change
+from hesabketab.core.api.authz_roles import RoleService
+from hesabketab.core.api.identity_sessions import actor_id, require_live_actor
 from hesabketab.core.domain.identity_device import DeviceKind, KeyAlg, decode_base64url, is_device_key
 from hesabketab.core.domain.identity_login import normalize_code
 from hesabketab.core.domain.identity_names import ShortName
 from hesabketab.core.domain.identity_policy import MembershipStatus, pin_is_weak
 from hesabketab.core.domain.identity_secrets import ENROLLMENT_CODE, base32_code, canonical_base32, sha256
-from hesabketab.core.infra.audit import scope_clause
 from hesabketab.core.infra.identity_cache import CREDENTIALS
 from hesabketab.core.infra.identity_members import find_member, is_active_owner, read_member
 from hesabketab.core.infra.identity_runtime import identity_runtime
@@ -46,6 +46,7 @@ _MANAGE = "core.device.manage"
 _ENROLLMENT_TTL = timedelta(hours=24)
 _PIN_LENGTH = range(4, 9)
 _D = DEVICE.c
+_DEVICES = ScopedQuery(_MANAGE, ScopeColumns(company_id=_D.company_id, branch_id=_D.branch_id))
 
 
 class DeviceCreate(Dto):
@@ -99,9 +100,7 @@ class PinSet(Dto):
 class DeviceService:
     async def visible(self, uow: UnitOfWork) -> Select[Any]:
         """دستگاه‌های شرکت‌ها و شعبه‌هایی که کنشگر در آن‌ها مجوز دارد."""
-        scope = await current_authorizer().scope_filter(uow, _MANAGE)
-        columns = [_D[name] for name in DeviceOut.model_fields]
-        return select(*columns).where(scope_clause(scope, company_id=_D.company_id, branch_id=_D.branch_id))
+        return await _DEVICES.apply(uow, select(*(_D[name] for name in DeviceOut.model_fields)))
 
     async def create(self, uow: UnitOfWork, cmd: DeviceCreate) -> DeviceCreated:
         await current_authorizer().require(uow, _MANAGE, ScopeRef(company_id=cmd.company_id, branch_id=cmd.branch_id))
@@ -187,8 +186,9 @@ class DeviceService:
         return DeviceOut(**row)
 
     async def set_member_pin(self, ctx: RequestContext, membership_id: UUID, pin: str) -> None:
-        """PIN تازه قفل را هم باز می‌کند. دیگری با `core.member.manage`؛ PIN مالک را فقط مالک، چون دارندهٔ PIN به جای او
-        وارد صندوق می‌شود. از خود نشست PIN نمی‌شود: صندوق بازمانده PIN صاحبش را به رهگذر نمی‌دهد.
+        """PIN تازه قفل را هم باز می‌کند. دیگری با `core.member.manage`، و فقط برای عضوی که هیچ مجوزی بیش از خود کنشگر
+        ندارد؛ PIN مالک را فقط مالک. دارندهٔ PIN به جای صاحبش وارد صندوق می‌شود. از خود نشست PIN نمی‌شود: صندوق بازمانده
+        PIN صاحبش را به رهگذر نمی‌دهد.
 
         تراکنش را خودش باز می‌کند: Argon2 کند است و نباید ردیف عضو را قفل نگه دارد. پس حق کنشگر یک بار پیش از hash
         و یک بار پس از قفل سنجیده می‌شود."""
@@ -221,7 +221,7 @@ class DeviceService:
         member = await find_member(uow, membership_id)
         if member.user_id != by:
             await current_authorizer().require(uow, "core.member.manage", ScopeRef())
-            await guard_critical(uow, beside=membership_id)
+            await begin_access_change(uow, "core.member.manage", beside=membership_id)
         elif ctx.session_id is None or ctx.principal.device_id is not None:
             raise ProblemError(ErrorCode.AUTH_FORBIDDEN)
         else:
@@ -232,6 +232,8 @@ class DeviceService:
         kind = (await read_member(uow, membership_id))["kind"]
         if member.status is not MembershipStatus.ACTIVE or kind != "human":
             raise ProblemError(ErrorCode.STATE_INVALID_TRANSITION)
+        if member.user_id != by:
+            await RoleService().require_not_above(uow, membership_id)
 
 
 def _shown() -> list[Any]:

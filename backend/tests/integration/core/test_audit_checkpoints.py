@@ -36,8 +36,8 @@ async def edge(app_settings: Settings) -> AsyncIterator[EdgeUnderTest]:
 
 
 @pytest.fixture
-async def api(edge: EdgeUnderTest, tenant_a: SeedTenant, allow_permissions: Allow) -> httpx.AsyncClient:
-    allow_permissions({"core.audit.read", "core.audit.verify", "core.job.read"})
+async def api(edge: EdgeUnderTest, tenant_a: SeedTenant, members_can: Allow) -> httpx.AsyncClient:
+    members_can({"core.audit.read", "core.audit.verify", "core.job.read"})
     return await edge.client(tenant_a.owner)
 
 

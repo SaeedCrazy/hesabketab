@@ -23,6 +23,51 @@ errors:
     since: "2026.12.0"
     db:
       message_prefix: [HK_ATT_STATE]
+  - code: core.attachment.empty
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "فایل خالی است", en: "Empty file"}
+    detail:
+      fa: "فایل هیچ محتوایی ندارد."
+      en: "The file has no content."
+    since: "2026.12.0"
+  - code: core.attachment.infected
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "فایل آلوده است", en: "Infected file"}
+    detail:
+      fa: "در این فایل بدافزار پیدا شده است. باز نمی‌شود و به سندی پیوست نمی‌شود."
+      en: "Malware was found in this file. It cannot be opened or attached."
+    since: "2026.12.0"
+  - code: core.attachment.length_required
+    status: 411
+    category: validation
+    retryable: false
+    title: {fa: "اندازهٔ فایل معلوم نیست", en: "File size is missing"}
+    detail:
+      fa: "درخواست باید اندازهٔ فایل را از پیش بگوید."
+      en: "The request must state the size of the file first."
+    since: "2026.12.0"
+  - code: core.attachment.type_not_allowed
+    status: 415
+    category: validation
+    retryable: false
+    title: {fa: "این نوع فایل پذیرفته نیست", en: "File type is not accepted"}
+    detail:
+      fa: "فقط PDF، عکس، اکسل بی ماکرو و CSV پذیرفته می‌شود. فایل اکسل قدیمی را در قالب جدید اکسل ذخیره کنید."
+      en: "Only PDF, images, Excel without macros and CSV are accepted. Save an old Excel file in the new Excel format."
+    since: "2026.12.0"
+  - code: core.attachment.type_mismatch
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "نام فایل با محتوایش نمی‌خواند", en: "Name and content differ"}
+    detail:
+      fa: "پسوند یا نوع اعلام‌شدهٔ فایل با محتوای آن یکی نیست."
+      en: "The extension or stated type of the file does not match its content."
+    since: "2026.12.0"
   - code: core.print.official_layout
     status: 409
     category: rule

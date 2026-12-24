@@ -28,15 +28,26 @@ def _span(first: int, last: int) -> str:
     return _chars(*range(first, last + 1))
 
 
+# حرف و رقم توخالی یونیکد ۱۶. جدول NFKC پایتون ۳٫۱۳ (یونیکد ۱۵٫۱) این‌ها را نمی‌شناسد ولی PostgreSQL 18 می‌شناسد؛ بی این
+# سطر، نامی که برنامه «نرمال» خوانده بود با CHECK پایگاه داده رد می‌شد. پایتون ۳٫۱۴ آن را بی‌اثر می‌کند
+_OUTLINED = _span(0x1CCD6, 0x1CCF9)
 _TEXT_FROM = (
-    _chars(0x064A, 0x0649, 0x0643, 0x06C1)  # ي ى ك ہ
+    _OUTLINED
+    + _chars(0x064A, 0x0649, 0x0643, 0x06C1)  # ي ى ك ہ
     + _span(0x0660, 0x0669)  # ارقام عربی-هندی
     + _chars(0x09, 0x0B, 0x0C, 0xA0, 0x1680)
     + _span(0x2000, 0x200A)
     + _chars(0x202F, 0x205F, 0x3000)
     + _chars(0x0D, 0x85, 0x2028, 0x2029)
 )
-_TEXT_TO = _chars(0x06CC, 0x06CC, 0x06A9, 0x0647) + _span(0x06F0, 0x06F9) + " " * 19 + "\n" * 4
+_TEXT_TO = (
+    _span(0x41, 0x5A)
+    + "0123456789"
+    + _chars(0x06CC, 0x06CC, 0x06A9, 0x0647)
+    + _span(0x06F0, 0x06F9)
+    + " " * 19
+    + "\n" * 4
+)
 _TEXT_DELETE = (
     _chars(0x0640, 0x061C, 0x200B, 0x200E, 0x200F)
     + _span(0x202A, 0x202E)

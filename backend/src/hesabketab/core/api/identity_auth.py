@@ -41,6 +41,7 @@ from hesabketab.core.api.identity_auth_steps import (
     same_password,
 )
 from hesabketab.core.api.identity_members import MemberService
+from hesabketab.core.api.notifications_identity import announce_login, count_login_code
 from hesabketab.core.domain.identity_login import LoginId, normalize_code, normalize_phone, parse_login
 from hesabketab.core.domain.identity_policy import (
     OTP_MAX_ATTEMPTS,
@@ -202,7 +203,7 @@ class AuthService(FactorSteps, DeviceSteps):
         return result
 
     async def _after_login(self, call: AuthCall, result: LoginResult, access: TenantAccess) -> None:
-        """پس از ورود کامل: نشست پیشین همین مرورگر بسته و PIN قفل‌شدهٔ عضو باز می‌شود."""
+        """پس از ورود کامل: نشست پیشین همین مرورگر بسته، PIN قفل‌شدهٔ عضو باز و ورود به خودش خبر داده می‌شود."""
         session = result.session
         if session is None:
             return
@@ -210,6 +211,8 @@ class AuthService(FactorSteps, DeviceSteps):
         if access.membership_id is not None and access.pin_failures and call.host.status.writable:
             async with unit_of_work(call.as_user(session.user_id, call.host), TxMode.WRITE) as uow:
                 await reset_pin(uow, access.membership_id)
+        if access.membership_id is not None and session.tenant_id == call.host.tenant_id:
+            await announce_login(call.as_user(session.user_id, call.host), session.id, client=session.client_kind)
 
     async def verify_mfa(self, req: MfaVerify, call: AuthCall) -> LoginResult:
         """گام دوم ورود با `mfa_token`، یا تأیید دوبارهٔ نشست باز. هر کدام شمارندهٔ شکست خودش را دارد و قفل ورود با رمز،
@@ -518,4 +521,5 @@ class AuthService(FactorSteps, DeviceSteps):
             await log_event(
                 uow, "otp_sent", user_id=user_id, tenant_id=call.host.tenant_id, details={"purpose": stored}
             )
-        await rt.sms.deliver(phone, "otp", {"code": code}, str(challenge_id))
+        if await rt.sms.deliver(phone, "otp", {"code": code}, str(challenge_id)):
+            await count_login_code(call.host, challenge_id, code)

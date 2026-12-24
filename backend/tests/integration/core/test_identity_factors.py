@@ -78,11 +78,11 @@ async def test_the_password_alone_does_not_add_a_second_factor(
     tenant_b: SeedTenant,
     fake_sms: FakeSms,
     keys: LocalKeyManager,
-    allow_permissions: Callable[..., object],
+    members_can: Callable[..., object],
 ) -> None:
     """کسی که فقط رمز مالک را دارد از کسب‌وکاری که عامل دوم نمی‌خواهد وارد می‌شود، ولی رمزساز خودش را ثبت نمی‌کند و درِ
     کسب‌وکار مالک را نمی‌گشاید."""
-    allow_permissions({"core.member.read"})
+    members_can({"core.member.read"})
     owner = person(db, tenant_a, owner=True)
     enter(db, tenant_b, owner.user_id)
     async with signing_in(unlimited(app_settings), fake_sms, keys=lambda: keys) as app:

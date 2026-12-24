@@ -19,12 +19,12 @@ import pytest
 from psycopg import errors
 from sqlalchemy import text
 from tests.support.audit import act, read_chain, sql_problems, tamper
+from tests.support.authz import StandingRole
 from tests.support.concurrency import failures, race
 from tests.support.database import Database
 from tests.support.http import EdgeUnderTest, serving
 from tests.support.runtime import rows
-from tests.support.scopes import allow_scopes
-from tests.support.tenants import SeedTenant, add_member, ctx_for, open_support_session, set_status
+from tests.support.tenants import Member, SeedTenant, add_member, ctx_for, open_support_session, set_status
 from typer.testing import CliRunner
 
 from hesabketab.cli import app as cli
@@ -50,9 +50,9 @@ async def edge(app_settings: Settings) -> AsyncIterator[EdgeUnderTest]:
 
 
 @pytest.fixture
-async def api(edge: EdgeUnderTest, tenant_a: SeedTenant, allow_permissions: Allow) -> httpx.AsyncClient:
-    allow_permissions(ALL)
-    return await edge.client(tenant_a.owner)
+async def api(edge: EdgeUnderTest, tenant_a: SeedTenant, members_can: Allow, worker: Member) -> httpx.AsyncClient:
+    members_can(ALL)
+    return await edge.client(worker)
 
 
 def code_of(response: httpx.Response) -> tuple[int, str]:
@@ -265,7 +265,12 @@ async def test_a_decimal_in_old_details_reaches_the_browser_as_text(
 
 
 async def test_reading_stays_inside_the_scope_of_the_user(
-    edge: EdgeUnderTest, db_router: DbRouter, tenant_a: SeedTenant, tenant_b: SeedTenant, allow_permissions: Allow
+    edge: EdgeUnderTest,
+    db_router: DbRouter,
+    tenant_a: SeedTenant,
+    tenant_b: SeedTenant,
+    members_can: Allow,
+    worker: Member,
 ) -> None:
     other_branch = uuid4()
     await act(tenant_a, "core.test.none")
@@ -273,29 +278,29 @@ async def test_reading_stays_inside_the_scope_of_the_user(
     await act(tenant_a, "core.test.branch", company_id=tenant_a.company_id, branch_id=other_branch)
     await act(tenant_a, "core.test.elsewhere", company_id=uuid4())
     await act(tenant_b, "core.test.foreign")
-    allow_permissions({"core.audit.read"})
-    everything = (await (await edge.client(tenant_a.owner)).get(LOG, params={"limit": 200})).json()["data"]
+    members_can({"core.audit.read"})
+    everything = (await (await edge.client(worker)).get(LOG, params={"limit": 200})).json()["data"]
     ids = {e["action"]: e["id"] for e in everything}
     assert "core.test.foreign" not in ids
     foreign = (await (await edge.client(tenant_b.owner)).get(LOG, params={"action": "core.test.foreign"})).json()
-    clerk = await edge.client(tenant_a.owner)
+    clerk = await edge.client(worker)
     not_found = (404, "core.resource.not_found")
     assert code_of(await clerk.get(f"{LOG}/{foreign['data'][0]['id']}")) == not_found
-    allow_permissions({"core.audit.read"}, scopes={"company_id": [tenant_a.company_id]})
+    members_can({"core.audit.read"}, scopes={"company_id": [tenant_a.company_id]})
     seen = await clerk.get(LOG, params={"sort": "seq", "limit": 200})
     assert [a for a in actions(seen) if a.startswith("core.test.")] == ["core.test.company", "core.test.branch"]
     assert (await clerk.get(f"{LOG}/{ids['core.test.branch']}")).status_code == 200
     for hidden in ("core.test.none", "core.test.elsewhere"):
         assert code_of(await clerk.get(f"{LOG}/{ids[hidden]}")) == not_found
-    allow_permissions({"core.audit.read"}, scopes={"branch_id": [other_branch]})
+    members_can({"core.audit.read"}, scopes={"branch_id": [other_branch]})
     assert actions(await clerk.get(LOG, params={"limit": 200})) == ["core.test.branch"]
 
 
 async def test_every_audit_route_needs_its_permission(
-    edge: EdgeUnderTest, tenant_a: SeedTenant, allow_permissions: Allow
+    edge: EdgeUnderTest, tenant_a: SeedTenant, members_can: Allow, worker: Member
 ) -> None:
-    allow_permissions({"core.company.read"})
-    api = await edge.client(tenant_a.owner)
+    members_can({"core.role.read"})
+    api = await edge.client(worker)
     for response in (
         await api.get(LOG),
         await api.get(f"{LOG}/{uuid4()}"),
@@ -474,8 +479,7 @@ async def test_an_export_starts_at_a_row_that_can_be_linked(
 
 
 async def test_an_export_needs_the_right_to_read_every_company(
-    api: httpx.AsyncClient, db_router: DbRouter, tenant_a: SeedTenant, allow_permissions: Allow,
-    monkeypatch: pytest.MonkeyPatch,
+    api: httpx.AsyncClient, db_router: DbRouter, tenant_a: SeedTenant, members_can: StandingRole,
 ) -> None:  # fmt: skip
     """خروجی همهٔ زنجیره است: مدیر یک شرکت نباید با آن حقوق شرکت دیگر را بخواند."""
     await act(tenant_a, "core.test.mine", company_id=tenant_a.company_id)
@@ -483,14 +487,14 @@ async def test_an_export_needs_the_right_to_read_every_company(
     read, export = "core.audit.read", "core.audit.export"
     for grants in (
         {read: tenant_a.company_id, export: None},
-        {read: None, export: tenant_a.company_id},
+        {read: None},
         {export: None},
     ):
-        allow_scopes(allow_permissions, monkeypatch, grants)
+        members_can.within(grants)
         denied = await api.post("/api/v1/core/audit/exports", json={})
         assert code_of(denied) == (403, "core.auth.forbidden"), grants
         assert "900000000" not in denied.text
-    allow_scopes(allow_permissions, monkeypatch, {read: None, export: None})
+    members_can.within({read: None, export: None})
     assert "900000000" in (await api.post("/api/v1/core/audit/exports", json={})).text
 
 
@@ -632,9 +636,9 @@ def test_the_command_refuses_unclear_arguments(hk: Callable[..., Any], tenant_a:
 
 async def test_the_member_of_another_tenant_never_reaches_the_chain(
     edge: EdgeUnderTest, db: Database, db_router: DbRouter, tenant_a: SeedTenant, tenant_b: SeedTenant,
-    allow_permissions: Allow,
+    members_can: Allow,
 ) -> None:  # fmt: skip
-    allow_permissions(ALL)
+    members_can(ALL)
     clerk = add_member(db, tenant_b, "کاربر")
     await act(tenant_a, "core.test.secret")
     exported = await (await edge.client(clerk)).post("/api/v1/core/audit/exports", json={})

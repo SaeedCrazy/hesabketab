@@ -22,7 +22,7 @@ from tests.support.runtime import (
     rows,
     spec,
 )
-from tests.support.tenants import SeedTenant, ctx_for
+from tests.support.tenants import SeedTenant, add_member, ctx_for
 
 from hesabketab.kernel.context import TxMode
 from hesabketab.kernel.db.engine import DbRouter
@@ -229,6 +229,32 @@ async def test_the_last_attempt_ends_dead_with_one_notice(
         "attempts": 2,
         "error_code": "core.internal.unexpected",
     }
+
+
+@pytest.mark.inv("INV-JOB-07")
+async def test_the_owners_hear_once_a_day_of_each_kind_that_dies(
+    db: Database, db_router: DbRouter, tenant_a: SeedTenant, tenant_b: SeedTenant
+) -> None:
+    """یک سرویس خراب صدها کار را با هم می‌کشد؛ مالک برای همهٔ آن‌ها یک اعلان می‌گیرد، نه صدها."""
+
+    async def broken(uow: UnitOfWork, payload: Note, job: JobContext) -> None:
+        raise ValueError("0912 000 00 00")
+
+    many, other = (spec(broken, kind=f"core.test.{name}", max_attempts=1) for name in ("many", "other"))
+    colleague = add_member(db, tenant_a, "colleague")
+    b = bench(db, db_router, many, other)
+    dead = [await b.enqueue(tenant_a, many) for _ in range(3)] + [await b.enqueue(tenant_a, other)]
+    await b.work()
+    told = rows(db, "SELECT * FROM core.notification ORDER BY created_at, id")
+    assert {(n["tenant_id"], n["recipient_user_id"], n["channel"]) for n in told} == {
+        (tenant_a.id, tenant_a.owner.user_id, "in_app")
+    }
+    assert colleague.user_id not in {n["recipient_user_id"] for n in told}
+    assert [n["template_code"] for n in told] == ["core.job_dead"] * 2
+    assert {n["resource_type"] for n in told} == {"core.job"}
+    assert {n["resource_id"] for n in told} <= set(dead)
+    assert dead[-1] in {n["resource_id"] for n in told}
+    assert told[0]["rendered_body"] == "کار پردازش پس‌زمینه پس از ۱ تلاش متوقف شد."
 
 
 async def test_a_business_failure_is_final_and_keeps_its_code(
