@@ -139,6 +139,7 @@ class RequestContext:
     user_agent: str | None = None
     locale: str = "fa-IR"
     mfa_at: datetime | None = None
+    mfa_pending: bool = False  # عامل دوم هنوز داده نشده و tenant به همین دلیل تهی است
     api_key_permissions: frozenset[str] | None = None
     client: ClientInfo | None = None
 

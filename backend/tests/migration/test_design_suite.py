@@ -26,7 +26,7 @@ from hesabketab.kernel.db.migrate import VERSION_TABLE, VERSION_TABLE_SCHEMA
 from hesabketab.kernel.db.sqlfiles import DATA_PLANE_ORDER, design_sql_dir, plane_order
 from hesabketab.kernel.modules import Plane
 
-pytestmark = pytest.mark.db
+pytestmark = [pytest.mark.db, pytest.mark.serial]
 
 SECTION_TESTS = tuple(f"{name}_test" for name in DATA_PLANE_ORDER if name not in {"00_foundation", "99_cross_fk"})
 

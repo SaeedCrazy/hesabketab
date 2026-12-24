@@ -2,13 +2,16 @@
 
 همهٔ SQL طراحی یک بار در نشست pytest با `hk migrate` در «پایگاه الگو» اعمال می‌شود و هر پایگاه دیگر با `CREATE DATABASE …
 TEMPLATE` کپی آن است (چند ده برابر سریع‌تر). به خود الگو هیچ آزمونی وصل نمی‌شود، چون PostgreSQL پایگاهی را که اتصال باز
-دارد کپی نمی‌کند.
+دارد کپی نمی‌کند. کارگرهای xdist همان یک الگو را دارند. نقش‌ها مال همهٔ خوشه‌اند و دو `GRANT` هم‌زمان روی یک نقش «tuple
+concurrently updated» می‌دهد؛ پس هر کاری که نقش می‌سازد یا عوض می‌کند زیر `cluster_lock()` است.
 """
 
 from __future__ import annotations
 
 import os
 import secrets
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
@@ -47,6 +50,29 @@ def create_database(name: str) -> str:
     return dsn_for(name)
 
 
+@contextmanager
+def cluster_lock() -> Iterator[None]:
+    """تا پایان بلوک هیچ فرایند آزمون دیگری نقش‌های خوشه را عوض نمی‌کند."""
+    with psycopg.connect(ADMIN_DSN, autocommit=True) as conn:  # قفل مشورتی مال یک پایگاه است: همه روی همین یکی
+        conn.execute("SELECT pg_advisory_lock(hashtextextended('hk-test-cluster', 0))")
+        yield
+
+
+def ensure_template(name: str, build: Callable[[str], object]) -> None:
+    """پایگاه الگو یک بار ساخته می‌شود، هر چند کارگر که بخواهندش. الگوی نیمه‌کاره هیچ‌گاه این نام را نمی‌گیرد."""
+    unfinished = f"{name}_new"
+    with cluster_lock(), psycopg.connect(ADMIN_DSN, autocommit=True) as conn:
+        if conn.execute("SELECT FROM pg_database WHERE datname = %s", (name,)).fetchone() is not None:
+            return
+        try:
+            build(create_database(unfinished))
+            conn.execute(
+                sql.SQL("ALTER DATABASE {} RENAME TO {}").format(sql.Identifier(unfinished), sql.Identifier(name))
+            )
+        finally:
+            drop_database(unfinished)
+
+
 def clone_database(source: str, name: str) -> str:
     """کپی کامل (اسکیما، داده، آمار). با راهبرد FILE_COPY، چون پایگاه الگو بزرگ است و WAL نمی‌خواهیم."""
     with psycopg.connect(ADMIN_DSN, autocommit=True) as conn:
@@ -76,7 +102,7 @@ def ensure_dev_login(role: str) -> None:
     host = str(conninfo_to_dict(ADMIN_DSN).get("host") or urlsplit(ADMIN_DSN).hostname or "")
     if host not in LOCAL_HOSTS and not host.startswith("/"):
         pytest.fail(f"role {role} cannot log in on {host}; run dev_roles.sql there (dev clusters only)")
-    with psycopg.connect(ADMIN_DSN, autocommit=True) as conn:
+    with cluster_lock(), psycopg.connect(ADMIN_DSN, autocommit=True) as conn:
         conn.execute(sql.SQL("ALTER ROLE {} LOGIN PASSWORD {}").format(sql.Identifier(role), sql.Literal(role)))
     _known_logins.add(role)
 

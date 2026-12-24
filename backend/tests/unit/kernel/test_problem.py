@@ -214,7 +214,7 @@ def test_an_error_of_the_whole_body_has_the_empty_pointer(client: TestClient) ->
     ("kind", "code", "field"),
     [
         ("field", ErrorCode.VALIDATION_FAILED, ("/value", "core.setting.invalid_value")),
-        ("custom_field", ErrorCode.VALIDATION_FAILED, ("/custom_fields", "core.custom_field.invalid_value")),
+        ("custom_field", ErrorCode.VALIDATION_FAILED, ("/custom", "core.custom_field.invalid_value")),
         ("pool", ErrorCode.DB_BUSY, None),
         ("driver", ErrorCode.DB_UNAVAILABLE, None),
     ],

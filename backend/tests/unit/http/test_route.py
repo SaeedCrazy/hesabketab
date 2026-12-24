@@ -164,7 +164,7 @@ def test_every_error_of_the_document_is_a_problem() -> None:
             assert operation["x-hk-permission"] in {None, "core.company.manage"}
     assert "Problem" in document["components"]["schemas"]
     assert "HTTPValidationError" not in document["components"]["schemas"]
-    login = document["paths"]["/api/v1/auth/login"]["post"]
+    login = document["paths"]["/api/v1/auth/sample-login"]["post"]
     assert (login["security"], login["x-hk-idempotency"]) == ([], "none")
 
 

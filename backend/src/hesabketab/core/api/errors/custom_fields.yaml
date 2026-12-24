@@ -11,7 +11,7 @@ errors:
       en: "The value does not fit the type of the field."
     since: "2026.12.0"
     db:
-      pointer: "/custom_fields"
+      pointer: "/custom"
       message_prefix: [HK_CF_INVALID_VALUE, HK_CF_NOT_OBJECT]
   - code: core.custom_field.unknown
     status: 422
@@ -23,7 +23,7 @@ errors:
       en: "No such field is defined for this record type."
     since: "2026.12.0"
     db:
-      pointer: "/custom_fields"
+      pointer: "/custom"
       message_prefix: [HK_CF_UNKNOWN_FIELD, HK_CF_UNKNOWN_ENTITY]
   - code: core.custom_field.definition_fixed
     status: 422
@@ -37,3 +37,33 @@ errors:
     db:
       pointer: ""
       message_prefix: [HK_CF_IMMUTABLE, HK_CF_OPTION_REMOVED]
+  - code: core.custom_field.code_taken
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "کد تکراری", en: "Code already used"}
+    detail:
+      fa: "فیلد دیگری در همین بخش این کد را دارد. کد دیگری بنویسید."
+      en: "Another field of this record type has this code. Choose another code."
+    since: "2026.12.0"
+    db:
+      constraint: [custom_field_def_tenant_id_entity_type_code_key]
+  - code: core.custom_field.limit_reached
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "سقف فیلدها", en: "Too many fields"}
+    detail:
+      fa: "این بخش فیلد فعال دیگری نمی‌پذیرد. اول فیلدی را کنار بگذارید."
+      en: "This record type accepts no more active fields. Retire a field first."
+    params: {max: integer}
+    since: "2026.12.0"
+  - code: core.custom_field.not_filterable
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "فیلتر ناممکن", en: "Filter not available"}
+    detail:
+      fa: "این فیلتر برای این فیلد نیست. شاید باید نمایهٔ فیلد روشن شود."
+      en: "This filter is not available for this field. The field may need its index turned on."
+    since: "2026.12.0"

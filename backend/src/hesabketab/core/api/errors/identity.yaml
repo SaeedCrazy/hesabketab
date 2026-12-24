@@ -82,8 +82,8 @@ errors:
     retryable: false
     title: {fa: "کد پذیرفته نیست", en: "Code not accepted"}
     detail:
-      fa: "کد منقضی یا استفاده شده است. کد تازه بگیرید."
-      en: "The code has expired or was already used. Request a new one."
+      fa: "کد درست نیست، منقضی شده یا پیش‌تر استفاده شده است. کد پیامک آخر را دوباره وارد کنید یا کد تازه بگیرید."
+      en: "The code is wrong, has expired or was already used. Check the last message or request a new code."
     since: "2026.12.0"
     db:
       message_prefix: [HK_CORE_OTP]
@@ -131,3 +131,180 @@ errors:
     since: "2026.12.0"
     db:
       message_prefix: [HK_CORE_MEMBERSHIP_INSERT, HK_CORE_USER_INSERT, HK_CORE_SECURITY_EPOCH]
+  - code: core.identity.phone_invalid
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "شمارهٔ موبایل درست نیست", en: "Invalid mobile number"}
+    detail:
+      fa: "شمارهٔ موبایل ایران را کامل وارد کنید؛ مثل ۰۹۱۲۱۲۳۴۵۶۷."
+      en: "Enter a full Iranian mobile number, for example 09121234567."
+    since: "2026.12.0"
+  - code: core.identity.credential_too_short
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "رمز کوتاه است", en: "Password is too short"}
+    detail:
+      fa: "رمز باید دست‌کم {min_length} نویسه باشد. چند واژهٔ بی‌ربط کنار هم رمز خوبی است."
+      en: "The password needs at least {min_length} characters. A few unrelated words make a good password."
+    params: {min_length: integer}
+    since: "2026.12.0"
+  - code: core.identity.credential_common
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "این رمز ساده حدس زده می‌شود", en: "Password is easy to guess"}
+    detail:
+      fa: "این رمز پرکاربرد است یا الگوی ساده دارد. رمز دیگری انتخاب کنید."
+      en: "This password is common or follows a simple pattern. Choose another one."
+    since: "2026.12.0"
+  - code: core.identity.credential_personal
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "رمز از اطلاعات شما ساخته شده است", en: "Password uses your own details"}
+    detail:
+      fa: "شمارهٔ موبایل، رایانامه یا نام کاربری خود را رمز نکنید."
+      en: "Do not use your mobile number, e-mail address or user name as the password."
+    since: "2026.12.0"
+  - code: core.identity.totp_active
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "ورود دومرحله‌ای روشن است", en: "Two-step sign-in is already on"}
+    detail:
+      fa: "برای ثبت برنامهٔ رمزساز تازه، اول ورود دومرحله‌ای را خاموش کنید."
+      en: "Turn two-step sign-in off before you register another authenticator app."
+    since: "2026.12.0"
+  - code: core.identity.totp_not_active
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "ورود دومرحله‌ای روشن نیست", en: "Two-step sign-in is off"}
+    detail:
+      fa: "اول برنامهٔ رمزساز را ثبت کنید."
+      en: "Register an authenticator app first."
+    since: "2026.12.0"
+  - code: core.member.already_member
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "این شخص عضو است", en: "Already a member"}
+    detail:
+      fa: "این شخص از پیش عضو این کسب‌وکار است. وضعیت او را در فهرست اعضا ببینید."
+      en: "This person already belongs to this workspace. Check the member list."
+    since: "2026.12.0"
+  - code: core.member.invitation_invalid
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "دعوت دیگر معتبر نیست", en: "Invitation is no longer valid"}
+    detail:
+      fa: "این دعوت منقضی، لغو یا استفاده شده است. دعوت تازه بخواهید."
+      en: "The invitation has expired, was cancelled or was already used. Ask for a new one."
+    since: "2026.12.0"
+  - code: core.member.owner_protected
+    status: 403
+    category: forbidden
+    retryable: false
+    title: {fa: "فقط مالک", en: "Owners only"}
+    detail:
+      fa: "عضویت یک مالک را فقط مالک دیگری یا خود او می‌تواند تغییر دهد."
+      en: "Only another owner, or the owner in person, can change an owner's membership."
+    since: "2026.12.0"
+  - code: core.member.role_not_grantable
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "این نقش را نمی‌توانید بدهید", en: "Role cannot be granted"}
+    detail:
+      fa: "نقش پیدا نشد، غیرفعال است یا فقط مالک می‌تواند آن را بدهد."
+      en: "The role does not exist, is not active or can only be granted by an owner."
+    since: "2026.12.0"
+  - code: core.member.pin_weak
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "این PIN پذیرفته نیست", en: "PIN not accepted"}
+    detail:
+      fa: "PIN باید ۴ تا ۸ رقم باشد و رقم‌هایش تکراری یا پشت سر هم نباشد."
+      en: "The PIN needs 4 to 8 digits that are not repeated or in sequence."
+    since: "2026.12.0"
+  - code: core.api_key.expiry_invalid
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "تاریخ پایان کلید درست نیست", en: "Invalid key expiry"}
+    detail:
+      fa: "پایان اعتبار کلید باید در آینده و حداکثر {max_days} روز دیگر باشد."
+      en: "The key must expire in the future and within {max_days} days."
+    params: {max_days: integer}
+    since: "2026.12.0"
+  - code: core.api_key.owner_invalid
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "صاحب کلید درست نیست", en: "Invalid key owner"}
+    detail:
+      fa: "کلید را فقط برای خودتان یا یک حساب سرویس فعال می‌توانید بسازید."
+      en: "You can create a key only for yourself or for an active service account."
+    since: "2026.12.0"
+  - code: core.api_key.permission_not_allowed
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "این مجوز به کلید داده نمی‌شود", en: "Permission not allowed for a key"}
+    detail:
+      fa: "این مجوز وجود ندارد، حساب سرویس نمی‌تواند آن را داشته باشد یا خودتان آن را ندارید."
+      en: "The permission does not exist, a service account may not have it, or you do not have it yourself."
+    since: "2026.12.0"
+  - code: core.device.key_invalid
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "کلید دستگاه درست نیست", en: "Invalid device key"}
+    detail:
+      fa: "کلید عمومی دستگاه با نوع اعلام‌شده نمی‌خواند."
+      en: "The device public key does not match the declared algorithm."
+    since: "2026.12.0"
+  - code: core.identity.credential_reused
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "رمز تازه همان رمز پیشین است", en: "Same password as before"}
+    detail:
+      fa: "رمزی انتخاب کنید که با رمز پیشین فرق دارد."
+      en: "Choose a password that differs from the previous one."
+    since: "2026.12.0"
+  - code: core.identity.totp_code_invalid
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "کد برنامهٔ رمزساز درست نیست", en: "Authenticator code is not correct"}
+    detail:
+      fa: "کد تازهٔ برنامه را وارد کنید. اگر باز پذیرفته نشد، ساعت گوشی را روی تنظیم خودکار بگذارید."
+      en: "Enter the current code of the app. If it still fails, set the clock of the phone to automatic."
+    since: "2026.12.0"
+  - code: core.identity.login_in_use
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "این شماره در حساب دیگری تأیید شده است", en: "Number belongs to another account"}
+    detail:
+      fa: "همین حالا حساب دیگری این شماره یا رایانامه را تأیید کرد. با همان حساب وارد شوید و دوباره کد بگیرید."
+      en: "Another account has just verified this number or e-mail address. Sign in to it and request a new code."
+    since: "2026.12.0"
+    db:
+      constraint: [user_login_identifier_verified_uniq]
+  - code: core.device.key_in_use
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "این دستگاه پیش‌تر ثبت شده است", en: "Device is already registered"}
+    detail:
+      fa: "کلید این دستگاه از پیش ثبت است. اگر ثبت همین حالا انجام شده، برنامه را دوباره باز کنید؛ وگرنه دستگاه پیشین را باطل و با کلید تازه ثبت کنید."
+      en: "The key of this device is already registered. If you have just registered it, open the app again. Otherwise revoke the old device and register with a new key."
+    since: "2026.12.0"
+    db:
+      constraint: [device_public_key_key]

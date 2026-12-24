@@ -30,7 +30,7 @@ uv run ruff check              # lint
 uv run ruff format --check     # قالب
 uv run mypy                    # mypy --strict روی src، tests، migrations و tools/arch
 uv run lint-imports            # قراردادهای DAG ماژول‌ها (backend/.importlinter)
-uv run pytest                  # همهٔ آزمون‌ها، ترتیبی (پایگاه‌های p0b_* ساخته و حذف می‌شوند)
+uv run pytest                  # همهٔ آزمون‌ها، یکی‌یکی (پایگاه‌های p0b_* ساخته و حذف می‌شوند)؛ موازی: بخش ۳
 ```
 
 `uv run hk lint arch` سه بررسی معماری را با هم انجام می‌دهد: DAG `ModuleSpec`ها، تازگی `.importlinter` و `lint-imports`.
@@ -48,9 +48,17 @@ uv run pytest                  # همهٔ آزمون‌ها، ترتیبی (پا
 | `HYPOTHESIS_PROFILE` | `dev` | `dev` (۵۰ مثال)، `ci` (۲۰۰)، `nightly` (۲۰۰۰) |
 
 - فقط آزمون‌های بی‌پایگاه: `uv run pytest -m "not db"`.
-- موازی: فقط بخش بی‌پایگاه، `uv run pytest -m "not db" -n auto`. آزمون‌های پایگاه‌دار را ترتیبی اجرا کنید
-  (`uv run pytest -m db`): هر کدام پایگاه خودش را دارد، ولی کل SQL طراحی در یک تراکنش اعمال می‌شود و چند اجرای هم‌زمان روی
-  یک خوشه به `out of shared memory` (جدول قفل) یا `tuple concurrently updated` (`GRANT` نقش‌های خوشه) می‌خورند.
+- موازی، در سه گام (job `test-py` همین است):
+
+  ```bash
+  uv run pytest -m "not db" -n auto
+  uv run pytest -m "db and not serial" -n 3 --dist worksteal   # هر آزمون پایگاه خودش را از یک الگوی مشترک کپی می‌کند
+  uv run pytest -m "db and serial"                             # نقش‌های خوشه، کل SQL طراحی و سنجش زمان: تنها
+  ```
+
+- آزمون پایگاه‌دار تازه `serial` می‌خواهد فقط اگر نقش یا تنظیم خوشه را عوض کند، کل SQL طراحی را اعمال کند، بیش از حدود ۳۰
+  اتصال هم‌زمان بگیرد (سقف پیش‌فرض خوشه برای همهٔ کارگرها ۱۰۰ است) یا زمان را بسنجد
+  (ADR 0008 §۱). دو اجرای جدا روی یک خوشه `HK_TEST_DB_PREFIX` جدا می‌خواهند.
 - پوشش `kernel` (دروازهٔ CI ≥ ۸۵٪، فقط آزمون‌های بی‌پایگاه):
 
   ```bash
@@ -109,10 +117,13 @@ psql -X -h localhost -p 5433 -U postgres -d hk_dev -v hk_dev_ok=1 -f ../docs/des
 export HK_DEPLOYMENT=dev HK_LOG_FORMAT=console \
   HK_DB__URL_PRIMARY=env://HK_DEV_APP_DSN HK_DB__URL_DISPATCHER=env://HK_DEV_DISPATCHER_DSN \
   HK_DEV_APP_DSN=postgresql://hk_app:hk_app@localhost:5433/hk_dev \
-  HK_DEV_DISPATCHER_DSN=postgresql://hk_dispatcher:hk_dispatcher@localhost:5433/hk_dev
+  HK_DEV_DISPATCHER_DSN=postgresql://hk_dispatcher:hk_dispatcher@localhost:5433/hk_dev \
+  HK_OBJECT_STORE__FS_ROOT="$PWD/../out/dev/objects" HK_KMS__MASTER_KEY_FILE="$PWD/../out/dev/master.key"
+uv run hk keys init-master           # یک بار؛ راز رمزساز (TOTP) با آن مهر می‌شود و مالک بی رمزساز وارد کسب‌وکار نمی‌شود
 uv run hk serve --role api --port 8000
 uv run hk worker --with-scheduler    # ترمینال دیگر: کارهای پس‌زمینه، رویدادها و زمان‌بند (ADR 0011)
 
+tail -f ../out/dev/dev_sms.log       # پیامک‌های ساختگی: کد ورود و پیوند دعوت (فقط HK_DEPLOYMENT=dev)
 curl -s localhost:8000/healthz       # {"status":"ok"}
 curl -s localhost:8000/readyz        # پایگاه داده و head اسکیما
 ```
@@ -122,13 +133,16 @@ curl -s localhost:8000/readyz        # پایگاه داده و head اسکیم�
 نهایی را (فقط ارجاع راز، هرگز مقدار) چاپ می‌کند. پیکربندی نامعتبر یعنی شروع نشدن (کد خروج ۲). خطای
 پیش‌بینی‌نشده کد خروج ۷۰ دارد و متن آن از دادهٔ شخصی پاک شده است.
 
-بیرون از `dev` و `test` نقش‌های HTTP دو چیز دیگر هم می‌خواهند (متغیر `HK_HTTP__…` یا جدول `[http]` در فایل TOML؛
-[ADR 0012 §۹](../adr/0012-http-edge.md)):
+بیرون از `dev` و `test` نقش‌های HTTP سه چیز دیگر هم می‌خواهند (متغیر محیط یا جدول `[http]` و `[kms]` در فایل TOML؛
+[ADR 0012 §۹](../adr/0012-http-edge.md)، [ADR 0014 §۱۲](../adr/0014-identity-and-login.md)):
 
 - `HK_HTTP__TRUSTED_PROXIES='["10.0.0.5/32"]'`: نشانی خود پراکسی‌ها. اجباری است و نصب بی پراکسی `[]` می‌دهد؛ بی آن سقف نرخ همهٔ
   کاربران یکی می‌شود.
-- `HK_HTTP__CURSOR_KEY=file:///…`: راز امضای cursor و hash کلید تکرار. بی آن از راز اتصال پایگاه مشتق می‌شود و چرخش رمز پایگاه
-  صفحه‌بندی باز و تکرار درخواست‌های پیشین را می‌شکند.
+- `HK_HTTP__CURSOR_KEY=file:///…`: راز امضای cursor و hash کلید تکرار. بلیت‌های ورود هم با آن امضا
+  می‌شوند، پس نقش `api` بی آن بالا نمی‌آید. در توسعه از راز اتصال پایگاه مشتق می‌شود و چرخش رمز پایگاه صفحه‌بندی باز و تکرار
+  درخواست‌های پیشین را می‌شکند.
+- کلید اصلی نصب: `hk keys init-master` آن را در `/etc/hesabketab/secrets/master.key` می‌سازد (`HK_KMS__MASTER_KEY_FILE` جای
+  دیگری می‌گوید). بی آن یا با دسترسی بازتر از `0600` نقش `api` بالا نمی‌آید. نسخهٔ پشتیبان آن را بیرون از سرور نگه دارید.
 
 | فرمان | کار |
 |---|---|
@@ -146,7 +160,8 @@ curl -s localhost:8000/readyz        # پایگاه داده و head اسکیم�
 | `hk worker [--queues Q] [--concurrency N] [--heavy-cap N] [--grace S] [--with-scheduler]` | اجرای کارها و رساندن رویدادها؛ SIGTERM کارهای در جریان را تا `--grace` ثانیه تمام می‌کند |
 | `hk scheduler` | زمان‌بندی‌ها و کارهای سیستمی؛ چند نسخهٔ هم‌زمان بی‌خطر است |
 | `hk keys init-master\|verify\|rotate-tenant\|destroy-tenant` | کلید اصلی نصب On-prem و کلید مستأجرها؛ هیچ کلیدی چاپ نمی‌شود |
-| `hk backfill`، `verify`، `tenant` | هنوز ساخته نشده؛ کد خروج ۶۹ |
+| `hk verify audit --all-tenants\|--tenant T\|--file F` | راستی‌آزمایی مستقل زنجیرهٔ ممیزی، یا یک فایل خروجی بی پایگاه داده |
+| `hk backfill`، `tenant` | هنوز ساخته نشده؛ کد خروج ۶۹ |
 
 ## ۵. PgBouncer محلی (آزمون‌های R-07)
 

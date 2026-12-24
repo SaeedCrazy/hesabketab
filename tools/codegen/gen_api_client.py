@@ -22,6 +22,16 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = REPO_ROOT / "frontend" / "packages" / "api-client"
 GENERATED = PACKAGE / "src" / "generated"
 _METHODS = ("get", "put", "post", "delete", "patch")
+_PRINT_WIDTH = 120  # frontend/.prettierrc.json
+
+
+def _entry(name: str, method: str, path: str, idempotency: str) -> str:
+    """یک ردیف، به همان شکلی که prettier با `printWidth: 120` می‌نویسد."""
+    fields = (f"method: '{method}'", f"path: '{path}'", f"idempotency: '{idempotency}'")
+    line = f"  {name}: {{ {', '.join(fields)} }},"
+    if len(line) <= _PRINT_WIDTH:
+        return line
+    return "\n".join([f"  {name}: {{", *(f"    {field}," for field in fields), "  },"])
 
 
 def render_operations(document: Mapping[str, Any]) -> str:
@@ -37,10 +47,7 @@ def render_operations(document: Mapping[str, Any]) -> str:
             "// Source: backend/openapi/data-plane.v1.json.",
             "",
             "export const OPERATIONS = {",
-            *(
-                f"  {name}: {{ method: '{method}', path: '{path}', idempotency: '{idempotency}' }},"
-                for name, method, path, idempotency in rows
-            ),
+            *(_entry(*row) for row in rows),
             "} as const",
             "",
             "export type OperationId = keyof typeof OPERATIONS",

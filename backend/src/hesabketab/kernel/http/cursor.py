@@ -44,7 +44,8 @@ def encode_cursor(key: bytes, scope: str, values: Sequence[Any]) -> str:
 def decode_cursor(key: bytes, scope: str, cursor: str, types: Sequence[TypeAdapter[Any]]) -> tuple[Any, ...]:
     """مقدارهای Python کلیدها. امضا پیش از خواندن محتوا سنجیده می‌شود."""
     payload, _, mac = cursor.partition(".")
-    if not hmac.compare_digest(_mac(key, payload), _unb64(mac)):
+    # متن امضا سنجیده می‌شود، نه بایت‌های آن: چهار بیت آخر base64 به بایتی نمی‌رسد و چند متن یک امضا می‌شدند
+    if not hmac.compare_digest(_b64(_mac(key, payload)).encode(), mac.encode("utf-8", "surrogatepass")):
         raise ProblemError(ErrorCode.PAGINATION_CURSOR_INVALID)
     content = json.loads(_unb64(payload))
     if content["v"] != _VERSION:

@@ -55,6 +55,7 @@ MAX_LIMIT = 200
 MAX_LIST_VALUES = 100
 MAX_SEARCH = 100
 MAX_SORT_KEYS = 4
+_NOT_IN_CURSOR = frozenset({"limit", "cursor", "include_total", "sort"})  # اندازهٔ صفحه؛ مرتب‌سازی جدا سنجیده می‌شود
 _KEY_LABEL = "hk_key_{}"  # کلیدهای مرتب‌سازی که هر ردیف برای ساخت cursor با خود می‌آورد
 
 
@@ -341,12 +342,14 @@ class KeysetQuery:
         terms = self.sort.default if sort is None else self.sort.parse(sort)
         given = {name: value for name, value in values.items() if value is not None}
         tenant, runtime = request_context(http).tenant, http_runtime(http.scope)
+        # هر چه مجموعهٔ ردیف‌ها را تعیین می‌کند: پارامتر مسیر و همهٔ پارامترهای پرسش، حتی آن‌که خود مسیر جدا اعلام کرده
+        asked = [[name, value] for name, value in http.query_params.multi_items() if name not in _NOT_IN_CURSOR]
         scope = fingerprint(
             str(tenant.tenant_id) if tenant else None,
             http.scope["route"].path,
+            sorted([name, str(value)] for name, value in http.path_params.items()),
             [[t.name, t.descending] for t in terms],
-            sorted([name, http.query_params[name]] for name in given),
-            q,
+            sorted(asked),
         )
         return ListRequest(
             limit=limit,

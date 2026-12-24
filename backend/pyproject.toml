@@ -99,7 +99,7 @@ markers = [
   "pgbouncer: needs PgBouncer in transaction mode (HK_TEST_PGBOUNCER_DSN); skipped otherwise",
   "fresh_db: the test gets its own clone of the template database (tests/conftest.py::db)",
   "inv(id, ...): the invariants of docs/design this test proves (hk lint invariants)",
-  "slow: long-running (applies the full design SQL)",
+  "serial: changes what the whole cluster shares, takes most of its connections, or measures time; runs alone, after the rest",
 ]
 filterwarnings = ["error"]
 # آزمونی که گیر کند پشتهٔ همهٔ نخ‌ها را می‌نویسد و اجرا را می‌شکند، نه این‌که job تا سقف زمان خود CI بی‌صدا بماند

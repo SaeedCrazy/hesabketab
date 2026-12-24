@@ -15,7 +15,7 @@ import stat
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 from uuid import UUID
 
 from cryptography.exceptions import InvalidTag
@@ -34,7 +34,9 @@ from hesabketab.kernel.security.keys import (
     SealedBlob,
     UnsealError,
 )
-from hesabketab.kernel.settings import Settings
+
+if TYPE_CHECKING:  # `hk` باید با کد خطای کهنه هم بالا بیاید تا `hk codegen` آن را بسازد؛ settings به ErrorCode می‌رسد
+    from hesabketab.kernel.settings import Settings
 
 __all__ = [
     "DEFAULT_MASTER_KEY_FILE",
@@ -212,10 +214,10 @@ def _same_tenant(tenant_id: UUID | None, aad: SealAad) -> None:
         raise ValueError("SealAad belongs to another tenant")
 
 
-def key_manager_for(settings: Settings, *, master_key_file: Path = DEFAULT_MASTER_KEY_FILE) -> KeyManager:
+def key_manager_for(settings: Settings) -> KeyManager:
     """نگهدارندهٔ کلید طبق `settings.kms`. آداپتر OpenBao با نخستین سرور آزمایشی می‌آید و تا آن زمان SaaS بالا
     نمی‌آید.
     """
     if settings.kms.kind != "local":
         raise KeyManagerError(f"no key manager for kms.kind={settings.kms.kind} in this build")
-    return LocalKeyManager.from_file(master_key_file)
+    return LocalKeyManager.from_file(settings.kms.master_key_file)

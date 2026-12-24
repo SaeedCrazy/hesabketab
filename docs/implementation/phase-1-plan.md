@@ -80,6 +80,7 @@ class RequestContext:
     impersonation: Impersonation | None = None; actor_via: Literal["direct","assistant","assistant_confirm"] = "direct"
     ip: str | None = None; user_agent: str | None = None; locale: str = "fa-IR"; mfa_at: datetime | None = None
     api_key_permissions: frozenset[str] | None = None; client: ClientInfo | None = None
+    mfa_pending: bool = False                                              # signed in, but the second factor is still missing (S04)
     @classmethod
     def system(cls, tenant: TenantRef, *, request_id: str) -> "RequestContext": ...
 
@@ -166,6 +167,8 @@ NUMBER_NEXT = DbFn("core.number_next", {"p_series_id": Uuid(), "p_period_key": T
 - Money in JSON is a string, pattern `^-?\d{1,20}(\.\d{1,4})?$`. Rial has minor unit 0 **[verified in `ref.currency`]**, so rial amounts are
   integer strings; a fraction on a rial amount is rejected by `Money.parse(value, currency)` with the field pointer. Output drops
   trailing zeros (`"1500000"`, never `"1500000.0000"`). Quantity and rate are strings too. A JSON number is rejected.
+- A request field takes its own JSON type only: `StrictBool`, `StrictInt`, and `IsoDate` and `IsoTimestamp` of `contracts/dto.py`. Without them Pydantic reads `true` as 1 and `0` as a day in 1970.
+  `tests/unit/arch/test_dto_types.py` checks the bodies of all modules (ADR 0013 §6).
 - Python uses `Decimal` only. `float` in `kernel/money`, `ledger`, `rules` is banned by an AST test (`tests/unit/arch/test_no_float.py`); ruff cannot ban a built-in name.
 - API amounts are always in the currency of the field, never in toman. `IRT` exists only as `input_amount_unit` of imports and as a
   display setting (`core.amount_display_unit`).
@@ -178,11 +181,13 @@ NUMBER_NEXT = DbFn("core.number_next", {"p_series_id": Uuid(), "p_period_key": T
 ### 1.7 Lists, filters, optimistic locking
 
 - `GET` lists: `?limit=50&cursor=&sort=` (maximum 200) → `{"data": [...], "page": {"next_cursor", "has_more", "limit"}}`. Doc 01 wins over the
-  `{items, next_cursor}` form in doc 02 §6. The cursor is keyset, HMAC-signed and bound to tenant, route, sort and filter.
+  `{items, next_cursor}` form in doc 02 §6. The cursor is keyset, HMAC-signed and bound to tenant, route, sort and
+  every query parameter except `limit`, also the ones a route reads by itself (ADR 0013 §1).
 - Filters are declared per route (`FilterSpec`), form `field__op=value`. Unknown filter or sort → 400.
 - Rows with `row_version`: `ETag: "<row_version>"` on read; `If-Match` on PATCH, PUT, DELETE. Missing → 428
   `core.concurrency.precondition_required`; different → 412 `core.concurrency.stale`. The statement is
   `UPDATE ... WHERE id = :id AND row_version = :v RETURNING`. Helper: `update_versioned()` in `kernel/db/versioned.py`.
+  The version is always in the header, never in the body or the query; `hk lint routes` refuses the rest. The first value of something that has no row yet is written with `If-None-Match: *` (settings).
 
 ### 1.8 Routes, permissions, idempotency
 
@@ -197,6 +202,7 @@ async def void_journal(journal_id: UUID, body: VoidIn, uow: Uow, svc: Annotated[
 - Permission port in `kernel/http/authorizer.py` (S01): `class Authorizer(Protocol): async def require(self, uow, permission: str, scope: ScopeRef) -> None;
   async def scope_filter(self, uow, permission: str) -> ScopeFilter`. **Until S06 the wired implementation denies everything**; tests of S04 and
   S05 use `AllowPermissions({...})` from the test kit. No open route can reach `main`.
+- A signed-in user whose second factor is still missing gets 403 `core.auth.mfa_required` on every business route; only `/me` and the enrolment routes are open (ADR 0014 §3).
 - Another tenant's object → 404. An object of the same tenant outside the user's scope → 404 for reads, 403 for commands on an object the user can read.
 - `money_moving=True` implies `Idempotency-Key` required (428 if missing). Request hash = HMAC-SHA256 (key derived from `HK_HTTP__CURSOR_KEY`) over method, route
   template, and the JCS (RFC 8785) form of path, query and raw body, taken before Pydantic; a plain sha256 of a short body such as a PIN could be guessed from the
@@ -232,8 +238,10 @@ async def void_journal(journal_id: UUID, body: VoidIn, uow: Uow, svc: Annotated[
   `backend/bench/ledger`; we keep the existing first level by kind. E2E: `frontend/e2e/specs/web/<module>/*.spec.ts`.
 - A test that proves an invariant carries the id: `def test_inv_led_01_unbalanced_voucher_rejected()` or `@pytest.mark.inv("INV-LED-01")`.
   `hk lint invariants` (S01) reads the markers and `docs/design` and prints missing ids; it becomes a CI gate in S13.
-- Database fixture: S01 builds one template database per pytest session and clones it (`CREATE DATABASE ... TEMPLATE`), because applying all
+- Database fixture: one template database per pytest run, shared by all xdist workers and cloned (`CREATE DATABASE ... TEMPLATE`), because applying all
   design SQL per test module is slow and must not run in parallel (ADR 0008).
+- Database tests run with 3 workers. A test that changes a role or a setting of the cluster, applies all design SQL, opens more than about 30 connections
+  (a default cluster has 100 for all workers) or measures time has the marker `serial`: it runs alone after the parallel part (ADR 0008 §1). A bench or a timing target of a later slice is `serial` too.
 - Fixtures from `tests/support/`: `db`, `tenant_a`, `tenant_b` (with company, branch, owner), `ctx_for(user)`, `uow`, `client`, `frozen_clock`,
   `fake_sms`, `allow_permissions`, `race(n, fn)` (real connections). Tests log in as `hk_app`, `hk_dispatcher`, `hk_readonly`, never as superuser, except
   tampering tests.
@@ -450,14 +458,18 @@ PIN login online. Login page of `apps/web` stays a stub until S13. SMS goes thro
 **Publishes**
 
 ```python
+# Built. AuthService and MeService take an AuthCall (host, ip, browser, session) instead of uow and open their own transactions: a failed login must commit its counter (ADR 0014 §1).
 class AuthService:      login_password, request_otp, verify_otp, verify_mfa, logout, logout_all, switch_tenant, claim_handoff, device_token, pin_login, enroll_totp, confirm_totp,
-                        change_password, reset_password            # as in doc 02 §5.2, without ctx parameter
+                        change_password, reset_password, accept_invitation    # each (self, req, call: AuthCall)
 class SessionResolver(CredentialResolver): ...                    # cookie, bearer, API key, device token; cache 30 s, dropped on revoke
-class MemberService:    async def invite(self, uow, cmd: InviteMember) -> UUID; accept; suspend; reactivate; remove; transfer_ownership; list_members
-class DeviceService:    create, enroll, revoke, mark_lost, set_member_pin
+class MemberService:    async def invite(self, uow, cmd: InviteMember, charges=None) -> UUID; accept; suspend; reactivate; remove; grant_ownership; revoke_ownership; transfer_ownership; list_members
+class DeviceService:    create, enroll, revoke, mark_lost;  async def set_member_pin(self, ctx, membership_id, pin) -> None     # hashes outside a transaction, so it opens its own
 class ApiKeyService:    async def create(self, uow, cmd: ApiKeyCreate) -> ApiKeyCreated  (secret returned once); revoke
 class SmsSender(Protocol): async def send_pattern(self, to: str, pattern: str, params: Mapping[str, str], idem_key: str) -> SmsResult; async def send_text(...)
 def require_recent_mfa(ctx: RequestContext, max_age: timedelta = timedelta(minutes=15)) -> None: ...
+async def require_live_actor(uow, *, beside=None) -> None: ...     # locks the membership of the actor until COMMIT: for every command that gives access
+async def guard_critical(uow, *, beside=None) -> UUID: ...         # require_live_actor + require_recent_mfa; S06 uses it for roles
+device_terminals: Port[DeviceTerminals]                            # core/api/identity_terminal.py; the pos module binds it in Phase 4
 ```
 
 **Endpoints**: `/auth/*`, `/me`, `/me/tenants`, `/me/sessions[/{id}]`, `/me/security-events`, `/core/members*` (except role assignment), `/core/devices*`, `/core/api-keys*`, `/core/service-accounts`.
@@ -468,6 +480,9 @@ auth_event, tenant_membership, membership_invitation, device, device_token, memb
 **Seams of S02**: bind `credential_resolver` through `ModuleSpec.provides`. The edge counts `auth.login` per IP, `auth.verify` per user or device and every wrong credential; the
 service itself calls `enforce(...)` for `auth.login_name` (the normalised login) and `auth.otp_send` (the number), because only it knows them. A new `/auth` route that guesses nothing, or that
 checks a secret of a signed-in user, is named in `kernel/http/edge.py` (`_AUTH_WITHOUT_GUESSING`, `_AUTH_VERIFYING`); S04 may edit these two sets, every other `/auth` write has the login limit.
+
+**Built beyond the plan** (ADR 0014): the owner needs a second factor before the first business page, so an installation needs its master key (`hk keys init-master`, `HK_KMS__MASTER_KEY_FILE`) and `HK_HTTP__CURSOR_KEY`
+(it also signs the login tickets); outside `dev` and `test` the API refuses to start without them. A tenant sends at most 30 invitations an hour. Creating a device or a key requires `Idempotency-Key`.
 
 **Decision, OTP sending**: after COMMIT the API process calls `SmsSender` (timeout 5 s, one failover). The code exists only in memory; the database has only `code_hash`. See 4.1 row 33.
 
@@ -481,14 +496,14 @@ active member, otherwise the uniform login failure. `POST /auth/switch-tenant` c
 Persian digits in OTP and mobile, `+98`, `0098` and `09` forms; TOTP step reuse; two parallel password failures; last owner leaves (two owners leave at the same time); user suspended while a session is cached (must stop within 30 s, critical routes re-read);
 device lost revokes its PIN sessions; API key longer than 400 days refused; OTP code never in logs, notifications, outbox or idempotency rows.
 
-**Acceptance**: `uv run pytest backend/tests -q -k "identity or INV-IAM"`; timing test `test_inv_iam_12_uniform_login_time` (difference of medians below 10 % on 200 tries, marked `slow`).
+**Acceptance**: `uv run pytest backend/tests -q -k "identity or INV-IAM"`; timing test `test_inv_iam_12_uniform_login_time` (difference of medians below 10 % on 200 tries, marked `serial`).
 
 ### S05 Audit, numbering, settings, custom fields (parallel with S04)
 
 **Scope**: audit writer details, list, export and independent Python verifier, checkpoints; number series, templates, allocation, reservation, void, gaps; settings registry with history and platform cap; custom field definitions and index.
 
 **Owns**: areas `audit`, `numbering`, `settings`, `custom_fields` of core; `cli/audit.py` (`hk verify audit`); in this wave the only slice that may touch SQL 10.
-The setting `core.idempotency.retention_s` is in the catalogue but nothing reads it: S05 wires it in `kernel/http/idempotency.py::expiry_for` (default stays 24 hours, 7 days for API keys, devices and bulk).
+The setting `core.idempotency.retention_s` (default 24 hours) can only make the life of a key longer than 24 hours, or 7 days for API keys, devices and bulk (`kernel/http/idempotency.py::expiry_for`, ADR 0013 §5).
 
 **Publishes**
 
@@ -496,12 +511,16 @@ The setting `core.idempotency.retention_s` is in the catalogue but nothing reads
 class AuditService:     list_entries, verify(uow, *, chain_no=0, from_seq=1, to_seq=None) -> AuditVerifyReport, create_checkpoint
 def verify_chain(rows: Iterable[AuditRow], tenant_id: UUID, chain_no: int = 0) -> list[ChainProblem]: ...      # pure Python, no SQL function
 class NumberingService: async def allocate(self, uow, *, company_id, doc_type, doc_id, doc_date, branch_id=None, device_id=None, series_id=None) -> AllocatedNumber
-                        reserve_range, record_device_number, close_reservation, void, gaps, preview, ensure_series(uow, spec: SeriesSpec) -> UUID
-class SettingsService:  async def get(self, uow, key: SettingKey[T], *, company_id=None, branch_id=None, user_id=None) -> T;  set;  reset
-class CustomFieldService: define, update, schema, validate, filter_clause
+                        reserve_range, record_device_number, close_reservation -> int (numbers voided), void, void_range, gaps, gap_ranges, preview, ensure_series(uow, spec: SeriesSpec) -> UUID
+                        # a range has at most 10,000 numbers; a module calls allocate late in its transaction, because the counter stays locked until COMMIT
+class SettingsService:  async def get(self, uow, key: SettingKey[T], *, company_id=None, branch_id=None, user_id=None) -> T;  set(..., level, expected_version) -> Version;  reset
+                        # key: SettingKey.boolean|integer|decimal|text|date|duration|enum|json("module.name"); a JSON setting needs `json_schema` in its setting_def row
+class CustomFieldService: define, update, schema, fields, validate, merge, visible;  async def filter_clause(self, uow, entity_type, f, *, scope=None) -> ColumnElement[bool]
+                        # merge and visible hide a field from a user without its permission; a filter on such a field is 403, so filter_clause reads the permission
+async def ensure_audit_schedules(uow) -> None: ...                 # S08 calls it for every new tenant
 ```
 
-**Endpoints**: `/core/audit-log*`, `/core/audit/{verify,checkpoints,exports}`, `/core/number-series*`, `/core/number-reservations/{id}/close`, `/core/settings*`, `/me/settings/{key}`, `/core/custom-fields*`.
+**Endpoints**: `/core/audit-log*`, `/core/audit/{verify,checkpoints,exports}` (an export needs `core.audit.export` and the tenant-wide `core.audit.read`), `/core/number-series*`, `/core/number-reservations/{id}/close`, `/core/settings*`, `/me/settings/{key}`, `/core/custom-fields*`.
 
 **Database**: `core.audit_verify, audit_checkpoint_create, number_next, number_reserve_range, number_record_external, number_void, number_void_range, number_close_reservation, number_gaps, number_gap_ranges, setting_effective,
 setting_platform_cap, custom_field_reindex`.
@@ -522,6 +541,14 @@ series with the same pattern; platform cap lowered below a stored tenant value; 
 (`provides={"authorizer": ...}`), not in `registry.py`. In this wave the only slice that may touch SQL 10.
 `core.sync_system_roles` changes `role_permission` without an audit row and without an event **[verified]**, while doc 02 §5.3 wants every role change audited and visible to the permission cache. S06 closes this: for each tenant the sync really
 changed, one audit row and the event `core.authz.changed`, in the same transaction and also for `read_only` tenants, plus a test with a warm permission cache.
+
+**Seams of S04 and S05** (ADR 0014 §12, ADR 0013 §7)
+- The authorizer refuses every user permission for a principal of kind `device`: a device token does not name a person. For an API key it intersects the effective permissions with `ctx.api_key_permissions`.
+- Audit of a denied `sensitive` or `critical` permission (1.9) is not built yet: it belongs to `hk_route` and the authorizer, so S06 does it, with a test that a denied `core.device.manage` leaves one `denied` row.
+- `MemberService.invite` checks `core.role.assign` for the roles of an invitation, at the invitation and again at the acceptance; S06 moves the SoD check of these roles into `RoleService` and calls it from there.
+- `scope_clause` of `core/infra/audit.py` is replaced by `ScopedQuery`.
+- `/me/settings/{key}?company_id=` needs `core.setting.read`. S06 decides whether the ordinary role templates get it.
+- Every S04 and S05 list and command already calls the port, so the S04 and S05 tests run again with the real `Authorizer` without a change of the services.
 
 **Publishes**
 
@@ -569,6 +596,9 @@ class WebhookService: create_endpoint; rotate_secret; replay
 
 An attachment is streamed: its upload route says `raw_body=<limit>` and reads `request.stream()`; the body is spooled to a temporary file before the transaction starts (ADR 0012 §6).
 A webhook address goes through `EgressPolicy.tenant_supplied(settings, tenant_id)`.
+
+**Seams of S04**: the real `SmsSender` needs two provider patterns, `otp` with `code` and `invitation` with `link`; until it exists a real installation does not start `hk serve` (ADR 0014 §10). The notification service also sends the
+"new login" message (today only the security event `/me/security-events` exists) and the e-mail channel of an invitation (`membership_invitation.channel`; today a mobile number is required).
 
 `RuleEvaluator.value` is async here (it reads the database); doc 07 shows it as sync. Bulk calculators use `preload(keys, from, to)` and then the sync `table()` view.
 
@@ -619,7 +649,12 @@ hk hkx export --tenant <slug> --out f.hkx | hk hkx import f.hkx --check | hk hkx
 **First step, the internal surface**: today only `/api/v1` routers can be mounted and linted. S08 adds `internal_routers` to `ModuleSpec` (`kernel/modules.py`), mounts them in `app.py` under
 `/internal/v1` on a separate listener with mTLS and only when `HK_SUPPORT_ACCESS_ENABLED=true`, and extends `kernel/http/surface.py` and `cli/lint_routes.py` so that these routes follow the same rules.
 **Seams of wave 1**: bind `tenant_router` with an implementation on the signed routing snapshot (it replaces `DevTenantRouter`, which exists only in dev and test) and `feature_source` (the features in `/meta/client-config`),
-and repeat INV-ARCH-14 with the real router; add the system task `platform_sync.pull_desired_state`. `core.job` has no `progress` column, so the first long job (`.hkx` export) adds it with its SQL test.
+and repeat INV-ARCH-14 with the real router; add the system task `platform_sync.pull_desired_state`.
+`core.job` has no `progress` column, so the first long job (`.hkx` export) adds it with its SQL test.
+**Seam of S05**: provisioning creates the two audit schedules of every new tenant, by a call of `ensure_audit_schedules(uow)` (`core/api/audit.py`) or by the `on_tenant_provisioned` hook of core; a test proves that a new tenant has both.
+Without them no nightly check of the audit chain ever runs (ADR 0013 section 1).
+**Seams of S04**: the installation steps create the master key (`hk keys init-master`) and `HK_HTTP__CURSOR_KEY`; the API refuses to start without them. The first owner has a mobile number and no second factor, so the bootstrap test
+goes on to the enrolment of an authenticator and one business page, not only to the login.
 
 `core.provision_tenant` leaves the tenant in `provisioning`, and only `core.apply_desired_state` can make it `active` **[verified]**. The database does not check the signature **[verified]**, so `DesiredStateApplier` is the only caller and is covered by a security test.
 
@@ -739,6 +774,12 @@ CSV formula injection (`=`, `+`, `-`, `@`) escaped.
 **Seams of wave 1**: `@hk/api-client` (S02) retries only safe or keyed requests, so a money form gives its own key and keeps it for a second click. The SSE client reads the changed resource again,
 reads everything again after `resync`, and asks every 30 seconds when the stream is down (without Valkey worker events never reach the API process).
 
+**Seams of S04 and S05** (ADR 0014)
+- 403 `core.auth.mfa_required` opens the page of the second factor; `mfa_pending` and `mfa_methods` of the session say which one. The owner enrols an authenticator before the first business page.
+- The invitation link is `https://{host}/invitation/{id}#{token}`: the token stays in the fragment. The page asks the invited person for the name (`display_name` is required at the first acceptance).
+- A handoff between tenants shows the name of the account and waits for a click before it goes on, because a signed-out browser cannot know whose link it opened.
+- A setting is saved with `If-Match`, its first value with `If-None-Match: *`; a value above the platform cap shows source `platform`.
+
 **Publishes**: `useCan(permission, scope?)`, `useSession()`, `useCompany()`, `useProblemToast()`, `HkDataTable` with cursor paging, `MoneyInput` and `JalaliDateField` bound to the DTO strings; page pattern for Phase 2.
 
 **Proves**: Phase 1 E2E and accessibility criteria; INV-ARCH-10 (web half), INV-SEC-05 (browser), INV-TXT-01 and Jalali and money vectors in TypeScript; the full route matrix for INV-TEN-03, INV-AUTHZ-04, INV-API-12; closes `hk lint invariants`.
@@ -763,10 +804,13 @@ The roadmap assigns all v1 rows of doc 02 §10 to Phase 1. The exit criteria do 
 | `.hkx` move between cells and export from a replica | Phase 8 | the drain and the round trip are proven in S08 |
 | Support tickets | Phase 8 | needs the owner panel |
 | Owner panel screens, billing, licences | Phase 8 | by the roadmap |
-| Uplink sender and receiver | Phase 8 | the receiver is part of the platform service. `UplinkDispatcher` is built and tested (S03) but runs in no process, and `uplink` deliveries stay `pending` without losing an attempt |
+| Uplink sender and receiver, and with them the external audit anchor (`platform_link.audit_anchor`, `core.audit_anchor`) | Phase 8 | the receiver is part of the platform service. Checkpoints are written every night, and the event `core.audit.checkpoint_created` waits for this subscriber; until then the chain head leaves the system only inside an audit export. `UplinkDispatcher` is built and tested (S03) but runs in no process, and `uplink` deliveries stay `pending` without losing an attempt |
 | `Idempotency-Key` and login limits on the control plane | Phase 8 | the kernel writes only `core.idempotency_key`; the platform has its own table and `platform.idempotency_begin`. Until they are wired `create_app` refuses a control-plane route that requires a key, and `auth.*` limits there need Valkey |
 | OpenBao key manager and S3 object store | before the first staging server | the settings already refuse `deployment = saas` without them **[verified]**, so nothing can start unsafely; Phase 1 runs with `LocalKeyManager` and `LocalFsObjectStore` behind the same ports |
 | Metrics listener on `:9464` with `prometheus-client`, and library log lines (uvicorn, alembic) as JSON | before the first staging server, with the two adapters above | nobody reads metrics before there is a server; until then the logs `queue_lag`, `leases_reaped`, `clock_moved_back`, `rate_limiter_degraded` and `idempotency_body_large` carry the same facts |
+| Proof of work (ALTCHA) after some failed logins of one IP (doc 02 §5.2) | before the first public server | needs a new dependency; limits per IP, per login name and per number and the lock of the account work now. It also makes it expensive to use up the OTP limit of somebody else's number (ADR 0014 §4, §11) |
+| `device_terminals` port, so that `pos.session.open` limited to one terminal allows a PIN login | Phase 4 | the terminal belongs to the pos module. Until then such a limited permission opens nothing, and a permission for the branch or the company works |
+| Detection of a reused old session token (closes all sessions) | not planned | needs a column for the previous hash that the design does not have; an old token is refused and counted |
 | The Caddyfile: CSP header of the static files, trusted proxy addresses, separate internal listener | before the first staging server | there is no file server in the repository yet. The same policy without `frame-ancestors` is already a `meta` tag of the build and E2E fails on a violation; the exact header is in ADR 0012 §1 |
 | System tasks `ops.backup_freshness` and `ops.cert_expiry` | Phase 11 | they watch the backup and the certificate of the installation package, which do not exist yet |
 | Production root keys (`PRODUCTION_ROOTS`) | key ceremony before Phase 11 (section 5) | the list is empty, so a production build accepts no signed package at all |
@@ -1060,13 +1104,15 @@ The SQL suite already proves most of these in the database. The slice below adds
 - The same two people also decide one row of the write-fence allowlist. In a `read_only` or `suspended` tenant the fence refuses the separate audit row of a support read and of a denied operation **[verified]**. Since S01 a support read
   that cannot be audited fails instead of answering, and the log line names tenant, user and staff, so nothing is silent; but D4-2 (help for a suspended tenant) works only once the row is allowed. Every new row of `deploy/ci/read-only-allowlist.toml`
   needs the two-person review by its own header. S08 prepares the row (executor `route`, name `core.audit.append`, writes only `core.audit_log`) together with the support route, behind the same switch, for one review.
+  The same review decides about the audit export (S05): `POST /core/audit/exports` writes its own audit row, so in a `read_only` or `suspended` tenant it answers 423 today. The owner of such a tenant reads the audit log on the page and
+  takes the whole chain with the `.hkx` export, and an operator can run `hk verify audit`; a row for the route name `core.audit.export` would open the file itself.
 - Doc 01 asks the same review for every new or changed `SECURITY DEFINER` function. The plan adds none: `core.sync_system_roles` is a plain function run by `hk_migrator`, which has BYPASSRLS **[verified]**. A slice that believes it needs a definer function stops and asks.
 
 ### 4.3 Questions only the product owner can decide
 
 | # | پرسش | پیشنهاد (اگر جواب ندهید همین اجرا می‌شود) |
 |---|---|---|
-| ۱ | پیامک کد ورود را از کدام شرکت بفرستیم؟ یک حساب آزمایشی لازم داریم. | فعلاً پیامک ساختگی است و کد در صفحهٔ آزمایش دیده می‌شود. کارِ ساخت معطل نمی‌ماند. پیش از اولین مشتری واقعی باید حساب داشته باشیم. |
+| ۱ | پیامک کد ورود را از کدام شرکت بفرستیم؟ یک حساب آزمایشی لازم داریم. | فعلاً پیامک ساختگی است و کد در یک فایل روی دستگاه آزمایش نوشته می‌شود. کارِ ساخت معطل نمی‌ماند. پیش از اولین مشتری واقعی باید حساب داشته باشیم. |
 | ۲ | کدام حسابدار رسمی فهرست حساب‌ها و شکل صورت‌های مالی را بررسی و امضا می‌کند؟ | می‌سازیم و رویش می‌نویسیم «نمونه، هنوز تأیید نشده». تا امضا نشود به مشتری واقعی داده نمی‌شود. |
 | ۳ | حسابدار معمولی اجازه داشته باشد سال مالی را ببندد، سندها را قطعی کند و فهرست حساب‌ها را عوض کند؟ | نه. حسابدار سند می‌زند و گزارش می‌بیند. بستن سال، قطعی کردن و تغییر تنظیمات فقط با مدیر یا مالک است. هر کسب‌وکار می‌تواند بعداً این را عوض کند. |
 | ۴ | هر کسب‌وکار نشانی اینترنتی خودش را داشته باشد؟ (مثلاً cafe.example.ir) | بله. کسی که در چند کسب‌وکار کار می‌کند با یک دکمه بین آن‌ها جابه‌جا می‌شود و دوباره رمز نمی‌زند. |
@@ -1092,5 +1138,5 @@ The SQL suite already proves most of these in the database. The slice below adds
 1. **S01 is the bottleneck.** If a seam is wrong, every slice pays. Before S02 and S03 start, the coordinator should check that one tiny route and one tiny job written against the published interfaces work end to end.
 2. **Deferred triggers on large vouchers** (roadmap risk): S10 measures 10,000 lines, S11 100,000 closing lines, before their other work is finished.
 3. **S08 is the largest slice.** It has three separately mergeable steps; if time runs out, step 3 (`.hkx`, retention) may continue in wave 5 instead of S13 part A.
-4. **Database tests are sequential on one cluster.** Two parallel slices must use different `--db-prefix` values, and design-SQL suites must not run at the same time in both.
+4. **All database tests share one cluster.** Two parallel slices must use different `--db-prefix` values, and design-SQL suites must not run at the same time as another run. The test job has 3 workers; two slices at once are fine, but a timing test may then miss its target and must be repeated alone.
 5. **Performance targets** are measured on a shared machine. A miss there is a finding to investigate, not a reason to change the target.

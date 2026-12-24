@@ -16,7 +16,9 @@ from hesabketab.kernel.security.local_keys import DEFAULT_MASTER_KEY_FILE, Local
 
 __all__ = ["register"]
 
-MasterKeyFile = Annotated[Path, typer.Option(help="master key file of this installation")]
+MasterKeyFile = Annotated[
+    Path, typer.Option(envvar="HK_KMS__MASTER_KEY_FILE", help="master key file of this installation")
+]
 Tenant = Annotated[UUID, typer.Argument(help="tenant id")]
 
 

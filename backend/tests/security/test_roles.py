@@ -9,7 +9,7 @@ import pytest
 from tests.support.database import Database
 from tests.support.security import assert_caught, lint
 
-pytestmark = pytest.mark.db
+pytestmark = [pytest.mark.db, pytest.mark.serial]
 
 RUNTIME_ROLES = ("hk_app", "hk_dispatcher", "hk_readonly", "hk_reports")
 

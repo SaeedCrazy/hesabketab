@@ -187,14 +187,15 @@ def test_the_master_key_file(tmp_path: Path) -> None:
         LocalKeyManager(b"short", KekState(tmp_path / "s"))
 
 
-def _settings(kind: Any) -> Settings:
-    return Settings.model_construct(kms=KmsSettings.model_construct(kind=kind), deployment="onprem")
+def _settings(kind: Any, master: Path) -> Settings:
+    kms = KmsSettings.model_construct(kind=kind, master_key_file=master)
+    return Settings.model_construct(kms=kms, deployment="onprem")
 
 
 def test_the_key_manager_follows_the_settings(master: Path) -> None:
-    assert isinstance(key_manager_for(_settings("local"), master_key_file=master), LocalKeyManager)
+    assert isinstance(key_manager_for(_settings("local", master)), LocalKeyManager)
     with pytest.raises(KeyManagerError, match="openbao"):
-        key_manager_for(_settings("openbao"), master_key_file=master)
+        key_manager_for(_settings("openbao", master))
 
 
 @pytest.mark.parametrize(

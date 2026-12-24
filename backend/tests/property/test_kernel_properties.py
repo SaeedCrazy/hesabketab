@@ -30,11 +30,15 @@ header_text = st.text(alphabet=st.characters(min_codepoint=32, max_codepoint=126
 
 
 @given(
-    code=st.sampled_from(list(ErrorCode)), lang=header_text, params=st.dictionaries(st.text(max_size=8), st.integers())
+    code=st.sampled_from(list(ErrorCode)), lang=header_text, extra=st.dictionaries(st.text(max_size=8), st.integers())
 )
-def test_property_problem_shape_for_any_code_and_language(code: ErrorCode, lang: str, params: dict[str, int]) -> None:
-    problem = build_problem(_request([(b"accept-language", lang.encode())]), code, params=params)
+def test_property_problem_shape_for_any_code_and_language(code: ErrorCode, lang: str, extra: dict[str, int]) -> None:
     definition = CATALOG[code]
+    # جای خالی متن همیشه مقدار دارد؛ `ProblemError` بی آن ساخته نمی‌شود
+    declared = {name: "1234567.5" if kind == "amount" else 7 for name, kind in definition.params.items()}
+    params = extra | declared
+    problem = build_problem(_request([(b"accept-language", lang.encode())]), code, params=params)
+    assert "{" not in problem.detail
     assert problem.status == definition.status
     assert problem.type.endswith("/" + code.value)
     assert problem.title in {definition.title_fa, definition.title_en}

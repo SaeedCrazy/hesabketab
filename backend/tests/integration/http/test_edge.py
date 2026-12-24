@@ -39,7 +39,7 @@ pytestmark = pytest.mark.db
 
 BODY = {"amount": "10"}
 PROFILE = "/api/v1/core/profile"
-LOGIN = "/api/v1/auth/login"
+LOGIN = "/api/v1/auth/sample-login"
 
 
 def code(response: httpx.Response) -> tuple[int, str]:
@@ -291,7 +291,7 @@ async def test_login_is_counted_in_postgresql_without_valkey(
     with db.admin() as conn:
         keys = conn.execute("SELECT bucket_key FROM core.rate_limit_counter").fetchall()
     assert keys
-    assert not [k for (k,) in keys if "2001" in str(k)]  # نشانی خوانا ذخیره نمی‌شود
+    assert not [k for (k,) in keys if "2001:" in str(k)]  # نشانی خوانا ذخیره نمی‌شود؛ چهار رقم تنها در hash هم پیش می‌آید
 
 
 async def test_login_stays_closed_when_nothing_can_count(

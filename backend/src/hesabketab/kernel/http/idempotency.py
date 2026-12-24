@@ -116,7 +116,11 @@ def principal_key(ctx: RequestContext) -> UUID | None:
 
 
 def expiry_for(ctx: RequestContext, *, bulk: bool) -> timedelta:
-    """مرورگر ۲۴ ساعت؛ کلاینتی که بی حضور کاربر و پس از قطعی طولانی تکرار می‌کند ۷ روز."""
+    """کمترین مدت نگه‌داری: مرورگر ۲۴ ساعت؛ کلاینتی که بی حضور کاربر و پس از قطعی طولانی تکرار می‌کند ۷ روز.
+
+    مدیر مستأجر با تنظیم `core.idempotency.retention_s` فقط آن را بلندتر می‌کند (`_CLAIM`): مدت کوتاه‌تر از این یعنی تکرار
+    صندوقی که دو روز قطع بوده دوباره اجرا می‌شود (ADR 0013 §۵).
+    """
     unattended = bulk or ctx.principal.api_key_id is not None or ctx.principal.device_id is not None
     return _UNATTENDED_TTL if unattended else _INTERACTIVE_TTL
 
@@ -224,11 +228,13 @@ _TRY_LOCK = text(
     "SELECT pg_try_advisory_xact_lock(hashtextextended("
     "concat_ws(':', 'hk.idem', core.current_tenant_id(), CAST(:principal AS uuid), CAST(:key AS text)), 0))"
 )
+_RETENTION_SETTING = "core.idempotency.retention_s"
 _CLAIM = text(
     "INSERT INTO core.idempotency_key"
     " (tenant_id, id, principal_id, idem_key, method, route, request_hash, resource_type, expires_at)"
     " VALUES (core.current_tenant_id(), :id, :principal, :key, :method, :route, :hash, :resource_type,"
-    "         now() + make_interval(secs => :ttl))"
+    "         now() + make_interval(secs => greatest(CAST(:ttl AS float8),"
+    "                                 (core.setting_effective(:retention_setting) #>> '{}')::float8)))"
     " ON CONFLICT (tenant_id, principal_id, idem_key) DO NOTHING RETURNING id"
 )
 _STORED = text(
@@ -268,6 +274,7 @@ async def run_idempotent(
         "hash": req.request_hash,
         "resource_type": req.resource_type,
         "ttl": req.ttl.total_seconds(),
+        "retention_setting": _RETENTION_SETTING,
     }
     if not await uow.session.scalar(_TRY_LOCK, owner):
         raise BusyIdempotencyKeyError

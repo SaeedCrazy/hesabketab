@@ -129,6 +129,8 @@ def test_a_walk_neither_repeats_nor_skips(
 
 @given(position=st.integers(0, 400), bit=st.integers(0, 6))
 @example(position=0, bit=0)
+@example(position=-1, bit=0)  # بیت‌های بی‌کار آخرین نویسهٔ base64
+@example(position=-1, bit=1)
 def test_any_changed_character_is_refused(position: int, bit: int) -> None:
     cursor = encode_cursor(KEY, "scope", [_START, UUID(int=7)])
     types: list[TypeAdapter[Any]] = [TypeAdapter(datetime), TypeAdapter(UUID)]

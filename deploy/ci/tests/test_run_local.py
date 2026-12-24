@@ -43,7 +43,12 @@ def sandbox_path(folder: Path, stubs: Mapping[str, str], hidden: frozenset[str])
 
 
 def run_local(
-    tmp_path: Path, *args: str, stubs: Mapping[str, str], hidden: frozenset[str] = frozenset(), repo: Path = REPO
+    tmp_path: Path,
+    *args: str,
+    stubs: Mapping[str, str],
+    hidden: frozenset[str] = frozenset(),
+    repo: Path = REPO,
+    settings: Mapping[str, str] | None = None,
 ) -> tuple[int, str, list[str]]:
     tmp_path.mkdir(exist_ok=True)
     calls = tmp_path / "calls.log"
@@ -55,6 +60,7 @@ def run_local(
         "HK_CI_OUT": str(tmp_path / "out"),
         "HK_CI_TOOLS_DIR": str(tmp_path / "no-tools"),
         "PGPORT": "5999",
+        **(settings or {}),
     }
     proc = subprocess.run(
         [str(repo / "tools/ci/run-local.sh"), "--sql-in-place", "--db-prefix", "selftest_", *args],
@@ -80,14 +86,32 @@ def test_local_run_without_pgbouncer_is_skip_after_the_other_tests(tmp_path: Pat
     assert code == 0, out
     assert "PASS=0 FAIL=0 SKIP=1" in out
     assert "MISSING: pgbouncer" in out
-    assert len([c for c in calls if "pytest" in c]) == 2
+    assert len([c for c in calls if "pytest" in c]) == 3
 
 
 def test_ci_passes_test_py_when_everything_is_there(tmp_path: Path) -> None:
     code, out, calls = run_local(tmp_path, "--ci", "test-py", stubs=TEST_PY)
     assert code == 0, out
     assert "PASS=1 FAIL=0 SKIP=0" in out
-    assert len([c for c in calls if "pytest" in c]) == 2
+    assert len([c for c in calls if "pytest" in c]) == 3
+
+
+def test_every_database_test_runs_in_exactly_one_part(tmp_path: Path) -> None:
+    def selections(folder: str, **settings: str) -> list[str]:
+        code, out, calls = run_local(tmp_path / folder, "--ci", "test-py", stubs=TEST_PY, settings=settings)
+        assert code == 0, out
+        return [" ".join(c.split(" -m ")[1:]) for c in calls if "pytest" in c and "not db" not in c]
+
+    assert selections("default") == ["db and not serial -n 3 --dist worksteal", "db and serial"]
+    assert selections("one", HK_CI_PYTEST_DB_WORKERS="0") == ["db"]
+
+
+@pytest.mark.parametrize("part", ["db and not serial", "db and serial"])
+def test_a_failure_in_either_part_fails_the_job_after_both_ran(tmp_path: Path, part: str) -> None:
+    stubs = {**TEST_PY, "uv": f'case "$*" in *"-m {part}"*) exit 1 ;; esac'}
+    code, out, calls = run_local(tmp_path, "--ci", "test-py", stubs=stubs)
+    assert code == 1, out
+    assert len([c for c in calls if "pytest" in c]) == 3
 
 
 def test_the_real_valkey_tests_are_never_skipped_silently(tmp_path: Path) -> None:
@@ -101,7 +125,7 @@ def test_the_real_valkey_tests_are_never_skipped_silently(tmp_path: Path) -> Non
     assert code == 0, out
     assert "PASS=0 FAIL=0 SKIP=1" in out
     assert "MISSING: valkey-server" in out
-    assert len([c for c in calls if "pytest" in c]) == 2
+    assert len([c for c in calls if "pytest" in c]) == 3
 
 
 def test_failing_pytest_is_a_failure_even_without_pgbouncer(tmp_path: Path) -> None:
@@ -114,6 +138,20 @@ def test_pgbouncer_probe_logs_in_as_hk_app_with_its_own_password(tmp_path: Path)
     psql = 'case "$*" in *"-h 127.0.0.1"*"-U hk_app"*) [[ "$PGPASSWORD" == hk_app ]] || exit 2 ;; esac'
     code, out, _ = run_local(tmp_path, "--ci", "test-py", stubs={**TEST_PY, "psql": psql, "sleep": OK})
     assert code == 0, out
+
+
+@pytest.mark.parametrize(("roles", "prepared"), [("0", True), ("1", False)])
+def test_a_new_local_cluster_gets_its_roles_before_pgbouncer_logs_in(
+    tmp_path: Path, roles: str, prepared: bool
+) -> None:
+    """service container در GitHub روی localhost و بی نقش است؛ خوشهٔ توسعهٔ آماده دست نمی‌خورد."""
+    psql = f'case "$*" in *pg_roles*) echo {roles} ;; esac'
+    code, out, calls = run_local(tmp_path, "--ci", "test-py", stubs={**TEST_PY, "psql": psql})
+    assert code == 0, out
+    logins = [i for i, c in enumerate(calls) if c.startswith("psql") and "dev_roles.sql" in c]
+    assert bool(logins) is prepared
+    probe = next(i for i, c in enumerate(calls) if c.startswith("psql") and "-h 127.0.0.1" in c)
+    assert all(i < probe for i in logins)
 
 
 def test_kernel_coverage_below_the_floor_fails_test_py(tmp_path: Path) -> None:
@@ -209,8 +247,8 @@ def test_schemathesis_runs_once_and_in_its_own_job(tmp_path: Path) -> None:
     assert code == 0, out
     assert "PASS=2 FAIL=0 SKIP=0" in out
     runs = [c for c in calls if "-m db" in c or c.endswith("test_schemathesis.py")]
-    assert "--ignore=tests/contract/test_schemathesis.py" in runs[0]
-    assert runs[1].endswith("no:cacheprovider tests/contract/test_schemathesis.py")
+    assert ["--ignore=tests/contract/test_schemathesis.py" in c for c in runs] == [True, True, False]
+    assert runs[2].endswith("no:cacheprovider tests/contract/test_schemathesis.py")
 
 
 def test_api_contract_fails_without_postgresql_or_when_a_check_fails(tmp_path: Path) -> None:

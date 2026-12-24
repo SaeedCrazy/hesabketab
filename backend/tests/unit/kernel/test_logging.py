@@ -171,11 +171,12 @@ HOSTILE = [
 
 
 def _fastest(text: str) -> float:
+    """زمان پردازندهٔ همین رشته، نه ساعت دیوار: نوبت دادن سیستم‌عامل به کارهای دیگر در آن نیست."""
     times = []
     for _ in range(5):
-        started = time.perf_counter()
+        started = time.thread_time()
         redact_text(text)
-        times.append(time.perf_counter() - started)
+        times.append(time.thread_time() - started)
     return min(times)
 
 

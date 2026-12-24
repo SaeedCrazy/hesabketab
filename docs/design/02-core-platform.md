@@ -324,7 +324,7 @@ erDiagram
 | `core.setting_history` | فقط‌افزودنی: عمل، مقدار قبل و بعد، نسخه، تغییردهنده. |
 | `core.custom_field_entity` (کاتالوگ) | موجودیت‌های پشتیبان فیلد سفارشی (مثلاً `catalog.item`، `parties.party`، `sales.invoice`) با نام جدول و ستون JSONB و سقف تعداد. |
 | `core.custom_field_def` | تعریف مستأجر: کد، برچسب فارسی (نرمال) و انگلیسی، نوع (`text`، `long_text`، `int`، `decimal`، `bool`، `date`، `enum`، `multi_enum`، `ref`)، گزینه‌ها، اجباری (فقط با پیش‌فرض)، محدوده، نمایه‌شدن، مجوز خواندن/نوشتن، ترتیب، `active/deprecated`. |
-| `core.custom_field_index` | تصویر نمایه‌ای فیلدهای `is_indexed` (یک ستون مقدار در هر ردیف). مشتق است و صادر نمی‌شود. روشن/خاموش شدن `is_indexed` با تریگر `custom_field_def_reindex` نمایه را بازسازی/پاک می‌کند و قلاب درون‌ریزی پس از COPY (که در حالت replica تریگری اجرا نمی‌کند) `core.custom_field_reindex(entity_type)` را صدا می‌زند (RV-CORE-16). |
+| `core.custom_field_index` | تصویر نمایه‌ای فیلدهای `is_indexed` (یک ستون مقدار در هر ردیف). مشتق است و صادر نمی‌شود. روشن/خاموش شدن `is_indexed` با تریگر `custom_field_def_reindex` نمایه را بازسازی/پاک می‌کند و قلاب درون‌ریزی پس از COPY (که در حالت replica تریگری اجرا نمی‌کند) `core.custom_field_reindex(entity_type)` را صدا می‌زند (RV-CORE-16). نوشتن ردیف و بازسازی با قفل advisory همان نوع منبع پشت هم می‌افتند تا ردیف نیمه‌کاره جا نماند؛ نمایهٔ متن روی ۲۰۰ نویسهٔ نخست است (ADR 0013 §۴). |
 
 ### ۴.۱۰ پیوست
 
@@ -598,6 +598,7 @@ class LoginResult(BaseModel):
 8. موفق: failed_count = 0؛ اگر argon2.check_needs_rehash: hash تازه
 9. MFA لازم است اگر: app_user.mfa_required یا عضویت/تنظیم مستأجر core.security.mfa_required یا کاربر نقشی با مجوز critical دارد
    → LoginResult(mfa_required, mfa_token)
+   اگر کاربر هنوز هیچ عاملی ندارد نشستی با mfa_pending می‌گیرد: فقط /me و ثبت رمزساز باز است و مسیرهای کسب‌وکار 403 core.auth.mfa_required می‌دهند (ADR 0014 §۳)
 10. وگرنه: token = 32 بایت تصادفی؛ user_session(token_hash = sha256(token))؛ Set-Cookie / Bearer؛ auth_event(login_succeeded)؛ اعلان «ورود جدید» اگر دستگاه/مرورگر تازه باشد
 ```
 
@@ -752,7 +753,7 @@ def canonical_json(obj: Any) -> str:
 
 ```
 "hkaudit1;" + enc(tenant_id) + enc(chain_no) + enc(seq) + enc(id) + enc(occurred_at_epoch_microseconds)
- + enc(actor_kind) + enc(actor_user_id) + enc(act_staff_id) + enc(impersonation_session_id) + enc(session_id)
+ + enc(recorded_at_epoch_microseconds) + enc(actor_kind) + enc(actor_user_id) + enc(act_staff_id) + enc(impersonation_session_id) + enc(session_id)
  + enc(api_key_id) + enc(device_id) + enc(request_id) + enc(host(ip)) + enc(user_agent) + enc(action)
  + enc(resource_type) + enc(resource_id) + enc(company_id) + enc(branch_id) + enc(outcome) + enc(reason)
  + enc(hex(details_sha256))
@@ -764,8 +765,8 @@ genesis        = sha256(utf8("hk-audit-genesis:" + tenant_id + ":" + chain_no))
 راستی‌آزمای مستقل پایتون (روی همان متن‌هایی که صدور `.hkx` بیرون می‌دهد؛ با ۶۶۲ ردیف تولیدشدهٔ SQL آزموده شد و دست‌کاری را کشف کرد):
 
 ```python
-CANON_FIELDS = ("tenant_id", "chain_no", "seq", "id", "occurred_at_us", "actor_kind", "actor_user_id",
-                "act_staff_id", "impersonation_session_id", "session_id", "api_key_id", "device_id",
+CANON_FIELDS = ("tenant_id", "chain_no", "seq", "id", "occurred_at_us", "recorded_at_us", "actor_kind",
+                "actor_user_id", "act_staff_id", "impersonation_session_id", "session_id", "api_key_id", "device_id",
                 "request_id", "ip", "user_agent", "action", "resource_type", "resource_id", "company_id",
                 "branch_id", "outcome", "reason", "details_sha256_hex")
 
@@ -813,8 +814,10 @@ class NumberingService:
                                    reservation_id: UUID | None) -> UUID: ...
     async def close_reservation(self, uow, reservation_id: UUID, reason: str) -> int: ...
     async def void(self, uow, *, series_id: UUID, period_key: str, value: int, reason: str) -> UUID: ...
+    async def void_range(self, uow, *, series_id: UUID, period_key: str, first: int, last: int, reason: str) -> int: ...
     async def gaps(self, uow, series_id: UUID, period_key: str) -> list[int]: ...
     async def preview(self, uow, series_id: UUID, doc_date: date) -> str: ...      # بدون تخصیص
+    async def ensure_series(self, uow, spec: SeriesSpec) -> UUID: ...              # تکرارپذیر؛ ویرایش کاربر می‌ماند
 
 def period_key(series: SeriesRow, doc_date: date, fiscal_year: FiscalYearRef | None) -> str: ...
 def render_template(pattern: str, *, prefix: str, company_code: str, branch_code: str | None,
@@ -838,7 +841,11 @@ row ← SELECT * FROM core.number_next(series.id, key, template, doc_type, doc_i
 
 **شرط ۴ D-32 در توابع شماره‌گذاری.** هر تابع definer شماره‌گذاری سری یا رزرو را با `tenant_id = core.current_tenant_id()` خودش می‌خواند و فقط به RLS تکیه نمی‌کند؛ پس اگر روزی policy تازه‌ای (مثل `definer_read USING (true)` که مالک روی جدول‌های هویت دارد) سری مستأجر دیگری را به مالک نشان دهد، باز `HK_NUM_SERIES_NOT_FOUND` است (آزمون `T30 number_next refuses a series of another tenant even if a policy leaks it`).
 
-صندوق آفلاین: (۱) سری دستگاه: هنگام راه‌اندازی پایانه، بخش POS برای هر نوع سند صندوق یک `number_series(scope='device', allocation='device')` می‌سازد؛ دستگاه شماره را محلی تولید و قالب را محلی رندر می‌کند؛ سرور در اعمال فرمان `record_device_number` را صدا می‌زند؛ کسری با `gaps()` در بستن شیفت آشکار و پس از بررسی با `void` بسته می‌شود. (۲) بازهٔ رزروی (وقتی کسب‌وکار یک سری پیوسته برای شعبه می‌خواهد): `reserve_range` بازه‌ای به دستگاه می‌دهد (اندازه از تنظیم POS)؛ بستن شیفت یا خارج کردن دستگاه ← `close_reservation`.
+صندوق آفلاین: (۱) سری دستگاه: هنگام راه‌اندازی پایانه، بخش POS برای هر نوع سند صندوق یک `number_series(scope='device', allocation='device')` می‌سازد؛ دستگاه شماره را محلی تولید و قالب را محلی رندر می‌کند؛ سرور در اعمال فرمان `record_device_number` را صدا می‌زند؛ کسری با `gaps()` در بستن شیفت آشکار و پس از بررسی با `void` بسته می‌شود. (۲) بازهٔ رزروی (وقتی کسب‌وکار یک سری پیوسته برای شعبه می‌خواهد): `reserve_range` بازه‌ای به دستگاه می‌دهد (اندازه از تنظیم POS)؛ بستن شیفت یا خارج کردن دستگاه ← `close_reservation`. هر بازهٔ رزرو یا ابطال حداکثر ۱۰٬۰۰۰ شماره است تا بستن آن در سقف زمان یک درخواست جا شود (ADR 0013 §۲).
+
+**تغییر الگو و پیشوند (ADR 0013 §۲).** الگو و پیشوند سری سرور پس از نخستین شماره هم عوض می‌شود، ولی الگویی که در ادامهٔ همان دوره شماره‌ای صادرشده را دوباره می‌ساخت `409 core.numbering.pattern_repeats` می‌گیرد. پیشوند فقط حرف فارسی و عربی و نویسهٔ دیدنی ASCII جز آکولاد دارد (CHECK جدول)، و از کد شرکت و شعبه هنگام چاپ نویسهٔ پنهان و جهت‌گردان حذف می‌شود.
+
+**برخورد با تغییر ساختار.** نخستین شمارهٔ هر دوره با تغییر `reset_policy` و `start_value` پشت هم می‌افتد. اگر ساختار پس از خواندن سری عوض شده باشد، `number_counter_guard` SQLSTATE `40001` می‌دهد و برنامه کل فرمان را تکرار می‌کند.
 
 ### ۵.۹ تنظیمات
 
@@ -850,11 +857,13 @@ class SettingsRegistry:                                   # از ModuleSpec ها
 
 class SettingsService:
     async def get(self, uow, key: SettingKey[T], *, company_id: UUID | None = None, branch_id: UUID | None = None,
-                  user_id: UUID | None = None) -> T: ...                                  # مقدار مؤثر، کش per-request
-    async def set(self, uow, ctx, key: SettingKey[T], value: T, *, level: Level, company_id=None, branch_id=None,
-                  user_id=None, expected_version: int | None = None) -> int: ...          # 409 اگر row_version نخواند
-    async def reset(self, uow, ctx, key: SettingKey[Any], *, level: Level, **scope) -> None: ...
+                  user_id: UUID | None = None) -> T: ...                                  # مقدار مؤثر، کش هر تراکنش
+    async def set(self, uow, key: SettingKey[T], value: T, *, level: Level, company_id=None, branch_id=None,
+                  user_id=None, expected_version: int | None = None) -> int: ...          # 412 اگر نسخه نخواند
+    async def reset(self, uow, key: SettingKey[Any], *, level: Level, expected_version: int, **scope) -> None: ...
 ```
+
+نسخهٔ هر سطح با `If-Match` می‌آید و نخستین مقدار یک سطح با `If-None-Match: *`. نسخه پس از برداشتن مقدار از نو آغاز نمی‌شود: مقدار تازه از آخرین نسخهٔ `setting_history` ادامه می‌دهد (`setting_value_guard` و نمایهٔ یکتای `setting_history_version_uniq`؛ ADR 0013 §۳).
 
 اعتبارسنجی دولایه: پایتون (پیام خطای کاربرپسند، JSON Schema برای نوع `json`) و تریگر SQL (منبع حقیقت). نوشتن سطح `user` فقط برای خود کاربر با مجوز `core.setting.self`. تنظیم امنیتی با مجوز `core.security.manage` (critical).
 
@@ -864,14 +873,15 @@ class SettingsService:
 
 ```python
 class CustomFieldService:
-    async def define(self, uow, ctx, d: CustomFieldDefIn) -> UUID: ...           # سقف max_fields موجودیت
-    async def update(self, uow, ctx, field_id: UUID, patch: CustomFieldDefPatch, expected_version: int) -> None: ...
-    async def schema(self, uow, ctx, entity_type: str) -> JsonSchema: ...         # برای فرم پویا و OpenAPI «custom»
+    async def define(self, uow, d: CustomFieldDefIn) -> CustomFieldDefOut: ...    # سقف max_fields موجودیت
+    async def update(self, uow, field_id: UUID, patch: CustomFieldDefPatch, expected_version: int) -> CustomFieldDefOut: ...
+    async def schema(self, uow, entity_type: str, *, scope: ScopeRef | None = None) -> JsonSchema: ...   # برای فرم پویا و OpenAPI «custom»
     def validate(self, defs: Sequence[CustomFieldDef], values: Mapping[str, Any]) -> dict[str, Any]: ...  # همتای تریگر
-    def filter_clause(self, entity_type: str, f: CustomFieldFilter) -> ColumnElement[bool]: ...          # روی custom_field_index یا @>
+    async def filter_clause(self, uow, entity_type: str, f: CustomFieldFilter, *,
+                            scope: ScopeRef | None = None) -> ColumnElement[bool]: ...                   # روی custom_field_index یا @>
 ```
 
-در API، `custom` یک شیء است؛ مقدار اعشاری رشته است؛ فیلد بدون مجوز خواندن از پاسخ حذف می‌شود و نوشتن آن `403`. ماژول مالک برای ثبت موجودیت: ردیف کاتالوگ `custom_field_entity` + `SELECT core.attach_custom_fields('catalog.item', 'catalog.item')` در migration. موجودیت‌های v1: کالا، شخص، سند فروش (ثبت توسط بخش‌های مربوط).
+در API، `custom` یک شیء است؛ مقدار اعشاری رشته است و بی صفر اضافه ذخیره می‌شود (`core.custom_field_value_canonical`)، پس فیلتر برابری با نمایه و بی نمایه یک جواب دارد؛ فیلد بدون مجوز خواندن از پاسخ حذف می‌شود و نوشتن آن `403 core.field.write_denied` با کد فیلد است؛ فیلتر روی آن هم `403` است و عوض کردن مجوزش همان مجوز را می‌خواهد (ADR 0013 §۴). ماژول مالک برای ثبت موجودیت: ردیف کاتالوگ `custom_field_entity` + `SELECT core.attach_custom_fields('catalog.item', 'catalog.item')` در migration. موجودیت‌های v1: کالا، شخص، سند فروش (ثبت توسط بخش‌های مربوط).
 
 ### ۵.۱۱ پیوست
 
@@ -1243,7 +1253,8 @@ class ModuleSpec:
 
 | رویداد | payload | مصرف‌کنندهٔ نمونه |
 |---|---|---|
-| `core.member.invited/joined/suspended/removed` | `membership_id, user_id` | اعلان؛ بی‌اعتبارسازی authz |
+| `core.member.invited` | `membership_id` | اعلان. شناسهٔ کاربر ندارد: تا پذیرش دعوت، کسب‌وکار نباید بفهمد این شماره از پیش حساب داشته است (ADR 0014) |
+| `core.member.joined/suspended/removed` | `membership_id, user_id` (در `removed` دعوتِ پذیرفته‌نشده `user_id` تهی است) | اعلان؛ بی‌اعتبارسازی authz |
 | `core.authz.changed` | `scope: role/assignment/membership, ids` | کش authz |
 | `core.approval.requested/approved/rejected/cancelled/expired` | `request_id, subject_type, subject_id, company_id` | ماژول صاحب موضوع (`core.approval.*` با فیلتر `subject_type`) |
 | `core.support_access.granted/revoked/shortened` | `grant_id, grantee_kind, access_mode, starts_at, expires_at, max_session_minutes, revoked_at` | اعلان؛ **uplink** ← آینهٔ `platform.support_consent` (RV-X1-05) |
@@ -1363,8 +1374,9 @@ class TenantProvisioningService:
 | GET | `/core/audit-log` · `/core/audit-log/{id}` | جست‌وجوی ممیزی (کنشگر، کنش، منبع، بازهٔ زمانی، خارج از ساعت کاری) | `core.audit.read` (دامنه: شرکت/شعبه) | — |
 | POST | `/core/audit/verify` | راستی‌آزمایی فوری (job) | `core.audit.verify` | پشتیبانی |
 | GET | `/core/audit/checkpoints` | checkpointها و لنگرها | `core.audit.read` | — |
-| POST | `/core/audit/exports` | خروجی ممیزی با متن متعارف | `core.audit.export` | پشتیبانی |
-| GET/POST/PATCH | `/core/number-series` | سری‌ها | `core.numbering.manage` | — |
+| POST | `/core/audit/exports` | خروجی ممیزی با متن متعارف | `core.audit.export` و `core.audit.read` بی قید شرکت | پشتیبانی |
+| GET | `/core/number-series` · `/core/number-series/{id}` | سری‌ها | `core.numbering.read` | — |
+| POST/PATCH | `/core/number-series` · `/core/number-series/{id}` | ساخت و تغییر سری | `core.numbering.manage` | پشتیبانی |
 | GET | `/core/number-series/{id}/preview?date=` | پیش‌نمایش شمارهٔ بعد | `core.numbering.read` | — |
 | GET | `/core/number-series/{id}/gaps?period=` | کسری‌ها | `core.numbering.read` | — |
 | POST | `/core/number-series/{id}/reservations` | رزرو بازه برای دستگاه | `core.numbering.reserve` | **اجباری** |
@@ -1472,17 +1484,17 @@ class TenantProvisioningService:
 | INV-AUD-05 | ردیف ممیزی فقط برای مستأجر زمینه درج می‌شود؛ `act_staff_id` و `impersonation_session_id` با هم‌اند؛ `details` شیء JSON است | RLS، CHECK | `T05 audit row for another tenant`، `T05 impersonation fields come together`، `T05 details must be a JSON object` |
 | INV-NUM-01 | در سری سرور، مقادیر صادرشدهٔ هر (سری، دوره) دقیقاً `{start..next_value-1}`، یکتا و بی‌فاصله است، حتی با rollback و هم‌روندی | `number_counter` + `number_next` + `number_issued` | `T06 sequential 1..3`، `T06 rollback leaves no gap`، `T06 no gaps`؛ `test_numbering_concurrent_gapless` |
 | INV-NUM-02 | هر سند حداکثر یک شمارهٔ `used` در هر سری دارد | نمایهٔ یکتای جزئی | `T06 same document numbered twice` |
-| INV-NUM-03 | هر شمارهٔ ثبت‌شده در بازهٔ تخصیص‌یافته است؛ شمارنده فقط جلو می‌رود و حذف نمی‌شود؛ شمارهٔ صادرشده تغییرناپذیر است | `number_issued_guard`، `number_counter_guard`، grant | `T06 direct insert beyond counter`، `T06 counter cannot go back`، `T06 counter cannot be deleted`، `T06 issued numbers immutable` |
+| INV-NUM-03 | هر شمارهٔ ثبت‌شده در بازهٔ تخصیص‌یافته است؛ شمارنده فقط جلو می‌رود و حذف نمی‌شود؛ شمارهٔ صادرشده تغییرناپذیر است | `number_issued_guard`، `number_counter_guard`، grant | `T06 direct insert beyond counter`، `T29 no number is accounted for in a period without a counter`، `T06 counter cannot go back`، `T06 counter cannot be deleted`، `T06 issued numbers immutable` |
 | INV-NUM-04 | کلید دوره با سیاست بازنشانی سری می‌خواند؛ قالب دقیقاً یک `{seq}` و فقط توکن‌های مجاز دارد؛ ستون‌های ساختاری سری استفاده‌شده تغییرناپذیرند | تریگرها، CHECK | `T06 period does not match reset policy`، `T06 unrendered token in template`، `T06 pattern must have one seq and known tokens`، `T06 structural change of used series` |
 | INV-NUM-05 | بازه‌های رزرو یک سری/دوره هم‌پوشانی ندارند؛ شمارهٔ دستگاه درون رزرو فعال همان دستگاه است؛ بستن رزرو هر عدد مصرف‌نشده را ابطال می‌کند؛ پس هر عدد تخصیص‌یافته یا `used` است یا `voided` | `EXCLUDE`، `number_record_external`، `number_close_reservation`، `number_gaps` | `T06 overlapping reservation`، `T06 value outside reservation`، `T06 closing reservation voids 9 unused numbers`، `T06 ranges fully accounted` |
 | INV-NUM-06 | سری دستگاه فقط از همان دستگاه شماره می‌پذیرد؛ کسری آشکار می‌شود و فقط با ابطال دلیل‌دار بسته می‌شود؛ سری سرور هرگز ابطال ندارد | `number_record_external`، `number_void` | `T06 device gap detected`، `T06 voided gap accounted`، `T06 server series never voided`، `T06 device series bound to its device` |
 | INV-SET-01 | مقدار تنظیم با نوع، بازه، enum و سطوح مجاز تعریف می‌خواند و از سقف پلتفرم (`platform_cap_key`؛ D4-4) بیشتر نیست؛ ستون‌های دامنه با سطح سازگارند؛ یک مقدار برای هر دامنه | `setting_value_guard` (`HK_SETTING_ABOVE_PLATFORM_CAP`)، CHECK (`setting_def_platform_cap_int`)، UNIQUE | `T07 below min`، `T07 wrong type`، `T07 level not allowed`، `T07 enum value`، `T07 level/scope columns consistent`، `T07 duplicate scope row`، `T31 D4-4 a tenant value above the platform cap is refused`، `… a branch value above the platform cap is refused`، `… only an integer setting can carry a platform cap` |
-| INV-SET-02 | هر درج/تغییر/حذف مقدار یک ردیف تاریخچه با نسخهٔ صعودی دارد و تاریخچه تغییرناپذیر است | `setting_value_history`، grant | `T07 history per change`، `T07 version increments`، `T07 history immutable` |
+| INV-SET-02 | هر درج/تغییر/حذف مقدار یک ردیف تاریخچه با نسخهٔ صعودی دارد؛ نسخهٔ یک سطح پس از برداشتن مقدار هم تکرار نمی‌شود؛ تاریخچه تغییرناپذیر است | `setting_value_history`، `setting_value_guard`، نمایهٔ `setting_history_version_uniq`، grant | `T07 history per change`، `T07 version increments`، `T07 history immutable`، `T07 a reset never reuses a version` |
 | INV-SET-03 | مقدار مؤثر: کاربر > شعبه > شرکت > مستأجر > پیش‌فرض؛ برای تنظیم دارای سقف پلتفرم کمینهٔ این و سقف، و بی انتخاب مستأجر خود سقف (D4-4) | `setting_effective`، `SettingsService.get` | `T07 user overrides tenant`، `T07 tenant value`، `T07 default from definition`، `T31 D4-4 …` (سقف پیش‌فرض است، سقف پایین‌آمده می‌بُرد، ردیف خاموش بی سقف، حذف سقف، ممیزی قبلی/تازه) |
 | INV-SET-04 | هیچ پارامتر قانونی در تنظیمات نیست | بازبینی کاتالوگ | `test_no_legal_parameters_in_settings` (فهرست ممنوع کلیدواژه‌ها + بازبینی) |
 | INV-CF-01 | ستون `custom` شیء است، فقط فیلدهای تعریف‌شدهٔ همان مستأجر/موجودیت را با نوع و محدودهٔ درست دارد، فیلد اجباری همیشه حاضر است و `null` یعنی نبود | `custom_fields_check` | `T08 *`؛ `test_custom_field_db_matches_python_validator` |
 | INV-CF-02 | کد، موجودیت و نوع فیلد تغییرناپذیرند؛ گزینهٔ enum حذف نمی‌شود؛ فیلد اجباری پیش‌فرض دارد | `custom_field_def_guard`، CHECK | `T08 data_type immutable`، `T08 enum option cannot be removed` |
-| INV-CF-03 | `custom_field_index` دقیقاً تصویر فیلدهای `is_indexed` ردیف‌های مالک است | `custom_fields_index_sync` | `T08 two indexed values`، `T08 index resynced`؛ `test_custom_field_index_projection_property` |
+| INV-CF-03 | `custom_field_index` دقیقاً تصویر فیلدهای `is_indexed` ردیف‌های مالک است | `custom_fields_index_sync` | `T08 two indexed values`، `T08 index resynced`، `T08 a deleted row leaves no index row`؛ `test_custom_field_index_projection_property` |
 | INV-ATT-01 | کلید شیء پیوست دقیقاً `t/<tenant_id>/<yyyy>/<mm>/<id>` است | CHECK | `T13 object key outside tenant namespace` |
 | INV-ATT-02 | پیوست از `pending_upload` شروع و طبق ماشین حالت جلو می‌رود؛ hash و اندازه پس از ثبت تغییرناپذیرند | `attachment_guard` | `T13 must start pending_upload`، `T13 cannot skip scanning`، `T13 content immutable` |
 | INV-ATT-03 | پیوند قفل‌شده برداشته یا باز نمی‌شود و پیوست دارای پیوند قفل حذف نمی‌شود؛ پیوست آلوده/حذف‌شده پیوند نمی‌گیرد | `attachment_link_guard`، `attachment_guard` | `T13 locked link cannot be unlocked`، `T13 locked link cannot be deleted`، `T13 locked attachment cannot be deleted` |

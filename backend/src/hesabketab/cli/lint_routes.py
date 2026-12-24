@@ -156,8 +156,8 @@ def _has_version(route: APIRoute) -> bool:
 
 
 def _takes_version(route: APIRoute) -> bool:
-    body = route.body_field.field_info.annotation if route.body_field is not None else None
-    return "If-Match" in _parameters(route) or "row_version" in _fields(body)
+    """نسخه فقط در سرآیند است (برنامهٔ فاز ۱ §۱.۷)؛ نسخهٔ درون بدنه پاسخ ۴۲۸ و ۴۱۲ یکسان نمی‌دهد."""
+    return "If-Match" in _parameters(route)
 
 
 def _is_page(route: APIRoute) -> bool:

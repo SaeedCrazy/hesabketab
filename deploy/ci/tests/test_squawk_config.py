@@ -30,9 +30,11 @@ def squawk() -> str:
 def rules(tmp_path: Path, sql: str) -> set[str]:
     file = tmp_path / "revision.sql"
     file.write_text(f"BEGIN;\n{sql}\nCOMMIT;\n", encoding="utf-8")
+    # squawk با GITHUB_ACTIONS حتی با --reporter json پیام annotation می‌نویسد
     proc = subprocess.run(
         [squawk(), "--config", str(CONFIG), "--reporter", "json", str(file)],
         capture_output=True, text=True, check=False,
+        env={k: v for k, v in os.environ.items() if k != "GITHUB_ACTIONS"},
     )  # fmt: skip
     found = {item["rule_name"] for item in json.loads(proc.stdout)}
     assert proc.returncode == (1 if found else 0), proc.stderr

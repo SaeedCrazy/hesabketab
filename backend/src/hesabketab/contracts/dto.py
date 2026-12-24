@@ -7,25 +7,53 @@
 - هر فیلد مجموعه‌ای (`list`، `set`، `dict`) در ورودی `Field(max_length=…)` دارد و سقف پیش از سنجش عضوها بررسی می‌شود
   (`tests/unit/arch/test_dto_bounds.py` نبودش را در بدنهٔ هر مسیر رد می‌کند)؛
 - متنی که PostgreSQL نمی‌پذیرد (U+0000، جانشین تنها) خطای همان فیلد است، نه ۵۰۰.
+
+عدد، بولی و زمان در بدنهٔ درخواست نوع دقیق دارند: `StrictInt` و `StrictBool` از pydantic و `IsoDate` و `IsoTimestamp` از
+همین فایل. pydantic بی این، `true` و `"1"` را عدد ۱، `"no"` را false و `0` را تاریخ ۱۹۷۰ می‌گرفت و سند در دورهٔ نادرست
+شماره می‌گرفت. `tests/unit/arch/test_dto_types.py` بدنهٔ همهٔ مسیرها را می‌سنجد.
 """
 
 from __future__ import annotations
 
 import itertools
+import re
 from collections.abc import Mapping
-from typing import Any, ClassVar, override
+from datetime import date, datetime
+from typing import Annotated, Any, ClassVar, override
 
 from annotated_types import MaxLen
-from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
+from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, ValidationError, model_validator
 from pydantic_core import InitErrorDetails, PydanticCustomError
 
 from hesabketab.contracts.storable import unstorable_paths
 
-__all__ = ["MAX_UNKNOWN_FIELDS", "Dto"]
+__all__ = ["MAX_UNKNOWN_FIELDS", "Dto", "IsoDate", "IsoTimestamp"]
 
 MAX_UNKNOWN_FIELDS = 20
 _MAX_TEXT_ERRORS = 20
 _COLLECTION = (Mapping, list, tuple, set, frozenset)
+_ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+def _iso_date(value: object) -> object:
+    if isinstance(value, str) and _ISO_DATE.fullmatch(value) is None:
+        raise ValueError("a date is YYYY-MM-DD")
+    if not isinstance(value, str | date) or isinstance(value, datetime):
+        raise ValueError("a date is text")
+    return value
+
+
+def _iso_timestamp(value: object) -> object:
+    """عدد یا متن عددی یعنی ثانیهٔ یونیکس، که قرارداد ندارد."""
+    if isinstance(value, str) and _ISO_DATE.match(value) is None:
+        raise ValueError("a time is YYYY-MM-DDThh:mm:ssZ")
+    if not isinstance(value, str | datetime):
+        raise ValueError("a time is text")
+    return value
+
+
+IsoDate = Annotated[date, BeforeValidator(_iso_date)]
+IsoTimestamp = Annotated[AwareDatetime, BeforeValidator(_iso_timestamp)]
 
 
 class Dto(BaseModel):

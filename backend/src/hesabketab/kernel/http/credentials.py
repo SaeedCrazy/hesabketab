@@ -45,6 +45,7 @@ class RequestContextSeed:
     session_id: UUID | None = None
     impersonation: Impersonation | None = None
     mfa_at: datetime | None = None
+    mfa_pending: bool = False  # با tenant_id=None: نشست این مستأجر که هنوز عامل دوم لازمش را نداده است
     api_key_permissions: frozenset[str] | None = None
     locale: str | None = None
 

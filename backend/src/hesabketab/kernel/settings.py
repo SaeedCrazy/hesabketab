@@ -29,6 +29,7 @@ from pydantic_settings import (
 from hesabketab.kernel.http.settings import HttpSettings
 from hesabketab.kernel.modules import HTTP_ROLES, PLANE_ROLES, Plane, Role
 from hesabketab.kernel.secret_ref import SecretRef, SecretResolutionError
+from hesabketab.kernel.security.local_keys import DEFAULT_MASTER_KEY_FILE
 
 __all__ = [
     "DEFAULT_CONFIG_FILE",
@@ -77,6 +78,7 @@ class KmsSettings(BaseModel):
     model_config = _MODEL_CONFIG
 
     kind: Literal["openbao", "local"] = "local"
+    master_key_file: Path = DEFAULT_MASTER_KEY_FILE  # فقط local؛ پرونده را `hk keys init-master` می‌سازد
 
 
 class ObjectStoreSettings(BaseModel):

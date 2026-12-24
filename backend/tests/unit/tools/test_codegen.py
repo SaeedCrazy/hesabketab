@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -44,6 +47,31 @@ def test_check_reports_and_never_writes(tools: Path) -> None:
     assert codegen.run("all", check=True) == []
     first.write_text("ویرایش دستی\n", encoding="utf-8")
     assert codegen.run("all", check=True) == [first]
+
+
+def test_files_the_application_imports_come_first(tools: Path) -> None:
+    """`api-client` به ترتیب نام پیش از `errors` است و برنامه را import می‌کند؛ با کد خطای کهنه نمی‌شد."""
+    codes = tools / "codes.txt"
+    generator(tools, "errors", codes, "تازه")
+    (tools / "codegen" / "gen_api_client.py").write_text(
+        f"from pathlib import Path\nassert Path({str(codes)!r}).read_text(encoding='utf-8') == 'تازه'\n"
+        "def outputs():\n    return {}\n",
+        encoding="utf-8",
+    )
+    codes.write_text("کهنه", encoding="utf-8")
+    assert codegen.run("all", check=True) == [codes]  # بقیه بار نمی‌شوند، وگرنه خطای import جای پیام «stale» را می‌گرفت
+    assert codegen.run("all", check=False) == [codes]
+    assert codegen.run("all", check=True) == []
+
+
+def test_the_command_starts_without_generated_files() -> None:
+    """`hk codegen` چیزی را که خودش می‌سازد import نمی‌کند، پس فایل کهنه یا خراب را هم درست می‌کند."""
+    script = "import sys, hesabketab.cli; print([m for m in sys.modules if m.endswith(('.error_codes', '.api'))])"
+    env = {**os.environ, "PYTHONPATH": str(codegen.REPO_ROOT / "tools" / "codegen")}
+    for source in ("", *(f"import codegen; codegen.run({name!r}, check=True); " for name in codegen.BEFORE_IMPORT)):
+        command = [sys.executable, "-c", source + script]
+        done = subprocess.run(command, capture_output=True, text=True, check=True, env=env)  # noqa: S603 — همین مفسر
+        assert done.stdout.strip() == "[]", source
 
 
 def test_unknown_and_duplicate_names_fail(tools: Path) -> None:

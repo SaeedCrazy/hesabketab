@@ -50,7 +50,7 @@ declare -A DESC=(
   [type-py]="mypy --strict (backend)"
   [arch-py]="lint-imports, hk lint arch|modules|errors|gucs|routes|events, generated files up to date, INV coverage report"
   [migrations-lint]="hk migrations lint + squawk on the offline SQL of every revision after the baseline"
-  [test-py]="pytest: unit tests with -n auto, then DB tests on PostgreSQL 18 one by one (HYPOTHESIS_PROFILE=ci)"
+  [test-py]="pytest: unit tests with -n auto, DB tests on PostgreSQL 18 with 3 workers, then the serial ones (HYPOTHESIS_PROFILE=ci)"
   [openapi]="hk openapi export --check, then breaking changes since the last release tag (oasdiff)"
   [api-contract]="schemathesis on the running API with PostgreSQL 18: every operation against its OpenAPI document"
   [uplink-catalog]="uplink event names: cell subscriptions against the catalogue of the control plane (both databases)"
@@ -282,12 +282,17 @@ job_migrations-lint() {
   run squawk --config deploy/ci/squawk.toml "${files[@]}"
 }
 
-# روی خوشهٔ غیرمحلی (service container در CI) ورود توسعه‌ای نقش‌ها را آماده می‌کند؛ fixtureها فقط روی خوشهٔ محلی خودشان
-# ALTER ROLE می‌کنند (backend/tests/conftest.py).
+# ورود توسعه‌ای نقش‌ها روی خوشه‌ای که هنوز آماده نیست: خوشهٔ غیرمحلی (service container در Forgejo) همیشه، و خوشهٔ محلی
+# فقط وقتی نقش hk_app ندارد (خوشهٔ تازه؛ service container در GitHub روی localhost است و PgBouncer پیش از fixtureها
+# با hk_app وصل می‌شود). روی خوشهٔ محلی آماده، fixtureها خودشان ALTER ROLE می‌کنند (backend/tests/support/database.py).
 prepare_dev_roles() {
-  case "$PGHOST" in ""|localhost|127.0.0.1|::1|/*) return 0 ;; esac
   local root="$1" db="${DB_PREFIX}roles"
-  log "non-local cluster $PGHOST: preparing dev logins (dev_roles.sql) — CI service containers only"
+  case "$PGHOST" in
+    ""|localhost|127.0.0.1|::1|/*)
+      [[ "$(psql -X -At -d postgres -c "SELECT count(*) FROM pg_roles WHERE rolname = 'hk_app'")" == 0 ]] || return 0
+      log "new cluster without the hk roles: preparing dev logins (dev_roles.sql)" ;;
+    *) log "non-local cluster $PGHOST: preparing dev logins (dev_roles.sql) — CI service containers only" ;;
+  esac
   psql -X -q -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS \"$db\" WITH (FORCE)" \
     -c "CREATE DATABASE \"$db\" ENCODING 'UTF8' TEMPLATE template0 LC_COLLATE 'C' LC_CTYPE 'C.UTF-8'" || return 1
   local rc=0 ctl="${DB_PREFIX}roles_ctl"
@@ -359,18 +364,24 @@ job_test-py() {
     trap stop_pgbouncer EXIT
   fi
   local env_py=(HK_DESIGN_SQL_DIR="$root/docs/design/sql" HK_TEST_DB_PREFIX="${DB_PREFIX}py_")
-  # بی پایگاه: موازی (unit-py)؛ پایگاه‌دار: پیش‌فرض ترتیبی چون هر آزمون کل SQL طراحی را در یک تراکنش اعمال می‌کند و
-  # روی خوشهٔ مشترک جدول قفل (max_locks_per_transaction) و GRANT هم‌زمان نقش‌ها برخورد می‌کنند (ADR 0008 §۱)
+  # بی پایگاه: موازی (unit-py)؛ پایگاه‌دار: چند کارگر، هر کدام با کپی خودش از یک الگوی مشترک، و پس از آن‌ها آزمون‌های
+  # `serial` (نقش‌های خوشه، کل SQL طراحی، سنجش زمان) تنها (ADR 0008 §۱)
   # بخش بی‌پایگاه پوشش kernel را هم می‌سنجد: کمینه و دامنه در [tool.coverage] از backend/pyproject.toml (۰۱ §۵-۱۶)
   mkdir -p "$OUT/coverage" || return 1
   (cd backend && export COVERAGE_FILE="$OUT/coverage/kernel" && run uv run --frozen coverage erase &&
     run env "${env_py[@]}" uv run --frozen coverage run -m pytest -p no:cacheprovider -m "not db" -n auto &&
     run uv run --frozen coverage combine -q && run uv run --frozen coverage report)
-  local workers=()
-  [[ "${HK_CI_PYTEST_DB_WORKERS:-0}" != 0 ]] && workers=(-n "$HK_CI_PYTEST_DB_WORKERS")
-  # آزمون‌های schemathesis در job خودشان («api-contract») اجرا می‌شوند، نه دو بار
-  (cd backend && run env "${env_py[@]}" uv run --frozen pytest -p no:cacheprovider -m db "${workers[@]}" \
-     --ignore=tests/contract/test_schemathesis.py --ignore=tests/contract/test_uplink_event_catalog.py)
+  # آزمون‌های schemathesis و uplink در job خودشان اجرا می‌شوند، نه دو بار
+  local db_tests=(env "${env_py[@]}" uv run --frozen pytest -p no:cacheprovider
+    --ignore=tests/contract/test_schemathesis.py --ignore=tests/contract/test_uplink_event_catalog.py)
+  local workers="${HK_CI_PYTEST_DB_WORKERS:-3}" failed=0
+  if [[ "$workers" == 0 ]]; then
+    (cd backend && run "${db_tests[@]}" -m db) || failed=1
+  else
+    (cd backend && run "${db_tests[@]}" -m "db and not serial" -n "$workers" --dist worksteal) || failed=1
+    (cd backend && run "${db_tests[@]}" -m "db and serial") || failed=1
+  fi
+  [[ $failed -eq 0 ]] || return 1
   local note
   for note in "$missing" "$no_valkey"; do [[ -z "$note" ]] || skip_or_fail "$note" || true; done
   [[ -z "$missing$no_valkey" ]] || return 77

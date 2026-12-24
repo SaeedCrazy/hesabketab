@@ -28,7 +28,7 @@ from hesabketab.kernel.db.migrate import (
 )
 from hesabketab.kernel.modules import Plane
 
-pytestmark = pytest.mark.db
+pytestmark = [pytest.mark.db, pytest.mark.serial]
 
 # همان lint تکمیلی run_all.sh (lint_db) روی همهٔ اسکیماهای غیرسیستمی
 HARNESS_LINT = """

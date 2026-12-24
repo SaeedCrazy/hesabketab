@@ -9,8 +9,11 @@ from __future__ import annotations
 
 import os
 from collections.abc import AsyncIterator, Callable, Collection, Iterator, Mapping
+from contextlib import suppress
+from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 import structlog
 from fastapi.testclient import TestClient
@@ -21,10 +24,12 @@ from tests.support.clock import FrozenClock
 from tests.support.database import (
     Database,
     clone_database,
+    cluster_lock,
     create_database,
     drop_database,
     dsn_for,
     ensure_dev_login,
+    ensure_template,
     unique_name,
 )
 from tests.support.sms import FakeSms
@@ -94,16 +99,37 @@ def make_database() -> Iterator[Callable[[str], tuple[str, str]]]:
         drop_database(name)
 
 
+TEMPLATE = pytest.StashKey[str]()
+
+
+def _worker_input(config: pytest.Config) -> dict[str, str]:
+    return getattr(config, "workerinput", {})
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    config.stash[TEMPLATE] = _worker_input(config).get("hk_template") or unique_name("tpl")
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_configure_node(node: Any) -> None:
+    """گرداننده xdist نام یک الگوی مشترک را به هر کارگر می‌دهد."""
+    node.workerinput["hk_template"] = node.config.stash[TEMPLATE]
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    """الگو پس از پایان همهٔ کارگرها حذف می‌شود؛ اجرای بی پایگاه به خوشه نیازی ندارد."""
+    if not _worker_input(session.config):
+        with suppress(psycopg.OperationalError):
+            drop_database(session.config.stash[TEMPLATE])
+
+
 @pytest.fixture(scope="session")
-def template_database() -> Iterator[str]:
+def template_database(request: pytest.FixtureRequest) -> str:
     """پایگاه الگو پس از `hk migrate` (baseline کامل). فقط برای کپی: هیچ آزمونی به آن وصل نمی‌شود."""
-    name = unique_name("tpl")
-    dsn = create_database(name)
-    try:
-        upgrade(Plane.DATA, dsn, deployment="test")
-        yield name
-    finally:
-        drop_database(name)
+    name = request.config.stash[TEMPLATE]
+    ensure_template(name, lambda dsn: upgrade(Plane.DATA, dsn, deployment="test"))
+    return name
 
 
 @pytest.fixture(scope="session")
@@ -122,7 +148,8 @@ def control_plane_db() -> Iterator[tuple[str, str]]:
     name = unique_name("ctrl")
     dsn = create_database(name)
     try:
-        upgrade(Plane.CONTROL, dsn, deployment="test")
+        with cluster_lock():
+            upgrade(Plane.CONTROL, dsn, deployment="test")
         yield name, dsn
     finally:
         drop_database(name)

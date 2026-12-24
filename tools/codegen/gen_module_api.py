@@ -28,6 +28,7 @@ def _sort_key(name: str) -> tuple[int, str]:
 
 
 def _import_line(module: str, area: str, names: list[str]) -> str:
+    names = sorted(names, key=lambda n: (_sort_key(n)[0], n.lower()))  # I001 ignores case; RUF022 (`__all__`) does not
     line = f"from hesabketab.{module}.api.{area} import {', '.join(names)}"
     if len(line) <= LINE_LENGTH:
         return line

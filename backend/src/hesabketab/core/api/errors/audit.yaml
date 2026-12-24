@@ -18,8 +18,8 @@ errors:
     retryable: false
     title: {fa: "بازهٔ ممیزی نامعتبر است", en: "Invalid audit range"}
     detail:
-      fa: "شمارهٔ آغاز باید ۱ یا بیشتر باشد."
-      en: "The first sequence number must be 1 or more."
+      fa: "شمارهٔ آغاز باید ۱ یا بیشتر باشد، از شمارهٔ پایان بزرگ‌تر نباشد و از آخرین ردیف ممیزی نگذرد."
+      en: "The first number must be 1 or more, not after the last number, and not beyond the newest audit entry."
     since: "2026.12.0"
     db:
       message_prefix: [HK_AUDIT_ARGS]

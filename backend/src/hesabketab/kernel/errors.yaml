@@ -360,6 +360,15 @@ errors:
       fa: "برای این کار کد مرحلهٔ دوم را دوباره وارد کنید."
       en: "Enter your second factor again to do this."
     since: "2026.12.0"
+  - code: core.auth.mfa_required
+    status: 403
+    category: auth
+    retryable: false
+    title: {fa: "ورود کامل نشده است", en: "Sign-in is not complete"}
+    detail:
+      fa: "این کسب‌وکار مرحلهٔ دوم ورود را لازم دارد. کد مرحلهٔ دوم را وارد کنید یا برنامهٔ رمزساز را ثبت کنید."
+      en: "This workspace needs a second factor. Enter your second factor code or set up an authenticator app."
+    since: "2026.12.0"
   - code: core.auth.csrf_failed
     status: 403
     category: forbidden

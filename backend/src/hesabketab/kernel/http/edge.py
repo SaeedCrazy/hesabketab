@@ -60,8 +60,12 @@ _TENANTLESS_RE = re.compile(
     r"/healthz|/readyz|/api/v1/system/health/(?:live|ready)|/api/v1/meta/(?:errors(?:/[^/]*)?|client-compat|openapi\.json)"
 )
 _AUTH = "/api/v1/auth/"
-# تنها مسیرهای /auth که هیچ راز یا کدی نمی‌سنجند؛ سقف معمول مسیر برایشان بس است
-_AUTH_WITHOUT_GUESSING = frozenset(f"{_AUTH}{name}" for name in ("logout", "logout-all", "switch-tenant"))
+# مسیرهای /auth که حدس زدن در آن‌ها سودی ندارد: یا رازی نمی‌سنجند یا امضای کلید دستگاه و توکن ۲۵۶ بیتی تحویل را
+# می‌سنجند. سقف معمول مسیر بس است؛ صندوق‌های یک فروشگاه هر ساعت با هم توکن می‌گیرند
+_AUTH_WITHOUT_GUESSING = frozenset(
+    f"{_AUTH}{name}"
+    for name in ("logout", "logout-all", "switch-tenant", "device/challenge", "device/token", "session-handoff")
+)
 # کاربر واردشده رمز، PIN یا کد می‌دهد: سقف برای هر کاربر یا دستگاه است، نه هر IP، چون همهٔ صندوق‌های یک فروشگاه یک IP
 # دارند. هر مسیر دیگر /auth ورود به شمار می‌آید و سقف IP دارد
 _AUTH_VERIFYING = frozenset(
@@ -449,6 +453,7 @@ class TenantResolutionMiddleware(_PlaneLayer):
             user_agent=header(scope, b"user-agent"),
             locale=locale,
             mfa_at=seed.mfa_at if seed else None,
+            mfa_pending=seed.mfa_pending if seed else False,
             api_key_permissions=seed.api_key_permissions if seed else None,
             client=edge.client,
         )

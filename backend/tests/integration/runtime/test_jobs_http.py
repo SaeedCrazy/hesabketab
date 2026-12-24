@@ -16,9 +16,9 @@ from tests.support.http import EdgeUnderTest, serving
 from tests.support.runtime import Bench, Note, bench, expire_lease, job_row, leave_effect, make_due, rows, spec
 from tests.support.tenants import SeedTenant, add_member, ctx_for, set_status
 
-from hesabketab.core.api.jobs import MAX_ENABLED_SCHEDULES, JobError
+from hesabketab.core.api.jobs import MAX_ENABLED_SCHEDULES, JobError, JobService
 from hesabketab.core.http import jobs as http_jobs
-from hesabketab.kernel.context import TenantStatus, TxMode
+from hesabketab.kernel.context import Principal, TenantStatus, TxMode
 from hesabketab.kernel.db.engine import DbRouter
 from hesabketab.kernel.db.uow import UnitOfWork, unit_of_work
 from hesabketab.kernel.http.errors import CATALOG, ErrorCode, ProblemError
@@ -101,6 +101,26 @@ async def test_reading_shows_own_jobs_and_read_all_shows_every_job(
     listed = (await clerk_api.get(JOBS)).json()["data"]
     assert [j["id"] for j in listed] == [str(theirs), str(mine)]
     assert (await clerk_api.get(f"{JOBS}/{theirs}")).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "caller", [Principal("device", None, device_id=uuid4()), Principal("system", None)], ids=["device", "system"]
+)
+async def test_a_caller_without_a_user_never_gets_the_jobs_of_others(
+    b: Bench, tenant_a: SeedTenant, allow_permissions: Allow, caller: Principal
+) -> None:
+    """گواهی بی کاربر «کارهای خودم» ندارد؛ نبودِ شناسه نباید «همهٔ کارها» معنا شود."""
+    job = await b.enqueue(tenant_a, REPORT)
+    service, ctx = JobService(), ctx_for(tenant_a.owner, principal=caller)
+    allow_permissions(ALL - {"core.job.read_all"})
+    for act in (service.visible, lambda uow: service.get(uow, job), lambda uow: service.cancel(uow, job)):
+        with pytest.raises(ProblemError) as refused:
+            async with unit_of_work(ctx, TxMode.WRITE) as uow:
+                await act(uow)
+        assert refused.value.code is ErrorCode.AUTH_FORBIDDEN
+    allow_permissions(ALL)
+    async with unit_of_work(ctx, TxMode.READ) as uow:
+        assert (await service.get(uow, job)).id == job
 
 
 async def test_the_list_filters_and_pages(api: httpx.AsyncClient, b: Bench, tenant_a: SeedTenant) -> None:

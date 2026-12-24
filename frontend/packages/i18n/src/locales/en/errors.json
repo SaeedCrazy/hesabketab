@@ -1,6 +1,20 @@
 {
   "errors": {
     "core": {
+      "api_key": {
+        "expiry_invalid": {
+          "title": "Invalid key expiry",
+          "detail": "The key must expire in the future and within {max_days} days."
+        },
+        "owner_invalid": {
+          "title": "Invalid key owner",
+          "detail": "You can create a key only for yourself or for an active service account."
+        },
+        "permission_not_allowed": {
+          "title": "Permission not allowed for a key",
+          "detail": "The permission does not exist, a service account may not have it, or you do not have it yourself."
+        }
+      },
       "approval": {
         "closed": {
           "title": "Approval is closed",
@@ -60,7 +74,7 @@
         },
         "range_invalid": {
           "title": "Invalid audit range",
-          "detail": "The first sequence number must be 1 or more."
+          "detail": "The first number must be 1 or more, not after the last number, and not beyond the newest audit entry."
         }
       },
       "auth": {
@@ -75,6 +89,10 @@
         "invalid_credentials": {
           "title": "Sign-in failed",
           "detail": "The user name, password or code is not correct."
+        },
+        "mfa_required": {
+          "title": "Sign-in is not complete",
+          "detail": "This workspace needs a second factor. Enter your second factor code or set up an authenticator app."
         },
         "mfa_step_up_required": {
           "title": "Fresh second factor required",
@@ -122,6 +140,10 @@
         }
       },
       "custom_field": {
+        "code_taken": {
+          "title": "Code already used",
+          "detail": "Another field of this record type has this code. Choose another code."
+        },
         "definition_fixed": {
           "title": "Field definition is fixed",
           "detail": "The type and code of a field are fixed; options can only be deactivated."
@@ -129,6 +151,14 @@
         "invalid_value": {
           "title": "Custom field value not accepted",
           "detail": "The value does not fit the type of the field."
+        },
+        "limit_reached": {
+          "title": "Too many fields",
+          "detail": "This record type accepts no more active fields. Retire a field first."
+        },
+        "not_filterable": {
+          "title": "Filter not available",
+          "detail": "This filter is not available for this field. The field may need its index turned on."
         },
         "unknown": {
           "title": "Unknown custom field",
@@ -165,6 +195,14 @@
         "inactive": {
           "title": "Device is not active",
           "detail": "The device is not active or belongs to another workspace."
+        },
+        "key_in_use": {
+          "title": "Device is already registered",
+          "detail": "The key of this device is already registered. If you have just registered it, open the app again. Otherwise revoke the old device and register with a new key."
+        },
+        "key_invalid": {
+          "title": "Invalid device key",
+          "detail": "The device public key does not match the declared algorithm."
         }
       },
       "entitlement": {
@@ -218,9 +256,45 @@
         }
       },
       "identity": {
+        "credential_common": {
+          "title": "Password is easy to guess",
+          "detail": "This password is common or follows a simple pattern. Choose another one."
+        },
+        "credential_personal": {
+          "title": "Password uses your own details",
+          "detail": "Do not use your mobile number, e-mail address or user name as the password."
+        },
+        "credential_reused": {
+          "title": "Same password as before",
+          "detail": "Choose a password that differs from the previous one."
+        },
+        "credential_too_short": {
+          "title": "Password is too short",
+          "detail": "The password needs at least {min_length} characters. A few unrelated words make a good password."
+        },
+        "login_in_use": {
+          "title": "Number belongs to another account",
+          "detail": "Another account has just verified this number or e-mail address. Sign in to it and request a new code."
+        },
         "otp_invalid": {
           "title": "Code not accepted",
-          "detail": "The code has expired or was already used. Request a new one."
+          "detail": "The code is wrong, has expired or was already used. Check the last message or request a new code."
+        },
+        "phone_invalid": {
+          "title": "Invalid mobile number",
+          "detail": "Enter a full Iranian mobile number, for example 09121234567."
+        },
+        "totp_active": {
+          "title": "Two-step sign-in is already on",
+          "detail": "Turn two-step sign-in off before you register another authenticator app."
+        },
+        "totp_code_invalid": {
+          "title": "Authenticator code is not correct",
+          "detail": "Enter the current code of the app. If it still fails, set the clock of the phone to automatic."
+        },
+        "totp_not_active": {
+          "title": "Two-step sign-in is off",
+          "detail": "Register an authenticator app first."
         },
         "unverified": {
           "title": "Not verified",
@@ -340,6 +414,14 @@
         }
       },
       "member": {
+        "already_member": {
+          "title": "Already a member",
+          "detail": "This person already belongs to this workspace. Check the member list."
+        },
+        "invitation_invalid": {
+          "title": "Invitation is no longer valid",
+          "detail": "The invitation has expired, was cancelled or was already used. Ask for a new one."
+        },
         "inviter_not_member": {
           "title": "Not a member",
           "detail": "Only an active member can send an invitation."
@@ -359,6 +441,18 @@
         "owner_grant_forbidden": {
           "title": "Owners only",
           "detail": "Only an active owner can make another member an owner."
+        },
+        "owner_protected": {
+          "title": "Owners only",
+          "detail": "Only another owner, or the owner in person, can change an owner's membership."
+        },
+        "pin_weak": {
+          "title": "PIN not accepted",
+          "detail": "The PIN needs 4 to 8 digits that are not repeated or in sequence."
+        },
+        "role_not_grantable": {
+          "title": "Role cannot be granted",
+          "detail": "The role does not exist, is not active or can only be granted by an owner."
         }
       },
       "notification": {
@@ -388,9 +482,25 @@
           "title": "No fiscal year",
           "detail": "No fiscal year is defined for this date."
         },
+        "format_mismatch": {
+          "title": "Number does not match",
+          "detail": "The printed number does not match the pattern of the series and the recorded value."
+        },
         "out_of_range": {
           "title": "Number out of range",
           "detail": "The number is outside the allowed range."
+        },
+        "pattern_invalid": {
+          "title": "Invalid pattern",
+          "detail": "The pattern needs exactly one place for the number and only the tokens allowed for this series."
+        },
+        "pattern_repeats": {
+          "title": "Pattern repeats a number",
+          "detail": "This pattern would produce a number that is already issued. Use another pattern or prefix."
+        },
+        "pattern_taken": {
+          "title": "Pattern already used",
+          "detail": "Another device uses this pattern, so numbers would repeat. Use another prefix."
         },
         "reservation_invalid": {
           "title": "Invalid reservation",
@@ -407,6 +517,10 @@
         "series_not_found": {
           "title": "Number series not found",
           "detail": "There is no active number series for this document."
+        },
+        "series_taken": {
+          "title": "Series already exists",
+          "detail": "Another series has this code or is already the default for this document."
         },
         "void_reason_required": {
           "title": "Reason required",

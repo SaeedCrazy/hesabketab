@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any, NoReturn
 
 import httpx
+import jsonschema_rs
 import pytest
 import requests
 import schemathesis
@@ -22,6 +23,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from schemathesis import Case, GenerationMode
 from schemathesis.checks import CheckContext, not_a_server_error
+from schemathesis.core.parameters import ParameterLocation
 from schemathesis.core.transport import Response
 from schemathesis.specs.openapi.checks import (
     content_type_conformance,
@@ -138,8 +140,10 @@ def _refuse_float(text: str) -> NoReturn:
 
 def exact_numbers(ctx: CheckContext, response: Response, case: Case[Any]) -> None:
     """مبلغ، مقدار و نرخ رشته‌اند؛ عدد اعشاری در هیچ پاسخی نیست (INV-API-06)."""
-    if response.content:
-        json.loads(response.content, parse_float=_refuse_float)
+    media = response.headers.get("content-type", [""])[0].partition(";")[0]
+    documents = response.content.splitlines() if media == "application/x-ndjson" else [response.content]
+    for document in documents if media.endswith("json") else []:
+        json.loads(document, parse_float=_refuse_float)
 
 
 def catalogued_problem(ctx: CheckContext, response: Response, case: Case[Any]) -> None:
@@ -168,11 +172,26 @@ def idempotency_key(ctx: CheckContext, response: Response, case: Case[Any]) -> N
         assert response.status_code in {400, 428}  # بدنه‌ای که JSON نیست پیش از کلید رد می‌شود
 
 
+def is_really_valid(case: Case[Any]) -> bool:
+    """مولد دادهٔ نادرست هر رشتهٔ دارای `format` سفارشی (مثل uuid) را نادرست می‌شمارد، حتی uuid درست را؛ پس مسیری که به هر
+    شناسه یک پاسخ می‌دهد بی‌دلیل رد می‌شد. اگر تنها بخش «نادرست» بدنه است، با خود سند سنجیده می‌شود."""
+    negative = [name for name, part in case.meta.components.items() if part.mode.is_negative] if case.meta else []
+    if negative != [ParameterLocation.BODY] or case.media_type != "application/json":
+        return False
+    schema = case.operation.definition.raw["requestBody"]["content"]["application/json"]["schema"]
+    validator = jsonschema_rs.Draft202012Validator(
+        {**schema, "components": DOCUMENT["components"]}, validate_formats=True
+    )
+    return validator.is_valid(case.body)
+
+
 def bad_input_refused(ctx: CheckContext, response: Response, case: Case[Any]) -> None:
     """سنجهٔ کتابخانه، با یک پاسخ رد بیشتر: `If-Match` بدشکل نسخه‌ای را نشان نمی‌دهد و مثل نسخهٔ کهنه ۴۱۲ است."""
     version = next((str(v) for name, v in (case.headers or {}).items() if name.lower() == "if-match"), None)
     if response.status_code == 412 and version is not None and ETAG_RE.fullmatch(version.strip()) is None:
         assert json.loads(response.content)["code"] == ErrorCode.CONCURRENCY_STALE
+        return
+    if response.status_code < 400 and is_really_valid(case):
         return
     negative_data_rejection(ctx, response, case)
 

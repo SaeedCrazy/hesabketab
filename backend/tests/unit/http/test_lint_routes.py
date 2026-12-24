@@ -237,7 +237,7 @@ class Change(BaseModel):
     row_version: int
 
 
-def test_a_version_in_the_header_or_in_the_body_is_enough() -> None:
+def test_a_version_belongs_in_the_header_not_in_the_body() -> None:
     router = APIRouter()
     policy = hk_route(permission=PERMISSION, tx=TxMode.WRITE)
 
@@ -254,7 +254,7 @@ def test_a_version_in_the_header_or_in_the_body_is_enough() -> None:
     router.add_api_route("/core/b", policy(by_body), methods=["PUT"], operation_id="core_b_update")
     read = hk_route(permission=PERMISSION, tx=TxMode.READ)
     router.add_api_route("/core/c", read(rows), operation_id="core_c_list")
-    assert problems(router) == []
+    assert problems(router) == ["core_b_update: a versioned resource is changed without If-Match"]
 
 
 # ---------------------------------------------------------------- رویدادها

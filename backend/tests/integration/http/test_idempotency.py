@@ -235,6 +235,7 @@ def _summary(answers: list[httpx.Response | Exception]) -> Counter[tuple[int, st
     return summary
 
 
+@pytest.mark.serial  # تا ۸۰ اتصال هم‌زمان؛ سقف پیش‌فرض خوشه ۱۰۰ است
 @pytest.mark.inv("INV-IDEM-02", "INV-API-02")
 async def test_forty_identical_requests_have_one_effect(
     app_settings: Settings, db: Database, tenant_a: SeedTenant, sample: Sample, turned_away: set[Any]
@@ -242,6 +243,7 @@ async def test_forty_identical_requests_have_one_effect(
     await _race_one_key(app_settings, db, tenant_a, sample, turned_away)
 
 
+@pytest.mark.serial
 @pytest.mark.pgbouncer
 @pytest.mark.skipif(not PGBOUNCER_DSN, reason="HK_TEST_PGBOUNCER_DSN not set (PgBouncer transaction mode)")
 @pytest.mark.inv("INV-IDEM-02", "INV-API-02")
@@ -334,6 +336,7 @@ async def test_a_full_pool_does_not_make_the_process_unready(
         assert [a.status_code for a in await asyncio.gather(*busy)] == [201, 201]
 
 
+@pytest.mark.serial
 @pytest.mark.inv("INV-IDEM-02", "INV-API-02")
 async def test_a_busy_key_is_refused_and_replayed_later(
     api: httpx.AsyncClient, db: Database, tenant_a: SeedTenant, sample: Sample

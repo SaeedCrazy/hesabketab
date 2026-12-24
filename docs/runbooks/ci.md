@@ -29,7 +29,7 @@ bash tools/ci/run-local.sh            # همهٔ jobها جز جهش؛ SQL رو�
 | `HK_CI_TOOLS_DIR` | `~/.cache/hk-ci-tools` | ابزار باینری (`bin/` به PATH افزوده می‌شود) |
 | `HK_UV_MIRROR` | — | `1` روی شبکهٔ میرور (devpi): نصب Python از خروجی قفل با `--require-hashes` |
 | `HK_OSV_DB_DIR` | — | پایگاه آفلاین OSV؛ بی آن osv-scanner آنلاین است (فقط ماشین توسعه) |
-| `HK_CI_PYTEST_DB_WORKERS` | `0` (ترتیبی) | موازی‌سازی آزمون‌های پایگاه‌دار فقط روی خوشهٔ اختصاصی |
+| `HK_CI_PYTEST_DB_WORKERS` | `3` | شمار کارگرهای آزمون‌های پایگاه‌دار؛ `0` یعنی یکی‌یکی. آزمون‌های `serial` همیشه تنها اجرا می‌شوند (ADR 0008 §۱) |
 | `MUTATION_JOBS`، `HK_MUTATION_SECTIONS` | `4`، `mutation` | موازی‌سازی و بخش‌های جهش (مثلاً `mutation:commerce`) |
 
 ## ۲. آماده‌سازی ماشین
@@ -58,7 +58,7 @@ uv 0.11.x، Node ≥ 22.12 و pnpm 10 لازم‌اند (نسخه‌ها: `deplo
 | `lint-py` `type-py` | ruff و mypy --strict | — |
 | `arch-py` | `lint-imports`، `hk lint arch\|modules\|errors\|gucs\|routes\|events`، `hk codegen all --check`، و گزارش `hk lint invariants` (هرگز قرمز نمی‌کند) | تغییر DAG بی ADR؛ مسیر بی `hk_route` یا با مجوز ناموجود؛ فایل تولیدی کهنه (`hk codegen all`)؛ حذف یا تغییر کد خطای منتشرشده |
 | `migrations-lint` | `hk migrations lint` و squawk روی SQL آفلاین revisionهای پس از baseline (`deploy/ci/squawk.toml`) | دو head؛ کار ممنوع در فاز `expand`؛ ایندکس بی `CONCURRENTLY`؛ قید بی `NOT VALID` |
-| `test-py` | pytest بی‌پایگاه (موازی، با پوشش `kernel`) و پایگاه‌دار (ترتیبی، با PgBouncer محلی و Valkey) | پوشش `kernel` کمتر از ۸۵٪ (جدول `coverage report` در لاگ، سطرهای نپوشیده را می‌گوید)؛ شمای migration متفاوت با psql |
+| `test-py` | pytest بی‌پایگاه (موازی، با پوشش `kernel`) و پایگاه‌دار (۳ کارگر، سپس آزمون‌های `serial`؛ با PgBouncer محلی و Valkey) | پوشش `kernel` کمتر از ۸۵٪ (جدول `coverage report` در لاگ، سطرهای نپوشیده را می‌گوید)؛ شمای migration متفاوت با psql |
 | `openapi` | `hk openapi export --check`، آزمون خود دروازه با تغییرهای ناسازگار کاشته‌شده، سپس `hk openapi breaking` نسبت به آخرین tag انتشار | سند کهنه (`hk codegen all`)؛ حذف یا تنگ‌تر کردن چیزی که منتشر شده است (ADR 0012 §۷) |
 | `api-contract` | schemathesis روی برنامهٔ زنده و PostgreSQL: هر عملیات در برابر سند خودش، بی مجوز و با مستأجر دیگر | پاسخی که سند نمی‌گوید؛ خطای بی کد کاتالوگ؛ عدد اعشاری در JSON |
 | `uplink-catalog` | اشتراک‌های `uplink` پایگاه صفحهٔ داده در برابر کاتالوگ `platform.uplink_event_type` پایگاه صفحهٔ کنترل، هر دو پس از migration (INV-OPS-17) | رویداد تازهٔ uplink بی ردیف کاتالوگ در `70_platform.sql`، یا ردیف کاتالوگی که هیچ اشتراکی ندارد؛ صفحهٔ کنترل چنین رویدادی را بی‌صدا نادیده می‌گیرد |
@@ -115,10 +115,11 @@ uv 0.11.x، Node ≥ 22.12 و pnpm 10 لازم‌اند (نسخه‌ها: `deplo
 |---|---|
 | `cannot connect to PostgreSQL at localhost:5433` | `pg_ctlcluster 18 hk start` یا متغیرهای `PG*` |
 | `MISSING: gitleaks` و SKIP | `tools/ci/install-tools.sh`؛ در `--ci` همین شکست است |
-| `out of shared memory` در test-py | `HK_CI_PYTEST_DB_WORKERS` را روی خوشهٔ مشترک صفر نگه دارید |
+| `out of shared memory` یا `tuple concurrently updated` در test-py | اجرای دیگری (SQL طراحی، جهش یا برش دیگر) هم‌زمان روی همان خوشه است؛ یا آزمون تازه‌ای نقش خوشه را بیرون از `cluster_lock()` عوض می‌کند یا نشانهٔ `serial` ندارد. برای سنجش: `HK_CI_PYTEST_DB_WORKERS=0` |
 | `uv.lock is stale` | `uv lock` در همان پوشه و هم‌گام‌سازی `deploy/versions.lock.toml` |
 | `coverage report` با کد ۲ در test-py | پوشش `kernel` زیر ۸۵٪ است؛ آزمون بی‌پایگاه بیافزایید، نه استثنا |
 | `pgbouncer does not answer` در test-py | لاگ PgBouncer همان‌جا چاپ می‌شود؛ پورت ۶۴۳۹ (`HK_CI_PGBOUNCER_PORT`) یا رمز `hk_app` خوشه |
+| jobی محلی سبز است ولی در GitHub شکست می‌خورد | همان job را روی خوشهٔ تازه با تنظیم پیش‌فرض (`initdb` در پوشهٔ موقت، `max_connections` ۱۰۰) و با `GITHUB_ACTIONS=true` اجرا کنید: خوشهٔ توسعه نقش‌ها و سقف‌های بزرگ‌تر دارد و `squawk` با این متغیر خروجی دیگری می‌نویسد |
 | `MISSING: valkey-server` | `apt-get install valkey-server` یا نشانی سرور در `HK_TEST_VALKEY_URL`؛ در `--ci` شکست است |
 | `Timeout (0:10:00)!` و stack همهٔ رشته‌ها در test-py | یک آزمون ۱۰ دقیقه بی‌حرکت مانده است (`faulthandler_timeout`)؛ آخرین قاب هر رشته جای گیر کردن را نشان می‌دهد |
 | `[python.security_floor] x: missing …` | هر سطر `exclude-newer-package` یک کف در `versions.lock.toml` می‌خواهد |

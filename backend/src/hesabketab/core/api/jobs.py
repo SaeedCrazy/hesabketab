@@ -8,7 +8,7 @@ from enum import StrEnum
 from typing import Any, Self
 from uuid import UUID
 
-from pydantic import AwareDatetime, Field, JsonValue, ValidationError
+from pydantic import AwareDatetime, Field, JsonValue, StrictBool, ValidationError
 from sqlalchemy import RowMapping, Select
 
 from hesabketab.contracts.dto import Dto
@@ -136,12 +136,14 @@ class JobService:
         return await self.get(uow, job_id)
 
     async def _owner(self, uow: UnitOfWork) -> UUID | None:
+        """None یعنی مجوز دیدن همهٔ کارها؛ هرگز به معنای «کاربر ناشناس» نیست."""
         try:
             await current_authorizer().scope_filter(uow, READ_ALL)
         except ProblemError as exc:
-            if exc.code is not ErrorCode.AUTH_FORBIDDEN:
+            owner = uow.ctx.principal.user_id
+            if exc.code is not ErrorCode.AUTH_FORBIDDEN or owner is None:  # گواهی بی کاربر کار خودی ندارد
                 raise
-            return uow.ctx.principal.user_id
+            return owner
         return None
 
     @staticmethod
@@ -157,7 +159,7 @@ class ScheduleIn(Dto):
     timezone: str = Field(default=TEHRAN, max_length=64)
     jalali_filter: JalaliFilter | None = Field(default=None, description="Run only on matching Jalali days.")
     payload: dict[str, JsonValue] = Field(default_factory=dict, max_length=50)
-    is_enabled: bool = True
+    is_enabled: StrictBool = True
 
 
 class SchedulePatch(Dto):
@@ -167,7 +169,7 @@ class SchedulePatch(Dto):
     timezone: str = Field(default="", max_length=64)
     jalali_filter: JalaliFilter | None = None
     payload: dict[str, JsonValue] = Field(default_factory=dict, max_length=50)
-    is_enabled: bool = True
+    is_enabled: StrictBool = True
 
 
 class ScheduleOut(Dto):

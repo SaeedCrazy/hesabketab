@@ -106,6 +106,13 @@ def test_the_exact_script_and_the_python_code_give_the_same_answer(url: str) -> 
         run()
 
 
+@pytest.fixture
+def patient(monkeypatch: pytest.MonkeyPatch) -> None:
+    """این آزمون‌ها درستی شمارش را می‌سنجند، نه تأخیر را: ۶۰ اتصال تازه روی ماشین شلوغ CI از مهلت ۲۵۰ میلی‌ثانیه می‌گذرد."""
+    monkeypatch.setattr("hesabketab.kernel.ratelimit.valkey._TIMEOUT_S", 10.0)
+
+
+@pytest.mark.usefixtures("patient")
 async def test_a_burst_from_many_connections_gets_exactly_the_quota(url: str) -> None:
     """چهار فرایند (چهار pool) با هم: شمارنده مشترک و اتمی است."""
     limiters = [ValkeyRateLimiter(url) for _ in range(4)]
@@ -123,6 +130,7 @@ async def test_a_burst_from_many_connections_gets_exactly_the_quota(url: str) ->
             await limiter.aclose()
 
 
+@pytest.mark.usefixtures("patient")
 async def test_a_login_burst_from_many_connections_gets_exactly_the_quota(url: str) -> None:
     limiters = [ValkeyRateLimiter(url) for _ in range(4)]
     policy, shared = RatePolicy(20, 3600), key(RateClass.AUTH_LOGIN_NAME)

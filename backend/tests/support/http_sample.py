@@ -193,7 +193,7 @@ def sample_router(sample: Sample) -> APIRouter:
         sample.seen.append(context)
         return {"ip": context.ip, "tenant": context.tenant.slug if context.tenant else None}
 
-    @router.post("/auth/login", operation_id="auth_session_login")
+    @router.post("/auth/sample-login", operation_id="auth_sample_login")
     @hk_route(permission=None, tx=TxMode.WRITE, public=True)
     async def login(uow: Uow) -> dict[str, bool]:
         sample.seen.append(uow.ctx)

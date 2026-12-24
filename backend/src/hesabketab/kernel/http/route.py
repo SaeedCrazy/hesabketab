@@ -233,13 +233,17 @@ async def _admit(policy: RoutePolicy, request: Request) -> None:
     if anonymous and not policy.public:
         raise ProblemError(ErrorCode.AUTH_UNAUTHENTICATED, headers={"WWW-Authenticate": "Bearer"})
     if policy.permission is not None and context.tenant is None and runtime.plane is Plane.DATA:
-        # نشستی که عضو فعال این مستأجر نیست وجود آن را هم نمی‌فهمد
-        raise ProblemError(ErrorCode.TENANT_NOT_FOUND)
+        raise _no_tenant(context)
     await _limit(policy, request, context)
     _check_query(request)
     await _check_body(policy, request)
     if policy.keyed:
         _idempotency_key(policy, request, context)
+
+
+def _no_tenant(context: RequestContext) -> ProblemError:
+    """نشستی که عضو فعال این مستأجر نیست وجود آن را هم نمی‌فهمد؛ عضوی که ورودش نیمه‌کاره است راه کامل کردنش را می‌بیند."""
+    return ProblemError(ErrorCode.AUTH_MFA_REQUIRED if context.mfa_pending else ErrorCode.TENANT_NOT_FOUND)
 
 
 async def _limit(policy: RoutePolicy, request: Request, context: RequestContext) -> None:
@@ -332,7 +336,7 @@ def _idempotency_key(policy: RoutePolicy, request: Request, context: RequestCont
     required = policy.idempotency is Idem.REQUIRED
     storable = context.tenant is not None and principal_key(context) is not None
     if required and not storable and http_runtime(request.scope).plane is Plane.DATA:
-        raise ProblemError(ErrorCode.TENANT_NOT_FOUND)  # ردیف کلید در مستأجر است و این نشست مستأجری ندارد
+        raise _no_tenant(context)  # ردیف کلید در مستأجر است و این نشست مستأجری ندارد
     key = request.headers.get("idempotency-key")
     if key is None:
         if required:

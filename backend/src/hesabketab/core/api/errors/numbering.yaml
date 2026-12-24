@@ -55,6 +55,10 @@ errors:
     since: "2026.12.0"
     db:
       message_prefix: [HK_NUM_ALREADY_ISSUED]
+      constraint:
+        - number_issued_tenant_id_series_id_period_key_value_key
+        - number_issued_tenant_id_series_id_period_key_formatted_key
+        - number_issued_one_per_doc
   - code: core.numbering.reservation_invalid
     status: 409
     category: rule
@@ -114,3 +118,53 @@ errors:
     since: "2026.12.0"
     db:
       message_prefix: [HK_NUM_VOID_REASON]
+  - code: core.numbering.series_taken
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "سری تکراری", en: "Series already exists"}
+    detail:
+      fa: "سری دیگری با همین کد یا به‌عنوان پیش‌فرض همین سند هست."
+      en: "Another series has this code or is already the default for this document."
+    since: "2026.12.0"
+    db:
+      constraint: [number_series_tenant_id_company_id_code_key, number_series_one_default]
+  - code: core.numbering.pattern_taken
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "الگوی تکراری", en: "Pattern already used"}
+    detail:
+      fa: "دستگاه دیگری همین الگو را دارد و شماره‌ها تکراری می‌شوند. پیشوند دیگری بگذارید."
+      en: "Another device uses this pattern, so numbers would repeat. Use another prefix."
+    since: "2026.12.0"
+    db:
+      constraint: [number_series_device_pattern_uniq]
+  - code: core.numbering.pattern_invalid
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "الگوی نادرست", en: "Invalid pattern"}
+    detail:
+      fa: "الگو باید درست یک جای عدد داشته باشد و فقط نشانه‌های مجاز همین سری در آن بیاید."
+      en: "The pattern needs exactly one place for the number and only the tokens allowed for this series."
+    since: "2026.12.0"
+  - code: core.numbering.format_mismatch
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "شمارهٔ ناهمخوان", en: "Number does not match"}
+    detail:
+      fa: "شمارهٔ چاپ‌شده با الگوی سری و عدد ثبت‌شده یکی نیست."
+      en: "The printed number does not match the pattern of the series and the recorded value."
+    since: "2026.12.0"
+  - code: core.numbering.pattern_repeats
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "الگو شمارهٔ تکراری می‌سازد", en: "Pattern repeats a number"}
+    detail:
+      fa: "با این الگو شماره‌ای که پیش‌تر صادر شده دوباره ساخته می‌شود. الگو یا پیشوند دیگری بنویسید."
+      en: "This pattern would produce a number that is already issued. Use another pattern or prefix."
+    params: {formatted: string}
+    since: "2026.12.0"
