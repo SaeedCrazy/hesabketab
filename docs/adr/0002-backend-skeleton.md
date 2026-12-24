@@ -65,8 +65,8 @@
 
 ### ۴. سطح HTTP
 
-- `create_app(plane, role, *, settings=None)`؛ پیکربندی در lifespan خوانده می‌شود، پس `hk openapi export` بی env کار
-  می‌کند و پیکربندی نامعتبر یعنی شروع نشدن. صفحه‌های Swagger و ReDoc خاموش‌اند (فایل از CDN؛ INV-ARCH-10) و قرارداد در
+- `create_app(plane, role, *, settings=None)`؛ بی `settings` برنامه فقط سند API را می‌سازد (`hk openapi export` بی env) و
+  سرویس نمی‌دهد: lifespan آن خطاست. `create_app_from_env` پیکربندی را پیش از ساخت می‌خواند و پیکربندی نامعتبر یعنی شروع نشدن. صفحه‌های Swagger و ReDoc خاموش‌اند (فایل از CDN؛ INV-ARCH-10) و قرارداد در
   `/api/v1/meta/openapi.json` است. `backend/openapi/{data,control}-plane.v1.json` commit و با آزمون برابر نگه داشته
   می‌شوند (job «openapi»).
 - **سلامت:** مسیرهای طراحی `/api/v1/system/health/live` و `/ready` (۰۱ §۶) به‌اضافهٔ نام‌های کوتاه probe

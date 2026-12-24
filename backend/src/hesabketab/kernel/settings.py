@@ -3,9 +3,7 @@
 ترتیب اولویت: پیش‌فرض کد ← فایل TOML (`/etc/hesabketab/hesabketab.toml` یا مسیر `HK_CONFIG_FILE`) ← متغیرهای `HK_*`
 (جداکنندهٔ تودرتو `__`) ← آرگومان صریح (فقط CLI و آزمون). پیکربندی نامعتبر یعنی برنامه شروع نمی‌شود.
 
-فیلدهای راز از نوع `SecretRef` هستند و خود راز را نگه نمی‌دارند: `openbao://<mount>/<path>#<field>`،
-`file:///run/secrets/<name>`، `dpapi://machine/<name>` (فقط ویندوز) و `env://<VAR>` (فقط dev و test). این ماژول فقط
-`file://` و `env://` را resolve می‌کند؛ `openbao://` و `dpapi://` را `KeyManager` می‌خواند.
+فیلدهای راز از نوع `SecretRef` هستند و خود راز را نگه نمی‌دارند (`kernel/secret_ref.py`).
 """
 
 from __future__ import annotations
@@ -15,13 +13,12 @@ import re
 from collections.abc import Iterator
 from ipaddress import ip_address
 from pathlib import Path
-from typing import Any, Literal, Self, override
+from typing import Literal, Self, override
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from psycopg import Error as PsycopgError
 from psycopg.conninfo import conninfo_to_dict
-from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, GetCoreSchemaHandler, model_validator
-from pydantic_core import CoreSchema, core_schema
+from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, model_validator
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -29,7 +26,9 @@ from pydantic_settings import (
     TomlConfigSettingsSource,
 )
 
-from hesabketab.kernel.modules import PLANE_ROLES, Plane, Role
+from hesabketab.kernel.http.settings import HttpSettings
+from hesabketab.kernel.modules import HTTP_ROLES, PLANE_ROLES, Plane, Role
+from hesabketab.kernel.secret_ref import SecretRef, SecretResolutionError
 
 __all__ = [
     "DEFAULT_CONFIG_FILE",
@@ -46,109 +45,13 @@ __all__ = [
 ]
 
 Deployment = Literal["saas", "onprem", "edge", "dev", "test"]
-SecretScheme = Literal["openbao", "file", "dpapi", "env"]
 DEFAULT_CONFIG_FILE = Path("/etc/hesabketab/hesabketab.toml")
 _DEV_DEPLOYMENTS: frozenset[str] = frozenset({"dev", "test"})
-_ENV_VAR_RE = re.compile(r"^[A-Z_][A-Z0-9_]*$")
-# openbao://<mount>/<path>#<field>: mount، هر بخش مسیر و field ناخالی‌اند (بی بخش تهی مثل «a//b»، «/a» یا «a/»)
-# و فاصله، «#»، «?» یا نویسهٔ کنترلی ندارند. مسیر دست‌کم یک بخش دارد.
-_OPENBAO_SEGMENT = r"[^/\s#?\x00-\x1f\x7f]+"
-_OPENBAO_RE = re.compile(rf"{_OPENBAO_SEGMENT}(?:/{_OPENBAO_SEGMENT})+#{_OPENBAO_SEGMENT}")
 _HOST_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$")
-
-
-class SecretResolutionError(RuntimeError):
-    """راز ارجاع‌شده در دسترس نیست. پیام هرگز مقدار راز را ندارد."""
 
 
 class InsecureDatabaseConnectionError(ValueError):
     """اتصال پایگاه داده قاعدهٔ انتقال امن پروفایل را ندارد (INV-SEC-01)."""
-
-
-class SecretRef:
-    """ارجاع به راز؛ خود راز نیست و در لاگ و repr بی‌خطر است (D-18).
-
-    عمداً dataclass نیست: pydantic-settings مقدار env فیلد dataclass را JSON می‌پندارد.
-    """
-
-    __slots__ = ("scheme", "target")
-
-    scheme: SecretScheme
-    target: str
-
-    def __init__(self, scheme: SecretScheme, target: str) -> None:
-        object.__setattr__(self, "scheme", scheme)
-        object.__setattr__(self, "target", target)
-
-    @override
-    def __setattr__(self, name: str, value: object) -> None:
-        raise AttributeError("SecretRef is immutable")
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, SecretRef) and (self.scheme, self.target) == (other.scheme, other.target)
-
-    @override
-    def __hash__(self) -> int:
-        return hash((self.scheme, self.target))
-
-    @override
-    def __repr__(self) -> str:
-        return f"SecretRef({str(self)!r})"
-
-    @classmethod
-    def parse(cls, raw: str) -> SecretRef:
-        value = raw.strip()
-        scheme, sep, rest = value.partition("://")
-        if not sep:
-            raise ValueError(
-                "secret reference must be openbao://, file://, dpapi:// or env:// (never a literal secret)"
-            )
-        if scheme == "openbao":
-            if not _OPENBAO_RE.fullmatch(rest):
-                raise ValueError("openbao reference must look like openbao://<mount>/<path>#<field>")
-            return cls("openbao", rest)
-        if scheme == "file":
-            if not rest.startswith("/") or "\x00" in rest:
-                raise ValueError("file reference must be an absolute path: file:///run/secrets/<name>")
-            return cls("file", rest)
-        if scheme == "dpapi":
-            if not rest.startswith("machine/") or len(rest) <= len("machine/"):
-                raise ValueError("dpapi reference must look like dpapi://machine/<name>")
-            return cls("dpapi", rest)
-        if scheme == "env":
-            if not _ENV_VAR_RE.fullmatch(rest):
-                raise ValueError("env reference must name an upper-case environment variable: env://<VAR>")
-            return cls("env", rest)
-        # خود scheme بازگو نمی‌شود: ممکن است بخشی از راز نوشته‌شده به‌جای ارجاع باشد
-        raise ValueError("unsupported secret reference scheme (expected openbao, file, dpapi or env)")
-
-    def resolve(self) -> str:
-        """مقدار راز را برمی‌گرداند (فقط env و file؛ بقیه با KeyManager)."""
-        if self.scheme == "env":
-            value = os.environ.get(self.target)
-            if value is None:
-                raise SecretResolutionError(f"environment variable {self.target} referenced by {self} is not set")
-            return value
-        if self.scheme == "file":
-            try:
-                return Path(self.target).read_text(encoding="utf-8").rstrip("\r\n")
-            except OSError as exc:
-                raise SecretResolutionError(f"cannot read secret file referenced by {self}: {exc.strerror}") from None
-        raise SecretResolutionError(f"{self.scheme}:// secrets are resolved by KeyManager")
-
-    @override
-    def __str__(self) -> str:
-        return f"{self.scheme}://{self.target}"
-
-    @classmethod
-    def __get_pydantic_core_schema__(cls, source: Any, handler: GetCoreSchemaHandler) -> CoreSchema:
-        from_str = core_schema.no_info_after_validator_function(cls.parse, core_schema.str_schema())
-        return core_schema.json_or_python_schema(
-            json_schema=from_str,
-            python_schema=core_schema.union_schema([core_schema.is_instance_schema(cls), from_str]),
-            serialization=core_schema.plain_serializer_function_ser_schema(str),
-        )
 
 
 # hide_input_in_errors: مقدار نادرست یک فیلد راز معمولاً خود راز است (DSN با رمز به‌جای SecretRef) و نباید در متن
@@ -218,6 +121,7 @@ class Settings(BaseSettings):
     object_store: ObjectStoreSettings = ObjectStoreSettings()
     kms: KmsSettings = KmsSettings()
     public: PublicSettings = PublicSettings()
+    http: HttpSettings = HttpSettings()
     egress_allowlist: frozenset[str] = frozenset()
     control_plane_url: AnyHttpUrl | None = None
     otel_endpoint: AnyHttpUrl | None = None
@@ -279,6 +183,14 @@ class Settings(BaseSettings):
                 f"{where} uses env:// which is allowed only in dev and test"
                 for where, ref in self.secret_refs()
                 if ref.scheme == "env"
+            )
+
+        # پراکسی اعلام‌نشده یعنی همهٔ کاربران یک IP دارند: سقف ورود همه را با هم می‌بندد و نشانی ممیزی نادرست است
+        unnamed = "trusted_proxies" not in self.http.model_fields_set
+        if self.role in HTTP_ROLES and self.deployment not in _DEV_DEPLOYMENTS and unnamed:
+            yield (
+                "http.trusted_proxies (HK_HTTP__TRUSTED_PROXIES) is required outside dev and test: "
+                "the addresses of the reverse proxies as a list, or [] without a proxy"
             )
 
     def _value_problems(self) -> Iterator[str]:

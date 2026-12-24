@@ -425,7 +425,7 @@ errors:
     title: {fa: "کلید تکرار نامعتبر است", en: "Invalid idempotency key"}
     detail:
       fa: "شناسه‌ای که جلوی دو بار انجام شدن کار را می‌گیرد درست نیست. صفحه را تازه کنید و دوباره تلاش کنید."
-      en: "The Idempotency-Key header is malformed."
+      en: "The Idempotency-Key header is malformed, or this request has no place to store a key."
     since: "2026.12.0"
   - code: core.idempotency.key_reused
     status: 422

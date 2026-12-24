@@ -126,9 +126,9 @@ jobs:
           retention-days: 14
 
   backend:
-    # lint-py، type-py، arch-py، migrations-lint (squawk) و test-py (PostgreSQL 18)
+    # lint-py، type-py، arch-py، migrations-lint (squawk)، test-py (PostgreSQL 18)، openapi (oasdiff)، api-contract و uplink-catalog
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     services:
       postgres:
         image: docker.io/library/postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
@@ -140,12 +140,13 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          fetch-depth: 0
+          fetch-depth: 0 # snapshot SQL و tag انتشار پیش برای oasdiff
       - uses: ./.github/actions/toolchain
         with:
           node: "false"
           postgres-client: "true"
-          tools: squawk-cli
+          tools: squawk-cli oasdiff
+      - run: command -v valkey-server || { sudo apt-get update -qq && sudo apt-get install -y -qq valkey-server; }
       - run: tools/ci/run-local.sh --ci backend
 
   frontend:

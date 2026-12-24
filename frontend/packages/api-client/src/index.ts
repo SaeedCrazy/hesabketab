@@ -1,12 +1,12 @@
 /**
- * کلاینت نوع‌دار API حساب‌کتاب. کد خطاها از کاتالوگ backend تولید می‌شود (`hk codegen errors`)؛ متن فارسی و انگلیسی آن‌ها
- * در `@hk/i18n` با کلید `errors.<code>.title` و `errors.<code>.detail` است.
+ * کلاینت نوع‌دار API حساب‌کتاب (۰۱ §۵-۲۲-۴). کد خطا، نگاشت عملیات و نوع‌ها با `hk codegen all` از backend تولید می‌شوند؛ متن
+ * فارسی و انگلیسی خطا در `@hk/i18n` با کلید `errors.<code>.title` و `errors.<code>.detail` است.
  */
-import { ERROR_CODES, type ErrorCode } from './generated/error-codes.ts'
-
-export { ERROR_CODES, type ErrorCode }
-
-/** آیا سرور کدی فرستاده که این نسخهٔ کلاینت می‌شناسد؟ کد ناشناخته خطا نیست: سرور ممکن است تازه‌تر باشد. */
-export function isErrorCode(value: string): value is ErrorCode {
-  return Object.hasOwn(ERROR_CODES, value)
-}
+export type { Amount, IsoDate, IsoDateTime, Qty, Rate, Uuid } from './brands.ts'
+export { createHkClient, type HkClientInfo, type HkClientOptions, type OperationPolicy } from './client.ts'
+export { ERROR_CODES, type ErrorCode } from './generated/error-codes.ts'
+export { OPERATIONS, type OperationId } from './generated/operations.ts'
+export type { components, operations, paths } from './generated/schema.d.ts'
+export { HkProblem, isErrorCode, type ProblemItem } from './problem.ts'
+export type { HkFetch, RetryPolicy } from './retry.ts'
+export { uuid7 } from './uuid.ts'

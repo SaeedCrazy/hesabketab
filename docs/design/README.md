@@ -184,7 +184,7 @@ psql -X -q -v ON_ERROR_STOP=1 -d hk_dev -f docs/design/sql/tests/99_integration_
 | idempotency (اعمال دوباره روی پایگاه یکپارچه) | 00 تا 80، 99، `security_lint` | همه PASS |
 | ترتیب دوم (`00,10,25,20,…,99`) | همهٔ فایل‌ها و `security_lint` | همه PASS |
 
-آخرین اجرای جهش نگهبان (دروازهٔ موج ۰ فاز ۱، ۲ دی ۱۴۰۵؛ با محل‌های `RAISE EXCEPTION`): core ۱۹۵ از ۲۰۳ جهش کشته (۸ بازماندهٔ مستند در `MUT_ALLOW`)، ledger ۱۸۹ از ۱۸۹، treasury_pos ۲۲۰ از ۲۲۰، commerce ۲۷۰ از ۲۷۰ (بی `MUT_ALLOW`).
+آخرین اجرای جهش نگهبان (دروازهٔ موج ۰ فاز ۱، ۲ دی ۱۴۰۵؛ با محل‌های `RAISE EXCEPTION`؛ core در دروازهٔ موج ۱، ۳ دی ۱۴۰۵): core ۱۹۷ از ۲۰۵ جهش کشته (۸ بازماندهٔ مستند در `MUT_ALLOW`)، ledger ۱۸۹ از ۱۸۹، treasury_pos ۲۲۰ از ۲۲۰، commerce ۲۷۰ از ۲۷۰ (بی `MUT_ALLOW`).
 
 ## قواعد یکپارچه‌سازی به اختصار
 

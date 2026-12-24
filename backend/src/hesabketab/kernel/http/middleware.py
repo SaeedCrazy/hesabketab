@@ -21,7 +21,7 @@ from hesabketab.kernel.http.errors import ErrorCode
 from hesabketab.kernel.http.problem import MAX_LOGGED_PATH, problem_response
 from hesabketab.kernel.ids import uuid7
 
-__all__ = ["REQUEST_ID_HEADER", "RequestContextMiddleware"]
+__all__ = ["REQUEST_ID_HEADER", "RequestContextMiddleware", "UnhandledErrorMiddleware"]
 
 REQUEST_ID_HEADER = "x-request-id"
 log = structlog.get_logger("hesabketab.http")
@@ -50,21 +50,44 @@ class RequestContextMiddleware:
         trace_id = trace[1] if trace else secrets.token_hex(16)
         scope.setdefault("state", {}).update(hk_request_id=request_id, hk_trace_id=trace_id)
 
-        started = False
-
         async def send_with_id(message: Message) -> None:
-            nonlocal started
             if message["type"] == "http.response.start":
-                started = True
                 MutableHeaders(scope=message)[REQUEST_ID_HEADER] = request_id
             await send(message)
 
         with structlog.contextvars.bound_contextvars(request_id=request_id, trace_id=trace_id):
-            try:
-                await self.app(scope, receive, send_with_id)
-            except Exception as exc:
-                log.error("unhandled_exception", exc_info=exc, path=scope.get("path", "")[:MAX_LOGGED_PATH])
-                if started:  # بدنه نیمه‌کاره فرستاده شده؛ فقط اتصال بسته می‌شود
-                    raise
-                response = problem_response(Request(scope), ErrorCode.INTERNAL_UNEXPECTED)
-                await response(scope, receive, send_with_id)
+            await _answer_errors(self.app, scope, receive, send_with_id)
+
+
+class UnhandledErrorMiddleware:
+    """همان پاسخ ۵۰۰، ولی درون لایهٔ سرآیندهای امنیتی و CORS: مرورگر پاسخ بی CORS را به برنامه نشان نمی‌دهد و پاسخ خطا هم
+    مثل هر پاسخ دیگر نباید در حافظهٔ میانی بماند."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        await _answer_errors(self.app, scope, receive, send)
+
+
+async def _answer_errors(app: ASGIApp, scope: Scope, receive: Receive, send: Send) -> None:
+    started = False
+
+    async def watched(message: Message) -> None:
+        nonlocal started
+        started = started or message["type"] == "http.response.start"
+        await send(message)
+
+    try:
+        await app(scope, receive, watched)
+    except Exception as exc:
+        state = scope["state"]
+        if not state.get("hk_error_logged"):  # همان استثنا از لایهٔ درونی هم می‌گذرد
+            state["hk_error_logged"] = True
+            log.error("unhandled_exception", exc_info=exc, path=scope.get("path", "")[:MAX_LOGGED_PATH])
+        if started:  # بدنه نیمه‌کاره فرستاده شده؛ فقط اتصال بسته می‌شود
+            raise
+        await problem_response(Request(scope), ErrorCode.INTERNAL_UNEXPECTED)(scope, receive, watched)

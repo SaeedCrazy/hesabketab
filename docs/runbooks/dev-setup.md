@@ -105,10 +105,13 @@ HK_DEV_BOOTSTRAP_DSN=postgresql://postgres:postgres@localhost:5433/hk_dev \
 # ورود توسعه‌ای نقش‌های زمان اجرا (فقط توسعه)
 psql -X -h localhost -p 5433 -U postgres -d hk_dev -v hk_dev_ok=1 -f ../docs/design/sql/dev_roles.sql
 
-# API با نقش hk_app
-HK_DEPLOYMENT=dev HK_LOG_FORMAT=console HK_DB__URL_PRIMARY=env://HK_DEV_APP_DSN \
-HK_DEV_APP_DSN=postgresql://hk_app:hk_app@localhost:5433/hk_dev \
-  uv run hk serve --role api --port 8000
+# API با نقش hk_app؛ در dev نقش hk_dispatcher مستأجر را از slug میزبان پیدا می‌کند
+export HK_DEPLOYMENT=dev HK_LOG_FORMAT=console \
+  HK_DB__URL_PRIMARY=env://HK_DEV_APP_DSN HK_DB__URL_DISPATCHER=env://HK_DEV_DISPATCHER_DSN \
+  HK_DEV_APP_DSN=postgresql://hk_app:hk_app@localhost:5433/hk_dev \
+  HK_DEV_DISPATCHER_DSN=postgresql://hk_dispatcher:hk_dispatcher@localhost:5433/hk_dev
+uv run hk serve --role api --port 8000
+uv run hk worker --with-scheduler    # ترمینال دیگر: کارهای پس‌زمینه، رویدادها و زمان‌بند (ADR 0011)
 
 curl -s localhost:8000/healthz       # {"status":"ok"}
 curl -s localhost:8000/readyz        # پایگاه داده و head اسکیما
@@ -119,18 +122,31 @@ curl -s localhost:8000/readyz        # پایگاه داده و head اسکیم�
 نهایی را (فقط ارجاع راز، هرگز مقدار) چاپ می‌کند. پیکربندی نامعتبر یعنی شروع نشدن (کد خروج ۲). خطای
 پیش‌بینی‌نشده کد خروج ۷۰ دارد و متن آن از دادهٔ شخصی پاک شده است.
 
+بیرون از `dev` و `test` نقش‌های HTTP دو چیز دیگر هم می‌خواهند (متغیر `HK_HTTP__…` یا جدول `[http]` در فایل TOML؛
+[ADR 0012 §۹](../adr/0012-http-edge.md)):
+
+- `HK_HTTP__TRUSTED_PROXIES='["10.0.0.5/32"]'`: نشانی خود پراکسی‌ها. اجباری است و نصب بی پراکسی `[]` می‌دهد؛ بی آن سقف نرخ همهٔ
+  کاربران یکی می‌شود.
+- `HK_HTTP__CURSOR_KEY=file:///…`: راز امضای cursor و hash کلید تکرار. بی آن از راز اتصال پایگاه مشتق می‌شود و چرخش رمز پایگاه
+  صفحه‌بندی باز و تکرار درخواست‌های پیشین را می‌شکند.
+
 | فرمان | کار |
 |---|---|
-| `hk serve --role api\|edge\|assistant\|platform-api [--plane]` | سرور HTTP (uvicorn) |
+| `hk serve --role api\|edge\|assistant\|platform-api [--plane] [--grace S]` | سرور HTTP (uvicorn)؛ پس از SIGTERM هر درخواست باز ۲۰ ثانیه فرصت دارد |
 | `hk migrate [--plane data\|control] [--revision] [--sql]` | ارتقای اسکیما با اتصال مستقیم؛ downgrade ندارد |
-| `hk openapi export --plane data\|control [--output F] [--check F]` | قرارداد OpenAPI 3.1 |
+| `hk openapi export [--plane data\|control] [--output F] [--check [F]]` | قرارداد OpenAPI 3.1؛ `--check` بی `--plane` هر دو صفحه را با فایل commitشده می‌سنجد |
+| `hk openapi breaking [--base REF]` | تغییر ناسازگار نسبت به آخرین tag انتشار (oasdiff) |
 | `hk lint arch`، `hk lint modules` | بررسی‌های معماری |
 | `hk lint errors`، `hk lint invariants` | کاتالوگ خطا؛ گزارش قاعده‌های INV بی آزمون |
 | `hk lint gucs` | هر `SET`/`set_config` در پایتون و SQL ثبت‌شده و در جای مجاز خودش است |
+| `hk lint routes`، `hk lint events` | سیاست، مجوز و نام هر مسیر؛ رویدادها و مشترک‌ها در برابر کاتالوگ SQL |
 | `hk migrations lint [--sql-dir D]` | یک head، فراداده و کارهای مجاز هر فاز؛ نوشتن SQL برای squawk |
 | `hk codegen <name>\|all [--check]` | فایل‌های تولیدی |
 | `hk config check` | اعتبارسنجی پیکربندی |
-| `hk worker`، `scheduler`، `backfill`، `verify`، `tenant`، `lint routes\|events` | هنوز ساخته نشده؛ کد خروج ۶۹ |
+| `hk worker [--queues Q] [--concurrency N] [--heavy-cap N] [--grace S] [--with-scheduler]` | اجرای کارها و رساندن رویدادها؛ SIGTERM کارهای در جریان را تا `--grace` ثانیه تمام می‌کند |
+| `hk scheduler` | زمان‌بندی‌ها و کارهای سیستمی؛ چند نسخهٔ هم‌زمان بی‌خطر است |
+| `hk keys init-master\|verify\|rotate-tenant\|destroy-tenant` | کلید اصلی نصب On-prem و کلید مستأجرها؛ هیچ کلیدی چاپ نمی‌شود |
+| `hk backfill`، `verify`، `tenant` | هنوز ساخته نشده؛ کد خروج ۶۹ |
 
 ## ۵. PgBouncer محلی (آزمون‌های R-07)
 

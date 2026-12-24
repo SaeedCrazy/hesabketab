@@ -1,6 +1,107 @@
 {
   "components": {
     "schemas": {
+      "ClientCompatOut": {
+        "additionalProperties": false,
+        "properties": {
+          "min_client_versions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Min Client Versions",
+            "type": "object"
+          }
+        },
+        "required": [
+          "min_client_versions"
+        ],
+        "title": "ClientCompatOut",
+        "type": "object"
+      },
+      "ErrorCatalogOut": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ErrorEntry"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ErrorCatalogOut",
+        "type": "object"
+      },
+      "ErrorEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "enum": [
+              "validation",
+              "conflict",
+              "not_found",
+              "auth",
+              "forbidden",
+              "rule",
+              "integration",
+              "rate_limit",
+              "unavailable",
+              "internal"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "detail": {
+            "$ref": "#/components/schemas/Texts"
+          },
+          "module": {
+            "title": "Module",
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Params",
+            "type": "object"
+          },
+          "retryable": {
+            "title": "Retryable",
+            "type": "boolean"
+          },
+          "since": {
+            "title": "Since",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "integer"
+          },
+          "title": {
+            "$ref": "#/components/schemas/Texts"
+          }
+        },
+        "required": [
+          "code",
+          "module",
+          "status",
+          "category",
+          "retryable",
+          "title",
+          "detail",
+          "params",
+          "since"
+        ],
+        "title": "ErrorEntry",
+        "type": "object"
+      },
       "FieldError": {
         "description": "خطای یک فیلد؛ `pointer` همان JSON Pointer (RFC 6901) در بدنهٔ درخواست است.\n\n`code` از کاتالوگ است. `detail` خالی هنگام ساخت پاسخ با متن همان کد به زبان کاربر پر می‌شود.",
         "properties": {
@@ -70,6 +171,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Errors"
           },
           "errors_truncated": {
@@ -81,6 +183,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Errors Truncated"
           },
           "instance": {
@@ -92,6 +195,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Instance"
           },
           "params": {
@@ -120,6 +224,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Trace Id"
           },
           "type": {
@@ -171,6 +276,97 @@
         ],
         "title": "Readiness",
         "type": "object"
+      },
+      "Texts": {
+        "additionalProperties": false,
+        "properties": {
+          "en": {
+            "title": "En",
+            "type": "string"
+          },
+          "fa": {
+            "title": "Fa",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fa",
+          "en"
+        ],
+        "title": "Texts",
+        "type": "object"
+      },
+      "VersionOut": {
+        "additionalProperties": false,
+        "properties": {
+          "api_versions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Api Versions",
+            "type": "array"
+          },
+          "app_version": {
+            "title": "App Version",
+            "type": "string"
+          },
+          "build_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Build Sha"
+          },
+          "deployment": {
+            "title": "Deployment",
+            "type": "string"
+          },
+          "min_client_versions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Min Client Versions",
+            "type": "object"
+          },
+          "schema_head": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schema Head"
+          }
+        },
+        "required": [
+          "app_version",
+          "schema_head",
+          "api_versions",
+          "deployment",
+          "min_client_versions",
+          "build_sha"
+        ],
+        "title": "VersionOut",
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "session": {
+        "description": "Browser session. Unsafe methods also send X-HK-CSRF with the value of __Host-hk_csrf.",
+        "in": "cookie",
+        "name": "__Host-hk_session",
+        "type": "apiKey"
+      },
+      "token": {
+        "description": "API key, device token or impersonation token.",
+        "scheme": "bearer",
+        "type": "http"
       }
     }
   },
@@ -180,6 +376,147 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/meta/client-compat": {
+      "get": {
+        "operationId": "meta_client_compat",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientCompatOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457)"
+          }
+        },
+        "security": [],
+        "summary": "Client Compat",
+        "tags": [
+          "meta"
+        ],
+        "x-hk-idempotency": "none",
+        "x-hk-money-moving": false,
+        "x-hk-permission": null,
+        "x-hk-rate-class": "read"
+      }
+    },
+    "/api/v1/meta/errors": {
+      "get": {
+        "operationId": "meta_error_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "module",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "pattern": "^[a-z_]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Module"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorCatalogOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457)"
+          }
+        },
+        "security": [],
+        "summary": "List Errors",
+        "tags": [
+          "meta"
+        ],
+        "x-hk-idempotency": "none",
+        "x-hk-money-moving": false,
+        "x-hk-permission": null,
+        "x-hk-rate-class": "read"
+      }
+    },
+    "/api/v1/meta/errors/{code}": {
+      "get": {
+        "description": "کد منسوخ سند کد کنونی را می‌دهد، چون لاگ و کلاینت قدیمی هنوز آن را نشان می‌دهند.",
+        "operationId": "meta_error_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "maxLength": 120,
+              "title": "Code",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEntry"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457)"
+          }
+        },
+        "security": [],
+        "summary": "Get Error",
+        "tags": [
+          "meta"
+        ],
+        "x-hk-idempotency": "none",
+        "x-hk-money-moving": false,
+        "x-hk-permission": null,
+        "x-hk-rate-class": "read"
+      }
+    },
     "/api/v1/system/health/live": {
       "get": {
         "operationId": "system_health_live",
@@ -193,6 +530,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457)"
           }
         },
         "summary": " Live",
@@ -225,12 +572,65 @@
               "application/problem+json": {}
             },
             "description": "Not ready"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457)"
           }
         },
         "summary": " Ready",
         "tags": [
           "system"
         ]
+      }
+    },
+    "/api/v1/system/version": {
+      "get": {
+        "operationId": "system_version_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Version",
+        "tags": [
+          "system"
+        ],
+        "x-hk-idempotency": "none",
+        "x-hk-money-moving": false,
+        "x-hk-permission": null,
+        "x-hk-rate-class": "read"
       }
     }
   }

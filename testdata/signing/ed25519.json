@@ -1,0 +1,77 @@
+{
+  "format": "hk-test-vectors/1",
+  "about": "Detached Ed25519 signatures over exact document bytes (RFC 8032)",
+  "notice": "TEST ONLY. Every key was generated for this file and its private half was thrown away. No product build trusts any of them.",
+  "cases": [
+    {
+      "name": "empty",
+      "document": "",
+      "signature": "cb96084df7a87be896e28da14d568c648c419556292b559958685453a3e7570d3b510a5f0af27e1d11003b59086f73b5ab9c02be14d009a89b84e358443eaa05",
+      "public": "cc277f19f1097eccdd73fe62d970accf6433f15ae436ea1d074708ac50079b8d",
+      "valid": true
+    },
+    {
+      "name": "ascii",
+      "document": "aGVzYWJrZXRhYg==",
+      "signature": "9a6fe3d6c47226f3e7ce82a37cdd4cf38796d58d95b4a4885f2102cde7eb38a8fa1d8240cdbef75062f1716abc4b0d9f3032940dac4f87df7f1db59104632c08",
+      "public": "cc277f19f1097eccdd73fe62d970accf6433f15ae436ea1d074708ac50079b8d",
+      "valid": true
+    },
+    {
+      "name": "persian",
+      "document": "2K3Ys9in2KjigIzaqdiq2KfYqCDbsdu027DbtQ==",
+      "signature": "70e274877f432356a25421082c0f9d7281c00e38d83cb30891e7315ef1c12edc6bb7d3e699509965d337003b44bf86efed36ab54e23319ef59111fc70f859b07",
+      "public": "cc277f19f1097eccdd73fe62d970accf6433f15ae436ea1d074708ac50079b8d",
+      "valid": true
+    },
+    {
+      "name": "binary",
+      "document": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+/w==",
+      "signature": "3abc7cf792b0ace55189e9cab1d32121276b40ae689fb320b7c42f8cdcecae6e7bb659bf62cff217ced22a205256f78a047c00ad001b2cec7d1f223b17141609",
+      "public": "cc277f19f1097eccdd73fe62d970accf6433f15ae436ea1d074708ac50079b8d",
+      "valid": true
+    },
+    {
+      "name": "changed-document",
+      "document": "SGVzYWJrZXRhYg==",
+      "signature": "9a6fe3d6c47226f3e7ce82a37cdd4cf38796d58d95b4a4885f2102cde7eb38a8fa1d8240cdbef75062f1716abc4b0d9f3032940dac4f87df7f1db59104632c08",
+      "public": "cc277f19f1097eccdd73fe62d970accf6433f15ae436ea1d074708ac50079b8d",
+      "valid": false
+    },
+    {
+      "name": "other-key",
+      "document": "aGVzYWJrZXRhYg==",
+      "signature": "9a6fe3d6c47226f3e7ce82a37cdd4cf38796d58d95b4a4885f2102cde7eb38a8fa1d8240cdbef75062f1716abc4b0d9f3032940dac4f87df7f1db59104632c08",
+      "public": "4bc2fb4d0a52cb4eebb342f00c566f956588f6b87e74d7bcb245e7483b429680",
+      "valid": false
+    },
+    {
+      "name": "changed-signature",
+      "document": "aGVzYWJrZXRhYg==",
+      "signature": "9b6fe3d6c47226f3e7ce82a37cdd4cf38796d58d95b4a4885f2102cde7eb38a8fa1d8240cdbef75062f1716abc4b0d9f3032940dac4f87df7f1db59104632c08",
+      "public": "cc277f19f1097eccdd73fe62d970accf6433f15ae436ea1d074708ac50079b8d",
+      "valid": false
+    },
+    {
+      "name": "short-signature",
+      "document": "aGVzYWJrZXRhYg==",
+      "signature": "9a6fe3d6c47226f3e7ce82a37cdd4cf38796d58d95b4a4885f2102cde7eb38a8fa1d8240cdbef75062f1716abc4b0d9f3032940dac4f87df7f1db59104632c",
+      "public": "cc277f19f1097eccdd73fe62d970accf6433f15ae436ea1d074708ac50079b8d",
+      "valid": false
+    },
+    {
+      "name": "long-signature",
+      "document": "aGVzYWJrZXRhYg==",
+      "signature": "9a6fe3d6c47226f3e7ce82a37cdd4cf38796d58d95b4a4885f2102cde7eb38a8fa1d8240cdbef75062f1716abc4b0d9f3032940dac4f87df7f1db59104632c0800",
+      "public": "cc277f19f1097eccdd73fe62d970accf6433f15ae436ea1d074708ac50079b8d",
+      "valid": false
+    },
+    {
+      "name": "malleable-s-above-group-order",
+      "document": "aGVzYWJrZXRhYg==",
+      "signature": "9a6fe3d6c47226f3e7ce82a37cdd4cf38796d58d95b4a4885f2102cde7eb38a8e7f1779de7210aa9388e690d9b45ecb33032940dac4f87df7f1db59104632c18",
+      "public": "cc277f19f1097eccdd73fe62d970accf6433f15ae436ea1d074708ac50079b8d",
+      "valid": false
+    }
+  ]
+}

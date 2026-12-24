@@ -18,9 +18,9 @@ bash tools/ci/run-local.sh            # همهٔ jobها جز جهش؛ SQL رو�
 | `<job> …` یا `<group>` | فقط این‌ها؛ گروه‌ها: `backend`، `frontend`، `sql`، `supply-chain` (`--list` همه را نشان می‌دهد) |
 | `--mutation` | job `sql-mutation` (جهش نگهبان core، ledger، treasury_pos و commerce؛ حدود ۱۵ دقیقه روی ۴ هسته) را هم اجرا کن |
 | `--sql-ref <commit>` / `--sql-in-place` | snapshot فایل‌های SQL طراحی از commit دیگر / درخت کاری بی snapshot |
-| `--db-prefix p_` | پیشوند پایگاه‌های آزمون (پیش‌فرض `hkci_`؛ پایگاه‌های jobهای همین اجرا در پایان حذف می‌شوند: `<p>sql_`، `<p>mut_`، `<p>py_`، `<p>fe_`)؛ `--keep-dbs` برای اشکال‌زدایی |
+| `--db-prefix p_` | پیشوند پایگاه‌های آزمون (پیش‌فرض `hkci_`؛ پایگاه‌های jobهای همین اجرا در پایان حذف می‌شوند: `<p>sql_`، `<p>mut_`، `<p>py_`، `<p>api_`، `<p>upl_`، `<p>fe_`)؛ `--keep-dbs` برای اشکال‌زدایی |
 | `--offline` | بی هیچ شبکه (`UV_OFFLINE=1`، `pnpm --offline`) از cache گرم |
-| `--fail-fast`، `--ci` | توقف با اولین شکست؛ حالت CI (نبود ابزار، PostgreSQL یا PgBouncer = شکست، نه SKIP؛ خلاصه در `GITHUB_STEP_SUMMARY`) |
+| `--fail-fast`، `--ci` | توقف با اولین شکست؛ حالت CI (نبود ابزار، PostgreSQL، PgBouncer یا Valkey = شکست، نه SKIP؛ خلاصه در `GITHUB_STEP_SUMMARY`) |
 
 | متغیر | پیش‌فرض | معنا |
 |---|---|---|
@@ -36,9 +36,9 @@ bash tools/ci/run-local.sh            # همهٔ jobها جز جهش؛ SQL رو�
 
 ```bash
 pg_ctlcluster 18 hk start                         # یا هر PostgreSQL 18 با متغیرهای PG*
-HK_TOOL_ALLOW_UPSTREAM=1 tools/ci/install-tools.sh # gitleaks، actionlint، cosign، osv-scanner با sha256 قفل
+HK_TOOL_ALLOW_UPSTREAM=1 tools/ci/install-tools.sh # gitleaks، actionlint، cosign، osv-scanner، squawk، oasdiff با sha256 قفل
 tools/ci/install-tools.sh --check                 # فقط سنجش: نسخه، sha256 و پیوندها
-apt-get install -y shellcheck pgbouncer           # shellcheck برای ci-self؛ pgbouncer ≥ 1.26.2 (مخزن pgdg) برای R-07
+apt-get install -y shellcheck pgbouncer valkey-server # ci-self؛ pgbouncer ≥ 1.26.2 (مخزن pgdg) برای R-07؛ Valkey برای سقف نرخ و SSE
 ```
 
 uv 0.11.x، Node ≥ 22.12 و pnpm 10 لازم‌اند (نسخه‌ها: `deploy/versions.lock.toml`). روی شبکهٔ داخلی به‌جای
@@ -56,9 +56,12 @@ uv 0.11.x، Node ≥ 22.12 و pnpm 10 لازم‌اند (نسخه‌ها: `deplo
 | `sql-harness` | `run_all.sh` (۷۸ گام) روی snapshot | لاگ‌ها در `out/ci/harness/<prefix>/` |
 | `sql-mutation` | جهش نگهبان (`MUT_ALLOW` در `run_all.sh`) | بازماندهٔ تازه: آزمون SQL همان محل را بیافزایید |
 | `lint-py` `type-py` | ruff و mypy --strict | — |
-| `arch-py` | `lint-imports`، `hk lint arch\|modules\|errors\|gucs`، `hk codegen all --check`، و گزارش `hk lint invariants` (هرگز قرمز نمی‌کند) | تغییر DAG بی ADR؛ فایل تولیدی کهنه (`hk codegen all`)؛ حذف یا تغییر کد خطای منتشرشده |
+| `arch-py` | `lint-imports`، `hk lint arch\|modules\|errors\|gucs\|routes\|events`، `hk codegen all --check`، و گزارش `hk lint invariants` (هرگز قرمز نمی‌کند) | تغییر DAG بی ADR؛ مسیر بی `hk_route` یا با مجوز ناموجود؛ فایل تولیدی کهنه (`hk codegen all`)؛ حذف یا تغییر کد خطای منتشرشده |
 | `migrations-lint` | `hk migrations lint` و squawk روی SQL آفلاین revisionهای پس از baseline (`deploy/ci/squawk.toml`) | دو head؛ کار ممنوع در فاز `expand`؛ ایندکس بی `CONCURRENTLY`؛ قید بی `NOT VALID` |
-| `test-py` | pytest بی‌پایگاه (موازی، با پوشش `kernel`) و پایگاه‌دار (ترتیبی، با PgBouncer محلی) | پوشش `kernel` کمتر از ۸۵٪ (جدول `coverage report` در لاگ، سطرهای نپوشیده را می‌گوید)؛ شمای migration متفاوت با psql |
+| `test-py` | pytest بی‌پایگاه (موازی، با پوشش `kernel`) و پایگاه‌دار (ترتیبی، با PgBouncer محلی و Valkey) | پوشش `kernel` کمتر از ۸۵٪ (جدول `coverage report` در لاگ، سطرهای نپوشیده را می‌گوید)؛ شمای migration متفاوت با psql |
+| `openapi` | `hk openapi export --check`، آزمون خود دروازه با تغییرهای ناسازگار کاشته‌شده، سپس `hk openapi breaking` نسبت به آخرین tag انتشار | سند کهنه (`hk codegen all`)؛ حذف یا تنگ‌تر کردن چیزی که منتشر شده است (ADR 0012 §۷) |
+| `api-contract` | schemathesis روی برنامهٔ زنده و PostgreSQL: هر عملیات در برابر سند خودش، بی مجوز و با مستأجر دیگر | پاسخی که سند نمی‌گوید؛ خطای بی کد کاتالوگ؛ عدد اعشاری در JSON |
+| `uplink-catalog` | اشتراک‌های `uplink` پایگاه صفحهٔ داده در برابر کاتالوگ `platform.uplink_event_type` پایگاه صفحهٔ کنترل، هر دو پس از migration (INV-OPS-17) | رویداد تازهٔ uplink بی ردیف کاتالوگ در `70_platform.sql`، یا ردیف کاتالوگی که هیچ اشتراکی ندارد؛ صفحهٔ کنترل چنین رویدادی را بی‌صدا نادیده می‌گیرد |
 | `lint-fe` `type-fe` `unit-fe` | eslint و prettier، vue-tsc، vitest با پوشش و برابری SQL | — |
 | `build-fe` | build سه خروجی با اسکنر Chromium 88 و `size-limit` (بودجهٔ ۰۱ §۵-۲۳-۹؛ همهٔ chunkها، `frontend/.size-limit.ts`) | بودجه؛ قابلیت پس از Chromium 88 در صندوق |
 | `e2e` | Playwright با axe | تخلف جدی axe، درخواست بیرونی، نقض CSP |
@@ -116,6 +119,8 @@ uv 0.11.x، Node ≥ 22.12 و pnpm 10 لازم‌اند (نسخه‌ها: `deplo
 | `uv.lock is stale` | `uv lock` در همان پوشه و هم‌گام‌سازی `deploy/versions.lock.toml` |
 | `coverage report` با کد ۲ در test-py | پوشش `kernel` زیر ۸۵٪ است؛ آزمون بی‌پایگاه بیافزایید، نه استثنا |
 | `pgbouncer does not answer` در test-py | لاگ PgBouncer همان‌جا چاپ می‌شود؛ پورت ۶۴۳۹ (`HK_CI_PGBOUNCER_PORT`) یا رمز `hk_app` خوشه |
+| `MISSING: valkey-server` | `apt-get install valkey-server` یا نشانی سرور در `HK_TEST_VALKEY_URL`؛ در `--ci` شکست است |
+| `Timeout (0:10:00)!` و stack همهٔ رشته‌ها در test-py | یک آزمون ۱۰ دقیقه بی‌حرکت مانده است (`faulthandler_timeout`)؛ آخرین قاب هر رشته جای گیر کردن را نشان می‌دهد |
 | `[python.security_floor] x: missing …` | هر سطر `exclude-newer-package` یک کف در `versions.lock.toml` می‌خواهد |
 | `install-pgdg: … fingerprint is …; refusing` | کلید مخزن عوض شده است: اثر انگشت تازه را از سند رسمی PostgreSQL بسنجید و `[apt.pgdg]` را با بازبینی دونفره عوض کنید |
 | `Version '1.26.x-*' for 'pgbouncer' was not found` روی GitHub | مخزن pgdg نسخهٔ تازه‌تر دارد: `[runtime].pgbouncer`، کف، Dockerfile و Compose را با هم بالا ببرید |

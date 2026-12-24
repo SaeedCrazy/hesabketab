@@ -12,7 +12,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from hesabketab.contracts.events import EVENT_TYPE_RE, DomainEvent
-from hesabketab.kernel.canonical import canonical_json
+from hesabketab.kernel.canonical import canonical_json, jcs
 from hesabketab.kernel.context import RequestContext
 
 __all__ = ["PendingEvent", "insert_events", "pending_event"]
@@ -33,13 +33,15 @@ def pending_event(
 ) -> PendingEvent:
     if not EVENT_TYPE_RE.fullmatch(event.EVENT_TYPE):
         raise ValueError(f"invalid event type {event.EVENT_TYPE!r}")
+    payload = event.model_dump(mode="json")
+    jcs(payload)  # مشترک uplink همین را امضا می‌کند: عدد اعشاری و عدد بیرون از ±(۲^۵۳−۱) همین‌جا رد می‌شود، نه هنگام ارسال
     return PendingEvent(
         event_type=event.EVENT_TYPE,
         version=event.VERSION,
         aggregate_type=aggregate_type,
         aggregate_id=aggregate_id,
         company_id=company_id,
-        payload=canonical_json(event.model_dump(mode="json")),  # float در payload همین‌جا رد می‌شود
+        payload=canonical_json(payload),
     )
 
 

@@ -20,6 +20,7 @@ from typing import Any, Literal
 
 __all__ = [
     "DATA_PLANE_ROLES",
+    "HTTP_ROLES",
     "PLANE_ROLES",
     "CustomFieldEntitySpec",
     "ExportTableSpec",
@@ -71,6 +72,8 @@ PLANE_ROLES: Mapping[Plane, frozenset[Role]] = {
     Plane.DATA: DATA_PLANE_ROLES,
     Plane.CONTROL: frozenset({Role.PLATFORM_API, Role.PLATFORM_WORKER, Role.MIGRATE}),
 }
+
+HTTP_ROLES: frozenset[Role] = frozenset({Role.API, Role.EDGE, Role.ASSISTANT, Role.PLATFORM_API})  # `hk serve`
 
 _PERMISSION_RE = re.compile(r"^[a-z]+(\.[a-z_]+){2,3}$")
 _NAME_RE = re.compile(r"^[a-z][a-z_]*$")

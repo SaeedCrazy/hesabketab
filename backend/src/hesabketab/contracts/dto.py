@@ -29,7 +29,8 @@ _COLLECTION = (Mapping, list, tuple, set, frozenset)
 
 
 class Dto(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    # hide_input_in_errors: متن ValidationError به لاگ و traceback می‌رسد و ورودی نادرست ممکن است رمز یا شمارهٔ ملی باشد
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 
     _size_limits: ClassVar[Mapping[str, int]] = {}  # نام فیلد (یا alias) ← max_length
 

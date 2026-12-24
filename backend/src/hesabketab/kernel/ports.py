@@ -24,6 +24,7 @@ __all__ = [
     "FiscalYearLookup",
     "FiscalYearRef",
     "Port",
+    "declare_port",
     "dimension_label_provider",
     "entitlement_gate",
     "fiscal_year_lookup",
@@ -94,9 +95,22 @@ class Port[P]:
             raise ProblemError(ErrorCode.INTERNAL_PORT_MISSING, params={"port": name}) from None
 
 
-fiscal_year_lookup: Port[FiscalYearLookup] = Port("fiscal_year_lookup")
-entitlement_gate: Port[EntitlementGate] = Port("entitlement_gate")
-dimension_label_provider: Port[DimensionLabelProvider] = Port("dimension_label_provider", key="source_module")
-
 # نام درگاه در ModuleSpec.provides ← درگاه (authorizer در kernel.http.authorizer است و پیش‌فرض آن منع است)
-PORTS: dict[str, Port[Any]] = {p.name: p for p in (fiscal_year_lookup, entitlement_gate, dimension_label_provider)}
+PORTS: dict[str, Port[Any]] = {}
+
+
+def declare_port[P](name: str, *, key: str | None = None) -> Port[P]:
+    """تنها راه ساختن درگاه: `x: Port[X] = declare_port("x")`، کنار Protocol خودش، این‌جا یا در فایل هسته‌ای مصرف‌کننده.
+
+    ماژول فراهم‌کننده خود درگاه را import می‌کند و `provides={x.name: "..."}` می‌نویسد؛ پس `registry.wire` آن را می‌شناسد.
+    """
+    if name in PORTS:
+        raise ValueError(f"port {name!r} is already declared")  # وگرنه دو Protocol بی‌خبر یک جا را شریک می‌شدند
+    port: Port[P] = Port(name, key=key)
+    PORTS[name] = port
+    return port
+
+
+fiscal_year_lookup: Port[FiscalYearLookup] = declare_port("fiscal_year_lookup")
+entitlement_gate: Port[EntitlementGate] = declare_port("entitlement_gate")
+dimension_label_provider: Port[DimensionLabelProvider] = declare_port("dimension_label_provider", key="source_module")

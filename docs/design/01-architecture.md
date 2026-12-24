@@ -2273,6 +2273,7 @@ class Settings(BaseSettings):
     object_store: ObjectStoreSettings            # kind: s3|fs
     kms: KmsSettings                             # kind: openbao|local
     public: PublicSettings                       # app_domain، ops_domain، hostnames
+    http: HttpSettings = HttpSettings()          # لبهٔ HTTP: پراکسی‌های مورد اعتماد، راز cursor، سقف نرخ (ADR 0012 §۹)
     egress_allowlist: frozenset[str] = frozenset()
     control_plane_url: AnyHttpUrl | None = None
     otel_endpoint: AnyHttpUrl | None = None
@@ -2284,6 +2285,7 @@ class Settings(BaseSettings):
     def _consistency(self) -> "Settings":
         """saas ⇒ cell_id، valkey، kms=openbao، object_store=s3.
         onprem/edge ⇒ via_pgbouncer=False.
+        نقش HTTP بیرون از dev و test ⇒ http.trusted_proxies صریح (بی پراکسی: []).
         هیچ SecretRef از نوع env:// در saas یا onprem پذیرفته نمی‌شود."""
 ```
 

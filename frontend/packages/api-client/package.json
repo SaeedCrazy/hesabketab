@@ -9,6 +9,7 @@
     ".": "./src/index.ts"
   },
   "scripts": {
+    "generate": "node scripts/generate.ts",
     "lint": "eslint . && prettier --check --ignore-path ../../.prettierignore --ignore-path ../../.gitignore .",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run --coverage"

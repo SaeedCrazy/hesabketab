@@ -391,7 +391,7 @@ erDiagram
 | `core.attach_custom_fields` | `(regclass, entity_type, column='custom')` | فقط در migration (نقش migrator) |
 | `core.audit_verify` | `(chain_no=0, from_seq=1, to_seq=NULL) → (seq, problem)` | راستی‌آزمایی |
 | `core.impersonation_check` | `(session_id) → mode` | آغاز هر تراکنش تحت ورود به‌جای کاربر |
-| `core.job_claim(queues[], worker, max, lease_s=60, per_tenant=1)`، `core.outbox_claim(subscribers[], worker, n, lease_s=60, per_tenant=10)`، `core.job_reap_expired(limit)`، `core.schedule_due(limit)`، `core.schedule_fire(id, fire_at, next_fire_at, fire=true)`، `core.purge_ephemeral(limit)` | invoker؛ EXECUTE فقط `hk_dispatcher` | dispatcher، رله‌گر، زمان‌بند، نگهداری؛ سه تابع نخست و `schedule_due` ردهٔ `pause` مستأجر غیرفعال را برنمی‌دارند (D-27) |
+| `core.job_claim(queues[], worker, max, lease_s=60, per_tenant=1)`، `core.outbox_claim(subscribers[], worker, n, lease_s=60, per_tenant=10)`، `core.job_reap_expired(limit)`، `core.schedule_due(limit, skip[]={})`، `core.schedule_fire(id, fire_at, next_fire_at, fire=true)`، `core.purge_ephemeral(limit)` | invoker؛ EXECUTE فقط `hk_dispatcher` | dispatcher، رله‌گر، زمان‌بند، نگهداری؛ سه تابع نخست و `schedule_due` ردهٔ `pause` مستأجر غیرفعال را برنمی‌دارند (D-27) |
 | `core.auth_resolve_login(kind, value)`، `core.auth_resolve_api_key(prefix)`، `core.auth_resolve_token(kind, sha256)` | definer (مالک `hk_core_definer`)؛ فقط شناسه برمی‌گردانند | ورود، کلید API، کوکی نشست، توکن دستگاه، توکن پشتیبان |
 | `core.security_lint` | `() → (object, problem)` | CI همهٔ بخش‌ها؛ اسکیماها از کاتالوگ (`core.data_plane_schemas()`)، نقش‌ها همهٔ `hk_%` جز `hk_migrator` |
 | `core.number_void_range`، `core.number_gap_ranges` | `(series, period, from, to, reason) → int`؛ `(series, period) → (gap_start, gap_end)` | ابطال بازه‌ای و کسری به‌صورت بازه (بدون باز کردن عدد به عدد؛ RV-CORE-30) |
@@ -986,7 +986,7 @@ reaper (کار سیستمی ops.reap_leases هر ۳۰ ثانیه): SELECT core.j
 
 ```
 BEGIN
-rows = SELECT * FROM core.schedule_due(100)                         -- FOR UPDATE SKIP LOCKED
+rows = SELECT * FROM core.schedule_due(100, :broken)                -- FOR UPDATE SKIP LOCKED؛ بی ردیف‌های خراب همین دور
 برای هر s:
    fire_at = s.next_fire_at
    next   = cron_next(s.cron, s.timezone, after = max(now(), fire_at))   -- cronsim + zoneinfo؛ نوبت‌های جاافتاده یک بار
@@ -1269,7 +1269,7 @@ class ModuleSpec:
 | درخواست تأیید | جدول §۵.۴ | `approval_request_guard` |
 | نشست ورود به‌جای کاربر | `active→ended` یک‌بار؛ فقط کوتاه‌شدنی | `impersonation_guard` |
 | پیوست | `pending_upload→uploaded→scanning→clean\|infected\|scan_failed`، `scan_failed→scanning`، هر غیرحذفی→`deleted` (مگر پیوند قفل) | `attachment_guard` |
-| job | `queued→running\|cancelled`، `running→succeeded\|queued\|failed\|dead` (با توکن یا lease منقضی)، `dead/failed→queued` (با صفر شدن تلاش‌ها)، `dead/failed→cancelled` | `job_guard` |
+| job | `queued→running\|cancelled`، `running→succeeded\|queued\|failed\|dead` (با توکن یا lease منقضی؛ `queued→running` فقط با `hk_dispatcher`)، `dead/failed→queued` (با صفر شدن تلاش‌ها)، `dead/failed→cancelled` | `job_guard` |
 | تحویل outbox | `pending→running→done\|pending\|dead`، `dead→pending` (دستی، تلاش‌ها صفر)؛ `done` نهایی | `outbox_delivery_guard` |
 | شمارنده | فقط افزایش (فقط از توابع definer) | `number_counter_guard` |
 | رزرو شماره | `active→closed` (ابطال باقیمانده؛ پایانی؛ بازه تغییرناپذیر؛ بدون حذف) | `number_close_reservation`، `number_reservation_guard` |
@@ -1495,7 +1495,7 @@ class TenantProvisioningService:
 | INV-JOB-03 | هیچ job هم‌زمان به دو کارگر داده نمی‌شود؛ اجرای هم‌زمان هر (مستأجر، صف) ≤ سقف (`job_tenant_state` یا پیش‌فرض صف)؛ حداکثر یک اجرای هم‌زمان برای هر `concurrency_key`؛ مستأجرها نوبتی سرویس می‌گیرند | `job_claim`، نمایهٔ یکتای `job_concurrency_running` | `T11 per-tenant cap (3) respected`، `T11 one running per concurrency_key`، `T11 concurrency_key hard guard (unique running)`، `T11 cap holds for further claims`، `T11 fair claim serves both tenants`؛ `test_job_claim_no_double_claim` |
 | INV-JOB-04 | `attempts ≤ max_attempts`؛ با پایان تلاش‌ها فقط `dead`؛ بازصف دستی `dead/failed` تلاش‌ها را صفر می‌کند | `job_guard`، CHECK | `T11 exhausted attempts cannot retry`، `T11 requeue resets attempts` |
 | INV-JOB-05 | `dedupe_key` در کارهای فعال (`queued/running`) هر (مستأجر، نوع) یکتاست؛ نوبت زمان‌بند با `'<schedule_id>:<fire_at>'` دقیقاً یک job می‌سازد؛ `next_fire_at` فقط جلو می‌رود؛ cron پنج‌فیلدی است | نمایهٔ یکتای جزئی، `schedule_fire`، CHECK | `T11 active dedupe key unique`، `T11 schedule fire is deduplicated per fire time`، `T11 next fire must be later`، `T11 cron must have 5 fields` |
-| INV-JOB-06 | فقط `hk_dispatcher` می‌تواند کار/تحویل بردارد، lease بازگرداند، زمان‌بند را اجرا یا پاک‌سازی کند؛ `hk_app` نمی‌تواند | grant `EXECUTE` | `T11 app cannot claim jobs` |
+| INV-JOB-06 | فقط `hk_dispatcher` می‌تواند کار/تحویل بردارد، lease بازگرداند، زمان‌بند را اجرا یا پاک‌سازی کند؛ `hk_app` نمی‌تواند | grant `EXECUTE`؛ `job_guard` و `outbox_delivery_guard` برای `UPDATE` مستقیم | `T11 app cannot claim jobs`، `T11 app cannot claim a job or a delivery by a direct update` |
 | INV-NTF-01 | دستهٔ اجباری خاموش نمی‌شود؛ قالب الگومحور (OTP) بازنویسی نمی‌شود؛ اعلان درون‌برنامه گیرندهٔ عضو دارد؛ اعلان پیامک/ایمیل در همان تراکنش job ارسال می‌سازد | تریگرها، CHECK | `T12 *` |
 | INV-TXT-01 | برای هر رشته، خروجی SQL و پایتون (و TypeScript) هر سه تابع نرمال‌سازی یکسان است | فایل بردار مشترک | `T17 fa-norm-v1 vectors (SQL)`؛ `test_fa_norm_vectors`، `test_fa_norm_differential`، vitest `fa-norm vectors` |
 | INV-TXT-02 | هر سه تابع idempotent هستند و `search(text(x)) = search(x)` | — | `T17 idempotent`؛ `test_fa_norm_idempotent` |
@@ -1562,7 +1562,7 @@ class TenantProvisioningService:
 21. **فیلد سفارشی اجباری تازه روی دادهٔ موجود:** پیش‌فرض اجباری است؛ ردیف‌های قدیمی هنگام نخستین ویرایش پیش‌فرض را می‌گیرند؛ گزارش‌ها `coalesce(custom->>'x', default)` را از سرویس می‌گیرند.
 22. **تغییر نوع فیلد سفارشی:** ممنوع؛ راه: فیلد جدید + مهاجرت داده با job + منسوخ کردن قبلی.
 23. **تنظیم منسوخ:** تعریف با `deprecated_at` نوشتن تازه را رد می‌کند؛ مقدارهای موجود خوانده می‌شوند تا migration contract حذفشان کند.
-24. **کلید idempotency پس از انقضا:** کلید قدیمی درخواست تازه است؛ کلاینت‌ها باید برای هر عمل کاربر یک UUIDv7 تازه بسازند و همان را در تلاش‌های دوباره بفرستند.
+24. **کلید idempotency پس از انقضا:** ردیفی که مهلتش گذشته تا وقتی `purge_ephemeral` آن را پاک نکرده همان پاسخ را می‌دهد و پس از آن کلید قدیمی درخواست تازه است؛ کلاینت‌ها باید برای هر عمل کاربر یک UUIDv7 تازه بسازند و همان را در تلاش‌های دوباره بفرستند.
 25. **پاسخ گم‌شده پس از commit:** تلاش دوباره با همان کلید پاسخ ذخیره را می‌گیرد؛ پاسخ ذخیره‌شده با نسخهٔ API همان زمان است.
 26. **ورود به‌جای کاربر هنگام انقضا وسط درخواست:** بررسی در آغاز تراکنش است؛ درخواست در جریان کامل می‌شود؛ درخواست بعدی `401 core.impersonation.ended`.
 27. **مستأجر `read_only`/`suspended`/`exporting`/`archived`:** (تعیین‌شده با حالت مطلوب) UoW برای مستأجر غیر `active` تراکنش `READ ONLY` باز می‌کند جز برای مجری فهرست مجاز (صدور، پرتال پرداخت اشتراک، همگام‌سازی فروش آفلاین صندوق، مؤدیان)؛ حتی podی که وضعیت کهنه دارد هم نمی‌نویسد، چون حصار پایگاه داده `25006` ← `423 core.tenant.read_only` می‌دهد؛ کار ردهٔ pause مکث می‌کند و هرگز `dead` نمی‌شود (D-27). صدور همیشه آزاد است.
@@ -1587,7 +1587,7 @@ class TenantProvisioningService:
 
 آزمون جهش دور چهارم تصمیم‌های مالک (D4-2، D4-4): گام `mutation:core` روی ۱۹۶ محل: **۱۸۸ کشته، همان ۸ بازماندهٔ مجاز** (کلیدهای `MUT_ALLOW` پایدار ماندند)؛ هر ۵ محل تازه (`HK_SETTING_ABOVE_PLATFORM_CAP`، دو `HK_IMP_TENANT_STATUS` و دو `HK_IMP_EXPORT_FORBIDDEN`) را T31 کشت.
 
-آزمون جهش دروازهٔ موج ۰ فاز ۱: گام `mutation:core` اکنون ۷ محل `RAISE EXCEPTION 'HK_…'` را هم می‌سنجد (کلید با «!»): **۱۹۵ از ۲۰۳ کشته، همان ۸ بازماندهٔ مجاز**. تنها بازماندهٔ تازه `HK_AUDIT_TENANT_CONTEXT!1` در `audit_seal` بود (لایهٔ دوم پشت RLS سر زنجیره)؛ T30.9ب با policy آزمایشی نشان می‌دهد که خود مهر هم ردیف مستأجر دیگر را رد می‌کند.
+آزمون جهش دروازهٔ موج ۰ فاز ۱: گام `mutation:core` اکنون ۷ محل `RAISE EXCEPTION 'HK_…'` را هم می‌سنجد (کلید با «!»): **۱۹۷ از ۲۰۵ کشته، همان ۸ بازماندهٔ مجاز** (دو محل تازهٔ موج ۱: برداشتن کار و تحویل با `UPDATE` مستقیم). تنها بازماندهٔ تازه `HK_AUDIT_TENANT_CONTEXT!1` در `audit_seal` بود (لایهٔ دوم پشت RLS سر زنجیره)؛ T30.9ب با policy آزمایشی نشان می‌دهد که خود مهر هم ردیف مستأجر دیگر را رد می‌کند.
 
 آزمون جهش (اجراشده در دور بازبینی؛ RV-CORE-10، R-QUALITY): هر یک از ۱۸۷ محل `PERFORM core.raise_hk(...)` یکی‌یکی با تابع بی‌اثر جایگزین، فایل روی پایگاه تازه اعمال و `10_core_test.sql` اجرا شد: **۱۷۹ کشته، ۸ بازمانده** (پیش از این دور: ۳۸ بازمانده از ۹۶). بازمانده‌ها همه یا دسترس‌ناپذیرند یا لایهٔ دوم همان کد را می‌دهد: (۱) `snapshot step has no approver kind` — snapshot را خود پایگاه داده از گام‌های دارای CHECK نوع می‌سازد؛ (۲) `active reservation not found` در `number_close_reservation` و (۳) `next_fire_at must be after the fire time` در `schedule_fire` — تریگرهای `number_reservation_guard` و `job_schedule_guard` همان کد را می‌دهند؛ (۴) `HK_TENANT_CONTEXT_MISSING` در `import_verify` — `audit_verify` درونی همان کد را می‌دهد؛ (۵) `deployment_info` غیر `max_seen_at` — هیچ نقش زمان اجرا GRANT آن ستون‌ها را ندارد؛ (۶،۷) `HK_CORE_PRIVILEGED_ONLY` در `import_verify` و `purge_tenant` — EXECUTE فقط برای نقش ممتاز است؛ (۸) `HK_CORE_PURGE_DANGLING` — پشتیبان نهایی پس از حذف همهٔ ارجاع‌های شناخته‌شده. همین اجرا به‌صورت کار CI «جهش نگهبان» (اجرای موازی با پایگاه قالب پس از `00_foundation`) درخواست شده است (§۱۳). آزمون‌های T21 تا T29 و افزوده‌های بخش ۳ (بازنویسی زنجیره، lint، درون‌ریزی، پاک‌سازی نهایی و دوره‌ای، و آزمون دونشستی ترتیب outbox با dblink) آزمون بازگشت یافته‌های بازبینی‌اند؛ نمونه‌ای از آن‌ها روی نسخهٔ پیش از اصلاح (`5c78f98`) اجرا شد و همه شکست خوردند.
 

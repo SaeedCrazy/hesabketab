@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
+from hesabketab.kernel.http.settings import HttpSettings
 from hesabketab.kernel.modules import Plane, Role
 from hesabketab.kernel.settings import (
     DbSettings,
@@ -45,6 +46,7 @@ def _saas(tmp_path: Path, dsn: str) -> Settings:
         valkey_url=SecretRef.parse("openbao://kv/cells/cell-01/valkey#url"),
         kms={"kind": "openbao"},  # type: ignore[arg-type]
         object_store={"kind": "s3"},  # type: ignore[arg-type]
+        http=HttpSettings(trusted_proxies=()),
     )
 
 

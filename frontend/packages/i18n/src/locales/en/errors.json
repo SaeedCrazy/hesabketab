@@ -206,7 +206,7 @@
         },
         "key_invalid": {
           "title": "Invalid idempotency key",
-          "detail": "The Idempotency-Key header is malformed."
+          "detail": "The Idempotency-Key header is malformed, or this request has no place to store a key."
         },
         "key_required": {
           "title": "Idempotency key required",
@@ -300,13 +300,37 @@
         }
       },
       "job": {
+        "already_queued": {
+          "title": "Job already queued",
+          "detail": "The same job was created again and is waiting or running. Wait for it to finish."
+        },
+        "interrupted": {
+          "title": "Job interrupted",
+          "detail": "The server stopped or was updated during the job. The job runs again by itself."
+        },
+        "kind_unknown": {
+          "title": "Unknown job kind",
+          "detail": "The current version cannot run this kind of job. Contact support."
+        },
         "lease_lost": {
           "title": "Job lease lost",
           "detail": "Another worker took over the job; the result of this run was not saved."
         },
+        "not_found": {
+          "title": "Job not found",
+          "detail": "The job does not exist or you may not see it. Finished jobs are removed after a while."
+        },
+        "payload_invalid": {
+          "title": "Invalid job data",
+          "detail": "The current version cannot read the stored data of this job. Create the job again."
+        },
         "state_invalid": {
           "title": "Invalid job state",
           "detail": "This change is not allowed in the current state of the job."
+        },
+        "worker_lost": {
+          "title": "Job run was lost",
+          "detail": "The run stopped unexpectedly and saved nothing."
         }
       },
       "legal_hold": {
@@ -484,9 +508,29 @@
         }
       },
       "schedule": {
+        "code_taken": {
+          "title": "Schedule code already used",
+          "detail": "Another schedule has this code. Choose a different one."
+        },
+        "cron_invalid": {
+          "title": "Invalid schedule expression",
+          "detail": "The expression needs five fields and at least one future run. The time zone must be valid too."
+        },
+        "kind_invalid": {
+          "title": "This kind cannot be scheduled",
+          "detail": "The job kind is unknown or only the system schedules it."
+        },
+        "limit_reached": {
+          "title": "Too many active schedules",
+          "detail": "The number of active schedules reached its limit. Switch one off first."
+        },
         "not_found": {
           "title": "Schedule not found",
           "detail": "The schedule does not exist or is switched off."
+        },
+        "too_frequent": {
+          "title": "Runs are too close together",
+          "detail": "Two runs in a row must be at least fifteen minutes apart."
         }
       },
       "service": {
@@ -537,6 +581,16 @@
         "invalid_transition": {
           "title": "Invalid state change",
           "detail": "The current state does not allow the requested one."
+        }
+      },
+      "stream": {
+        "too_many": {
+          "title": "Too many live connections",
+          "detail": "Your account already has the maximum number of live connections. Close one of the open pages."
+        },
+        "topic_unknown": {
+          "title": "Unknown topic",
+          "detail": "One of the requested topics does not exist."
         }
       },
       "tenant": {

@@ -44,7 +44,7 @@ jobs:
         with:
           fetch-depth: 0
       - run: pnpm --dir frontend install --frozen-lockfile
-      - run: tools/ci/run-local.sh --ci test-py unit-fe
+      - run: tools/ci/run-local.sh --ci test-py api-contract unit-fe
 
   mutation:
     runs-on: hk-linux

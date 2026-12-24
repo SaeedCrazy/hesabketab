@@ -16,6 +16,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[3]
 OK = "exit 0"
+TEST_PY = {"psql": OK, "uv": OK, "pgbouncer": OK, "valkey-server": OK}
 
 
 def sandbox_path(folder: Path, stubs: Mapping[str, str], hidden: frozenset[str]) -> str:
@@ -74,7 +75,8 @@ def test_ci_fails_when_pgbouncer_is_missing(tmp_path: Path) -> None:
 
 
 def test_local_run_without_pgbouncer_is_skip_after_the_other_tests(tmp_path: Path) -> None:
-    code, out, calls = run_local(tmp_path, "test-py", stubs={"psql": OK, "uv": OK}, hidden=frozenset({"pgbouncer"}))
+    stubs = {"psql": OK, "uv": OK, "valkey-server": OK}
+    code, out, calls = run_local(tmp_path, "test-py", stubs=stubs, hidden=frozenset({"pgbouncer"}))
     assert code == 0, out
     assert "PASS=0 FAIL=0 SKIP=1" in out
     assert "MISSING: pgbouncer" in out
@@ -82,9 +84,23 @@ def test_local_run_without_pgbouncer_is_skip_after_the_other_tests(tmp_path: Pat
 
 
 def test_ci_passes_test_py_when_everything_is_there(tmp_path: Path) -> None:
-    code, out, calls = run_local(tmp_path, "--ci", "test-py", stubs={"psql": OK, "uv": OK, "pgbouncer": OK})
+    code, out, calls = run_local(tmp_path, "--ci", "test-py", stubs=TEST_PY)
     assert code == 0, out
     assert "PASS=1 FAIL=0 SKIP=0" in out
+    assert len([c for c in calls if "pytest" in c]) == 2
+
+
+def test_the_real_valkey_tests_are_never_skipped_silently(tmp_path: Path) -> None:
+    stubs = {"psql": OK, "uv": OK, "pgbouncer": OK}
+    hidden = frozenset({"valkey-server", "redis-server"})
+    code, out, calls = run_local(tmp_path / "ci", "--ci", "test-py", stubs=stubs, hidden=hidden)
+    assert code == 1, out
+    assert "MISSING: valkey-server" in out
+    assert not [c for c in calls if c.startswith("uv ")]
+    code, out, calls = run_local(tmp_path / "local", "test-py", stubs=stubs, hidden=hidden)
+    assert code == 0, out
+    assert "PASS=0 FAIL=0 SKIP=1" in out
+    assert "MISSING: valkey-server" in out
     assert len([c for c in calls if "pytest" in c]) == 2
 
 
@@ -96,12 +112,12 @@ def test_failing_pytest_is_a_failure_even_without_pgbouncer(tmp_path: Path) -> N
 
 def test_pgbouncer_probe_logs_in_as_hk_app_with_its_own_password(tmp_path: Path) -> None:
     psql = 'case "$*" in *"-h 127.0.0.1"*"-U hk_app"*) [[ "$PGPASSWORD" == hk_app ]] || exit 2 ;; esac'
-    code, out, _ = run_local(tmp_path, "--ci", "test-py", stubs={"psql": psql, "uv": OK, "pgbouncer": OK, "sleep": OK})
+    code, out, _ = run_local(tmp_path, "--ci", "test-py", stubs={**TEST_PY, "psql": psql, "sleep": OK})
     assert code == 0, out
 
 
 def test_kernel_coverage_below_the_floor_fails_test_py(tmp_path: Path) -> None:
-    stubs = {"psql": OK, "pgbouncer": OK, "uv": 'case "$*" in *"coverage report"*) exit 2 ;; esac'}
+    stubs = {**TEST_PY, "uv": 'case "$*" in *"coverage report"*) exit 2 ;; esac'}
     code, out, calls = run_local(tmp_path, "--ci", "test-py", stubs=stubs)
     assert code == 1, out
     steps = [c.split("coverage ")[1].split()[0] for c in calls if "coverage " in c]
@@ -155,13 +171,53 @@ def test_arch_py_runs_every_lint_and_fails_on_a_stale_generated_file(tmp_path: P
         "hk lint modules",
         "hk lint errors",
         "hk lint gucs",
+        "hk lint routes",
+        "hk lint events",
         "hk codegen all --check",
         "hk lint invariants",
     ]
-    for step in ("lint-imports", "hk lint modules", "hk lint errors", "hk lint gucs", "hk codegen all --check"):
+    for step in steps[:-1]:
         stale = {"uv": f'case "$*" in *"{step}"*) exit 1 ;; esac'}
         code, out, _ = run_local(tmp_path / step.replace(" ", "_"), "--ci", "arch-py", stubs=stale)
         assert code == 1, out
+
+
+# ---------------------------------------------------------------- قرارداد API
+def test_openapi_checks_the_committed_file_the_gate_and_the_last_release(tmp_path: Path) -> None:
+    code, out, calls = run_local(tmp_path / "ok", "--ci", "openapi", stubs={"uv": OK, "oasdiff": OK})
+    assert code == 0, out
+    steps = [c.split("--frozen ")[1] for c in calls]
+    assert [s.split()[-1] for s in steps] == ["--check", "tests/contract/test_openapi_breaking.py", "breaking"]
+    for index, step in enumerate(("openapi export", "test_openapi_breaking.py", "openapi breaking")):
+        stubs = {"uv": f'case "$*" in *"{step}"*) exit 1 ;; esac', "oasdiff": OK}
+        code, out, _ = run_local(tmp_path / str(index), "--ci", "openapi", stubs=stubs)
+        assert code == 1, out
+
+
+def test_ci_fails_when_oasdiff_is_missing(tmp_path: Path) -> None:
+    hidden = frozenset({"oasdiff"})
+    code, out, _ = run_local(tmp_path / "ci", "--ci", "openapi", stubs={"uv": OK}, hidden=hidden)
+    assert code == 1, out
+    assert "MISSING: oasdiff" in out
+    code, out, _ = run_local(tmp_path / "local", "openapi", stubs={"uv": OK}, hidden=hidden)
+    assert code == 0, out
+    assert "PASS=0 FAIL=0 SKIP=1" in out
+
+
+def test_schemathesis_runs_once_and_in_its_own_job(tmp_path: Path) -> None:
+    code, out, calls = run_local(tmp_path, "--ci", "test-py", "api-contract", stubs=TEST_PY)
+    assert code == 0, out
+    assert "PASS=2 FAIL=0 SKIP=0" in out
+    runs = [c for c in calls if "-m db" in c or c.endswith("test_schemathesis.py")]
+    assert "--ignore=tests/contract/test_schemathesis.py" in runs[0]
+    assert runs[1].endswith("no:cacheprovider tests/contract/test_schemathesis.py")
+
+
+def test_api_contract_fails_without_postgresql_or_when_a_check_fails(tmp_path: Path) -> None:
+    code, out, _ = run_local(tmp_path / "pg", "api-contract", stubs={"psql": "exit 2", "uv": OK})
+    assert code == 1, out
+    code, out, _ = run_local(tmp_path / "red", "api-contract", stubs={"psql": OK, "uv": "exit 1"})
+    assert code == 1, out
 
 
 # hk ساختگی مثل فرمان واقعی SQL را در پوشهٔ --sql-dir می‌نویسد

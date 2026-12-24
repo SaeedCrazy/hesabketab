@@ -83,6 +83,15 @@ def test_an_unbound_port_is_an_internal_error() -> None:
         single.bind(Gate())
 
 
+def test_a_port_name_is_declared_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """دو Protocol با یک نام یک پیاده‌سازی را شریک می‌شدند؛ همین در import خطاست."""
+    monkeypatch.setattr(ports, "PORTS", dict(ports.PORTS))
+    probe: ports.Port[Gate] = ports.declare_port("probe_gate")
+    assert ports.PORTS["probe_gate"] is probe
+    with pytest.raises(ValueError, match="'probe_gate' is already declared"):
+        ports.declare_port("probe_gate")
+
+
 async def test_wire_binds_what_modules_provide(provider: str) -> None:
     provides = {n: f"{provider}:{n}" for n in ("authorizer",)} | {
         "entitlement_gate": f"{provider}:gate",

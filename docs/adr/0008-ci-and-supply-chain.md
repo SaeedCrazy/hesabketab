@@ -35,9 +35,11 @@
   | `ci-self` | — | ruff، mypy، pytest روی `deploy/ci`؛ actionlint روی workflowها؛ `bash -n` و shellcheck |
   | `sql-harness` | `db-py` (هارنس) | `run_all.sh` (۷۸ گام) روی snapshot |
   | `sql-mutation` | `mutation-sql` | `run_all.sh mutation` (core، ledger، treasury_pos و commerce)؛ فقط با `--mutation` یا نام صریح |
-  | `lint-py`، `type-py`، `arch-py` | همان‌ها | ruff، mypy --strict، `lint-imports`، `hk lint arch\|modules\|errors\|gucs` و `hk codegen all --check` (DAG §۵-۱) |
+  | `lint-py`، `type-py`، `arch-py` | همان‌ها | ruff، mypy --strict، `lint-imports`، `hk lint arch\|modules\|errors\|gucs\|routes\|events` و `hk codegen all --check` (DAG §۵-۱) |
   | `migrations-lint` | همان | `hk migrations lint` و squawk روی SQL آفلاین (ADR 0010 §۸) |
   | `test-py` | `unit-py`، `db-py[direct]`، `db-py[pgbouncer]` | pytest بی‌پایگاه موازی با دروازهٔ پوشش `kernel` ≥ ۸۵٪ (ADR 0004 §۱)، سپس آزمون‌های پایگاه‌دار روی PostgreSQL 18 و از راه PgBouncer محلی (R-07) |
+  | `openapi`، `api-contract` | همان‌ها | برابری سند commitشده و `oasdiff` نسبت به آخرین انتشار؛ schemathesis روی برنامهٔ زنده (ADR 0012 §۷) |
+  | `uplink-catalog` | همان | نام رویدادهای uplink سلول در برابر کاتالوگ صفحهٔ کنترل روی دو پایگاه داده (INV-OPS-17؛ ADR 0011) |
   | `lint-fe`، `type-fe`، `unit-fe` | همان‌ها و `golden` | `pnpm -r lint/typecheck/test`؛ برابری تصادفی SQL در `packages/text` روی همان snapshot |
   | `build-fe` | `build-fe` | `pnpm -r build` (اسکنر Chromium 88) و `size-limit` (بودجهٔ §۵-۲۳-۹) |
   | `e2e` | `e2e-web` و `e2e-pos` | Playwright با axe (جدی و بحرانی صفر؛ §۵-۲۳-۱۰)، RTL، CSP، صندوق آفلاین |
@@ -49,14 +51,11 @@
   | job یا دروازه | فاز | چرا |
   |---|---|---|
   | `migrations-lint` (squawk) | ۱ | تنها migration امروز baseline است؛ قواعد قفل و `online_safe` از نخستین revision بعدی معنا دارد |
-  | lint کاتالوگ خطا (`hk lint errors\|routes\|events`) | ۱ | کاتالوگ `errors.yaml` و codegen آن با kernel فاز ۱ می‌آید (ADR 0002 §۴) |
-  | `openapi` با oasdiff، `api-contract` | ۱ | پیش از نخستین انتشار نسخهٔ پایه‌ای برای مقایسه نیست؛ برابری فایل commitشده را همین حالا `backend/tests/contract` می‌سنجد |
   | `lighthouse` | ۱ | بودجهٔ LCP و INP روی صفحه‌های واقعی معنا دارد؛ بودجهٔ حجم همین حالا در `build-fe` است |
   | `images` (build، Trivy، SBOM و امضای ایمیج) | ۱ | runner با BuildKit و Harbor می‌خواهد و سرور آن‌ها را مالک محصول هنوز نداده است (پرسش ۱۱ پژوهش)؛ خود امضا در ADR 0009 آزموده شد |
   | `asvs-trace` | ۱۳ (عرضه) | نقشهٔ راه دروازهٔ OWASP ASVS را کار همان فاز می‌داند |
-  | `uplink-catalog` | ۱ | فرستندهٔ uplink با kernel می‌آید؛ برابری دو کاتالوگ SQL امروز یک‌بار دستی سنجیده شده است (RV-PLT-07) |
   | `lint-rust`، `rust-test`، `android`، `desktop-win` | ۴ (پل سخت‌افزار)، ۱۰ و ۱۱ (`hkctl`) | کد `frontend/native/*` هنوز نیست (ADR 0007 §۱) |
-- **SQL روی snapshot:** پیش‌فرض `git archive HEAD docs/design/sql deploy/ci` در `out/ci/sql-snapshot` (آزمون یکپارچه
+- **SQL روی snapshot:** پیش‌فرض `git archive HEAD` از `docs/design/sql`، `docs/design/02-core-platform.md` و `deploy/ci` در `out/ci/sql-snapshot` (آزمون یکپارچه
   فهرست‌های `deploy/ci/*-allowlist.toml` را نسبت به ریشه می‌خواند)؛ `--sql-ref <commit>` یا `--sql-in-place`. همین
   snapshot به `HK_DESIGN_SQL_DIR` آزمون‌های backend و برابری SQL فرانت هم داده می‌شود تا ویرایش هم‌زمان SQL در درخت
   کاری نتیجه را خراب نکند.

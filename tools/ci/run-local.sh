@@ -32,9 +32,9 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
 ALL_JOBS=(lock-check offline-build secrets ci-self sql-harness sql-mutation lint-py type-py arch-py migrations-lint
-          test-py lint-fe type-fe unit-fe build-fe e2e license vuln-scan)
+          test-py openapi api-contract uplink-catalog lint-fe type-fe unit-fe build-fe e2e license vuln-scan)
 declare -A JOB_GROUPS=(
-  [backend]="lint-py type-py arch-py migrations-lint test-py"
+  [backend]="lint-py type-py arch-py migrations-lint test-py openapi api-contract uplink-catalog"
   [frontend]="lint-fe type-fe unit-fe build-fe e2e"
   [sql]="sql-harness sql-mutation"
   [supply-chain]="lock-check offline-build secrets license vuln-scan"
@@ -48,9 +48,12 @@ declare -A DESC=(
   [sql-mutation]="run_all.sh mutation (core + ledger + treasury_pos + commerce guard mutants)"
   [lint-py]="ruff check + ruff format --check (backend)"
   [type-py]="mypy --strict (backend)"
-  [arch-py]="lint-imports, hk lint arch|modules|errors|gucs, generated files up to date, INV coverage report"
+  [arch-py]="lint-imports, hk lint arch|modules|errors|gucs|routes|events, generated files up to date, INV coverage report"
   [migrations-lint]="hk migrations lint + squawk on the offline SQL of every revision after the baseline"
   [test-py]="pytest: unit tests with -n auto, then DB tests on PostgreSQL 18 one by one (HYPOTHESIS_PROFILE=ci)"
+  [openapi]="hk openapi export --check, then breaking changes since the last release tag (oasdiff)"
+  [api-contract]="schemathesis on the running API with PostgreSQL 18: every operation against its OpenAPI document"
+  [uplink-catalog]="uplink event names: cell subscriptions against the catalogue of the control plane (both databases)"
   [lint-fe]="pnpm -r lint (eslint + prettier --check)"
   [type-fe]="pnpm -r typecheck (vue-tsc / tsc)"
   [unit-fe]="pnpm -r test (vitest + coverage; SQL parity on PostgreSQL)"
@@ -134,12 +137,13 @@ need_pg() {
   pg_ready || { log "cannot connect to PostgreSQL at $PGHOST:$PGPORT as $PGUSER (local: pg_ctlcluster 18 hk start)"; return 1; }
 }
 
-# snapshot فایل‌های SQL و deploy/ci از یک commit (آزمون یکپارچه فهرست‌های deploy/ci را نسبت به ریشه می‌خواند)؛
+# snapshot فایل‌های SQL و deploy/ci از یک commit (آزمون یکپارچه فهرست‌های deploy/ci را نسبت به ریشه می‌خواند و آزمون
+# رجیستری GUC جدول ۰۲ را کنار همان SQL)؛
 # یک بار پیش از jobها ساخته می‌شود تا ویرایش هم‌زمان docs/design/sql در درخت کاری نتیجه را خراب نکند.
 make_snapshot() {
   SNAP_DIR="$OUT/sql-snapshot"
   rm -rf "$SNAP_DIR"; mkdir -p "$SNAP_DIR"
-  git -C "$ROOT" archive "$SQL_REF" docs/design/sql deploy/ci | tar -x -C "$SNAP_DIR" || return 1
+  git -C "$ROOT" archive "$SQL_REF" docs/design/sql docs/design/02-core-platform.md deploy/ci | tar -x -C "$SNAP_DIR" || return 1
   git -C "$ROOT" rev-parse "$SQL_REF" > "$SNAP_DIR/REF"
 }
 sql_root() {
@@ -260,7 +264,7 @@ job_arch-py() {
   [[ "${HK_UV_MIRROR:-0}" == 1 ]] && ensure_py backend --package
   (cd backend && run uv run --frozen lint-imports && run uv run --frozen hk lint arch &&
     run uv run --frozen hk lint modules && run uv run --frozen hk lint errors &&
-    run uv run --frozen hk lint gucs &&
+    run uv run --frozen hk lint gucs && run uv run --frozen hk lint routes && run uv run --frozen hk lint events &&
     run uv run --frozen hk codegen all --check)
   # پوشش قاعده‌های INV فقط گزارش است تا پایان فاز ۱: کد خروج ۰ حتی با قاعدهٔ بی آزمون
   (cd backend && run uv run --frozen hk lint invariants)
@@ -336,11 +340,16 @@ job_test-py() {
   need_pg || return 1
   [[ "${HK_UV_MIRROR:-0}" == 1 ]] && ensure_py backend --package
   local root; root="$(sql_root)" || return 1
-  local missing=""
+  local missing="" no_valkey=""
   if ! have pgbouncer; then
     missing="pgbouncer (apt-get install pgbouncer): R-07 tests (marker pgbouncer) not run"
     [[ $CI_MODE -eq 0 ]] || { skip_or_fail "$missing"; return; }
     log "$missing; running the rest"
+  fi
+  if ! have valkey-server && ! have redis-server && [[ -z "${HK_TEST_VALKEY_URL:-}" ]]; then
+    no_valkey="valkey-server (apt-get install valkey-server, or HK_TEST_VALKEY_URL): tests on a real Valkey not run"
+    [[ $CI_MODE -eq 0 ]] || { skip_or_fail "$no_valkey"; return; }
+    log "$no_valkey; running the rest"
   fi
   prepare_dev_roles "$root" || return 1
   if [[ -z "$missing" ]]; then
@@ -359,8 +368,41 @@ job_test-py() {
     run uv run --frozen coverage combine -q && run uv run --frozen coverage report)
   local workers=()
   [[ "${HK_CI_PYTEST_DB_WORKERS:-0}" != 0 ]] && workers=(-n "$HK_CI_PYTEST_DB_WORKERS")
-  (cd backend && run env "${env_py[@]}" uv run --frozen pytest -p no:cacheprovider -m db "${workers[@]}")
-  if [[ -n "$missing" ]]; then skip_or_fail "$missing"; fi
+  # آزمون‌های schemathesis در job خودشان («api-contract») اجرا می‌شوند، نه دو بار
+  (cd backend && run env "${env_py[@]}" uv run --frozen pytest -p no:cacheprovider -m db "${workers[@]}" \
+     --ignore=tests/contract/test_schemathesis.py --ignore=tests/contract/test_uplink_event_catalog.py)
+  local note
+  for note in "$missing" "$no_valkey"; do [[ -z "$note" ]] || skip_or_fail "$note" || true; done
+  [[ -z "$missing$no_valkey" ]] || return 77
+}
+
+# قرارداد commitشده همان برنامه است و با انتشار پیش سازگار می‌ماند (۰۱ §۵-۲۲-۱؛ ADR 0012). خود دروازه با تغییرهای ناسازگار
+# کاشته‌شده سنجیده می‌شود، چون پیش از نخستین tag انتشار چیزی برای مقایسه نیست.
+job_openapi() {
+  [[ "${HK_UV_MIRROR:-0}" == 1 ]] && ensure_py backend --package
+  (cd backend && run uv run --frozen hk openapi export --check) || return 1
+  have oasdiff || { skip_or_fail "oasdiff (tools/ci/install-tools.sh oasdiff)"; return; }
+  (cd backend && HK_CI_REQUIRE_TOOLS=1 run uv run --frozen pytest -p no:cacheprovider -q tests/contract/test_openapi_breaking.py &&
+    run uv run --frozen hk openapi breaking)
+}
+
+job_api-contract() {
+  need_pg || return 1
+  [[ "${HK_UV_MIRROR:-0}" == 1 ]] && ensure_py backend --package
+  local root; root="$(sql_root)" || return 1
+  prepare_dev_roles "$root" || return 1
+  (cd backend && run env HK_DESIGN_SQL_DIR="$root/docs/design/sql" HK_TEST_DB_PREFIX="${DB_PREFIX}api_" \
+     uv run --frozen pytest -p no:cacheprovider tests/contract/test_schemathesis.py)
+}
+
+# رویدادی که صفحهٔ کنترل نمی‌شناسد بی‌صدا نادیده گرفته می‌شود؛ پس دو پایگاه این‌جا با هم سنجیده می‌شوند (INV-OPS-17)
+job_uplink-catalog() {
+  need_pg || return 1
+  [[ "${HK_UV_MIRROR:-0}" == 1 ]] && ensure_py backend --package
+  local root; root="$(sql_root)" || return 1
+  prepare_dev_roles "$root" || return 1
+  (cd backend && run env HK_DESIGN_SQL_DIR="$root/docs/design/sql" HK_TEST_DB_PREFIX="${DB_PREFIX}upl_" \
+     uv run --frozen pytest -p no:cacheprovider tests/contract/test_uplink_event_catalog.py)
 }
 
 job_lint-fe() { run pnpm --dir frontend -r lint; }
@@ -457,7 +499,7 @@ printf 'run-local: PostgreSQL %s:%s, db prefix %s, SQL %s, logs %s\n' "$PGHOST" 
 SNAP_ERR=0
 if [[ $SQL_IN_PLACE -eq 0 ]]; then
   for j in "${JOBS[@]}"; do
-    case "$j" in sql-harness|sql-mutation|test-py|unit-fe) make_snapshot || SNAP_ERR=1; break ;; esac
+    case "$j" in sql-harness|sql-mutation|test-py|api-contract|uplink-catalog|unit-fe) make_snapshot || SNAP_ERR=1; break ;; esac
   done
   [[ $SNAP_ERR -eq 0 ]] || echo "run-local: cannot snapshot $SQL_REF (git archive failed)" >&2
 fi
@@ -488,6 +530,8 @@ if [[ $KEEP_DBS -eq 0 ]] && have psql && pg_ready; then
       sql-harness) drop_prefixed_dbs "${DB_PREFIX}sql_" ;;
       sql-mutation) drop_prefixed_dbs "${DB_PREFIX}mut_" ;;
       test-py) drop_prefixed_dbs "${DB_PREFIX}py_"; drop_prefixed_dbs "${DB_PREFIX}roles" ;;
+      api-contract) drop_prefixed_dbs "${DB_PREFIX}api_"; drop_prefixed_dbs "${DB_PREFIX}roles" ;;
+      uplink-catalog) drop_prefixed_dbs "${DB_PREFIX}upl_"; drop_prefixed_dbs "${DB_PREFIX}roles" ;;
       unit-fe) drop_prefixed_dbs "${DB_PREFIX}fe_" ;;
     esac
   done

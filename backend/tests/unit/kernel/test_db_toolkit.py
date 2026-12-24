@@ -346,6 +346,11 @@ class Rated(DomainEvent):
     rate: float
 
 
+class Counted(DomainEvent):
+    EVENT_TYPE: ClassVar[str] = "ledger.journal.counted"
+    entries: int
+
+
 async def test_events_are_frozen_when_recorded() -> None:
     session = FakeSession()
     pending = pending_event(Posted(total="15"), aggregate_type="ledger.journal", aggregate_id=ID, company_id=None)
@@ -364,6 +369,14 @@ def test_bad_events_are_rejected() -> None:
         pending_event(Unnamed(), aggregate_type="x", aggregate_id=ID, company_id=None)
     with pytest.raises(TypeError, match="float"):
         pending_event(Rated(rate=0.5), aggregate_type="x", aggregate_id=ID, company_id=None)
+
+
+def test_a_number_that_a_receiver_would_round_is_refused_when_the_event_is_recorded() -> None:
+    """وگرنه تحویل uplink هر بار هنگام امضا می‌شکست و رویداد ثبت‌شده هیچ‌وقت به مقصد نمی‌رسید."""
+    largest = pending_event(Counted(entries=2**53 - 1), aggregate_type="x", aggregate_id=ID, company_id=None)
+    assert largest.payload == '{"entries":9007199254740991}'
+    with pytest.raises(ValueError, match="9007199254740992"):
+        pending_event(Counted(entries=2**53), aggregate_type="x", aggregate_id=ID, company_id=None)
 
 
 # ---------------------------------------------------------------- engine

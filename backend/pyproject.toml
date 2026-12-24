@@ -102,6 +102,9 @@ markers = [
   "slow: long-running (applies the full design SQL)",
 ]
 filterwarnings = ["error"]
+# آزمونی که گیر کند پشتهٔ همهٔ نخ‌ها را می‌نویسد و اجرا را می‌شکند، نه این‌که job تا سقف زمان خود CI بی‌صدا بماند
+faulthandler_timeout = 600
+faulthandler_exit_on_timeout = true
 
 # پوشش kernel با آزمون‌های بی‌پایگاه (۰۱ §۵-۱۶، job «unit-py»). job «test-py» در tools/ci/run-local.sh آن را اجرا می‌کند.
 [tool.coverage.run]

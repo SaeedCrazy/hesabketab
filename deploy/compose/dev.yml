@@ -1,6 +1,6 @@
 # حساب‌کتاب — Compose توسعهٔ محلی (۰۱ §۵-۲۰ محیط dev؛ راهنما: docs/runbooks/dev-setup.md)
 #
-#   docker compose -f deploy/compose/dev.yml up -d --build          # postgres، pgbouncer، valkey، migrate، api
+#   docker compose -f deploy/compose/dev.yml up -d --build          # postgres، pgbouncer، valkey، migrate، api، worker، scheduler
 #   docker compose -f deploy/compose/dev.yml --profile control up -d # + صفحهٔ کنترل (platform-api)
 #
 # فقط توسعه: رمزها «شناخته‌شده» و هم‌خوان با docs/design/sql/dev_roles.sql هستند (رمز هر نقش = نام نقش) و هرگز در
@@ -21,10 +21,52 @@ x-backend: &backend
     # DSNها از متغیر env خوانده می‌شوند (SecretRef env:// فقط در dev و test مجاز است؛ D-18)
     HK_DEV_APP_DSN: postgresql://hk_app:hk_app@pgbouncer:6432/hk_dev
     HK_DEV_APP_DIRECT_DSN: postgresql://hk_app:hk_app@postgres:5432/hk_dev
+    # hk_dispatcher نشست پایدار دارد و همیشه مستقیم وصل می‌شود، نه از PgBouncer
+    HK_DEV_DISPATCHER_DSN: postgresql://hk_dispatcher:hk_dispatcher@postgres:5432/hk_dev
     HK_DEV_BOOTSTRAP_DSN: postgresql://postgres:postgres@postgres:5432/hk_dev
     HK_DEV_PLATFORM_DSN: postgresql://hk_platform_app:hk_platform_app@pgbouncer:6432/hk_platform_dev
     HK_DEV_PLATFORM_BOOTSTRAP_DSN: postgresql://postgres:postgres@postgres:5432/hk_platform_dev
     HK_DEV_VALKEY_URL: redis://valkey:6379/0
+
+# کارگر و زمان‌بند پورت HTTP ندارند، پس HEALTHCHECK ایمیج برای آن‌ها معنا ندارد. زنده بودن حلقه از خود پایگاه داده دیده
+# می‌شود: اتصال hk_dispatcher همین کانتینر (application_name = hk-<role>-dispatcher) در ۱۵ ثانیهٔ گذشته پرس‌وجو کرده است؛
+# کارگر هر ۲ و زمان‌بند هر ۵ تا ۶ ثانیه نگاه می‌کند.
+x-loop-health: &loop-health
+  test:
+    - CMD
+    - python
+    - -c
+    - |
+      import os, sys, psycopg
+      with psycopg.connect(os.environ["HK_DEV_DISPATCHER_DSN"], connect_timeout=3) as conn:
+          [alive] = conn.execute(
+              "SELECT count(*) FROM pg_stat_activity WHERE application_name = %s"
+              " AND client_addr IS NOT DISTINCT FROM inet_client_addr()"
+              " AND state_change > now() - interval '15 seconds'",
+              (f"hk-{os.environ['HK_ROLE']}-dispatcher",),
+          ).fetchone()
+      sys.exit(not alive)
+  interval: 15s
+  timeout: 5s
+  start_period: 20s
+  retries: 3
+
+x-loop: &loop
+  <<: *backend
+  volumes:
+    - files:/var/lib/hesabketab
+  healthcheck: *loop-health
+  stop_grace_period: 30s # بیشتر از مهلت ۲۰ ثانیه‌ای کارهای در جریان
+  restart: unless-stopped
+  depends_on:
+    dev-roles:
+      condition: service_completed_successfully
+    files:
+      condition: service_completed_successfully
+    pgbouncer:
+      condition: service_started
+    valkey:
+      condition: service_healthy
 
 services:
   postgres:
@@ -102,25 +144,63 @@ services:
         condition: service_completed_successfully
     restart: "no"
 
+  files:
+    # volume تازه مال root است و فرایندها با کاربر ۱۰۰۰۱ اجرا می‌شوند
+    <<: *backend
+    user: "0:0"
+    entrypoint: ["install", "-d", "-m", "0700", "-o", "10001", "-g", "10001", "/var/lib/hesabketab/files"]
+    volumes:
+      - files:/var/lib/hesabketab
+    restart: "no"
+
   api:
     <<: *backend
     command: ["serve", "--role", "api", "--plane", "data", "--port", "8000"]
+    stop_grace_period: 30s # بیشتر از مهلت ۲۰ ثانیه‌ای درخواست‌های در جریان
     environment:
       <<: *backend-env
       HK_ROLE: api
       HK_DB__URL_PRIMARY: env://HK_DEV_APP_DSN
       HK_DB__URL_DIRECT: env://HK_DEV_APP_DIRECT_DSN
+      HK_DB__URL_DISPATCHER: env://HK_DEV_DISPATCHER_DSN # فقط dev: مستأجر را از slug میزبان پیدا می‌کند
       HK_DB__VIA_PGBOUNCER: "true"
       HK_VALKEY_URL: env://HK_DEV_VALKEY_URL
+    volumes:
+      - files:/var/lib/hesabketab
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
       dev-roles:
         condition: service_completed_successfully
+      files:
+        condition: service_completed_successfully
       pgbouncer:
         condition: service_started
       valkey:
         condition: service_healthy
+
+  worker:
+    # کارهای پس‌زمینه و رساندن رویدادها؛ LISTEN روی اتصال مستقیم، چون PgBouncer اعلان را رد نمی‌کند
+    <<: *loop
+    command: ["worker"]
+    environment:
+      <<: *backend-env
+      HK_ROLE: worker
+      HK_DB__URL_PRIMARY: env://HK_DEV_APP_DSN
+      HK_DB__URL_DIRECT: env://HK_DEV_APP_DIRECT_DSN
+      HK_DB__URL_DISPATCHER: env://HK_DEV_DISPATCHER_DSN
+      HK_DB__VIA_PGBOUNCER: "true"
+      HK_VALKEY_URL: env://HK_DEV_VALKEY_URL
+
+  scheduler:
+    <<: *loop
+    command: ["scheduler"]
+    environment:
+      <<: *backend-env
+      HK_ROLE: scheduler
+      HK_DB__URL_PRIMARY: env://HK_DEV_APP_DSN
+      HK_DB__URL_DISPATCHER: env://HK_DEV_DISPATCHER_DSN
+      HK_DB__VIA_PGBOUNCER: "true"
 
   migrate-control:
     profiles: ["control"]
@@ -154,6 +234,7 @@ services:
     profiles: ["control"]
     <<: *backend
     command: ["serve", "--role", "platform-api", "--plane", "control", "--port", "8100"]
+    stop_grace_period: 30s
     environment:
       <<: *backend-env
       HK_ROLE: platform-api
@@ -175,3 +256,4 @@ services:
 
 volumes:
   pgdata:
+  files: # LocalFsObjectStore، مشترک میان api و worker

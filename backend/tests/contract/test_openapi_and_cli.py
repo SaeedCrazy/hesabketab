@@ -5,13 +5,16 @@ from __future__ import annotations
 import json
 import traceback
 from pathlib import Path
+from typing import Any
 
 import pytest
+import typer
 from pydantic import ValidationError
 from typer.testing import CliRunner
 
 from hesabketab.app import create_app_from_env
 from hesabketab.cli import EXIT_CONFIG, EXIT_NOT_IMPLEMENTED, app
+from hesabketab.cli._unbuilt import UNBUILT
 from hesabketab.kernel.db.sqlfiles import backend_root
 from hesabketab.kernel.modules import Plane
 
@@ -23,13 +26,18 @@ OPENAPI = {Plane.DATA: "data-plane.v1.json", Plane.CONTROL: "control-plane.v1.js
 def test_committed_openapi_is_current(plane: Plane) -> None:
     committed = backend_root() / "openapi" / OPENAPI[plane]
     result = runner.invoke(app, ["openapi", "export", "--plane", plane.value, "--check", str(committed)])
-    assert result.exit_code == 0, f"{committed} is stale: hk openapi export --plane {plane} --output {committed}"
+    assert result.exit_code == 0, f"{committed} is stale: hk codegen all"
+
+
+def test_check_without_a_file_covers_both_planes() -> None:
+    result = runner.invoke(app, ["openapi", "export", "--check"])
+    assert result.exit_code == 0, result.output
 
 
 def test_openapi_is_3_1_with_health_paths() -> None:
     doc = json.loads((backend_root() / "openapi" / OPENAPI[Plane.DATA]).read_text(encoding="utf-8"))
     assert doc["openapi"].startswith("3.1")
-    assert set(doc["paths"]) == {"/api/v1/system/health/live", "/api/v1/system/health/ready"}
+    assert {"/api/v1/system/health/live", "/api/v1/system/health/ready"} <= set(doc["paths"])
 
 
 def test_openapi_check_detects_drift(tmp_path: Path) -> None:
@@ -39,14 +47,23 @@ def test_openapi_check_detects_drift(tmp_path: Path) -> None:
     assert result.exit_code == 1
 
 
-@pytest.mark.parametrize(
-    "argv",
-    [["worker"], ["scheduler"], ["backfill"], ["verify"], ["tenant"], ["lint", "routes"], ["lint", "events"]],
-)
-def test_not_yet_built_commands_fail_loudly(argv: list[str]) -> None:
-    result = runner.invoke(app, argv)
+@pytest.mark.parametrize("path", UNBUILT, ids=" ".join)
+def test_a_command_is_either_built_or_fails_loudly(path: tuple[str, ...]) -> None:
+    """فرمانی که فایل خود را دارد جای بدلش را گرفته است؛ بقیه با پیام روشن و کد 69 تمام می‌شوند."""
+    command: Any = typer.main.get_command(app)
+    for name in path:
+        command = command.commands[name]
+    if command.help != "Not built yet.":
+        return
+    result = runner.invoke(app, list(path))
     assert result.exit_code == EXIT_NOT_IMPLEMENTED
     assert "not built yet" in result.output
+
+
+@pytest.mark.parametrize("path", [("lint", "routes"), ("lint", "events")], ids=" ".join)
+def test_the_lints_of_this_repository_are_green(path: tuple[str, ...]) -> None:
+    result = runner.invoke(app, list(path))
+    assert result.exit_code == 0, result.output
 
 
 def test_lint_modules_lists_every_module() -> None:

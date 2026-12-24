@@ -6,6 +6,7 @@ import json
 import re
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from decimal import Decimal
 from http import HTTPStatus
 from typing import Annotated, Any
@@ -22,9 +23,11 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from starlette.types import Message, Receive, Scope, Send
 from tests.support.doubles import db_error
+from tests.support.http import SnapshotRouter
 
 from hesabketab.app import create_app
 from hesabketab.contracts.dto import Dto
+from hesabketab.kernel.context import TenantRef, TenantStatus
 from hesabketab.kernel.http.errors import CATALOG, CODE_RE, ErrorCode
 from hesabketab.kernel.http.middleware import RequestContextMiddleware
 from hesabketab.kernel.http.problem import MAX_PROBLEM_ERRORS, PROBLEM_MEDIA_TYPE, ProblemError
@@ -94,7 +97,10 @@ def _app(monkeypatch: pytest.MonkeyPatch) -> FastAPI:
 
 @pytest.fixture
 def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    with TestClient(_app(monkeypatch), raise_server_exceptions=False) as c:
+    app = _app(monkeypatch)
+    with TestClient(app, raise_server_exceptions=False) as c:
+        host = TenantRef(UUID(int=1), "testserver", "local", TenantStatus.ACTIVE)
+        app.state.hk_http = replace(app.state.hk_http, tenant_router=SnapshotRouter({"testserver": host}))
         yield c
 
 
@@ -222,11 +228,11 @@ def test_a_database_error_outside_a_unit_of_work_has_the_same_answer(
     assert "db.internal" not in resp.text
 
 
-# هر بدنه حدود ۲ مگابایت یا کمتر است (سقف JSON، ۰۱ §۵) و بیشترین خطای ممکن را می‌سازد
+# هر بدنه حداکثر ۲ مگابایت است (سقف JSON، ۰۱ §۵) و بیشترین خطای ممکن را می‌سازد
 _WRONG_LINE = {"qty": "x", "price": "x", "tags": ["x"] * 20} | {f"k{i}": 0 for i in range(20)}
 HOSTILE_BODIES: dict[str, Any] = {
     "unknown_keys": {f"k{i}": 0 for i in range(150_000)},
-    "too_many_items": {"mobile": "x", "lines": [0] * 700_000},
+    "too_many_items": {"mobile": "x", "lines": [0] * 690_000},
     "every_item_wrong": {"mobile": "x", "lines": [_WRONG_LINE] * 2000},
     "bad_text": {"mobile": "x", "lines": [{"qty": "\x00"}] * 2000},
 }
@@ -236,7 +242,7 @@ HOSTILE_BODIES: dict[str, Any] = {
 def test_a_hostile_body_costs_little(client: TestClient, kind: str) -> None:
     """پیش‌تر یک بدنهٔ ۲ مگابایتی پاسخ ۱۲۴ مگابایتی می‌ساخت و حلقهٔ رویداد را ۱۳ ثانیه نگه می‌داشت."""
     content = json.dumps(HOSTILE_BODIES[kind])
-    assert len(content) < 3 * 1024 * 1024
+    assert len(content) <= 2 * 1024 * 1024  # بزرگ‌تر از این ۴۱۳ می‌گیرد
     started = time.perf_counter()
     resp = client.post("/t/order", content=content, headers={"Content-Type": "application/json"})
     elapsed = time.perf_counter() - started
@@ -360,6 +366,14 @@ def test_create_app_rejects_role_from_other_plane() -> None:
         create_app(Plane.CONTROL, Role.API)
     with pytest.raises(ValueError, match="does not run on"):
         create_app(Plane.DATA, Role.PLATFORM_API)
+
+
+async def test_an_app_without_settings_does_not_serve() -> None:
+    """چنین برنامه‌ای فقط مسیرها و سند را دارد؛ میان‌افزارهایش پراکسی و سقف‌های این نصب را نمی‌شناسند."""
+    app = create_app(Plane.DATA, Role.API)
+    with pytest.raises(RuntimeError, match="without settings"):
+        async with app.router.lifespan_context(app):
+            raise AssertionError
 
 
 def test_role_loads_only_enabled_modules() -> None:

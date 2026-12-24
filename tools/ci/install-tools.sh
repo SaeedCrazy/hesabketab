@@ -11,8 +11,8 @@
 # (و در --check شکست)؛ پس باینری دست‌کاری‌شده در cache پایدار runner پذیرفته نمی‌شود. ابزار با "TODO-pin" نصب نمی‌شود.
 # مقصد: ${HK_CI_TOOLS_DIR:-$HOME/.cache/hk-ci-tools}/bin (run-local.sh همین را به PATH می‌افزاید).
 #
-# استفاده: tools/ci/install-tools.sh [gitleaks actionlint cosign osv-scanner squawk-cli uv pnpm node]
-#            (بی‌آرگومان: پنج ابزار نخست؛ uv، pnpm و node فقط برای runnerهای CI، با نام صریح)
+# استفاده: tools/ci/install-tools.sh [gitleaks actionlint cosign osv-scanner squawk-cli oasdiff uv pnpm node]
+#            (بی‌آرگومان: شش ابزار نخست؛ uv، pnpm و node فقط برای runnerهای CI، با نام صریح)
 #          tools/ci/install-tools.sh --check [ابزارها]    فقط سنجش نصب‌بودن، نسخه و sha256؛ چیزی نصب نمی‌کند
 # =====================================================================
 set -euo pipefail
@@ -20,7 +20,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 LOCK="$ROOT/deploy/versions.lock.toml"
 DEST="${HK_CI_TOOLS_DIR:-$HOME/.cache/hk-ci-tools}"
-DEFAULT_TOOLS=(gitleaks actionlint cosign osv-scanner squawk-cli)
+DEFAULT_TOOLS=(gitleaks actionlint cosign osv-scanner squawk-cli oasdiff)
 CHECK_ONLY=0
 TOOLS=()
 for a in "$@"; do

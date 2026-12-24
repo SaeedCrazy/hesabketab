@@ -2,8 +2,9 @@
 
 - `GET /api/v1/system/health/live` و نام کوتاه probe آن `GET /healthz`: فقط زنده بودن فرایند؛ هیچ وابستگی بیرونی.
 - `GET /api/v1/system/health/ready` و `GET /readyz`: پایگاه دادهٔ همین صفحه پاسخ می‌دهد و head اسکیما برابر head همین
-  نسخهٔ برنامه است (صفحهٔ داده از `core.deployment_info`؛ صفحهٔ کنترل از `platform.alembic_version`). Valkey و تازگی
-  نمای مسیریابی با آمدن آن‌ها در فاز ۱ افزوده می‌شوند.
+  نسخهٔ برنامه است (صفحهٔ داده از `core.deployment_info`؛ صفحهٔ کنترل از `platform.alembic_version`). `valkey` فقط وقتی
+  پیکربندی شده گزارش می‌شود و قطعی آن فرایند را از مدار خارج نمی‌کند: برنامه بی آن هم درست کار می‌کند (۰۱ §۸ ردیف ۳) و
+  بیرون رفتن همهٔ workerها با هم، کندی را به قطعی کامل تبدیل می‌کرد.
 
 هر دو فقط برای شبکهٔ داخلی‌اند و Caddy از بیرون می‌بندد. نام‌های کوتاه در OpenAPI نمی‌آیند (ADR 0002).
 """
@@ -23,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from hesabketab.kernel.http.errors import ErrorCode
 from hesabketab.kernel.http.problem import PROBLEM_MEDIA_TYPE, Problem, problem_response
+from hesabketab.kernel.http.state import HttpRuntime
 from hesabketab.kernel.modules import Plane
 
 __all__ = ["DatabaseReadiness", "ReadinessProbe", "router"]
@@ -53,14 +55,22 @@ class DatabaseReadiness:
     expected_head: str | None
     timeout_s: float = 2.0
 
-    async def check(self) -> dict[str, CheckState]:
+    async def _heads(self) -> list[str]:
         relation, head_sql = _SCHEMA_HEAD_SQL[self.plane]
+        async with asyncio.timeout(self.timeout_s), self.engine.connect() as conn:
+            present = (await conn.execute(text("SELECT to_regclass(:r)"), {"r": relation})).scalar_one()
+            heads = (await conn.execute(text(head_sql))).scalars().all() if present is not None else []
+            await conn.rollback()
+        return list(heads)
+
+    async def schema_head(self) -> str | None:
+        """head واقعی پایگاه داده، نه آنچه برنامه انتظار دارد؛ None وقتی migration اجرا نشده است."""
+        heads = await self._heads()
+        return ",".join(sorted(heads)) or None
+
+    async def check(self) -> dict[str, CheckState]:
         try:
-            async with asyncio.timeout(self.timeout_s), self.engine.connect() as conn:
-                await conn.execute(text("SELECT 1"))
-                present = (await conn.execute(text("SELECT to_regclass(:r)"), {"r": relation})).scalar_one()
-                heads = (await conn.execute(text(head_sql))).scalars().all() if present is not None else []
-                await conn.rollback()
+            heads = await self._heads()
         except (TimeoutError, OSError, SQLAlchemyError):
             return {"database": "unavailable", "schema": "unknown"}
         if not heads:
@@ -93,7 +103,11 @@ async def _ready(request: Request) -> Response:
     plane: Plane = request.app.state.hk_plane
     probe: ReadinessProbe | None = getattr(request.app.state, "hk_readiness", None)
     checks: dict[str, CheckState] = await probe.check() if probe is not None else {"database": "not_configured"}
-    if all(state == "ok" for state in checks.values()):
+    ready = all(state == "ok" for state in checks.values())
+    edge: HttpRuntime | None = getattr(request.app.state, "hk_http", None)
+    if edge is not None and edge.valkey is not None:
+        checks["valkey"] = "ok" if await edge.valkey.ping() else "unavailable"
+    if ready:
         return JSONResponse(Readiness(plane=plane, checks=checks).model_dump(mode="json"))
     return problem_response(
         request, ErrorCode.SERVICE_NOT_READY, params={"checks": checks}, headers={"Retry-After": "5"}

@@ -24,6 +24,8 @@ COPY backend/pyproject.toml backend/uv.lock backend/README.md ./
 RUN uv sync --frozen --no-dev --no-install-project
 COPY backend/src ./src
 RUN uv sync --frozen --no-dev --no-editable
+# زمان‌بندی‌ها، سال مالی و تاریخ‌ها به پایگاه منطقه‌های زمانی خود ایمیج پایه بندند؛ نبودش ساخت را می‌شکند، نه نخستین روز کار را
+RUN /opt/hesabketab/venv/bin/python -c "from zoneinfo import ZoneInfo; ZoneInfo('Asia/Tehran')"
 
 # ---------- مرحلهٔ ۲: زمان اجرا (بی uv، بی کامپایلر، کاربر غیر root) ----------
 FROM ${PYTHON_IMAGE} AS runtime

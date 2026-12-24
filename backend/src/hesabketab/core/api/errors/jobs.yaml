@@ -34,6 +34,54 @@ errors:
     since: "2026.12.0"
     db:
       message_prefix: [HK_SCHEDULE_NOT_FOUND]
+  - code: core.job.already_queued
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "همین کار در صف است", en: "Job already queued"}
+    detail:
+      fa: "همین کار دوباره ساخته شده و در صف یا در حال اجراست. منتظر پایان آن بمانید."
+      en: "The same job was created again and is waiting or running. Wait for it to finish."
+    since: "2026.12.0"
+    db:
+      constraint: [job_dedupe_active]
+  # چهار کد بعدی پاسخ HTTP نیستند: دلیل شکست کار در `JobOut.error` هستند و صفحهٔ کارها همین متن را نشان می‌دهد
+  - code: core.job.kind_unknown
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "این کار شناخته نشد", en: "Unknown job kind"}
+    detail:
+      fa: "نسخهٔ فعلی برنامه این نوع کار را اجرا نمی‌کند. به پشتیبانی خبر بدهید."
+      en: "The current version cannot run this kind of job. Contact support."
+    since: "2026.12.0"
+  - code: core.job.payload_invalid
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "اطلاعات کار درست نیست", en: "Invalid job data"}
+    detail:
+      fa: "نسخهٔ فعلی برنامه اطلاعات ذخیره‌شدهٔ این کار را نمی‌خواند. کار را از نو بسازید."
+      en: "The current version cannot read the stored data of this job. Create the job again."
+    since: "2026.12.0"
+  - code: core.job.interrupted
+    status: 503
+    category: unavailable
+    retryable: true
+    title: {fa: "کار نیمه‌کاره ماند", en: "Job interrupted"}
+    detail:
+      fa: "سرور وسط کار خاموش یا به‌روز شد. کار خودش دوباره اجرا می‌شود."
+      en: "The server stopped or was updated during the job. The job runs again by itself."
+    since: "2026.12.0"
+  - code: core.job.worker_lost
+    status: 503
+    category: unavailable
+    retryable: true
+    title: {fa: "اجرای کار قطع شد", en: "Job run was lost"}
+    detail:
+      fa: "اجرای کار ناگهان قطع شد و نتیجه‌ای ذخیره نشد."
+      en: "The run stopped unexpectedly and saved nothing."
+    since: "2026.12.0"
   - code: core.internal.queue
     status: 500
     category: internal
@@ -45,3 +93,78 @@ errors:
     since: "2026.12.0"
     db:
       message_prefix: [HK_JOB_ARGS, "HK_OUTBOX_*", HK_SCHEDULE_FIRE_MISMATCH, HK_SCHEDULE_NEXT]
+  - code: core.job.not_found
+    status: 404
+    category: not_found
+    retryable: false
+    title: {fa: "کار پیدا نشد", en: "Job not found"}
+    detail:
+      fa: "این کار وجود ندارد یا به شما نشان داده نمی‌شود. کارهای پایان‌یافته پس از مدتی پاک می‌شوند."
+      en: "The job does not exist or you may not see it. Finished jobs are removed after a while."
+    since: "2026.12.0"
+  - code: core.schedule.code_taken
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "این کد زمان‌بندی تکراری است", en: "Schedule code already used"}
+    detail:
+      fa: "زمان‌بندی دیگری با همین کد هست. کد دیگری بنویسید."
+      en: "Another schedule has this code. Choose a different one."
+    since: "2026.12.0"
+    db:
+      constraint: [job_schedule_tenant_id_code_key]
+  - code: core.schedule.kind_invalid
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "این کار زمان‌بندی نمی‌شود", en: "This kind cannot be scheduled"}
+    detail:
+      fa: "نوع کار ناشناخته است یا فقط خود سامانه آن را زمان‌بندی می‌کند."
+      en: "The job kind is unknown or only the system schedules it."
+    since: "2026.12.0"
+  - code: core.schedule.cron_invalid
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "زمان‌بندی نادرست است", en: "Invalid schedule expression"}
+    detail:
+      fa: "عبارت زمان‌بندی باید پنج بخش داشته باشد و دست‌کم یک نوبت در آینده بسازد. منطقهٔ زمانی هم باید معتبر باشد."
+      en: "The expression needs five fields and at least one future run. The time zone must be valid too."
+    since: "2026.12.0"
+  - code: core.schedule.too_frequent
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "نوبت‌ها خیلی نزدیک هم هستند", en: "Runs are too close together"}
+    detail:
+      fa: "میان دو نوبت پشت هم باید دست‌کم پانزده دقیقه فاصله باشد."
+      en: "Two runs in a row must be at least fifteen minutes apart."
+    since: "2026.12.0"
+  - code: core.schedule.limit_reached
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "زمان‌بندی‌های روشن زیاد است", en: "Too many active schedules"}
+    detail:
+      fa: "تعداد زمان‌بندی‌های روشن به سقف رسیده است. اول یکی را خاموش کنید."
+      en: "The number of active schedules reached its limit. Switch one off first."
+    params: {limit: integer}
+    since: "2026.12.0"
+  - code: core.stream.too_many
+    status: 429
+    category: rate_limit
+    retryable: true
+    title: {fa: "صفحه‌های باز زیاد است", en: "Too many live connections"}
+    detail:
+      fa: "حساب شما هم‌زمان در چند صفحه اعلان زنده دارد. یکی از صفحه‌های باز را ببندید."
+      en: "Your account already has the maximum number of live connections. Close one of the open pages."
+    since: "2026.12.0"
+  - code: core.stream.topic_unknown
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "موضوع اعلان ناشناخته است", en: "Unknown topic"}
+    detail:
+      fa: "یکی از موضوع‌های خواسته‌شده وجود ندارد."
+      en: "One of the requested topics does not exist."
+    since: "2026.12.0"

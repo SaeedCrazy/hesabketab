@@ -37,7 +37,7 @@ def test_generated_files_are_current() -> None:
 def test_unknown_generator() -> None:
     result = hk("codegen", "nothing")
     assert result.exit_code == EXIT_CONFIG
-    assert "unknown generator 'nothing'; known: all, errors" in result.output
+    assert "unknown generator 'nothing'; known: all, api-client, errors" in result.output
 
 
 def test_stale_file_fails_only_with_check(monkeypatch: pytest.MonkeyPatch) -> None:

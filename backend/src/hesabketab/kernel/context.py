@@ -28,7 +28,7 @@ __all__ = [
 ]
 
 ActorVia = Literal["direct", "assistant", "assistant_confirm"]
-PrincipalKind = Literal["user", "service", "device", "system"]
+PrincipalKind = Literal["user", "service", "device", "system", "anonymous"]  # anonymous: درخواست بی گواهی معتبر
 
 
 class TenantStatus(StrEnum):
@@ -80,8 +80,8 @@ class Principal:
             raise ValueError(f"a {self.kind} principal needs user_id")
         if self.kind == "device" and self.device_id is None:
             raise ValueError("a device principal needs device_id")
-        if self.kind == "system" and self.user_id is not None:
-            raise ValueError("a system principal has no user_id")
+        if self.kind in {"system", "anonymous"} and self.user_id is not None:
+            raise ValueError(f"a {self.kind} principal has no user_id")
 
     @property
     def id(self) -> UUID | None:

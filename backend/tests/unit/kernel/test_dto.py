@@ -85,3 +85,10 @@ def test_depth_does_not_matter() -> None:
         value = [value]
     (path,) = unstorable_paths(value)
     assert path == (0,) * 50_000
+
+
+def test_the_error_text_does_not_repeat_the_input() -> None:
+    """متن استثنا به لاگ می‌رسد؛ مقدار نادرست ممکن است رمز کاربر باشد. پاسخ HTTP هم فقط نشانی و نوع خطا را دارد."""
+    with pytest.raises(ValidationError) as caught:
+        Order.model_validate({"name": "x", "items": "hunter2-secret"})
+    assert "hunter2-secret" not in str(caught.value)

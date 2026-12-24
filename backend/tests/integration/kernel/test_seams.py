@@ -1,145 +1,46 @@
-"""اثبات درزهای S01: یک مسیر و یک کار نمونه روی رابط‌های منتشرشدهٔ هسته، با PostgreSQL و نقش‌های واقعی.
+"""اثبات درزهای هسته: یک مسیر و یک کار نمونه روی رابط‌های منتشرشده، با PostgreSQL و نقش‌های واقعی.
 
-`hk_route`، `Uow`، `run_idempotent` (S02) و `JobSpec`، `JobContext`، صف و worker (S03) هنوز ساخته نشده‌اند. بدل‌های بخش
-نخست امضای همان‌ها در برنامهٔ فاز ۱ را دارند و فقط با API عمومی هسته نوشته شده‌اند؛ پس برش‌های بعدی می‌دانند که این شکل کار
-می‌کند. مسیر و کار نمونه بخش دوم‌اند: همان کدی که برش‌های بعدی می‌نویسند.
+مسیر روی `hk_route` و زنجیرهٔ واقعی لبهٔ HTTP است. `JobSpec`، `JobContext`، صف و worker این‌جا بدل‌هایی با امضای برنامهٔ
+فاز ۱ هستند که فقط با API عمومی هسته نوشته شده‌اند. مسیر و کار نمونه همان کدی است که برش‌های بعدی می‌نویسند.
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import date
-from enum import StrEnum
-from functools import wraps
 from typing import Annotated, Any, ClassVar, Literal, cast
 from uuid import UUID
 
 import httpx
 import pytest
-from fastapi import APIRouter, Depends, Header, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from sqlalchemy import Boolean, Integer, Text, Uuid, column, select, table, text
 from tests.support import tenants
 from tests.support.clock import FrozenClock
 from tests.support.database import Database
+from tests.support.http import EdgeUnderTest, serving
 from tests.support.tenants import Member, SeedTenant
 
-from hesabketab.app import create_app
 from hesabketab.contracts.dto import Dto
 from hesabketab.contracts.events import DomainEvent
-from hesabketab.kernel.canonical import jcs
 from hesabketab.kernel.context import RequestContext, TenantStatus, TxMode, WriteScope
 from hesabketab.kernel.db.engine import DbRouter
 from hesabketab.kernel.db.fn import DbFn, call_one
-from hesabketab.kernel.db.retry import run_with_retry
 from hesabketab.kernel.db.uow import AuditEntry, UnitOfWork, unit_of_work
 from hesabketab.kernel.db.versioned import update_versioned
 from hesabketab.kernel.http.authorizer import ScopeRef, current_authorizer
 from hesabketab.kernel.http.errors import ErrorCode, ProblemError
+from hesabketab.kernel.http.etag import IfMatch
+from hesabketab.kernel.http.route import Idem, Uow, hk_route
 from hesabketab.kernel.money.amount import Amount
 from hesabketab.kernel.money.money import CurrencyRef, Money
 from hesabketab.kernel.settings import Settings
 from hesabketab.kernel.time.clock import Clock, business_date
 
 pytestmark = [pytest.mark.db, pytest.mark.fresh_db]
-
-# ================================================================ بدل‌های S02
-
-
-class Idem(StrEnum):
-    OPTIONAL = "optional"
-    REQUIRED = "required"
-
-
-async def _placeholder(request: Request) -> Any:
-    """hk_route پیش از هر تلاش `uow` واقعی را جای این می‌گذارد، چون تکرار تراکنش UnitOfWork تازه می‌خواهد."""
-    return request
-
-
-Uow = Annotated[UnitOfWork, Depends(_placeholder)]
-
-
-@dataclass(frozen=True, slots=True)
-class IdempotentRequest:
-    key: str
-    route: str
-    request_hash: bytes
-
-
-_CLAIM = text(
-    "INSERT INTO core.idempotency_key (tenant_id, principal_id, idem_key, method, route, request_hash, expires_at)"
-    " VALUES (core.current_tenant_id(), :principal, :key, 'PATCH', :route, :hash, now() + interval '1 day')"
-    " ON CONFLICT (tenant_id, principal_id, idem_key) DO NOTHING RETURNING id"
-)
-_STORED = text("SELECT request_hash, response_body FROM core.idempotency_key WHERE idem_key = :key")
-_COMPLETE = text(
-    "UPDATE core.idempotency_key SET response_status = 200, response_body = CAST(:body AS jsonb) WHERE id = :id"
-)
-
-
-async def run_idempotent(
-    uow: UnitOfWork, req: IdempotentRequest, handler: Callable[[], Awaitable[Response]]
-) -> Response:
-    params = {"principal": uow.ctx.principal.id, "key": req.key, "route": req.route, "hash": req.request_hash}
-    claimed = await uow.session.scalar(_CLAIM, params)
-    if claimed is None:
-        stored, body = (await uow.session.execute(_STORED, {"key": req.key})).one()
-        if bytes(stored) != req.request_hash:
-            raise ProblemError(ErrorCode.IDEMPOTENCY_KEY_REUSED)
-        return JSONResponse(body, headers={"Idempotency-Replayed": "true"})
-    response = await handler()
-
-    async def complete() -> None:
-        await uow.session.execute(_COMPLETE, {"id": claimed, "body": bytes(response.body).decode()})
-
-    uow.on_complete(complete)
-    return response
-
-
-def hk_route(
-    *, permission: str, tx: TxMode, idempotency: Idem = Idem.OPTIONAL, retry_safe: bool = True
-) -> Callable[[Callable[..., Awaitable[Any]]], Callable[..., Awaitable[Any]]]:
-    """زنجیرهٔ واقعی S02 کوتاه‌شده: زمینه از کاربر آزمون، مجوز کلی، idempotency و تکرار برخورد."""
-
-    def decorate(handler: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
-        @wraps(handler)
-        async def endpoint(**arguments: Any) -> Response:
-            request = cast("Request", arguments["uow"])
-            ctx: RequestContext = request.app.state.test_context()
-            key = request.headers.get("idempotency-key")
-            if key is None and idempotency is Idem.REQUIRED:
-                raise ProblemError(ErrorCode.IDEMPOTENCY_KEY_REQUIRED)
-            route = f"{request.method} {request.scope['route'].path}"
-            digest = hashlib.sha256(jcs([route, request.path_params, json.loads(await request.body())])).digest()
-
-            async def attempt() -> Response:
-                async with unit_of_work(ctx, tx) as uow:
-                    await current_authorizer().scope_filter(uow, permission)
-
-                    async def run() -> Response:
-                        result: BaseModel = await handler(**(arguments | {"uow": uow}))
-                        return JSONResponse(result.model_dump(mode="json"))
-
-                    if key is None:
-                        return await run()
-                    return await run_idempotent(uow, IdempotentRequest(key, route, digest), run)
-
-            return await run_with_retry(attempt, retry_safe=retry_safe)
-
-        return endpoint
-
-    return decorate
-
-
-async def if_match(value: Annotated[str | None, Header(alias="If-Match")] = None) -> int | None:
-    return int(value.strip('"')) if value else None
-
-
-IfMatch = Annotated[int | None, Depends(if_match)]
 
 # ================================================================ بدل‌های S03
 
@@ -250,7 +151,7 @@ class CompanyService:
         self.clock = clock
         self.conflicts = 0  # آزمون تکرار: این تعداد بار با 40001 می‌شکند
 
-    async def rename(self, uow: UnitOfWork, company_id: UUID, body: RenameIn, version: int | None) -> RenameOut:
+    async def rename(self, uow: UnitOfWork, company_id: UUID, body: RenameIn, version: int) -> RenameOut:
         if await uow.session.scalar(select(COMPANY.c.id).where(COMPANY.c.id == company_id)) is None:
             raise ProblemError(ErrorCode.RESOURCE_NOT_FOUND)
         await current_authorizer().require(uow, "core.company.manage", ScopeRef(company_id=company_id))
@@ -314,28 +215,24 @@ DIAGNOSE: JobSpec[NotifyIn] = JobSpec("core.diagnostics.probe", "notify", Notify
 
 
 class Api:
-    """کلاینت مسیر نمونه در همان حلقهٔ رویداد آزمون، با کاربر جاری قابل تعویض."""
+    """کلاینت مسیر نمونه روی میزبان مستأجر کاربر جاری (`member` قابل تعویض)."""
 
-    def __init__(self, client: httpx.AsyncClient, member: Member) -> None:
-        self.client = client
+    def __init__(self, edge: EdgeUnderTest, member: Member) -> None:
+        self.edge = edge
         self.member = member
 
     async def rename(self, company: UUID, *, key: str = "k" * 16, version: int = 1, **body: Any) -> httpx.Response:
         payload = {"legal_name": "شركت  نمونه", "credit_limit": "1500000"} | body
         headers = {"Idempotency-Key": key, "If-Match": f'"{version}"', "Content-Type": "application/json"}
         content = json.dumps(payload)  # با گریز ASCII، تا جانشین تنها هم فرستادنی باشد
-        return await self.client.patch(f"/api/v1/core/companies/{company}", content=content, headers=headers)
+        client = await self.edge.client(self.member)
+        return await client.patch(f"/api/v1/core/companies/{company}", content=content, headers=headers)
 
 
 @pytest.fixture
 async def api(app_settings: Settings, tenant_a: SeedTenant) -> AsyncIterator[Api]:
-    app = create_app(app_settings.plane, app_settings.role, settings=app_settings)
-    app.include_router(router, prefix="/api/v1")
-    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
-    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=transport, base_url="http://t") as client:
-        sample = Api(client, tenant_a.owner)
-        app.state.test_context = lambda: tenants.ctx_for(sample.member)
-        yield sample
+    async with serving(app_settings, router) as edge:
+        yield Api(edge, tenant_a.owner)
 
 
 @pytest.fixture(autouse=True)
@@ -374,7 +271,7 @@ async def test_a_command_route(api: Api, db: Database, tenant_a: SeedTenant) -> 
 async def test_a_replay_has_one_effect(api: Api, db: Database, tenant_a: SeedTenant) -> None:
     first, second = await api.rename(tenant_a.company_id), await api.rename(tenant_a.company_id)
     assert second.json() == first.json()
-    assert (first.status_code, second.status_code, second.headers["idempotency-replayed"]) == (200, 200, "true")
+    assert (first.status_code, second.status_code, second.headers["idempotent-replayed"]) == (200, 200, "true")
     assert len(rows(db, AUDIT)) == len(rows(db, EVENTS)) == 1
     reused = await api.rename(tenant_a.company_id, legal_name="دیگر")
     assert (reused.status_code, reused.json()["code"]) == (422, "core.idempotency.key_reused")
