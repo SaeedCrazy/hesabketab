@@ -92,8 +92,9 @@
   نسخهٔ `[runtime]` نصب می‌کند.
 - **nightly:** پروفایل Hypothesis «nightly»، جهش همهٔ بخش‌ها (core، ledger، treasury_pos و commerce دروازه، همان
   `MUT_SECTIONS` هارنس؛ بقیه گزارشی با `continue-on-error` تا بازمانده‌هایشان تعیین تکلیف شود)، build آفلاین و زنجیرهٔ تأمین با پایگاه OSV تازه.
-- **پین actionها:** هر `uses:` با SHA کامل commit (`actions/checkout` v4.2.2، `actions/setup-node` v4.4.0،
-  `actions/upload-artifact` v4.6.2)؛ `lock_check.py` تگ یا شاخه را رد می‌کند. این بررسی درخت YAML را می‌خواند، نه سطرها
+- **پین actionها:** هر `uses:` با SHA کامل commit. GitHub: `actions/checkout` v6.1.0، `actions/setup-node` v6.5.0 و
+  `actions/upload-artifact` v6.0.0، چون نسخه‌های پیشین روی Node 20 بودند که GitHub کنار می‌گذارد. Forgejo تا نخستین اجرای
+  runner واقعی روی `actions/checkout` v4.2.2 و `actions/upload-artifact` v4.6.2 می‌ماند. `lock_check.py` تگ یا شاخه را رد می‌کند. این بررسی درخت YAML را می‌خواند، نه سطرها
   را: `uses` با نقل‌قول، سبک flow یا anchor، action محلی، `docker://` و هر `image` و `container` (با پیشوند رجیستری
   `${{ vars.X }}/` هم) سنجیده می‌شود، و گام `run` که ابزار را بی hash نصب کند (`pipx install`، `npm -g`، `curl … | sh`) رد
   است. actionlint 1.7.12 هر سه فایل را می‌سنجد

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -30,8 +31,17 @@ LOCK = "deploy/versions.lock.toml"
 RUNNER = "deploy/mirrors/forgejo-runner/Dockerfile"
 PG_IMAGE = "postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328"
 HARBOR_PG = "image: ${{ vars.HK_HARBOR }}/upstream/library/"
-CHECKOUT = "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683"
-SETUP_NODE = "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020"
+
+
+def pinned(rel: str, action: str) -> str:
+    """پین امروز یک action در مخزن؛ ارتقای نسخه این آزمون‌ها را نمی‌شکند."""
+    found = re.search(rf"{re.escape(action)}@[0-9a-f]{{40}}\b", (REPO / rel).read_text(encoding="utf-8"))
+    assert found is not None, f"{action} is not pinned by commit in {rel}"
+    return found.group()
+
+
+CHECKOUT = pinned(".github/workflows/ci.yml", "actions/checkout")
+SETUP_NODE = pinned(".github/actions/toolchain/action.yml", "actions/setup-node")
 
 
 @pytest.fixture

@@ -42,7 +42,7 @@ runs:
         uv python install "${{ steps.v.outputs.python }}"
         echo "UV_PYTHON=${{ steps.v.outputs.python }}" >> "$GITHUB_ENV"
     - if: inputs.node == 'true'
-      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
       with:
         node-version-file: frontend/.node-version
     - if: inputs.node == 'true'
