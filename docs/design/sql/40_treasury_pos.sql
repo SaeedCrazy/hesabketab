@@ -5683,6 +5683,10 @@ INSERT INTO core.setting_def (key, module, value_type, enum_values, min_value, m
   ('pos.tips.enabled',                     'pos', 'bool', NULL, NULL, NULL, '{tenant,company,branch}', 'false', NULL, 'core.setting.manage', 'setting.pos.tips.enabled', '1.0'),
   ('pos.tax.warn_before_deadline_h',       'pos', 'int',  NULL, 1, 144, '{tenant}', '24', NULL, 'core.setting.manage', 'setting.pos.tax.warn_before_deadline_h', '1.0')
 ON CONFLICT (key) DO NOTHING;
+-- روزهای پیش از سررسید؛ طرح JSON را سرویس تنظیمات می‌سنجد و فهرست خالی یعنی بی یادآوری
+UPDATE core.setting_def SET json_schema = '{"type": "array", "maxItems": 5, "uniqueItems": true,
+    "items": {"type": "integer", "minimum": 0, "maximum": 90}}'
+ WHERE key = 'treasury.cheque.reminder_days' AND json_schema IS NULL;
 -- D4-4: سقف و پیش‌فرض pos.offline.max_hours از تنظیم پلتفرم با همین کلید در حالت مطلوب (core.tenant_entitlement؛ ۰۹ platform_setting،
 -- پیش‌فرض ۷۲، بازهٔ امن ۱..۱۶۸)؛ مستأجر، شرکت و شعبه فقط سخت‌گیرانه‌تر (HK_SETTING_ABOVE_PLATFORM_CAP)؛ همگرایی پایگاه پیشین
 UPDATE core.setting_def SET platform_cap_key = 'pos.offline.max_hours', max_value = 168

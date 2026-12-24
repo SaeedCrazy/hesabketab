@@ -345,7 +345,7 @@ CREATE TABLE IF NOT EXISTS core.auth_event (
   event              text NOT NULL CHECK (event IN (
                        'login_succeeded','login_failed','mfa_succeeded','mfa_failed','pin_succeeded','pin_failed',
                        'password_changed','password_reset','totp_enabled','totp_disabled','recovery_used',
-                       'session_revoked','all_sessions_revoked','refresh_reuse_detected','account_locked',
+                       'recovery_codes_replaced','session_revoked','all_sessions_revoked','refresh_reuse_detected','account_locked',
                        'tenant_selected','otp_sent')),
   session_id         uuid,
   device_id          uuid,
@@ -745,7 +745,9 @@ CREATE TABLE IF NOT EXISTS core.audit_log (
   CHECK (seq >= 1),
   CHECK (actor_kind NOT IN ('user','service','assistant') OR actor_user_id IS NOT NULL),
   CHECK ((act_staff_id IS NULL) = (impersonation_session_id IS NULL)),
-  CHECK (actor_kind <> 'platform_staff' OR act_staff_id IS NOT NULL)
+  CHECK (actor_kind <> 'platform_staff' OR act_staff_id IS NOT NULL),
+  -- رشتهٔ متعارف فقط host(ip) را دارد؛ ماسک شبکه می‌توانست بی اثر بر hash عوض شود
+  CONSTRAINT audit_log_ip_is_host CHECK (masklen(ip) = CASE family(ip) WHEN 4 THEN 32 ELSE 128 END)
 );
 SELECT core.enable_tenant_rls('core.audit_log');
 CREATE INDEX IF NOT EXISTS audit_log_resource_idx ON core.audit_log (tenant_id, resource_type, resource_id);
@@ -800,7 +802,9 @@ CREATE TABLE IF NOT EXISTS core.number_series (
   device_id     uuid,
   allocation    text NOT NULL DEFAULT 'server' CHECK (allocation IN ('server','device','reserved_ranges')),
   pattern       text NOT NULL,
-  prefix        text NOT NULL DEFAULT '',
+  -- پیشوند درون شمارهٔ صادرشده می‌نشیند و دیگر عوض نمی‌شود: فقط نویسهٔ ASCII دیدنی جز آکولاد، و حرف فارسی و عربی؛
+  -- نه فاصله، نه نویسهٔ پنهان یا جهت‌گردان، نه رقم فارسی
+  prefix        text NOT NULL DEFAULT '' CHECK (prefix ~ '^[!-z|~\u0621-\u063A\u0641-\u064A\u0671-\u06D3]{0,20}$'),
   reset_policy  text NOT NULL CHECK (reset_policy IN ('never','fiscal_year','jalali_year','jalali_month')),
   start_value   bigint NOT NULL DEFAULT 1 CHECK (start_value >= 1),
   is_default    boolean NOT NULL DEFAULT true,
@@ -982,6 +986,9 @@ CREATE TABLE IF NOT EXISTS core.setting_history (
 );
 SELECT core.enable_tenant_rls('core.setting_history');
 CREATE INDEX IF NOT EXISTS setting_history_key_idx ON core.setting_history (tenant_id, setting_key, changed_at);
+-- نسخهٔ یک تنظیم در یک سطح هرگز تکرار نمی‌شود، حتی پس از برداشتن و دوباره گذاشتن مقدار (setting_value_guard)
+CREATE UNIQUE INDEX IF NOT EXISTS setting_history_version_uniq ON core.setting_history
+  (tenant_id, setting_key, level, company_id, branch_id, user_id, version) NULLS NOT DISTINCT;
 
 -- =====================================================================
 -- ۱۰. فیلد سفارشی
@@ -1047,7 +1054,9 @@ CREATE TABLE IF NOT EXISTS core.custom_field_index (
   CHECK (num_nonnulls(value_text, value_num, value_date, value_bool) = 1)
 );
 SELECT core.enable_tenant_rls('core.custom_field_index');
-CREATE INDEX IF NOT EXISTS cfi_text_idx ON core.custom_field_index (tenant_id, field_id, value_text) WHERE value_text IS NOT NULL;
+-- ردیف btree سقف ۲۷۰۴ بایت دارد و متن فیلد تا ۴۰۰۰ نویسه است: نمایه روی ۲۰۰ نویسهٔ نخست است و پرس‌وجو هر دو شرط
+-- left(value_text, 200) = left(:v, 200) و value_text = :v را می‌دهد
+CREATE INDEX IF NOT EXISTS cfi_text_idx ON core.custom_field_index (tenant_id, field_id, left(value_text, 200)) WHERE value_text IS NOT NULL;
 CREATE INDEX IF NOT EXISTS cfi_num_idx  ON core.custom_field_index (tenant_id, field_id, value_num)  WHERE value_num  IS NOT NULL;
 CREATE INDEX IF NOT EXISTS cfi_date_idx ON core.custom_field_index (tenant_id, field_id, value_date) WHERE value_date IS NOT NULL;
 CREATE INDEX IF NOT EXISTS cfi_entity_idx ON core.custom_field_index (tenant_id, entity_type, entity_id);
@@ -2637,12 +2646,14 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
 $$;
 
 -- رشتهٔ متعارف ردیف (قالب hkaudit1). همتای پایتون در سند §۵.۷.
+-- زمان به میکروثانیهٔ صحیح است و به bigint تبدیل نمی‌شود: زمان دست‌کاری‌شدهٔ infinity باید ناهمخوانی باشد، نه خطای راستی‌آزمایی
 CREATE OR REPLACE FUNCTION core.audit_canonical(a core.audit_log) RETURNS text
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
 SELECT 'hkaudit1;'
   || core.audit_field(a.tenant_id::text) || core.audit_field(a.chain_no::text) || core.audit_field(a.seq::text)
   || core.audit_field(a.id::text)
-  || core.audit_field(((extract(epoch FROM a.occurred_at) * 1000000)::bigint)::text)
+  || core.audit_field(trunc(extract(epoch FROM a.occurred_at) * 1000000)::text)
+  || core.audit_field(trunc(extract(epoch FROM a.recorded_at) * 1000000)::text)
   || core.audit_field(a.actor_kind) || core.audit_field(a.actor_user_id::text) || core.audit_field(a.act_staff_id::text)
   || core.audit_field(a.impersonation_session_id::text) || core.audit_field(a.session_id::text)
   || core.audit_field(a.api_key_id::text) || core.audit_field(a.device_id::text) || core.audit_field(a.request_id)
@@ -2707,7 +2718,9 @@ DECLARE
   r core.audit_log;
   v_prev bytea;
   v_expected bigint := p_from_seq;
-  h record;
+  v_to_head boolean;
+  h core.audit_chain_head;
+  c record;
 BEGIN
   IF v_tenant IS NULL THEN PERFORM core.raise_hk('HK_TENANT_CONTEXT_MISSING', 'set app.tenant_id'); END IF;
   IF p_from_seq < 1 THEN PERFORM core.raise_hk('HK_AUDIT_ARGS', 'p_from_seq starts at 1'); END IF;
@@ -2718,14 +2731,18 @@ BEGIN
      WHERE a.tenant_id = v_tenant AND a.chain_no = p_chain_no AND a.seq = p_from_seq - 1;
     IF NOT FOUND THEN seq := p_from_seq - 1; problem := 'missing_predecessor'; RETURN NEXT; RETURN; END IF;
   END IF;
-  -- checkpointهای ثبت‌شده از (p_from_seq - 1) تا انتهای بازه باید با row_hash همان seq بخوانند
-  FOR h IN SELECT c.seq FROM core.audit_checkpoint c
-             JOIN core.audit_log a ON a.tenant_id = c.tenant_id AND a.chain_no = c.chain_no AND a.seq = c.seq
-            WHERE c.tenant_id = v_tenant AND c.chain_no = p_chain_no AND c.seq >= p_from_seq - 1
-              AND (p_to_seq IS NULL OR c.seq <= p_to_seq) AND c.row_hash <> a.row_hash
-            ORDER BY c.seq
+  -- بازه‌ای که به سر زنجیره می‌رسد انتهای زنجیره را هم می‌سنجد (سرِ حذف‌شده یعنی last_seq صفر)
+  SELECT * INTO h FROM core.audit_chain_head x WHERE x.tenant_id = v_tenant AND x.chain_no = p_chain_no;
+  v_to_head := p_to_seq IS NULL OR p_to_seq >= coalesce(h.last_seq, 0);
+  -- checkpointهای ثبت‌شده از (p_from_seq - 1) تا انتهای بازه باید با row_hash همان seq بخوانند. ردیفی که checkpoint
+  -- دارد و دیگر نیست هم ناهمخوانی است: وگرنه حذف انتها همراه با عقب‌بردن سر زنجیره دیده نمی‌شد.
+  FOR c IN SELECT DISTINCT k.seq FROM core.audit_checkpoint k
+             LEFT JOIN core.audit_log a ON a.tenant_id = k.tenant_id AND a.chain_no = k.chain_no AND a.seq = k.seq
+            WHERE k.tenant_id = v_tenant AND k.chain_no = p_chain_no AND k.seq >= p_from_seq - 1
+              AND (v_to_head OR k.seq <= p_to_seq) AND k.row_hash IS DISTINCT FROM a.row_hash
+            ORDER BY k.seq
   LOOP
-    seq := h.seq; problem := 'checkpoint_mismatch'; RETURN NEXT;
+    seq := c.seq; problem := 'checkpoint_mismatch'; RETURN NEXT;
   END LOOP;
   FOR r IN SELECT * FROM core.audit_log a
             WHERE a.tenant_id = v_tenant AND a.chain_no = p_chain_no AND a.seq >= p_from_seq
@@ -2741,11 +2758,13 @@ BEGIN
     v_prev := r.row_hash;
     v_expected := r.seq + 1;
   END LOOP;
-  IF p_to_seq IS NULL THEN
-    SELECT * INTO h FROM core.audit_chain_head x WHERE x.tenant_id = v_tenant AND x.chain_no = p_chain_no;
-    IF FOUND AND (h.last_seq <> v_expected - 1 OR h.last_hash <> v_prev) THEN
-      seq := h.last_seq; problem := 'head_mismatch'; RETURN NEXT;
+  -- انتها: با خود سر زنجیره؛ بازهٔ کوتاه‌تر نباید پیش از پایانش تمام شود
+  IF v_to_head THEN
+    IF coalesce(h.last_seq, 0) <> v_expected - 1 OR h.last_hash <> v_prev THEN
+      seq := coalesce(h.last_seq, 0); problem := 'head_mismatch'; RETURN NEXT;
     END IF;
+  ELSIF v_expected <= p_to_seq THEN
+    seq := v_expected; problem := 'gap'; RETURN NEXT;
   END IF;
 END $$;
 
@@ -2820,7 +2839,8 @@ BEGIN
   SELECT c.next_value, s.start_value, s.allocation INTO v_next, v_start, v_alloc
     FROM core.number_counter c JOIN core.number_series s ON s.tenant_id = c.tenant_id AND s.id = c.series_id
    WHERE c.tenant_id = NEW.tenant_id AND c.series_id = NEW.series_id AND c.period_key = NEW.period_key;
-  IF NEW.value < v_start OR NEW.value >= v_next THEN
+  -- دوره‌ای که هنوز شماره نداده شمارنده ندارد و هیچ عددی در بازهٔ آن نیست
+  IF v_next IS NULL OR NEW.value < v_start OR NEW.value >= v_next THEN
     PERFORM core.raise_hk('HK_NUM_OUT_OF_RANGE', format('value %s outside allocated range [%s,%s)', NEW.value, v_start, v_next));
   END IF;
   -- INV-NUM-06: سری سرور هرگز شمارهٔ ابطالی ندارد (دفاع لایهٔ دوم؛ hk_app اصلاً INSERT ندارد — RV-CORE-05)
@@ -2832,17 +2852,32 @@ END $$;
 DROP TRIGGER IF EXISTS trg_guard ON core.number_issued;
 CREATE TRIGGER trg_guard BEFORE INSERT ON core.number_issued FOR EACH ROW EXECUTE FUNCTION core.number_issued_guard();
 
+-- کلید قفل advisory تراکنشی «ساختار یک سری» (کلاس 'NUMS'): نخستین شمارهٔ هر دوره قفل مشترک و تغییر ساختار قفل انحصاری
+-- می‌گیرد. بی آن، تغییر start_value هم‌زمان با نخستین سند از هر دو سنجش رد می‌شد و سری با کسری جعلی می‌ماند. شماره‌های
+-- بعدی دوره قفلی نمی‌گیرند: شمارنده هست و پاک نمی‌شود، پس ساختار سری دیگر عوض نمی‌شود (number_series_guard).
+CREATE OR REPLACE FUNCTION core.number_series_lock_key(p_series_id uuid) RETURNS integer
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$ SELECT hashtext(p_series_id::text) $$;
+
 CREATE OR REPLACE FUNCTION core.number_counter_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE s core.number_series;
 BEGIN
-  SELECT * INTO s FROM core.number_series WHERE tenant_id = NEW.tenant_id AND id = NEW.series_id;
   IF TG_OP = 'INSERT' THEN
-    IF NOT core.number_period_matches(s.reset_policy, NEW.period_key) THEN
-      PERFORM core.raise_hk('HK_NUM_BAD_PERIOD', format('period %s does not match reset policy %s', NEW.period_key, s.reset_policy));
+    IF EXISTS (SELECT 1 FROM core.number_counter c
+                WHERE c.tenant_id = NEW.tenant_id AND c.series_id = NEW.series_id AND c.period_key = NEW.period_key) THEN
+      RETURN NEW;   -- ON CONFLICT DO NOTHING تابع‌های شماره؛ درج بی آن را قید یکتا رد می‌کند
     END IF;
-    IF NEW.next_value <> s.start_value THEN
-      PERFORM core.raise_hk('HK_NUM_COUNTER', 'counter must start at series.start_value');
+    IF NOT EXISTS (SELECT 1 FROM unnest(ARRAY['never','fiscal_year','jalali_year','jalali_month']) AS policy
+                    WHERE core.number_period_matches(policy, NEW.period_key)) THEN
+      PERFORM core.raise_hk('HK_NUM_BAD_PERIOD', format('%s is not a period', NEW.period_key));
+    END IF;
+    PERFORM pg_advisory_xact_lock_shared(1314213203, core.number_series_lock_key(NEW.series_id));
+    SELECT * INTO s FROM core.number_series WHERE tenant_id = NEW.tenant_id AND id = NEW.series_id;
+    -- تابع‌های شماره سری را پیش از قفل خوانده‌اند؛ نخواندن دوره یا مقدار شروع یعنی مدیر در همین میان ساختار را عوض کرد.
+    -- SQLSTATE 40001 همان «شکست سریالی» است: برنامه کل فرمان را با سری تازه تکرار می‌کند
+    IF NOT core.number_period_matches(s.reset_policy, NEW.period_key) OR NEW.next_value <> s.start_value THEN
+      RAISE EXCEPTION 'number series % changed: period % and start % do not fit % and %',
+        NEW.series_id, NEW.period_key, NEW.next_value, s.reset_policy, s.start_value USING ERRCODE = '40001';
     END IF;
   ELSE
     IF NEW.series_id <> OLD.series_id OR NEW.period_key <> OLD.period_key OR NEW.next_value < OLD.next_value THEN
@@ -2861,9 +2896,11 @@ LANGUAGE plpgsql AS $$
 BEGIN
   IF (NEW.company_id, NEW.doc_type, NEW.scope, NEW.branch_id, NEW.device_id, NEW.allocation, NEW.reset_policy, NEW.start_value)
      IS DISTINCT FROM
-     (OLD.company_id, OLD.doc_type, OLD.scope, OLD.branch_id, OLD.device_id, OLD.allocation, OLD.reset_policy, OLD.start_value)
-     AND EXISTS (SELECT 1 FROM core.number_counter WHERE tenant_id = OLD.tenant_id AND series_id = OLD.id) THEN
-    PERFORM core.raise_hk('HK_NUM_SERIES_IN_USE', 'structural fields of a used series are immutable; create a new series');
+     (OLD.company_id, OLD.doc_type, OLD.scope, OLD.branch_id, OLD.device_id, OLD.allocation, OLD.reset_policy, OLD.start_value) THEN
+    PERFORM pg_advisory_xact_lock(1314213203, core.number_series_lock_key(OLD.id));
+    IF EXISTS (SELECT 1 FROM core.number_counter WHERE tenant_id = OLD.tenant_id AND series_id = OLD.id) THEN
+      PERFORM core.raise_hk('HK_NUM_SERIES_IN_USE', 'structural fields of a used series are immutable; create a new series');
+    END IF;
   END IF;
   RETURN NEW;
 END $$;
@@ -3129,6 +3166,15 @@ BEGIN
                           IS DISTINCT FROM (OLD.setting_key, OLD.level, OLD.company_id, OLD.branch_id, OLD.user_id) THEN
     PERFORM core.raise_hk('HK_CORE_IMMUTABLE_FIELD', 'setting scope is immutable');
   END IF;
+  -- مقدار تازه پس از برداشتن مقدار پیشین نسخه را ادامه می‌دهد؛ اگر از ۱ شروع می‌شد، کسی که نسخهٔ ۱ پیشین را خوانده بود
+  -- مقدار مدیر دیگر را بی‌خبر پاک می‌کرد (INV-SET-02)
+  IF TG_OP = 'INSERT' THEN
+    NEW.row_version := (SELECT coalesce(max(h.version), 0) + 1 FROM core.setting_history h
+                         WHERE h.tenant_id = NEW.tenant_id AND h.setting_key = NEW.setting_key AND h.level = NEW.level
+                           AND h.company_id IS NOT DISTINCT FROM NEW.company_id
+                           AND h.branch_id IS NOT DISTINCT FROM NEW.branch_id
+                           AND h.user_id IS NOT DISTINCT FROM NEW.user_id);
+  END IF;
   RETURN NEW;
 END $$;
 DROP TRIGGER IF EXISTS trg_guard ON core.setting_value;
@@ -3192,18 +3238,31 @@ $$;
 CREATE OR REPLACE FUNCTION core.custom_field_def_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
-  IF (NEW.entity_type, NEW.code, NEW.data_type, NEW.ref_entity) IS DISTINCT FROM (OLD.entity_type, OLD.code, OLD.data_type, OLD.ref_entity) THEN
-    PERFORM core.raise_hk('HK_CF_IMMUTABLE', 'entity_type, code, data_type and ref_entity are immutable');
+  IF TG_OP = 'UPDATE' THEN
+    IF (NEW.entity_type, NEW.code, NEW.data_type, NEW.ref_entity) IS DISTINCT FROM (OLD.entity_type, OLD.code, OLD.data_type, OLD.ref_entity) THEN
+      PERFORM core.raise_hk('HK_CF_IMMUTABLE', 'entity_type, code, data_type and ref_entity are immutable');
+    END IF;
+    IF OLD.options IS NOT NULL AND EXISTS (
+         SELECT 1 FROM jsonb_array_elements(OLD.options) o
+          WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(NEW.options) n WHERE n->>'code' = o->>'code')) THEN
+      PERFORM core.raise_hk('HK_CF_OPTION_REMOVED', 'enum options cannot be removed, only deactivated');
+    END IF;
   END IF;
-  IF OLD.options IS NOT NULL AND EXISTS (
-       SELECT 1 FROM jsonb_array_elements(OLD.options) o
-        WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(NEW.options) n WHERE n->>'code' = o->>'code')) THEN
-    PERFORM core.raise_hk('HK_CF_OPTION_REMOVED', 'enum options cannot be removed, only deactivated');
+  IF jsonb_typeof(NEW.options) = 'array' AND jsonb_array_length(NEW.options) <>
+       (SELECT count(DISTINCT o->>'code') FROM jsonb_array_elements(NEW.options) o WHERE jsonb_typeof(o->'code') = 'string') THEN
+    PERFORM core.raise_hk('HK_CF_INVALID_VALUE', format('%s: every option needs its own text code', NEW.code));
+  END IF;
+  -- مقدار پیش‌فرض نادرست را custom_fields_check روی هر ردیف تازه می‌گذاشت و INV-CF-01 بی‌صدا نقض می‌شد
+  IF NEW.default_value IS NOT NULL AND NOT core.custom_field_value_valid(NEW, NEW.default_value) THEN
+    PERFORM core.raise_hk('HK_CF_INVALID_VALUE', format('%s: default_value is not a valid %s', NEW.code, NEW.data_type));
+  END IF;
+  IF NEW.default_value IS NOT NULL THEN
+    NEW.default_value := core.custom_field_value_canonical(NEW.data_type, NEW.default_value);
   END IF;
   RETURN NEW;
 END $$;
 DROP TRIGGER IF EXISTS trg_guard ON core.custom_field_def;
-CREATE TRIGGER trg_guard BEFORE UPDATE ON core.custom_field_def FOR EACH ROW EXECUTE FUNCTION core.custom_field_def_guard();
+CREATE TRIGGER trg_guard BEFORE INSERT OR UPDATE ON core.custom_field_def FOR EACH ROW EXECUTE FUNCTION core.custom_field_def_guard();
 
 CREATE OR REPLACE FUNCTION core.custom_field_value_valid(d core.custom_field_def, v jsonb) RETURNS boolean
 LANGUAGE plpgsql STABLE AS $$
@@ -3239,6 +3298,16 @@ BEGIN
   RETURN (d.min_value IS NULL OR n >= d.min_value) AND (d.max_value IS NULL OR n <= d.max_value);
 END $$;
 
+-- شکل یکتای مقدار معتبر: عدد اعشاری بی صفر اضافه و شناسه با حروف کوچک. فیلد بی نمایه با همین متن فیلتر می‌شود
+-- («1.50» و «1.5» یک عددند)، پس فیلتر برابری با نمایه و بی نمایه یک جواب می‌دهد.
+CREATE OR REPLACE FUNCTION core.custom_field_value_canonical(p_data_type text, v jsonb) RETURNS jsonb
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT CASE p_data_type
+    WHEN 'decimal' THEN to_jsonb(trim_scale((v #>> '{}')::numeric)::text)
+    WHEN 'ref'     THEN to_jsonb((v #>> '{}')::uuid::text)
+    ELSE v END
+$$;
+
 -- تریگر عمومی BEFORE INSERT/UPDATE روی جدول مالک. TG_ARGV[0]=entity_type، TG_ARGV[1]=ستون JSONB.
 CREATE OR REPLACE FUNCTION core.custom_fields_check() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -3264,6 +3333,7 @@ BEGIN
     IF NOT core.custom_field_value_valid(d, v) THEN
       PERFORM core.raise_hk('HK_CF_INVALID_VALUE', format('%s (%s)', k, d.data_type));
     END IF;
+    v_doc := v_doc || jsonb_build_object(k, core.custom_field_value_canonical(d.data_type, v));
   END LOOP;
   -- فیلد اجباری غایب ← مقدار پیش‌فرض
   FOR d IN SELECT * FROM core.custom_field_def x
@@ -3275,24 +3345,32 @@ BEGIN
   RETURN NEW;
 END $$;
 
+-- کلید قفل advisory تراکنشی «تعریف‌های فیلد یک نوع منبع در یک مستأجر» (کلاس 'CFIX')
+CREATE OR REPLACE FUNCTION core.custom_field_lock_key(p_tenant uuid, p_entity_type text) RETURNS integer
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT hashtext(p_tenant::text || ':' || p_entity_type)
+$$;
+
 -- تریگر عمومی AFTER: نگه‌داشت جدول نمایهٔ فیلدهای is_indexed
 CREATE OR REPLACE FUNCTION core.custom_fields_index_sync() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
   v_entity text := TG_ARGV[0];
   v_col    text := coalesce(TG_ARGV[1], 'custom');
-  v_new    jsonb; v_old jsonb; v_tenant uuid; v_id uuid; d core.custom_field_def; v jsonb;
+  v_new    jsonb := to_jsonb(NEW); v_old jsonb := to_jsonb(OLD);
+  v_tenant uuid; v_id uuid; d core.custom_field_def; v jsonb;
 BEGIN
+  IF TG_OP = 'UPDATE' AND (v_old -> v_col) = (v_new -> v_col) THEN RETURN NULL; END IF;
+  v_tenant := (coalesce(v_new, v_old) ->> 'tenant_id')::uuid;
+  v_id := (coalesce(v_new, v_old) ->> 'id')::uuid;
+  -- قفل مشترک پیش از هر دست زدن به نمایه، در هر سه عمل: روشن/خاموش‌کردن is_indexed قفل انحصاری همین کلید را می‌گیرد. حذف
+  -- پیش از قفل ردیفی را که بازسازی هم‌زمان نمایه تازه می‌سازد نمی‌دید (ردیف کهنه یا یتیم)، و دو طرف بن‌بست می‌شدند
+  PERFORM pg_advisory_xact_lock_shared(1128679768, core.custom_field_lock_key(v_tenant, v_entity));
   IF TG_OP IN ('UPDATE','DELETE') THEN
-    v_old := to_jsonb(OLD);
-    IF TG_OP = 'UPDATE' AND (v_old -> v_col) = (to_jsonb(NEW) -> v_col) THEN RETURN NULL; END IF;
     DELETE FROM core.custom_field_index
-     WHERE tenant_id = (v_old ->> 'tenant_id')::uuid AND entity_type = v_entity AND entity_id = (v_old ->> 'id')::uuid;
+     WHERE tenant_id = v_tenant AND entity_type = v_entity AND entity_id = (v_old ->> 'id')::uuid;
   END IF;
   IF TG_OP IN ('INSERT','UPDATE') THEN
-    v_new := to_jsonb(NEW);
-    v_tenant := (v_new ->> 'tenant_id')::uuid;
-    v_id := (v_new ->> 'id')::uuid;
     FOR d IN SELECT * FROM core.custom_field_def x
               WHERE x.tenant_id = v_tenant AND x.entity_type = v_entity AND x.is_indexed
     LOOP
@@ -3807,6 +3885,8 @@ BEGIN
   SELECT * INTO e FROM core.custom_field_entity x WHERE x.entity_type = p_entity_type;
   IF NOT FOUND THEN PERFORM core.raise_hk('HK_CF_UNKNOWN_ENTITY', p_entity_type); END IF;
   v_tbl := e.table_name::regclass;
+  -- نویسنده‌ای که تعریف قدیمی را خوانده و هنوز commit نکرده باید تمام شود، وگرنه ردیفش در نمایه جا می‌ماند
+  PERFORM pg_advisory_xact_lock(1128679768, core.custom_field_lock_key(v_tenant, p_entity_type));
   DELETE FROM core.custom_field_index i
    WHERE i.tenant_id = v_tenant AND i.entity_type = p_entity_type AND (p_field_id IS NULL OR i.field_id = p_field_id);
   FOR d IN SELECT * FROM core.custom_field_def x
@@ -3841,11 +3921,7 @@ CREATE OR REPLACE FUNCTION core.custom_field_def_reindex() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
   IF NEW.is_indexed IS DISTINCT FROM OLD.is_indexed THEN
-    IF NEW.is_indexed THEN
-      PERFORM core.custom_field_reindex(NEW.entity_type, NEW.id);
-    ELSE
-      DELETE FROM core.custom_field_index i WHERE i.tenant_id = NEW.tenant_id AND i.field_id = NEW.id;
-    END IF;
+    PERFORM core.custom_field_reindex(NEW.entity_type, NEW.id);   -- فیلد خاموش‌شده فقط ردیف‌هایش را از دست می‌دهد
   END IF;
   RETURN NULL;
 END $$;
@@ -5258,12 +5334,19 @@ INSERT INTO core.setting_def (key, module, value_type, enum_values, min_value, m
   ('core.numbering.device_window',      'core', 'int', NULL, 100, 1000000, '{tenant,company,branch}', '10000', NULL, 'core.numbering.manage', 'setting.core.numbering.device_window', '1.0'),
   ('core.attachment.max_size_bytes',    'core', 'int', NULL, 1024, 1073741824, '{tenant}', '20971520', NULL, 'core.setting.manage', 'setting.core.attachment.max_size_bytes', '1.0'),
   ('core.attachment.allow_unscanned',   'core', 'bool', NULL, NULL, NULL, '{tenant}', 'false', NULL, 'core.security.manage', 'setting.core.attachment.allow_unscanned', '1.0'),
-  ('core.idempotency.retention_s',      'core', 'duration_s', NULL, 86400, 7776000, '{tenant}', '604800', NULL, 'core.setting.manage', 'setting.core.idempotency.retention_s', '1.0'),
+  ('core.idempotency.retention_s',      'core', 'duration_s', NULL, 86400, 7776000, '{tenant}', '86400', NULL, 'core.setting.manage', 'setting.core.idempotency.retention_s', '1.0'),
   ('core.notification.sms_enabled',     'core', 'bool', NULL, NULL, NULL, '{tenant,company,branch}', 'true', NULL, 'core.setting.manage', 'setting.core.notification.sms_enabled', '1.0'),
   -- D3-5: هشدار پیش از تمام شدن اعتبار پیامک خط پلتفرم (درصد مصرف از credit.sms_parts؛ هشدار دوم در ۹۵٪ ثابت)
   ('core.notification.sms_credit_warn_percent', 'core', 'int', NULL, 50, 94, '{tenant}', '80', NULL, 'core.setting.manage', 'setting.core.notification.sms_credit_warn_percent', '1.0'),
   ('core.audit.business_hours',         'core', 'json', NULL, NULL, NULL, '{tenant,company,branch}', '{"start":"08:00","end":"20:00","weekend":[5]}', NULL, 'core.setting.manage', 'setting.core.audit.business_hours', '1.0')
 ON CONFLICT (key) DO NOTHING;
+-- طرح JSON را سرویس پایتون می‌سنجد؛ weekend شمارهٔ روز ISO است (۵ = جمعه) و start برابر end یعنی همهٔ روز
+UPDATE core.setting_def SET json_schema = '{"type": "object", "additionalProperties": false, "required": ["start", "end", "weekend"],
+    "properties": {"start": {"type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"},
+                   "end": {"type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"},
+                   "weekend": {"type": "array", "maxItems": 6, "uniqueItems": true,
+                               "items": {"type": "integer", "minimum": 1, "maximum": 7}}}}'
+ WHERE key = 'core.audit.business_hours' AND json_schema IS NULL;
 
 INSERT INTO core.notification_category (code, module, is_mandatory, is_security, default_channels, description_key) VALUES
   ('core.security',   'core', true,  true,  '{in_app,sms}', 'ntf.core.security'),

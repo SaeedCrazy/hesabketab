@@ -129,7 +129,8 @@ record() { R_NAME+=("$1"); R_STATUS+=("$2"); R_LOG+=("$3"); }
 ANY_FAIL=0
 CREATED_DBS=()
 
-log_for() { echo "$LOG_DIR/$1.log"; }
+# نام گام «:» دارد و artifact در GitHub نام فایل دونقطه‌دار را نمی‌پذیرد
+log_for() { echo "$LOG_DIR/${1//:/.}.log"; }
 
 # اجرای یک فرمان؛ خروجی در لاگ؛ PASS اگر کد ۰
 run_cmd() {   # name logfile cmd...

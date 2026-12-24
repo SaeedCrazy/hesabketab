@@ -274,6 +274,8 @@ BEGIN
     $q$INSERT INTO core.audit_log (tenant_id, actor_kind, action, details) VALUES ('0a000000-0000-7000-8000-000000000001', 'system', 'core.audit.selftest', '[1]')$q$, '23514');
   PERFORM public.expect_error('T05 impersonation fields come together',
     $q$INSERT INTO core.audit_log (tenant_id, actor_kind, action, act_staff_id) VALUES ('0a000000-0000-7000-8000-000000000001', 'system', 'core.audit.selftest', gen_random_uuid())$q$, '23514');
+  PERFORM public.expect_error('T05 the ip is a host, not a network',
+    $q$INSERT INTO core.audit_log (tenant_id, actor_kind, action, ip) VALUES ('0a000000-0000-7000-8000-000000000001', 'system', 'core.audit.selftest', '10.0.0.7/8')$q$, '23514');
   -- مستأجر B زنجیرهٔ مستقل از ۱ دارد
   PERFORM set_config('app.tenant_id', '0b000000-0000-7000-8000-000000000001', true);
   INSERT INTO core.audit_log (tenant_id, actor_kind, action) VALUES ('0b000000-0000-7000-8000-000000000001', 'system', 'core.audit.selftest');
@@ -306,7 +308,9 @@ BEGIN
   PERFORM public.expect_error('T06 same document numbered twice',
     format($q$SELECT core.number_next('0a000000-0000-7000-8000-000000050001', 'jy:1405', 'JV-1405-{seq:6}', 'ledger.journal', %L)$q$, d), '23505');
   PERFORM public.expect_error('T06 period does not match reset policy',
-    $q$SELECT core.number_next('0a000000-0000-7000-8000-000000050001', 'all', 'JV-{seq}', 'ledger.journal', gen_random_uuid())$q$, 'HK_NUM_BAD_PERIOD');
+    $q$SELECT core.number_next('0a000000-0000-7000-8000-000000050001', 'all', 'JV-{seq}', 'ledger.journal', gen_random_uuid())$q$, '40001');
+  PERFORM public.expect_error('T06 a malformed period is a bug, not a race',
+    $q$SELECT core.number_next('0a000000-0000-7000-8000-000000050001', 'jy:05', 'JV-{seq}', 'ledger.journal', gen_random_uuid())$q$, 'HK_NUM_BAD_PERIOD');
   PERFORM public.expect_error('T06 unrendered token in template',
     $q$SELECT core.number_next('0a000000-0000-7000-8000-000000050001', 'jy:1405', 'JV-{jy}-{seq}', 'ledger.journal', gen_random_uuid())$q$, 'HK_NUM_BAD_TEMPLATE');
   PERFORM public.expect_error('T06 doc type mismatch',
@@ -338,6 +342,11 @@ BEGIN
   PERFORM public.expect_error('T06 pattern must have one seq and known tokens',
     $q$INSERT INTO core.number_series (tenant_id, company_id, code, name, doc_type, scope, pattern, reset_policy)
        VALUES ('0a000000-0000-7000-8000-000000000001', '0a000000-0000-7000-8000-0000000000c1', 'bad', 'bad', 'sales.invoice', 'company', 'INV-{foo}-{seq}', 'never')$q$, '23514');
+  PERFORM public.expect_error('T06 a prefix has no hidden or reordering character',
+    $q$UPDATE core.number_series SET prefix = E'F\u202E' WHERE id = '0a000000-0000-7000-8000-000000050001'$q$, '23514');
+  PERFORM public.expect_error('T06 a prefix has Latin digits only',
+    $q$UPDATE core.number_series SET prefix = 'ف۱' WHERE id = '0a000000-0000-7000-8000-000000050001'$q$, '23514');
+  UPDATE core.number_series SET prefix = 'فا-A1/' WHERE id = '0a000000-0000-7000-8000-000000050001';
   PERFORM public.expect_error('T06 structural change of used series',
     $q$UPDATE core.number_series SET reset_policy = 'never' WHERE id = '0a000000-0000-7000-8000-000000050001'$q$, 'HK_NUM_SERIES_IN_USE');
 END $$;
@@ -389,6 +398,11 @@ BEGIN
   UPDATE core.setting_value SET value = '900' WHERE setting_key = 'core.security.session_idle_s';
   PERFORM public.assert_true((SELECT count(*) FROM core.setting_history WHERE setting_key = 'core.security.session_idle_s') = 2, 'T07 history per change');
   PERFORM public.assert_true((SELECT max(version) FROM core.setting_history WHERE setting_key = 'core.security.session_idle_s') = 2, 'T07 version increments');
+  DELETE FROM core.setting_value WHERE setting_key = 'core.security.session_idle_s';
+  INSERT INTO core.setting_value (tenant_id, setting_key, level, value)
+  VALUES ('0a000000-0000-7000-8000-000000000001', 'core.security.session_idle_s', 'tenant', '900');
+  PERFORM public.assert_true((SELECT array_agg(version ORDER BY version) FROM core.setting_history WHERE setting_key = 'core.security.session_idle_s') = '{1,2,3,4}'
+    AND (SELECT row_version FROM core.setting_value WHERE setting_key = 'core.security.session_idle_s') = 4, 'T07 a reset never reuses a version');
   PERFORM public.expect_error('T07 below min',
     $q$UPDATE core.setting_value SET value = '10' WHERE setting_key = 'core.security.session_idle_s'$q$, 'HK_SETTING_TYPE');
   PERFORM public.expect_error('T07 wrong type',
@@ -434,6 +448,17 @@ BEGIN
     $q$INSERT INTO public.cf_demo (tenant_id, custom) VALUES ('0a000000-0000-7000-8000-000000000001', '{"warranty_months":"12"}')$q$, 'HK_CF_INVALID_VALUE');
   PERFORM public.expect_error('T08 custom must be object',
     $q$INSERT INTO public.cf_demo (tenant_id, custom) VALUES ('0a000000-0000-7000-8000-000000000001', '[]')$q$, 'HK_CF_NOT_OBJECT');
+  PERFORM public.expect_error('T08 a default value must fit its field',
+    $q$INSERT INTO core.custom_field_def (tenant_id, entity_type, code, label_fa, data_type, is_required, default_value) VALUES
+       ('0a000000-0000-7000-8000-000000000001', 'test.cf_demo', 'bad_default', 'بد', 'int', true, '"x"')$q$, 'HK_CF_INVALID_VALUE');
+  PERFORM public.expect_error('T08 a new range must still cover the default value',
+    $q$UPDATE core.custom_field_def SET max_length = 1, default_value = '"XL"' WHERE code = 'size'$q$, 'HK_CF_INVALID_VALUE');
+  PERFORM public.expect_error('T08 option codes are unique',
+    $q$INSERT INTO core.custom_field_def (tenant_id, entity_type, code, label_fa, data_type, options) VALUES
+       ('0a000000-0000-7000-8000-000000000001', 'test.cf_demo', 'twice', 'دوبار', 'enum', '[{"code":"a"},{"code":"a"}]')$q$, 'HK_CF_INVALID_VALUE');
+  PERFORM public.expect_error('T08 an option code is text',
+    $q$INSERT INTO core.custom_field_def (tenant_id, entity_type, code, label_fa, data_type, options) VALUES
+       ('0a000000-0000-7000-8000-000000000001', 'test.cf_demo', 'numbered', 'عددی', 'enum', '[{"code":"a"},{"code":7}]')$q$, 'HK_CF_INVALID_VALUE');
   PERFORM public.expect_error('T08 data_type immutable',
     $q$UPDATE core.custom_field_def SET data_type = 'text', options = NULL WHERE code = 'color'$q$, 'HK_CF_IMMUTABLE');
   PERFORM public.expect_error('T08 enum option cannot be removed',
@@ -441,6 +466,19 @@ BEGIN
   UPDATE public.cf_demo SET custom = '{"color":"blue","warranty_months":null,"size":"L"}' WHERE id = rid RETURNING custom INTO c;
   PERFORM public.assert_true(c = '{"color":"blue","size":"L"}', 'T08 null removes key');
   PERFORM public.assert_true((SELECT array_agg(value_text) FROM core.custom_field_index WHERE entity_id = rid) = ARRAY['blue'], 'T08 index resynced');
+  INSERT INTO core.custom_field_def (tenant_id, entity_type, code, label_fa, data_type, is_required, default_value) VALUES
+    ('0a000000-0000-7000-8000-000000000001', 'test.cf_demo', 'weight', 'وزن', 'decimal', true, '"-0.00"');
+  INSERT INTO core.custom_field_def (tenant_id, entity_type, code, label_fa, data_type, ref_entity) VALUES
+    ('0a000000-0000-7000-8000-000000000001', 'test.cf_demo', 'twin', 'همتا', 'ref', 'test.cf_demo');
+  UPDATE public.cf_demo SET custom = '{"color":"blue","size":"L"}'::jsonb || jsonb_build_object('twin', upper(rid::text)) WHERE id = rid RETURNING custom INTO c;
+  PERFORM public.assert_true(c ->> 'weight' = '0' AND c ->> 'twin' = rid::text, 'T08 a default value and a reference are stored in one form');
+  UPDATE public.cf_demo SET custom = c || '{"weight":"012.500"}' WHERE id = rid RETURNING custom INTO c;
+  PERFORM public.assert_true(c ->> 'weight' = '12.5', 'T08 a decimal has no needless zeros');
+  UPDATE core.custom_field_def SET is_required = false WHERE code = 'weight';
+  INSERT INTO public.cf_demo (tenant_id, custom) VALUES ('0a000000-0000-7000-8000-000000000001', '{"color":"red"}') RETURNING id INTO rid;
+  PERFORM public.assert_true((SELECT count(*) FROM core.custom_field_index WHERE entity_id = rid) = 1, 'T08 a new row is indexed');
+  DELETE FROM public.cf_demo WHERE id = rid;
+  PERFORM public.assert_true(NOT EXISTS (SELECT 1 FROM core.custom_field_index WHERE entity_id = rid), 'T08 a deleted row leaves no index row');
   -- مستأجر B تعریف‌های A را ندارد
   PERFORM set_config('app.tenant_id', '0b000000-0000-7000-8000-000000000001', true);
   PERFORM public.expect_error('T08 definitions are per tenant',
@@ -1355,6 +1393,16 @@ BEGIN
   PERFORM public.assert_true(NOT EXISTS (SELECT 1 FROM core.custom_field_index i JOIN core.custom_field_def d ON d.id = i.field_id WHERE d.code = 'color'),
                              'T27 turning is_indexed off removes stale index rows');
   PERFORM public.assert_true(core.custom_field_reindex('test.cf_demo') = (SELECT count(*) FROM core.custom_field_index), 'T27 full reindex is idempotent');
+  -- متن بلند در فیلد نمایه‌شده ذخیره می‌شود (ردیف btree سقف ۲۷۰۴ بایت دارد؛ نمایه روی ۲۰۰ نویسهٔ نخست است)
+  INSERT INTO core.custom_field_def (tenant_id, entity_type, code, label_fa, data_type, max_length, is_indexed) VALUES
+    ('0a000000-0000-7000-8000-000000000001', 'test.cf_demo', 'memo', 'یادداشت', 'text', 4000, true);
+  INSERT INTO public.cf_demo (tenant_id, custom)
+  SELECT '0a000000-0000-7000-8000-000000000001', jsonb_build_object('memo', left(string_agg(encode(sha256(convert_to(i::text, 'UTF8')), 'hex'), '' ORDER BY i), 4000))
+    FROM generate_series(1, 63) i;
+  PERFORM public.assert_true((SELECT i.value_text = c.custom ->> 'memo' AND char_length(i.value_text) = 4000
+                                FROM public.cf_demo c JOIN core.custom_field_index i ON i.entity_id = c.id AND i.value_text IS NOT NULL
+                               WHERE c.custom ? 'memo' AND i.field_id = (SELECT id FROM core.custom_field_def WHERE code = 'memo')),
+                             'T27 a long text value is indexed whole');
 END $$;
 
 DO $$
@@ -1669,7 +1717,10 @@ BEGIN
     $q$UPDATE core.audit_chain_head SET last_seq = last_seq + 5$q$, 'HK_AUDIT_HEAD');
   SET LOCAL ROLE hk_core_definer;
   PERFORM public.expect_error('T29 counter starts at the series start value',
-    $q$INSERT INTO core.number_counter (tenant_id, series_id, period_key, next_value) VALUES ('0a000000-0000-7000-8000-000000000001', '0a000000-0000-7000-8000-000000050001', 'jy:1407', 7)$q$, 'HK_NUM_COUNTER');
+    $q$INSERT INTO core.number_counter (tenant_id, series_id, period_key, next_value) VALUES ('0a000000-0000-7000-8000-000000000001', '0a000000-0000-7000-8000-000000050001', 'jy:1407', 7)$q$, '40001');
+  PERFORM public.expect_error('T29 no number is accounted for in a period without a counter',
+    $q$INSERT INTO core.number_issued (tenant_id, series_id, period_key, value, formatted, status, doc_type, doc_id)
+       VALUES ('0a000000-0000-7000-8000-000000000001', '0a000000-0000-7000-8000-000000050001', 'jy:1407', 1, 'JV-1', 'used', 'ledger.journal', gen_random_uuid())$q$, 'HK_NUM_OUT_OF_RANGE');
   PERFORM public.expect_error('T29 desired-state version only moves forward',
     $q$UPDATE core.tenant_desired_state SET version = 1$q$, 'HK_CORE_DESIRED_STATE');
   PERFORM public.expect_error('T29 desired-state hash must match the document',
@@ -2150,6 +2201,26 @@ SELECT set_config('app.tenant_id', :'B', true) \gset
 SELECT public.assert_true((SELECT count(*) FROM core.audit_verify() WHERE problem = 'head_mismatch') = 1, 'T20 deleted tail detected via head') \gset
 ROLLBACK;
 
+-- زمان مُهر هم در رشتهٔ متعارف است: عقب‌بردن آن (بی دست‌زدن به occurred_at) آشکار می‌شود
+BEGIN;
+ALTER TABLE core.audit_log DISABLE TRIGGER trg_immutable;
+UPDATE core.audit_log SET recorded_at = recorded_at - interval '1 day' WHERE tenant_id = :'A' AND seq = 2;
+ALTER TABLE core.audit_log ENABLE TRIGGER trg_immutable;
+SET LOCAL ROLE hk_app;
+SELECT set_config('app.tenant_id', :'A', true) \gset
+SELECT public.assert_true((SELECT array_agg(seq || problem) FROM core.audit_verify()) = ARRAY['2row_hash_mismatch'], 'T20 a backdated seal time is detected') \gset
+ROLLBACK;
+
+-- زمان بی‌نهایت ناهمخوانی همان ردیف است و راستی‌آزمایی بقیهٔ زنجیره را متوقف نمی‌کند
+BEGIN;
+ALTER TABLE core.audit_log DISABLE TRIGGER trg_immutable;
+UPDATE core.audit_log SET occurred_at = 'infinity' WHERE tenant_id = :'A' AND seq = 2;
+ALTER TABLE core.audit_log ENABLE TRIGGER trg_immutable;
+SET LOCAL ROLE hk_app;
+SELECT set_config('app.tenant_id', :'A', true) \gset
+SELECT public.assert_true((SELECT array_agg(seq || problem) FROM core.audit_verify()) = ARRAY['2row_hash_mismatch'], 'T20 an infinite time is a mismatch, not an error') \gset
+ROLLBACK;
+
 -- RV-CORE-09: بازنویسی کل زنجیره با hashهای از نو حساب‌شده در راستی‌آزمایی افزایشی روزانه از راه checkpoint آشکار است
 BEGIN;
 ALTER TABLE core.audit_log DISABLE TRIGGER trg_immutable;
@@ -2175,6 +2246,41 @@ SELECT public.assert_true(NOT EXISTS (SELECT 1 FROM core.audit_verify() WHERE pr
 SELECT public.assert_true(EXISTS (SELECT 1 FROM core.audit_verify(0::smallint,
                                    (SELECT max(seq) FROM core.audit_checkpoint WHERE result = 'ok') + 1) WHERE problem = 'checkpoint_mismatch'),
                           'T20 daily incremental verify detects a rewritten chain through the checkpoint') \gset
+ROLLBACK;
+
+-- حذف انتهای زنجیره: سرِ مانده آن را نشان می‌دهد؛ اگر سر هم عقب برود، checkpoint ردیف حذف‌شده؛ و بازهٔ کران‌دار هم زودتر
+-- از پایانش تمام نمی‌شود
+BEGIN;
+ALTER TABLE core.audit_log DISABLE TRIGGER ALL;
+ALTER TABLE core.audit_chain_head DISABLE TRIGGER ALL;
+SELECT max(seq) AS ck FROM core.audit_checkpoint WHERE tenant_id = :'A' AND result = 'ok' \gset
+SELECT last_seq AS head FROM core.audit_chain_head WHERE tenant_id = :'A' AND chain_no = 0 \gset
+SELECT public.assert_true(:ck > 3 AND :head > :ck, 'T20 the fixture has rows after its last checkpoint') \gset
+DELETE FROM core.audit_log WHERE tenant_id = :'A' AND seq >= :ck;
+SELECT set_config('app.tenant_id', :'A', true) \gset
+SET LOCAL ROLE hk_app;
+SELECT public.assert_true((SELECT array_agg(seq || problem ORDER BY seq) FROM core.audit_verify(0::smallint, 1, :head)) = ARRAY[:ck || 'checkpoint_mismatch', :head || 'head_mismatch'],
+                          'T20 a bounded range up to the head sees the missing tail') \gset
+SELECT public.assert_true((SELECT array_agg(seq || problem) FROM core.audit_verify(0::smallint, 1, :ck - 1)) IS NULL,
+                          'T20 a range that ends before the hole verifies') \gset
+RESET ROLE;
+UPDATE core.audit_chain_head h SET last_seq = a.seq, last_hash = a.row_hash
+  FROM core.audit_log a WHERE h.tenant_id = :'A' AND a.tenant_id = h.tenant_id AND a.seq = :ck - 1;
+SET LOCAL ROLE hk_app;
+SELECT public.assert_true((SELECT array_agg(seq || problem) FROM core.audit_verify()) = ARRAY[:ck || 'checkpoint_mismatch'],
+                          'T20 a truncated tail with a rewound head is seen through its checkpoint') \gset
+SELECT public.assert_true((k).result = 'broken' AND (k).problems = jsonb_build_array(jsonb_build_object('seq', :ck, 'problem', 'checkpoint_mismatch')),
+                          'T20 the daily checkpoint after a rewound head is broken') FROM (SELECT core.audit_checkpoint_create() AS k) x \gset
+RESET ROLE;
+DELETE FROM core.audit_log WHERE tenant_id = :'A' AND seq IN (:ck - 1, :ck - 2);
+SET LOCAL ROLE hk_app;
+SELECT public.assert_true((SELECT array_agg(seq || problem) FROM core.audit_verify(0::smallint, 1, :ck - 2)) = ARRAY[(:ck - 2) || 'gap'],
+                          'T20 a bounded range may not end before its last row') \gset
+RESET ROLE;
+DELETE FROM core.audit_chain_head WHERE tenant_id = :'A';
+SET LOCAL ROLE hk_app;
+SELECT public.assert_true(EXISTS (SELECT 1 FROM core.audit_verify() WHERE seq = 0 AND problem = 'head_mismatch'),
+                          'T20 a deleted chain head is a mismatch') \gset
 ROLLBACK;
 
 -- RV-CORE-09: دست‌کاری محتوای ردیفی که checkpoint پوشانده با راستی‌آزمایی کامل هفتگی آشکار است
