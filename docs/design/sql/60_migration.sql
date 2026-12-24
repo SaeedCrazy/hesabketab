@@ -2908,8 +2908,9 @@ INSERT INTO core.permission (code, module, scope_dimensions, risk, allow_service
 ON CONFLICT (code) DO NOTHING;
 
 INSERT INTO core.role_template_permission (template_code, permission_code)
+-- مدیر همهٔ مجوزهای حسابدار را دارد، وگرنه نمی‌تواند نقش حسابدار را به کسی بدهد (ADR 0016 §۵). امضای رضایت‌نامه فقط با مالک است
 SELECT 'admin', code FROM core.permission
- WHERE module = 'migration' AND code NOT IN ('migration.consent.sign','migration.job.golive','migration.explanation.approve')
+ WHERE module = 'migration' AND code <> 'migration.consent.sign'
 UNION ALL SELECT 'accountant', code FROM core.permission WHERE code IN
   ('migration.job.read','migration.job.create','migration.job.edit','migration.job.commit','migration.job.rollback',
    'migration.job.golive','migration.issue.override','migration.explanation.approve','migration.archive.read','migration.memory.manage')

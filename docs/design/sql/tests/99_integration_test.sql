@@ -1848,7 +1848,8 @@ BEGIN
                        'core.impersonation.started','core.impersonation.ended','core.support_ticket.opened',
                        'core.tenant.desired_state_applied','core.tenant.provisioned','core.audit.checkpoint_created','core.audit.chain_broken',
                        'core.number.reservation_closed','core.setting.changed','core.attachment.scanned','core.export.completed',
-                       'core.export.failed','core.device.activated','core.device.revoked','core.data_request.completed','core.job.dead_lettered']),
+                       'core.export.failed','core.device.activated','core.device.revoked','core.data_request.completed','core.job.dead_lettered',
+                       'core.sms.sent','core.webhook_endpoint.disabled','core.webhook_endpoint.tested']),
     ('03 §5 رویدادها', ARRAY['ledger.period.status_changed','ledger.period.module_locked','ledger.period.module_unlocked',
                              'ledger.fiscal_year.closed','ledger.fiscal_year.reopened','ledger.fiscal_year.locked','ledger.account.changed']),
     ('04 §5 رویدادها', ARRAY['parties.party.created','parties.party.renamed','parties.party.identity_changed','parties.party.status_changed',
@@ -1861,7 +1862,7 @@ BEGIN
                                    'purchase.consignment_settlement.posted','purchase.consignment_settlement.cancelled',
                                    'sales.consignee_report.posted','sales.consignee_report.cancelled']),
     ('06 §6 رویدادها', ARRAY['pos.order.line_wasted','pos.terminal.provisioned','pos.terminal.updated']),
-    ('07 §5', ARRAY['rules.package.activated','tax.invoice.registered']),
+    ('07 §5', ARRAY['rules.package.activated','rules.golden.failed','tax.invoice.registered']),
     ('08 §6 رویدادها', ARRAY['migration.job.status_changed','migration.job.committed','migration.job.live','migration.job.rolled_back',
                              'migration.mapping.confirmed']),
     ('10 D-AS-16', ARRAY['assistant.run.metered','assistant.consent.changed'])) x(src, evs), unnest(x.evs) e;

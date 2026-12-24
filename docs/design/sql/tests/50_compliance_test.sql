@@ -358,7 +358,8 @@ BEGIN
     $q$UPDATE rules.param_def SET value_type = 'decimal' WHERE key = 'payroll.wage.min_daily'$q$, 'HK_RULES_DEF_IMMUTABLE');
   PERFORM public.cp_expect_error('INV-RUL-01 def owner immutable',
     $q$UPDATE rules.param_def SET package_code = 'ir.tax' WHERE key = 'payroll.wage.min_daily'$q$, 'HK_RULES_DEF_IMMUTABLE');
-  PERFORM public.cp_expect_error('INV-RUL-01 def no delete', $q$DELETE FROM rules.param_def WHERE key = 'payroll.wage.min_daily'$q$, 'HK_RULES_DEF_IMMUTABLE');
+  PERFORM public.cp_expect_error('INV-RUL-01 def no delete', $q$DELETE FROM rules.param_def WHERE key = 'payroll.wage.min_daily'$q$,
+    'HK_RULES_DEF_IMMUTABLE: parameter definitions are deprecated, never deleted');
   PERFORM public.cp_expect_error('INV-RUL-01 enum shrink',
     $q$UPDATE rules.param_def SET enum_values = '{half_up}' WHERE key = 'payroll.ssi.rounding'$q$, 'HK_RULES_DEF_IMMUTABLE');
   PERFORM public.cp_expect_error('INV-RUL-01 money needs IRR unit',
@@ -420,6 +421,10 @@ BEGIN
     $q$INSERT INTO rules.param_value (package_id, key, effective_from, value, source_ref, confidence, verified_official)
        VALUES ('c5000000-0000-7000-8000-00000000f001', 'payroll.ssi.employee_rate', '2026-03-21', '{"v":"0.07"}', 'TT', 'low', true)$q$,
     '23514');
+  PERFORM public.cp_expect_error('INV-RUL-04 a value checked against the official text has high confidence, not medium',
+    $q$INSERT INTO rules.param_value (package_id, key, effective_from, value, source_ref, confidence, verified_official)
+       VALUES ('c5000000-0000-7000-8000-00000000f001', 'payroll.ssi.employee_rate', '2026-03-21', '{"v":"0.07"}', 'TT', 'medium', true)$q$,
+    '23514');
 END $$;
 
 -- G04 مالکیت کلید: بستهٔ حقوق نمی‌تواند مقدار کلید مالیاتی داشته باشد (بستهٔ جدا که رد می‌شود)
@@ -431,6 +436,11 @@ INSERT INTO rules.param_value (package_id, key, effective_from, value, source_re
   ('c5000000-0000-7000-8000-00000000f009', 'tax.vat.general_rate', '2026-03-21', '{"v":"10"}', 'TT', 'high');
 DO $$
 BEGIN
+  PERFORM public.cp_expect_error('INV-RUL-01 a deprecated key takes no new value',
+    $q$UPDATE rules.param_def SET deprecated_at = now() WHERE key = 'payroll.ssi.employee_rate';
+       INSERT INTO rules.param_value (package_id, key, effective_from, value, source_ref, confidence)
+       VALUES ('c5000000-0000-7000-8000-00000000f009', 'payroll.ssi.employee_rate', '2026-03-21', '{"v":"0.07"}', 'TT', 'high')$q$,
+    'HK_RULES_KEY_DEPRECATED');
   PERFORM public.cp_expect_error('INV-RUL-02 incomplete package',
     $q$UPDATE rules.package SET status = 'installed' WHERE id = 'c5000000-0000-7000-8000-00000000f009'$q$, 'HK_RULES_PACKAGE_INCOMPLETE');
 END $$;
@@ -487,6 +497,9 @@ BEGIN
   VALUES ('c5000000-0000-7000-8000-00000000f001', '2025.1.0', 'ci', 2, 2, 0, 'passed', now());
   PERFORM public.cp_expect_error('INV-RUL-07 golden run of another engine version',
     $q$UPDATE rules.package SET status = 'active' WHERE id = 'c5000000-0000-7000-8000-00000000f001'$q$, 'HK_RULES_GOLDEN_NOT_PASSED');
+  PERFORM public.cp_expect_error('INV-RUL-07 an installation without a known version activates nothing',
+    $q$DELETE FROM core.deployment_info;
+       UPDATE rules.package SET status = 'active' WHERE id = 'c5000000-0000-7000-8000-00000000f001'$q$, 'HK_RULES_ENGINE_VERSION_UNKNOWN');
   PERFORM public.cp_expect_error('INV-RUL-07 golden run immutable',
     $q$UPDATE rules.golden_run SET outcome = 'passed', passed = 2, failed = 0 WHERE outcome = 'failed'$q$, 'HK_IMMUTABLE');
   INSERT INTO rules.golden_run (package_id, engine_version, runner, total, passed, failed, outcome, started_at)
@@ -757,6 +770,63 @@ BEGIN
   UPDATE rules.param_override SET status = 'revoked', revoked_by = u2, revoked_at = now(), revoke_reason = 'سیاست لغو شد'
    WHERE id = 'c5a00000-0000-7000-8000-000000000502';
   PERFORM public.cp_assert(rules.effective_value('payroll.wage.min_daily', '2026-04-01', '', c, w3) ->> 'amount' = '1000000', 'INV-RUL-12 revoked override ignored');
+
+  PERFORM public.cp_expect_error('INV-RUL-12 no override where the statutory value is unknown',
+    format($q$INSERT INTO rules.param_override (tenant_id, scope_level, company_id, workshop_ref, key, effective_from, effective_to, value, basis_kind, basis_ref, created_by, approved_by)
+              VALUES (%L, 'workshop', %L, %L, 'payroll.wage.min_daily', '2020-03-20', '2020-06-20', '{"amount":"1300000","unit":"IRR"}', 'company_policy', 'سیاست', %L, %L)$q$, t, c, w3, u1, u2),
+    'HK_RULES_OVERRIDE_NO_STATUTORY');
+
+  -- پیشنهاد جایگزین: ثبت با یک نفر، تأیید با نفر دوم؛ تا تأیید نشده هیچ اثری ندارد
+  PERFORM public.cp_expect_error('INV-RUL-12 a pending override names no approver',
+    format($q$INSERT INTO rules.param_override (tenant_id, scope_level, company_id, workshop_ref, key, effective_from, value, basis_kind, basis_ref, status, created_by, approved_by)
+              VALUES (%L, 'workshop', %L, %L, 'payroll.wage.min_daily', '2026-03-21', '{"amount":"1300000","unit":"IRR"}', 'company_policy', 'سیاست', 'pending', %L, %L)$q$, t, c, w3, u1, u2),
+    '23514');
+  PERFORM public.cp_expect_error('INV-RUL-12 an active override names its approver',
+    format($q$INSERT INTO rules.param_override (tenant_id, scope_level, company_id, workshop_ref, key, effective_from, value, basis_kind, basis_ref, created_by)
+              VALUES (%L, 'workshop', %L, %L, 'payroll.wage.min_daily', '2026-03-21', '{"amount":"1300000","unit":"IRR"}', 'company_policy', 'سیاست', %L)$q$, t, c, w3, u1),
+    '23514');
+  PERFORM public.cp_expect_error('INV-RUL-12 a pending override is checked against the floor when it is proposed',
+    format($q$INSERT INTO rules.param_override (tenant_id, scope_level, company_id, workshop_ref, key, effective_from, value, basis_kind, basis_ref, status, created_by)
+              VALUES (%L, 'workshop', %L, %L, 'payroll.wage.min_daily', '2026-03-21', '{"amount":"900000","unit":"IRR"}', 'company_policy', 'سیاست', 'pending', %L)$q$, t, c, w3, u1),
+    'HK_RULES_OVERRIDE_BELOW_FLOOR');
+  PERFORM public.cp_expect_error('INV-RUL-12 an override is never created revoked',
+    format($q$INSERT INTO rules.param_override (tenant_id, scope_level, company_id, workshop_ref, key, effective_from, value, basis_kind, basis_ref, status, created_by, revoked_by, revoked_at, revoke_reason)
+              VALUES (%L, 'workshop', %L, %L, 'payroll.wage.min_daily', '2026-03-21', '{"amount":"1300000","unit":"IRR"}', 'company_policy', 'سیاست', 'revoked', %L, %L, now(), 'لغو')$q$, t, c, w3, u1, u2),
+    'HK_RULES_OVERRIDE_IMMUTABLE');
+  INSERT INTO rules.param_override (tenant_id, id, scope_level, company_id, workshop_ref, key, effective_from, value, basis_kind, basis_ref, status, created_by)
+  VALUES (t, 'c5a00000-0000-7000-8000-000000000505', 'workshop', c, w3, 'payroll.wage.min_daily', '2026-03-21', '{"amount":"1300000","unit":"IRR"}',
+          'company_policy', 'پیشنهاد مزد کارگاه ۳', 'pending', u1),
+         (t, 'c5a00000-0000-7000-8000-000000000506', 'workshop', c, w3, 'payroll.wage.min_daily', '2026-03-21', '{"amount":"1400000","unit":"IRR"}',
+          'company_policy', 'پیشنهاد دوم همان بازه', 'pending', u1),
+         -- امروز بالاتر از کف است؛ تا نوبت تأیید برسد بستهٔ ۱۴۰۵.۲ کف را از آن بالاتر برده است (T19)
+         (t, 'c5a00000-0000-7000-8000-000000000507', 'workshop', c, w3, 'payroll.wage.min_daily', '2026-03-21', '{"amount":"1060000","unit":"IRR"}',
+          'company_policy', 'پیشنهادی که دیر تأیید شد', 'pending', u1);
+  PERFORM public.cp_assert(rules.effective_value('payroll.wage.min_daily', '2026-04-01', '', c, w3) ->> 'amount' = '1000000', 'INV-RUL-12 a pending override has no effect');
+  PERFORM public.cp_expect_error('INV-RUL-12 the author cannot approve',
+    format($q$UPDATE rules.param_override SET status = 'active', approved_by = %L WHERE id = 'c5a00000-0000-7000-8000-000000000505'$q$, u1), 'HK_RULES_OVERRIDE_SOD');
+  PERFORM public.cp_expect_error('INV-RUL-12 the author cannot approve a proposal of any key',
+    format($q$INSERT INTO rules.param_override (tenant_id, id, scope_level, company_id, workshop_ref, key, effective_from, value, basis_kind, basis_ref, status, created_by)
+              VALUES (%L, 'c5a00000-0000-7000-8000-000000000508', 'workshop', %L, %L, 'payroll.wage.other_levels', '2026-03-21', '{"v":{"pct":"10"}}', 'company_policy', 'سیاست', 'pending', %L);
+              UPDATE rules.param_override SET status = 'active', approved_by = %L WHERE id = 'c5a00000-0000-7000-8000-000000000508'$q$, t, c, w3, u1, u1),
+    'HK_RULES_OVERRIDE_SOD');
+  PERFORM public.cp_expect_error('INV-RUL-12 the approver cannot change the value',
+    format($q$UPDATE rules.param_override SET status = 'active', approved_by = %L, value = '{"amount":"9999999","unit":"IRR"}' WHERE id = 'c5a00000-0000-7000-8000-000000000505'$q$, u2),
+    'HK_RULES_OVERRIDE_IMMUTABLE');
+  PERFORM public.cp_expect_error('INV-RUL-12 a pending override is not edited',
+    $q$UPDATE rules.param_override SET value = '{"amount":"1350000","unit":"IRR"}' WHERE id = 'c5a00000-0000-7000-8000-000000000505'$q$, 'HK_RULES_OVERRIDE_IMMUTABLE');
+  UPDATE rules.param_override SET status = 'active', approved_by = u2 WHERE id = 'c5a00000-0000-7000-8000-000000000505';
+  PERFORM public.cp_assert(rules.effective_value('payroll.wage.min_daily', '2026-04-01', '', c, w3) ->> 'amount' = '1300000', 'INV-RUL-12 an approved override wins');
+  PERFORM public.cp_expect_error('INV-RUL-12 approval cannot create an overlap',
+    format($q$UPDATE rules.param_override SET status = 'active', approved_by = %L WHERE id = 'c5a00000-0000-7000-8000-000000000506'$q$, u2), '23P01');
+  PERFORM public.cp_expect_error('INV-RUL-12 an active override does not go back to pending',
+    $q$UPDATE rules.param_override SET status = 'pending', approved_by = NULL WHERE id = 'c5a00000-0000-7000-8000-000000000505'$q$, 'HK_RULES_OVERRIDE_IMMUTABLE');
+  UPDATE rules.param_override SET status = 'revoked', revoked_by = u1, revoked_at = now(), revoke_reason = 'از پیشنهاد گذشتیم'
+   WHERE id = 'c5a00000-0000-7000-8000-000000000506';
+  PERFORM public.cp_assert((SELECT approved_by IS NULL FROM rules.param_override WHERE id = 'c5a00000-0000-7000-8000-000000000506'), 'INV-RUL-12 a withdrawn proposal keeps no approver');
+  PERFORM public.cp_expect_error('INV-RUL-12 a revoked proposal cannot be approved',
+    format($q$UPDATE rules.param_override SET status = 'active', approved_by = %L WHERE id = 'c5a00000-0000-7000-8000-000000000506'$q$, u2), 'HK_RULES_OVERRIDE_IMMUTABLE');
+  UPDATE rules.param_override SET status = 'revoked', revoked_by = u2, revoked_at = now(), revoke_reason = 'پایان آزمون پیشنهاد'
+   WHERE id = 'c5a00000-0000-7000-8000-000000000505';
 END $$;
 
 -- ---------- T02: snapshot قواعد (INV-RUL-13) ----------
@@ -2452,6 +2522,26 @@ BEGIN
   PERFORM public.cp_expect_error('INV-RUL-17 only activation events are fanned out',
     $q$SELECT rules.package_fanout((SELECT id FROM rules.package_event WHERE package_id = 'c5000000-0000-7000-8000-00000000f006' AND to_status = 'installing'))$q$,
     'HK_RULES_FANOUT_EVENT');
+  -- INV-CMP-08: شکست آزمون طلایی بستهٔ فعال روی موتور تازه به همهٔ مستأجرهای زنده گفته می‌شود، یک بار برای هر نسخهٔ موتور
+  INSERT INTO rules.golden_run (id, package_id, engine_version, runner, total, passed, failed, outcome, started_at) VALUES
+    ('c5000000-0000-7000-8000-00000000fd01', 'c5000000-0000-7000-8000-00000000f006', '2027.1.0', 'upgrade', 1, 0, 1, 'failed', now()),
+    ('c5000000-0000-7000-8000-00000000fd02', 'c5000000-0000-7000-8000-00000000f006', '2027.1.0', 'manual', 1, 0, 1, 'failed', now()),
+    ('c5000000-0000-7000-8000-00000000fd03', 'c5000000-0000-7000-8000-00000000f006', '2027.1.0', 'manual', 1, 1, 0, 'passed', now()),
+    ('c5000000-0000-7000-8000-00000000fd04', 'c5000000-0000-7000-8000-00000000f001', '2027.1.0', 'manual', 2, 1, 1, 'failed', now());
+  PERFORM public.cp_assert(rules.golden_failure_fanout('c5000000-0000-7000-8000-00000000fd01', 1) = 1
+                           AND rules.golden_failure_fanout('c5000000-0000-7000-8000-00000000fd02') = 1
+                           AND rules.golden_failure_fanout('c5000000-0000-7000-8000-00000000fd02') = 0,
+                           'INV-CMP-08 a failed golden run is told once per live tenant and engine, in batches');
+  PERFORM public.cp_assert((SELECT count(DISTINCT o.tenant_id) = 2 AND count(*) = 2 AND bool_and(d.subscriber = 'rules.golden_notice')
+                                   AND bool_and(o.payload ->> 'code' = 'ir.payroll' AND o.payload ->> 'engine_version' = '2027.1.0')
+                              FROM core.outbox_delivery d JOIN core.outbox_event o ON o.tenant_id = d.tenant_id AND o.id = d.event_id
+                             WHERE o.event_type = 'rules.golden.failed'), 'INV-CMP-08 each tenant copy reaches the owner notice');
+  PERFORM public.cp_expect_error('INV-CMP-08 a passed run is not told',
+    $q$SELECT rules.golden_failure_fanout('c5000000-0000-7000-8000-00000000fd03')$q$, 'HK_RULES_FANOUT_EVENT');
+  PERFORM public.cp_expect_error('INV-CMP-08 an unknown run is not told',
+    $q$SELECT rules.golden_failure_fanout('c5000000-0000-7000-8000-00000000fdff')$q$, 'HK_RULES_FANOUT_EVENT');
+  PERFORM public.cp_assert(rules.golden_failure_fanout('c5000000-0000-7000-8000-00000000fd04') = 0,
+                           'INV-CMP-08 a run of a package that is no longer active is not told');
   PERFORM public.cp_assert(EXISTS (SELECT 1 FROM rules.package_event WHERE package_id = 'c5000000-0000-7000-8000-00000000f001' AND to_status = 'superseded'),
                            'INV-RUL-08 supersession logged');
   PERFORM public.cp_expect_error('INV-RUL-02 superseded only toward withdrawn',
@@ -2459,6 +2549,10 @@ BEGIN
   PERFORM public.cp_expect_error('INV-RUL-02 withdraw needs reason',
     $q$UPDATE rules.package SET status = 'withdrawn', end_reason = 'خطا' WHERE id = 'c5000000-0000-7000-8000-00000000f003'$q$, 'HK_RULES_REASON_REQUIRED');
   UPDATE rules.package SET status = 'withdrawn', end_reason = 'جدول آزمایشی کنار گذاشته شد' WHERE id = 'c5000000-0000-7000-8000-00000000f003';
+  UPDATE rules.package SET status = 'withdrawn', end_reason = 'مقدار این نسخه نادرست بوده است' WHERE id = 'c5000000-0000-7000-8000-00000000f001';
+  PERFORM public.cp_assert((SELECT status = 'withdrawn' AND superseded_by = 'c5000000-0000-7000-8000-00000000f006' AND ended_at IS NOT NULL
+                              FROM rules.package WHERE id = 'c5000000-0000-7000-8000-00000000f001'),
+                           'INV-RUL-02 a superseded package can still be withdrawn and keeps its successor');
   PERFORM public.cp_expect_error('INV-RUL-09 withdrawn package leaves no silent fallback',
     $q$SELECT rules.value_at('assets.depreciation.start_rule', '2026-04-01')$q$, 'HK_RULES_NO_ACTIVE_PACKAGE');
   PERFORM public.cp_expect_error('INV-RUL-07 no golden run for a withdrawn package',
@@ -2470,6 +2564,11 @@ BEGIN
     $q$UPDATE rules.calc_snapshot SET min_confidence = 'low' WHERE id = 'c5a00000-0000-7000-8000-000000005001'$q$, 'HK_IMMUTABLE');
   PERFORM public.cp_expect_error('INV-RUL-12 override never deleted (trigger)',
     $q$DELETE FROM rules.param_override WHERE id = 'c5a00000-0000-7000-8000-000000000501'$q$, 'HK_RULES_OVERRIDE_IMMUTABLE');
+  PERFORM public.cp_expect_error('INV-RUL-12 a value that cannot be compared with the floor is an error, never a skipped check',
+    $q$ALTER TABLE rules.param_override DISABLE TRIGGER trg_override_guard;
+       UPDATE rules.param_override SET value = '{"amount":"800000","unit":"USD"}' WHERE id = 'c5a00000-0000-7000-8000-000000000501';
+       SELECT rules.effective_value('payroll.wage.min_daily', '2026-04-01', '', 'c5a00000-0000-7000-8000-0000000000c1', 'c5a00000-0000-7000-8000-000000001002')$q$,
+    'HK_RULES_UNIT_UNSUPPORTED');
   PERFORM public.cp_expect_error('INV-TAX-06 issue never deleted (trigger)',
     $q$DELETE FROM tax.invoice_issue WHERE id = 'c5a00000-0000-7000-8000-000000007101'$q$, 'HK_TAX_ISSUE_IMMUTABLE');
   PERFORM public.cp_expect_error('INV-TAX-06 lines immutable (trigger)',
@@ -2545,6 +2644,9 @@ BEGIN
   INSERT INTO payroll.decree (tenant_id, id, company_id, employee_id, contract_id, decree_no, effective_from, reason, wage_basis, daily_wage, created_by)
   VALUES (t, 'c5a00000-0000-7000-8000-000000004010', c, 'c5a00000-0000-7000-8000-000000002001', 'c5a00000-0000-7000-8000-000000003001', 'D-10', '2026-06-01', 'annual_adjustment',
           'daily', 1050000, u1);
+  PERFORM public.cp_expect_error('INV-RUL-12 a late approval is checked against the floor of today',
+    format($q$UPDATE rules.param_override SET status = 'active', approved_by = %L WHERE id = 'c5a00000-0000-7000-8000-000000000507'$q$, u2),
+    'HK_RULES_OVERRIDE_BELOW_FLOOR');
   -- سیاست کارگاه ۱ (۱٬۰۵۰٬۰۰۰ ریال) که زمان درج بالاتر از کف بود، پس از کف تازه (۱۱۰٬۰۰۰ تومان) دیگر برنده نیست (RV-CMP-01)
   PERFORM public.cp_assert(rules.effective_value('payroll.wage.min_daily', '2026-06-01', '', c, 'c5a00000-0000-7000-8000-000000001001')
                            = '{"amount":"110000","unit":"IRT"}', 'INV-RUL-12 a stale floor override loses to the newer statutory floor');
@@ -2831,6 +2933,12 @@ BEGIN
        VALUES ('c5a00000-0000-7000-8000-000000000001', 'c5a00000-0000-7000-8000-0000000000c1', '2026-03-21', 'called_in', 'xx')$q$, '42501');
 END $$;
 RESET ROLE;
+DO $$
+BEGIN
+  PERFORM set_config('app.tenant_id', 'c5a00000-0000-7000-8000-000000000001', true);
+  PERFORM public.cp_expect_error('INV-RUL-15 proposals never deleted for the owner too',
+    $q$DELETE FROM rules.recalc_proposal WHERE id = 'c5a00000-0000-7000-8000-000000000701'$q$, 'HK_RULES_PROPOSAL_IMMUTABLE: proposals are dismissed');
+END $$;
 
 -- =====================================================================
 -- بخش ۶: همروندی واقعی با دو نشست (postgres + dblink؛ نشست‌ها با نقش hk_app) — T22

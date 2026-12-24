@@ -28,6 +28,7 @@
     {"id": "presentation-kashida-with-marks", "input": "ب\u0651\ufe77ا", "text": "ب\u064e\u0651ا", "ident": "ب\u064e\u0651ا", "search": "با"},
     {"id": "latin-mark-after-hidden", "input": "Cafe\u200b\u0301", "text": "Caf\u00e9", "ident": "Caf\u00e9", "search": "caf\u00e9"},
     {"id": "latin-case-composes", "input": "J\u030c-2", "text": "J\u030c-2", "ident": "J\u030c-2", "search": "\u01f0-2"},
+    {"id": "outlined-latin", "input": "\ud833\udcd6\u0301\ud833\udcef-\ud833\udcf0\ud833\udcf9", "text": "\u00c1Z-09", "ident": "\u00c1Z-09", "search": "\u00c1z-09"},
     {"id": "only-invisibles", "input": "\u200c\u200f ـ", "text": "", "ident": "", "search": ""},
     {"id": "empty", "input": "", "text": "", "ident": "", "search": ""}
   ]

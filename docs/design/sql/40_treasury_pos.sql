@@ -5657,6 +5657,8 @@ SELECT v.t, v.p FROM (VALUES
   ('auditor','treasury.fund.read'), ('auditor','treasury.document.read'), ('auditor','treasury.cheque.read'),
   ('auditor','treasury.card.read'), ('auditor','treasury.gateway.read'), ('auditor','pos.report.read'), ('auditor','pos.terminal.read')
 ) AS v(t, p)
+-- کسی فقط نقشی را می‌دهد که مجوزهایش را خودش دارد (ADR 0016 §۵)؛ بی این سطر مدیر نمی‌توانست صندوق‌دار یا حسابدار اضافه کند
+UNION ALL SELECT 'admin', code FROM core.permission WHERE module IN ('treasury','pos')
 ON CONFLICT DO NOTHING;
 
 INSERT INTO core.setting_def (key, module, value_type, enum_values, min_value, max_value, allowed_levels, default_value,

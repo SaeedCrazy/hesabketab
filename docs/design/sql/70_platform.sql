@@ -5748,6 +5748,8 @@ CREATE TABLE IF NOT EXISTS platform.rules_value (
   unit_check_ack_by   uuid REFERENCES platform.staff(id),     -- تأیید هشدار ۱۰× / ۰٫۱× (دام ریال و تومان)
   CHECK (effective_to IS NULL OR effective_to > effective_from),
   CHECK (NOT verified_official OR source_doc_sha256 IS NOT NULL),
+  -- همان قید rules.param_value در سلول (INV-RUL-04): مقدار رسمیِ کم‌اطمینان را سلول نصب نمی‌کند، پس این‌جا هم ساخته نمی‌شود
+  CONSTRAINT rules_value_official_is_high CHECK (NOT verified_official OR confidence = 'high'),
   CONSTRAINT rules_value_no_overlap EXCLUDE USING gist (package_id WITH =, key WITH =, qualifier WITH =,
                                                         daterange(effective_from, effective_to, '[)') WITH &&)
 );
@@ -7051,6 +7053,7 @@ INSERT INTO platform.uplink_event_type (event_type, producer, handler, target_ta
   ('rules.package.superseded',       'rules',     'rules_distribution', 'rules_distribution',            'جایگزینی بسته در سلول'),
   ('rules.package.withdrawn',        'rules',     'rules_distribution', 'rules_distribution',            'برداشتن بسته در سلول'),
   ('rules.package.golden_verified',  'rules',     'rules_distribution', 'rules_distribution',            'آزمون طلایی بسته روی موتور سلول'),
+  ('core.sms.sent',                  'core',      'sms_meter',          'usage_event',                   'بخش‌های یک پیامک خط پلتفرم: meter.sms_parts، یا meter.sms_security_parts برای پیام امنیتی (D3-5)'),
   ('assistant.run.metered',          'assistant', 'ai_meter',           'usage_event',                   'سه meter: ai.tokens، ai.cost، ai.runs'),
   ('assistant.consent.changed',      'assistant', 'ai_consent_mirror',  'ai_tenant_consent',             'آینهٔ رضایت دستیار مستأجر (هشدار پیش از تغییر ارائه‌دهنده)'),
   -- ack فرمان tenant.provision (RV-X2-11؛ 02 §۵.۲۱): payload {command_id, tenant_id, owner_user_id, company_id}

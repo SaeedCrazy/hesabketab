@@ -557,6 +557,46 @@ BEGIN
        SELECT tenant_id, id, 'branch', '0a000000-0000-7000-8000-0000000000c1' FROM core.role_assignment LIMIT 1$q$, '23514');
 END $$;
 
+-- سازندهٔ کلید حسابی که درخواست را فرستاده، خودش طرف درخواست است؛ و اثرانگشت سند پس از ثبت عوض نمی‌شود (INV-SOD-01، INV-APR-05)
+BEGIN;
+DO $$
+DECLARE p uuid; r uuid; r2 uuid; k uuid; sha text := repeat('ab', 32);
+        t uuid := '0a000000-0000-7000-8000-000000000001'; co uuid := '0a000000-0000-7000-8000-0000000000c1';
+        maker uuid := '0a000000-0000-7000-8000-00000000a003'; sender uuid := '0a000000-0000-7000-8000-00000000a002';
+BEGIN
+  PERFORM set_config('app.tenant_id', t::text, true);
+  INSERT INTO core.approval_policy (tenant_id, subject_type, name) VALUES (t, 'test.keyed', 'کلید') RETURNING id INTO p;
+  INSERT INTO core.approval_policy_step (tenant_id, policy_id, step_no, approver_kind, user_id) VALUES (t, p, 1, 'user', maker);
+  INSERT INTO core.approval_request (tenant_id, company_id, subject_type, subject_id, subject_fingerprint, requested_by, key_makers, policy_id, policy_version, steps_snapshot, enforce_sod, distinct_approvers)
+  VALUES (t, co, 'test.keyed', gen_random_uuid(), sha, sender, ARRAY[maker], p, 1, '[]', true, true) RETURNING id INTO r;
+  PERFORM public.assert_true((SELECT key_makers = '{}' FROM core.approval_request WHERE id = r), 'T09 the database finds the key makers, not the program');
+  INSERT INTO core.api_key (tenant_id, user_id, name, prefix, secret_hash, expires_at, created_by)
+  VALUES (t, sender, 'خودش', 'hk_live_aaaaaaaaaaaaaaa2', sha256('own'), now() + interval '1 day', sender);
+  INSERT INTO core.api_key (tenant_id, user_id, name, prefix, secret_hash, expires_at, created_by)
+  VALUES (t, sender, 'دیگری', 'hk_live_aaaaaaaaaaaaaaa3', sha256('other'), now() + interval '1 day', maker) RETURNING id INTO k;
+  UPDATE core.api_key SET revoked_at = now(), revoked_by = maker WHERE id = k;
+  INSERT INTO core.approval_request (tenant_id, company_id, subject_type, subject_id, subject_fingerprint, requested_by, policy_id, policy_version, steps_snapshot, enforce_sod, distinct_approvers)
+  VALUES (t, co, 'test.keyed', gen_random_uuid(), sha, sender, p, 1, '[]', true, true) RETURNING id INTO r2;
+  PERFORM public.assert_true((SELECT key_makers = ARRAY[maker] FROM core.approval_request WHERE id = r2), 'T09 whoever made a key of the sender is a party, even after the key is revoked');
+  PERFORM public.expect_error('T09 a key maker does not decide what the key sent',
+    format($q$INSERT INTO core.approval_decision (tenant_id, request_id, step_no, decided_by, decision) VALUES (%L, %L, 1, %L, 'approve')$q$, t, r2, maker),
+    'HK_SOD_VIOLATION: requester/creator cannot decide their own request');
+  PERFORM public.expect_error('T09 the key makers never change', format($q$UPDATE core.approval_request SET key_makers = '{}' WHERE id = %L$q$, r2),
+    'HK_CORE_IMMUTABLE_FIELD: approval request subject/snapshot/expiry is immutable');
+  PERFORM public.expect_error('T09 the fingerprint never changes', format($q$UPDATE core.approval_request SET subject_fingerprint = NULL WHERE id = %L$q$, r2),
+    'HK_CORE_IMMUTABLE_FIELD: approval request subject/snapshot/expiry is immutable');
+  PERFORM public.expect_error('T09 a fingerprint is a SHA-256',
+    format($q$INSERT INTO core.approval_request (tenant_id, company_id, subject_type, subject_id, subject_fingerprint, requested_by, policy_id, policy_version, steps_snapshot, enforce_sod, distinct_approvers)
+              VALUES (%L, %L, 'test.keyed', gen_random_uuid(), 'nothing', %L, %L, 1, '[]', true, true)$q$, t, co, sender, p), '23514');
+  UPDATE core.approval_request SET status = 'cancelled', cancel_reason = 'آزمون' WHERE id = r2;
+  INSERT INTO core.approval_decision (tenant_id, request_id, step_no, decided_by, decision) VALUES (t, r, 1, maker, 'approve');
+  UPDATE core.approval_policy SET enforce_sod = false WHERE id = p;
+  INSERT INTO core.approval_request (tenant_id, company_id, subject_type, subject_id, requested_by, policy_id, policy_version, steps_snapshot, enforce_sod, distinct_approvers)
+  VALUES (t, co, 'test.keyed', gen_random_uuid(), sender, p, 1, '[]', true, true) RETURNING id INTO r2;
+  INSERT INTO core.approval_decision (tenant_id, request_id, step_no, decided_by, decision) VALUES (t, r2, 1, maker, 'approve');
+END $$;
+ROLLBACK;   -- کلید این آزمون نباید تأییدکنندهٔ آزمون‌های بعدی را کنار بگذارد
+
 -- ---------- T10: رضایت پشتیبانی و ورود به‌جای کاربر ----------
 DO $$
 DECLARE g uuid; g2 uuid; s uuid;
@@ -2656,11 +2696,16 @@ CREATE TEMP VIEW t32_actual AS
     FROM core.role_permission rp JOIN core.role r ON r.tenant_id = rp.tenant_id AND r.id = rp.role_id WHERE r.is_system;
 DO $$
 DECLARE t_e uuid := '0e000000-0000-7000-8000-000000000001'; n_e integer; n_all integer; v_custom bigint; v_rows integer; o core.role;
+        v_audit bigint; v_events bigint; v_before jsonb; a core.audit_log; e core.outbox_event;
 BEGIN
   PERFORM public.assert_true((SELECT count(*) FROM core.role WHERE tenant_id = t_e AND template_code = 'accountant' AND is_system) = 1
                              AND (SELECT count(DISTINCT tenant_id) FROM core.role WHERE is_system) >= 2,
                              'T32 fixture: tenant E and at least one more tenant have system roles');
+  SELECT count(*) INTO v_audit FROM core.audit_log;
+  SELECT count(*) INTO v_events FROM core.outbox_event;
   PERFORM public.assert_true(core.sync_system_roles() = 0, 'T32 a second run changes nothing');
+  PERFORM public.assert_true(v_audit = (SELECT count(*) FROM core.audit_log) AND v_events = (SELECT count(*) FROM core.outbox_event),
+                             'T32 a run that changes nothing leaves no audit row and no event');
   -- نسخهٔ تازه: یک مجوز به هر دو قالب افزوده و یک مجوز از member برداشته می‌شود
   INSERT INTO core.permission (code, module, description_key, introduced_in) VALUES ('core.t32.probe', 'core', 'perm.core.t32.probe', '1.1');
   INSERT INTO core.role_template_permission (template_code, permission_code)
@@ -2681,8 +2726,34 @@ BEGIN
    WHERE d.tenant_id = t_e;
   SELECT count(*) INTO v_custom FROM core.role_permission rp JOIN core.role r ON r.id = rp.role_id WHERE NOT r.is_system;
   PERFORM public.assert_true(n_e >= 3, 'T32 fixture: tenant E lacks grants and holds one stale grant');
+  SELECT jsonb_object_agg(r.id, r.row_version) INTO v_before FROM core.role r;
   v_rows := core.sync_system_roles(t_e);
   PERFORM public.assert_true(v_rows = n_e, 'T32 one tenant: the result counts added and removed rows');
+  -- رد کار: یک ردیف ممیزی و یک رویداد برای همان مستأجر، با همان نقش‌ها و همان مجوزها
+  PERFORM public.assert_true((SELECT count(*) FROM core.audit_log) = v_audit + 1 AND (SELECT count(*) FROM core.outbox_event) = v_events + 1,
+                             'T32 one changed tenant leaves exactly one audit row and one event');
+  SELECT * INTO a FROM core.audit_log WHERE tenant_id = t_e AND action = 'core.role.synced' ORDER BY seq DESC LIMIT 1;
+  PERFORM public.assert_true(a.actor_kind = 'system' AND a.resource_type = 'core.tenant' AND a.resource_id = t_e
+                             AND (SELECT sum(jsonb_array_length(r.value -> 'added') + jsonb_array_length(r.value -> 'removed'))
+                                    FROM jsonb_array_elements(a.details::jsonb -> 'roles') r) = n_e,
+                             'T32 the audit row lists every added and removed permission');
+  PERFORM public.assert_true((SELECT bool_and(r.value -> 'added' ? 'core.t32.probe') AND count(*) = 2
+                                FROM jsonb_array_elements(a.details::jsonb -> 'roles') r WHERE r.value ->> 'code' IN ('accountant', 'member'))
+                             AND (SELECT r.value -> 'removed' ? 'core.support.ticket.create'
+                                    FROM jsonb_array_elements(a.details::jsonb -> 'roles') r WHERE r.value ->> 'code' = 'member'),
+                             'T32 the audit row names the roles and permissions');
+  SELECT * INTO e FROM core.outbox_event WHERE tenant_id = t_e AND event_type = 'core.authz.changed' ORDER BY seq DESC LIMIT 1;
+  PERFORM public.assert_true(e.payload ->> 'scope' = 'role' AND e.aggregate_id = t_e
+                             AND (SELECT jsonb_agg(r.value -> 'role_id' ORDER BY r.value -> 'role_id')
+                                    FROM jsonb_array_elements(a.details::jsonb -> 'roles') r)
+                                 = (SELECT jsonb_agg(i.value ORDER BY i.value) FROM jsonb_array_elements(e.payload -> 'ids') i)
+                             AND EXISTS (SELECT 1 FROM core.outbox_delivery d WHERE d.event_id = e.id AND d.subscriber = 'core.authz.cache_invalidate'),
+                             'T32 the event names the changed roles and reaches the permission cache');
+  PERFORM public.assert_true(NOT EXISTS (SELECT 1 FROM core.role r
+                                          WHERE r.row_version - (v_before ->> r.id::text)::integer
+                                                <> CASE WHEN e.payload -> 'ids' ? r.id::text THEN 1 ELSE 0 END),
+                             'T32 the version of the changed roles, and only theirs, goes up');
+  PERFORM public.assert_true(coalesce(current_setting('app.tenant_id', true), '') = '', 'T32 the sync leaves no tenant context behind');
   PERFORM public.assert_true(NOT EXISTS (SELECT 1 FROM ((TABLE t32_expected EXCEPT TABLE t32_actual) UNION ALL
                                                         (TABLE t32_actual EXCEPT TABLE t32_expected)) d WHERE d.tenant_id = t_e),
                              'T32 system roles of the tenant equal the templates');
@@ -2706,7 +2777,23 @@ SET LOCAL session_replication_role = replica;
 UPDATE core.tenant SET status = 'read_only' WHERE id = '0e000000-0000-7000-8000-000000000001';
 DELETE FROM core.role_template_permission WHERE permission_code = 'core.t32.probe' AND template_code = 'member';
 SET LOCAL session_replication_role = origin;
+SELECT count(*) AS t32_audit FROM core.audit_log WHERE action = 'core.role.synced' \gset
 SELECT public.assert_true(core.sync_system_roles('0e000000-0000-7000-8000-000000000001') = 1, 'T32 a read_only tenant is synced too') \gset
+SELECT public.assert_true((SELECT count(*) FROM core.audit_log WHERE action = 'core.role.synced') = :t32_audit + 1
+                          AND (SELECT details::jsonb -> 'roles' -> 0 -> 'removed' FROM core.audit_log
+                                WHERE tenant_id = '0e000000-0000-7000-8000-000000000001' ORDER BY seq DESC LIMIT 1) = '["core.t32.probe"]'
+                          AND (SELECT count(*) FROM core.outbox_delivery d JOIN core.outbox_event e ON e.id = d.event_id
+                                WHERE e.tenant_id = '0e000000-0000-7000-8000-000000000001' AND e.tx_id = pg_current_xact_id()
+                                  AND d.subscriber = 'core.authz.cache_invalidate') = 2,
+                          'T32 a read_only tenant gets the audit row and the event too') \gset
+SELECT set_config('app.tenant_id', '0e000000-0000-7000-8000-000000000001', true) \gset
+SELECT public.assert_true(NOT EXISTS (SELECT 1 FROM core.audit_verify()), 'T32 the audit chain stays whole') \gset
+-- ویرایش عادی یک نقش (بی همگام‌سازی) ردیف همگام‌سازی نمی‌سازد
+SELECT set_config('app.tenant_id', '', true) \gset
+SELECT count(*) AS t32_audit FROM core.audit_log WHERE action = 'core.role.synced' \gset
+UPDATE core.role SET updated_at = now() WHERE tenant_id = '0e000000-0000-7000-8000-000000000001';
+SELECT public.assert_true((SELECT count(*) FROM core.audit_log WHERE action = 'core.role.synced') = :t32_audit,
+                          'T32 an ordinary role update is not a sync') \gset
 ROLLBACK;
 
 \echo 'ALL 10_core TESTS PASSED'

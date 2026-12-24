@@ -207,7 +207,8 @@ CREATE TABLE IF NOT EXISTS rules.package (
   -- تأیید دونفره: دست‌کم یک تأییدکننده و نویسنده جزو تأییدکنندگان نیست
   CHECK (cardinality(approved_by) >= 1 AND NOT (authored_by = ANY (approved_by))),
   CHECK ((status IN ('active','superseded')) = (activated_at IS NOT NULL) OR status = 'withdrawn'),
-  CHECK ((status = 'superseded') = (superseded_at IS NOT NULL AND superseded_by IS NOT NULL)),
+  -- بستهٔ جایگزین‌شده‌ای که بعداً کنار گذاشته می‌شود رد جایگزینی‌اش را نگه می‌دارد
+  CHECK ((status = 'superseded') = (superseded_at IS NOT NULL AND superseded_by IS NOT NULL) OR status = 'withdrawn'),
   CHECK ((status IN ('withdrawn','rejected')) = (ended_at IS NOT NULL AND end_reason IS NOT NULL))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS package_one_active ON rules.package (code) WHERE status = 'active';
@@ -229,7 +230,7 @@ CREATE TABLE IF NOT EXISTS rules.param_value (
   note_fa            text,
   UNIQUE (package_id, key, qualifier, effective_from),
   CHECK (effective_to IS NULL OR effective_to > effective_from),
-  CHECK (NOT verified_official OR confidence IN ('high','medium')),
+  CHECK (NOT verified_official OR confidence = 'high'),   -- INV-RUL-04
   EXCLUDE USING gist (package_id WITH =, key WITH =, qualifier WITH =, daterange(effective_from, effective_to, '[)') WITH &&)
 );
 CREATE INDEX IF NOT EXISTS param_value_lookup ON rules.param_value (key, qualifier, effective_from);
@@ -492,6 +493,35 @@ CREATE TRIGGER trg_golden_run_guard BEFORE INSERT ON rules.golden_run FOR EACH R
 DROP TRIGGER IF EXISTS trg_immutable ON rules.golden_run;
 CREATE TRIGGER trg_immutable BEFORE UPDATE OR DELETE ON rules.golden_run FOR EACH ROW EXECUTE FUNCTION core.forbid_mutation();
 
+-- خبر شکست آزمون طلایی یک بستهٔ فعال به مستأجرها (INV-CMP-08)، دسته‌ای و پس از commit همان اجرا، مثل rules.package_fanout. شناسه از
+-- (مستأجر، بسته، نسخهٔ موتور) ساخته می‌شود: آزمون دوباره روی همان نسخه خبر دوم نمی‌سازد و خبر نیمه‌کاره را تمام می‌کند.
+-- مشترک: rules.golden_notice (اعلان مالکان). خروجی: تعداد رونوشت‌های تازه (۰ = تمام، یا بسته دیگر فعال نیست و خبری ندارد).
+CREATE OR REPLACE FUNCTION rules.golden_failure_fanout(p_golden_run_id uuid, p_limit integer DEFAULT 500) RETURNS integer
+LANGUAGE plpgsql AS $$
+DECLARE g rules.golden_run; k rules.package; v_key text; n integer;
+BEGIN
+  SELECT * INTO g FROM rules.golden_run WHERE id = p_golden_run_id;
+  SELECT * INTO k FROM rules.package WHERE id = g.package_id;
+  IF g.outcome IS DISTINCT FROM 'failed' THEN
+    PERFORM core.raise_hk('HK_RULES_FANOUT_EVENT', 'only a failed golden run is fanned out to tenants');
+  END IF;
+  v_key := format(':golden_failed:%s:%s', k.id, g.engine_version);
+  INSERT INTO core.outbox_event (tenant_id, id, event_type, aggregate_type, aggregate_id, payload)
+  SELECT t.id, md5(t.id::text || v_key)::uuid, 'rules.golden.failed', 'rules.package', k.id,
+         jsonb_build_object('package_id', k.id, 'code', k.code, 'version', k.version, 'golden_run_id', g.id,
+                            'engine_version', g.engine_version, 'total', g.total, 'failed', g.failed)
+    FROM core.tenant t
+   WHERE k.status = 'active' AND t.status IN ('active','read_only','suspended')
+     AND NOT EXISTS (SELECT 1 FROM core.outbox_event o WHERE o.tenant_id = t.id AND o.id = md5(t.id::text || v_key)::uuid)
+   ORDER BY t.id
+   LIMIT greatest(p_limit, 1)
+  ON CONFLICT DO NOTHING;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n;
+END $$;
+REVOKE ALL ON FUNCTION rules.golden_failure_fanout(uuid, integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION rules.golden_failure_fanout(uuid, integer) TO hk_migrator;
+
 CREATE OR REPLACE FUNCTION rules.param_def_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -565,9 +595,10 @@ CREATE TABLE IF NOT EXISTS rules.param_override (
   basis_kind      text NOT NULL CHECK (basis_kind IN ('company_policy','collective_agreement','tax_ruling','court_ruling','advisor_opinion')),
   basis_ref       text NOT NULL CHECK (char_length(basis_ref) BETWEEN 2 AND 200),
   attachment_id   uuid,
-  status          text NOT NULL DEFAULT 'active' CHECK (status IN ('active','revoked')),
+  -- pending: منتظر تأییدکنندهٔ دوم (کلید کف/سقف یا پیمان دسته‌جمعی)؛ تا تأیید نشود هیچ محاسبه‌ای آن را نمی‌بیند
+  status          text NOT NULL DEFAULT 'active' CHECK (status IN ('pending','active','revoked')),
   created_by      uuid NOT NULL,
-  approved_by     uuid NOT NULL,
+  approved_by     uuid,                       -- NULL فقط تا پیش از تأیید (و در پیشنهادی که پیش از تأیید باطل شد)
   created_at      timestamptz NOT NULL DEFAULT now(),
   revoked_by      uuid,
   revoked_at      timestamptz,
@@ -584,6 +615,7 @@ CREATE TABLE IF NOT EXISTS rules.param_override (
          OR (scope_level = 'company'  AND company_id IS NOT NULL AND workshop_ref IS NULL)
          OR (scope_level = 'workshop' AND company_id IS NOT NULL AND workshop_ref IS NOT NULL)),
   CHECK ((status = 'revoked') = (revoked_at IS NOT NULL AND revoked_by IS NOT NULL AND revoke_reason IS NOT NULL)),
+  CONSTRAINT override_approval CHECK (CASE status WHEN 'pending' THEN approved_by IS NULL WHEN 'active' THEN approved_by IS NOT NULL ELSE true END),
   -- پایین‌تر از کف قانونی فقط با پیمان دسته‌جمعی و تأییدکنندهٔ دوم (تریگر)؛ این‌جا: تفکیک وظایف
   CONSTRAINT override_agreement_sod CHECK (basis_kind <> 'collective_agreement' OR approved_by <> created_by),
   EXCLUDE USING gist (tenant_id WITH =, scope_level WITH =, (coalesce(company_id, '00000000-0000-0000-0000-000000000000'::uuid)) WITH =,
@@ -601,11 +633,18 @@ BEGIN
   END IF;
   IF TG_OP = 'UPDATE' THEN
     v_changed := rules.changed_columns(to_jsonb(OLD), to_jsonb(NEW));
-    IF NOT (OLD.status = 'active' AND NEW.status = 'revoked'
-            AND v_changed <@ ARRAY['status','revoked_by','revoked_at','revoke_reason']) THEN
-      PERFORM core.raise_hk('HK_RULES_OVERRIDE_IMMUTABLE', 'an override can only be revoked');
+    IF OLD.status IN ('pending','active') AND NEW.status = 'revoked'
+       AND v_changed <@ ARRAY['status','revoked_by','revoked_at','revoke_reason'] THEN
+      RETURN NEW;
     END IF;
-    RETURN NEW;
+    IF NOT (OLD.status = 'pending' AND NEW.status = 'active' AND v_changed <@ ARRAY['status','approved_by']) THEN
+      PERFORM core.raise_hk('HK_RULES_OVERRIDE_IMMUTABLE', 'an override can only be approved or revoked');
+    END IF;
+    -- پیشنهاد را کس دیگری تأیید می‌کند، حتی اگر کلید کف/سقف نداشته باشد
+    IF NEW.approved_by = NEW.created_by THEN
+      PERFORM core.raise_hk('HK_RULES_OVERRIDE_SOD', 'a pending override is approved by someone other than its author');
+    END IF;
+    -- تأیید شاید روزها پس از ثبت باشد: همهٔ بررسی‌های زیر با بستهٔ فعال همین لحظه دوباره انجام می‌شود
   END IF;
   SELECT * INTO d FROM rules.param_def WHERE key = NEW.key;
   IF d.override_policy = 'none' OR NOT (NEW.scope_level = ANY (d.override_levels)) THEN
@@ -614,8 +653,8 @@ BEGIN
   IF NOT rules.value_valid(d.value_type, d.enum_values, NEW.value) THEN
     PERFORM core.raise_hk('HK_RULES_VALUE_INVALID', format('override value does not match type %s', d.value_type));
   END IF;
-  IF NEW.status <> 'active' THEN
-    PERFORM core.raise_hk('HK_RULES_OVERRIDE_IMMUTABLE', 'overrides are created active');
+  IF NEW.status NOT IN ('pending','active') THEN
+    PERFORM core.raise_hk('HK_RULES_OVERRIDE_IMMUTABLE', 'overrides are created pending or active');
   END IF;
   IF d.override_policy IN ('floor','ceiling') THEN
     -- کلید کف/سقف قانونی: تأییدکنندهٔ دوم همیشه (نه فقط برای پیمان دسته‌جمعی؛ RV-CMP-02)
@@ -4832,7 +4871,8 @@ VALUES ('fixed_asset', 'assets', 'assets.ledger_subledger_fixed_assets', 1, fals
 ON CONFLICT (subledger_kind) DO NOTHING;
 
 INSERT INTO core.permission (code, module, scope_dimensions, risk, allow_service_account, allow_impersonation_write, description_key, introduced_in) VALUES
-  ('rules.package.read',        'rules',   '{}',        'normal',    true,  false, 'perm.rules.package.read', '1.0'),
+  -- بسته و تعریف کلید سراسری است؛ دامنهٔ شرکت برای جایگزین‌ها، مقدار مؤثر و snapshot همان شرکت است
+  ('rules.package.read',        'rules',   '{company}', 'normal',    true,  false, 'perm.rules.package.read', '1.0'),
   ('rules.override.manage',     'rules',   '{company}', 'critical',  false, false, 'perm.rules.override.manage', '1.0'),
   ('rules.proposal.read',       'rules',   '{company}', 'normal',    true,  false, 'perm.rules.proposal.read', '1.0'),
   ('rules.proposal.decide',     'rules',   '{company}', 'sensitive', false, false, 'perm.rules.proposal.decide', '1.0'),
@@ -4915,6 +4955,7 @@ ON CONFLICT (key) DO NOTHING;
 INSERT INTO core.event_subscriber (subscriber, ordered, max_attempts, requires_webhook_endpoint, introduced_in) VALUES
   ('rules.retro_scan',     true,  25, false, '1.0'),
   ('rules.calendar_sync',  false, 25, false, '1.0'),
+  ('rules.golden_notice',  false, 25, false, '1.0'),
   ('tax.threshold_track',  true,  25, false, '1.0'),
   ('tax.party_merge',      true,  25, false, '1.0'),
   ('payroll.party_merge',  true,  25, false, '1.0'),
@@ -4929,6 +4970,7 @@ ON CONFLICT DO NOTHING;
 INSERT INTO core.event_subscription (event_type, subscriber) VALUES
   ('rules.package.activated',   'rules.retro_scan'),
   ('rules.package.activated',   'rules.calendar_sync'),
+  ('rules.golden.failed',       'rules.golden_notice'),
   ('tax.invoice.registered',    'tax.threshold_track'),
   ('parties.party.merged',      'tax.party_merge'),
   ('parties.party.merged',      'payroll.party_merge'),
@@ -4954,8 +4996,18 @@ INSERT INTO core.notification_category (code, module, is_mandatory, default_chan
   ('rules.compliance_due',   'rules',   false, '{in_app,sms}', 'ntf.rules.compliance_due'),
   -- D3-2: پوشش بستهٔ قواعد فعال تا ۳۰ روز دیگر تمام می‌شود و بستهٔ تازه نرسیده (درون‌برنامه و ایمیل؛ مستقل از اعتبار پیامک D3-5)
   ('rules.package_expiring', 'rules',   true,  '{in_app,email}', 'ntf.rules.package_expiring'),
+  -- INV-CMP-08: آزمون طلایی بستهٔ فعال روی نسخهٔ تازهٔ برنامه شکست خورد و تأیید حقوق با آن بسته است
+  ('rules.golden_failed',    'rules',   true,  '{in_app}',     'ntf.rules.golden_failed'),
   ('payroll.run_approval',   'payroll', false, '{in_app}',     'ntf.payroll.run_approval')
 ON CONFLICT (code) DO NOTHING;
+INSERT INTO core.notification_template_def (code, category, channel, locale, subject, body, sms_pattern_code, variables, tenant_overridable) VALUES
+  ('rules.golden_failed', 'rules.golden_failed', 'in_app', 'fa-IR', 'قواعد قانونی نیاز به اصلاح دارد',
+   'برنامه به‌روز شد، ولی آزمون قواعد قانونی {code} نسخهٔ {version} درست نبود. تا رسیدن بستهٔ اصلاح‌شده، تأیید حقوق با این قواعد بسته است.',
+   NULL, '{code,version}', false),
+  ('rules.golden_failed', 'rules.golden_failed', 'in_app', 'en-US', 'Legal rules need a correction',
+   'The software was updated, but the tests of the legal rules {code} version {version} failed. Payroll approval with these rules stays closed until a corrected package arrives.',
+   NULL, '{code,version}', false)
+ON CONFLICT DO NOTHING;
 
 INSERT INTO core.export_table_registry (schema_name, table_name, module, mode, export_order, pii_columns, secret_columns, note) VALUES
   ('rules','param_override',        'rules',   'rows', 800, '{}', '{}', NULL),

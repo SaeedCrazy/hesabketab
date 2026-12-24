@@ -586,8 +586,12 @@ CREATE TABLE IF NOT EXISTS core.approval_request (
   subject_ref         text,
   amount              core.amount,
   currency            char(3) REFERENCES ref.currency(code),
+  -- اثرانگشت محتوای سند هنگام درخواست (SHA-256 هگز): تأیید برای همان محتواست، نه برای هر نسخه‌ای از سند
+  subject_fingerprint text CHECK (subject_fingerprint ~ '^[0-9a-f]{64}$'),
   requested_by        uuid NOT NULL,
   subject_created_by  uuid,
+  -- سازندگان کلیدهای API حساب سرویسی که درخواست یا سند را ساخته است؛ خودشان هم طرف درخواست‌اند (INV-SOD-01)
+  key_makers          uuid[] NOT NULL DEFAULT '{}',
   policy_id           uuid NOT NULL,
   policy_version      integer NOT NULL,
   steps_snapshot      jsonb NOT NULL CHECK (jsonb_typeof(steps_snapshot) = 'array' AND jsonb_array_length(steps_snapshot) BETWEEN 1 AND 10),
@@ -1263,6 +1267,8 @@ SELECT core.enable_tenant_rls('core.webhook_delivery');
 CREATE INDEX IF NOT EXISTS webhook_delivery_claim ON core.webhook_delivery (next_attempt_at) WHERE status = 'pending';
 -- FK و پاک‌سازی رویداد بر پایهٔ (tenant_id, event_id) جست‌وجو می‌کنند (RV-CORE-13)
 CREATE INDEX IF NOT EXISTS webhook_delivery_event_idx ON core.webhook_delivery (tenant_id, event_id);
+-- صفحهٔ تحویل‌ها: تازه‌ترین نخست (GET /core/webhooks/deliveries)
+CREATE INDEX IF NOT EXISTS webhook_delivery_recent_idx ON core.webhook_delivery (tenant_id, created_at DESC, id DESC);
 
 -- کاتالوگ صف‌ها و سقف پیش‌فرض اجرای هم‌زمان هر مستأجر (جدول بخش ۰۱ §۵-۶). افزوده.
 CREATE TABLE IF NOT EXISTS core.job_queue (
@@ -2303,33 +2309,37 @@ $$;
 
 CREATE OR REPLACE FUNCTION core.approval_request_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
-DECLARE s record; v_max smallint; p core.approval_policy; v_steps jsonb;
+DECLARE s record; v_max smallint; p record;
 BEGIN
   IF TG_OP = 'INSERT' THEN
     IF NEW.status <> 'pending' OR NEW.current_step <> 1 THEN
       PERFORM core.raise_hk('HK_APPROVAL_INVALID', 'new approval request must start pending at step 1');
     END IF;
     -- RV-CORE-06: سیاست باید فعال و با نوع موضوع و شرکت همین درخواست بخواند؛ snapshot، نسخه، پرچم‌ها و انقضا
-    -- را **پایگاه داده** از خود سیاست می‌سازد و هر مقدار ارسالی برنامه جایگزین می‌شود.
-    SELECT * INTO p FROM core.approval_policy x WHERE x.tenant_id = NEW.tenant_id AND x.id = NEW.policy_id;
+    -- را **پایگاه داده** از خود سیاست می‌سازد و هر مقدار ارسالی برنامه جایگزین می‌شود. سیاست و گام‌هایش در یک دستور خوانده
+    -- می‌شوند: دو دستور دو عکس از داده می‌گیرند و تغییر هم‌زمان سیاست، نسخهٔ پیشین را با گام‌های تازه ثبت می‌کرد (INV-APR-05).
+    SELECT x.*, (SELECT jsonb_agg(jsonb_build_object('step_no', st.step_no, 'approver_kind', st.approver_kind, 'role_id', st.role_id,
+                                                     'user_id', st.user_id, 'permission_code', st.permission_code,
+                                                     'min_approvals', st.min_approvals) ORDER BY st.step_no)
+                   FROM core.approval_policy_step st WHERE st.tenant_id = x.tenant_id AND st.policy_id = x.id) AS steps
+      INTO p FROM core.approval_policy x WHERE x.tenant_id = NEW.tenant_id AND x.id = NEW.policy_id;
     IF NOT FOUND OR NOT p.is_active OR p.subject_type <> NEW.subject_type
        OR (p.company_id IS NOT NULL AND p.company_id <> NEW.company_id) THEN
       PERFORM core.raise_hk('HK_APPROVAL_POLICY_MISMATCH', 'approval policy is inactive or does not cover this subject/company');
     END IF;
-    SELECT jsonb_agg(jsonb_build_object('step_no', st.step_no, 'approver_kind', st.approver_kind, 'role_id', st.role_id,
-                                        'user_id', st.user_id, 'permission_code', st.permission_code,
-                                        'min_approvals', st.min_approvals) ORDER BY st.step_no)
-      INTO v_steps
-      FROM core.approval_policy_step st WHERE st.tenant_id = NEW.tenant_id AND st.policy_id = p.id;
-    IF v_steps IS NULL
-       OR (SELECT array_agg(x.step_no ORDER BY x.step_no) FROM jsonb_to_recordset(v_steps) AS x(step_no smallint))
-          <> (SELECT array_agg(g::smallint) FROM generate_series(1, jsonb_array_length(v_steps)) g) THEN
+    IF p.steps IS NULL
+       OR (SELECT array_agg(x.step_no ORDER BY x.step_no) FROM jsonb_to_recordset(p.steps) AS x(step_no smallint))
+          <> (SELECT array_agg(g::smallint) FROM generate_series(1, jsonb_array_length(p.steps)) g) THEN
       PERFORM core.raise_hk('HK_APPROVAL_INVALID', 'policy steps must be exactly 1..n');
     END IF;
-    NEW.steps_snapshot     := v_steps;
+    NEW.steps_snapshot     := p.steps;
     NEW.policy_version     := p.version;
     NEW.enforce_sod        := p.enforce_sod;
     NEW.distinct_approvers := p.distinct_approvers;
+    -- کلید باطل‌شده هم شمرده می‌شود: سند شاید پیش از ابطال با همان کلید ساخته شده باشد
+    NEW.key_makers         := ARRAY(SELECT DISTINCT k.created_by FROM core.api_key k
+                                     WHERE k.tenant_id = NEW.tenant_id AND k.user_id IN (NEW.requested_by, NEW.subject_created_by)
+                                       AND k.created_by <> k.user_id ORDER BY k.created_by);
     -- مهلت از زمان پایگاه داده (نه created_at ارسالی برنامه که می‌توانست انقضا را به آینده ببرد)
     NEW.created_at         := now();
     NEW.expires_at         := CASE WHEN p.expires_after IS NOT NULL THEN now() + p.expires_after END;
@@ -2344,7 +2354,8 @@ BEGIN
      IS DISTINCT FROM
      (OLD.subject_type, OLD.subject_id, OLD.requested_by, OLD.policy_id, OLD.policy_version, OLD.steps_snapshot,
       OLD.enforce_sod, OLD.distinct_approvers, OLD.company_id, OLD.created_at)
-     OR NEW.subject_created_by IS DISTINCT FROM OLD.subject_created_by
+     OR NEW.subject_created_by IS DISTINCT FROM OLD.subject_created_by OR NEW.key_makers IS DISTINCT FROM OLD.key_makers
+     OR NEW.subject_fingerprint IS DISTINCT FROM OLD.subject_fingerprint
      OR NEW.amount IS DISTINCT FROM OLD.amount OR NEW.currency IS DISTINCT FROM OLD.currency
      OR NEW.expires_at IS DISTINCT FROM OLD.expires_at THEN
     PERFORM core.raise_hk('HK_CORE_IMMUTABLE_FIELD', 'approval request subject/snapshot/expiry is immutable');
@@ -2432,7 +2443,7 @@ BEGIN
   IF NEW.step_no <> r.current_step THEN
     PERFORM core.raise_hk('HK_APPROVAL_WRONG_STEP', format('expected step %s', r.current_step));
   END IF;
-  IF r.enforce_sod AND (NEW.decided_by = r.requested_by OR NEW.decided_by = r.subject_created_by) THEN
+  IF r.enforce_sod AND (NEW.decided_by = r.requested_by OR NEW.decided_by = r.subject_created_by OR NEW.decided_by = ANY (r.key_makers)) THEN
     PERFORM core.raise_hk('HK_SOD_VIOLATION', 'requester/creator cannot decide their own request');
   END IF;
   IF r.distinct_approvers AND EXISTS (SELECT 1 FROM core.approval_decision d
@@ -4408,32 +4419,81 @@ END $$;
 -- می‌رسد و مجوز برداشته‌شده از آن‌ها حذف می‌شود. provision_tenant همین کار را فقط هنگام ساخت مستأجر می‌کند. تابع ساده است
 -- (نه SECURITY DEFINER) و EXECUTE آن فقط برای hk_migrator است که با BYPASSRLS همهٔ مستأجران را می‌بیند. فراخوان app.tenant_id
 -- را تنظیم نمی‌کند، پس حصار نوشتن در مستأجر فقط‌خواندنی هم مانع ارتقای نقش‌ها نیست. نقش سفارشی مستأجر دست نمی‌خورد.
+-- هر مستأجری که واقعاً عوض شد یک ردیف ممیزی و یک رویداد core.authz.changed می‌گیرد (core.role_sync_effects) و نسخهٔ نقش‌های
+-- عوض‌شده بالا می‌رود؛ کش مجوز همهٔ فرایندها با همین نسخه کلید می‌خورد (ADR 0016).
 -- خروجی: شمار ردیف‌های افزوده و حذف‌شده (اجرای دوباره = ۰).
 CREATE OR REPLACE FUNCTION core.sync_system_roles(p_tenant uuid DEFAULT NULL) RETURNS integer
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
-DECLARE v_removed integer; v_added integer;
+DECLARE c record; v_rows integer; v_total integer := 0;
 BEGIN
-  PERFORM set_config('app.system_role_sync', 'on', true);
-  DELETE FROM core.role_permission rp
-   USING core.role r
-   WHERE r.tenant_id = rp.tenant_id AND r.id = rp.role_id AND r.is_system
-     AND (p_tenant IS NULL OR r.tenant_id = p_tenant)
-     AND NOT EXISTS (SELECT 1 FROM core.role_template_permission tp
-                      WHERE tp.template_code = r.template_code AND tp.permission_code = rp.permission_code);
-  GET DIAGNOSTICS v_removed = ROW_COUNT;
-  INSERT INTO core.role_permission (tenant_id, role_id, permission_code)
-  SELECT r.tenant_id, r.id, tp.permission_code
-    FROM core.role r
-    JOIN core.role_template_permission tp ON tp.template_code = r.template_code
-   WHERE r.is_system AND (p_tenant IS NULL OR r.tenant_id = p_tenant)
-     AND NOT EXISTS (SELECT 1 FROM core.role_permission rp
-                      WHERE rp.tenant_id = r.tenant_id AND rp.role_id = r.id AND rp.permission_code = tp.permission_code)
-   ORDER BY r.tenant_id, r.id, tp.permission_code
-  ON CONFLICT (tenant_id, role_id, permission_code) DO NOTHING;
-  GET DIAGNOSTICS v_added = ROW_COUNT;
+  -- دو ارتقای هم‌زمان پشت سر هم می‌شوند و دومی تفاوت را از نو می‌سنجد؛ وگرنه هر دو همان تفاوت را ممیزی و منتشر می‌کردند
+  PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('core.sync_system_roles', 0));
+  FOR c IN
+    SELECT d.tenant_id, jsonb_agg(jsonb_build_object('role_id', d.role_id, 'code', d.code, 'added', d.added, 'removed', d.removed)
+                                  ORDER BY d.code) AS roles
+      FROM (SELECT x.tenant_id, x.role_id, x.code,
+                   coalesce(jsonb_agg(x.permission_code ORDER BY x.permission_code) FILTER (WHERE x.wanted), '[]') AS added,
+                   coalesce(jsonb_agg(x.permission_code ORDER BY x.permission_code) FILTER (WHERE NOT x.wanted), '[]') AS removed
+              FROM (SELECT r.tenant_id, r.id AS role_id, r.code, tp.permission_code, true AS wanted
+                      FROM core.role r
+                      JOIN core.role_template_permission tp ON tp.template_code = r.template_code
+                     WHERE r.is_system AND (p_tenant IS NULL OR r.tenant_id = p_tenant)
+                       AND NOT EXISTS (SELECT 1 FROM core.role_permission rp
+                                        WHERE rp.tenant_id = r.tenant_id AND rp.role_id = r.id AND rp.permission_code = tp.permission_code)
+                    UNION ALL
+                    SELECT r.tenant_id, r.id, r.code, rp.permission_code, false
+                      FROM core.role r
+                      JOIN core.role_permission rp ON rp.tenant_id = r.tenant_id AND rp.role_id = r.id
+                     WHERE r.is_system AND (p_tenant IS NULL OR r.tenant_id = p_tenant)
+                       AND NOT EXISTS (SELECT 1 FROM core.role_template_permission tp
+                                        WHERE tp.template_code = r.template_code AND tp.permission_code = rp.permission_code)) x
+             GROUP BY x.tenant_id, x.role_id, x.code) d
+     GROUP BY d.tenant_id
+     ORDER BY d.tenant_id
+  LOOP
+    PERFORM set_config('app.system_role_sync', 'on', true);
+    DELETE FROM core.role_permission rp
+     USING jsonb_array_elements(c.roles) r
+     WHERE rp.tenant_id = c.tenant_id AND rp.role_id = (r.value ->> 'role_id')::uuid AND r.value -> 'removed' ? rp.permission_code;
+    GET DIAGNOSTICS v_rows = ROW_COUNT;
+    v_total := v_total + v_rows;
+    INSERT INTO core.role_permission (tenant_id, role_id, permission_code)
+    SELECT c.tenant_id, (r.value ->> 'role_id')::uuid, p.value
+      FROM jsonb_array_elements(c.roles) r CROSS JOIN LATERAL jsonb_array_elements_text(r.value -> 'added') p
+    ON CONFLICT (tenant_id, role_id, permission_code) DO NOTHING;
+    GET DIAGNOSTICS v_rows = ROW_COUNT;
+    v_total := v_total + v_rows;
+    -- از این‌جا ویرایش نقش سیستمی دوباره بسته است (مقدار «on» نیست) و trg_sync_effects همین فهرست را ثبت می‌کند
+    PERFORM set_config('app.system_role_sync', c.roles::text, true);
+    UPDATE core.role SET updated_at = now()
+     WHERE tenant_id = c.tenant_id AND id IN (SELECT (r.value ->> 'role_id')::uuid FROM jsonb_array_elements(c.roles) r);
+  END LOOP;
   PERFORM set_config('app.system_role_sync', '', true);
-  RETURN v_removed + v_added;
+  RETURN v_total;
 END $$;
+
+-- اثر همگام‌سازی در هر مستأجر: یک ردیف ممیزی (کدام نقش، کدام مجوزها) و یک رویداد، در همان تراکنش. تریگر است، نه دستور خود
+-- تابع بالا، چون دستورهای تریگری از حصار نوشتن می‌گذرند (pg_trigger_depth() > 1) و مستأجر فقط‌خواندنی هم باید رد کار و
+-- بی‌اعتبار شدن کش را داشته باشد. مستأجر از خود ردیف‌های به‌روزشده خوانده می‌شود، نه از GUC. زنجیرهٔ ممیزی زمینهٔ همان
+-- مستأجر را می‌خواهد (HK_AUDIT_TENANT_CONTEXT)؛ پس از نوشتن به مقدار پیشین برمی‌گردد.
+CREATE OR REPLACE FUNCTION core.role_sync_effects() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE t record; v_before text := coalesce(current_setting('app.tenant_id', true), '');
+BEGIN
+  FOR t IN SELECT c.tenant_id, jsonb_agg(c.id ORDER BY c.id) AS role_ids FROM changed_role c GROUP BY c.tenant_id LOOP
+    PERFORM set_config('app.tenant_id', t.tenant_id::text, true);
+    INSERT INTO core.audit_log (tenant_id, actor_kind, action, resource_type, resource_id, details)
+    VALUES (t.tenant_id, 'system', 'core.role.synced', 'core.tenant', t.tenant_id,
+            jsonb_build_object('roles', current_setting('app.system_role_sync')::jsonb)::text);
+    INSERT INTO core.outbox_event (tenant_id, event_type, aggregate_type, aggregate_id, payload)
+    VALUES (t.tenant_id, 'core.authz.changed', 'core.tenant', t.tenant_id, jsonb_build_object('scope', 'role', 'ids', t.role_ids));
+  END LOOP;
+  PERFORM set_config('app.tenant_id', v_before, true);
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS trg_sync_effects ON core.role;
+CREATE TRIGGER trg_sync_effects AFTER UPDATE ON core.role REFERENCING NEW TABLE AS changed_role
+  FOR EACH STATEMENT WHEN (left(current_setting('app.system_role_sync', true), 1) = '[') EXECUTE FUNCTION core.role_sync_effects();
 
 -- ---------- قالب چاپ و سربرگ (RV-X3-05؛ پژوهش ۰۶ V1-17، ۰۳ §۲-۱۸) ----------
 -- مدل چاپ نوع‌دار را هر ماژول منتشر می‌کند (فاکتور فروش: sales، رسید: pos، برچسب: catalog، کارت گارانتی: inventory،
@@ -5310,7 +5370,7 @@ UNION ALL SELECT 'support_readonly', code FROM core.permission WHERE code IN
    'core.custom_field.read','core.attachment.read','core.approval.request.read','core.job.read')
 UNION ALL SELECT t.code, p.code FROM core.role_template t CROSS JOIN core.permission p
  WHERE t.code IN ('member','accountant','cashier','sales_clerk','purchaser','warehouse_keeper','payroll_officer')
-   AND p.code IN ('core.setting.self','core.notification.self','core.attachment.read','core.custom_field.read',
+   AND p.code IN ('core.setting.read','core.setting.self','core.notification.self','core.attachment.read','core.custom_field.read',
                   'core.print.template.read','core.support.ticket.create')
 ON CONFLICT DO NOTHING;
 
@@ -5363,9 +5423,22 @@ INSERT INTO core.notification_template_def (code, category, channel, locale, sub
   ('core.new_login',           'core.security', 'in_app', 'fa-IR', 'ورود جدید', 'ورود جدید از {client} در {time}', NULL, '{client,time}', false),
   ('core.impersonation_start', 'core.support',  'in_app', 'fa-IR', 'دسترسی پشتیبانی', 'پشتیبان {staff} به دلیل «{reason}» تا {until} وارد حساب شد.', NULL, '{staff,reason,until}', false),
   ('core.approval_needed',     'core.approval', 'in_app', 'fa-IR', 'درخواست تأیید', '{subject} منتظر تأیید شماست.', NULL, '{subject}', true),
+  ('core.approval_rejected',   'core.approval', 'in_app', 'fa-IR', 'درخواست تأیید رد شد', 'درخواست تأیید {subject} رد شد. دلیلش در خود درخواست است.', NULL, '{subject}', true),
   ('core.job_dead',            'core.system',   'in_app', 'fa-IR', 'خطای پردازش', 'کار {kind} پس از {attempts} تلاش متوقف شد.', NULL, '{kind,attempts}', true),
   ('core.sms_credit_low',      'core.billing',  'in_app', 'fa-IR', 'اعتبار پیامک رو به پایان', '{percent} درصد اعتبار پیامک مصرف شده است ({remaining} بخش مانده). پس از تمام شدن اعتبار، پیامک‌های عادی تا شارژ دوباره ارسال نمی‌شوند؛ پیامک‌های امنیتی همیشه ارسال می‌شوند.', NULL, '{percent,remaining}', false),
-  ('core.sms_credit_exhausted', 'core.billing', 'in_app', 'fa-IR', 'اعتبار پیامک تمام شد', 'اعتبار پیامک تمام شده و {held} پیامک عادی تا شارژ دوباره در صف مانده است. پیامک‌های امنیتی همچنان ارسال می‌شوند.', NULL, '{held}', false)
+  ('core.sms_credit_exhausted', 'core.billing', 'in_app', 'fa-IR', 'اعتبار پیامک تمام شد', 'اعتبار پیامک تمام شده و {held} پیامک عادی تا شارژ دوباره در صف مانده است. پیامک‌های امنیتی همچنان ارسال می‌شوند.', NULL, '{held}', false),
+  ('core.attachment_infected', 'core.security', 'in_app', 'fa-IR', 'فایل آلوده', 'فایل «{file}» آلوده بود و بسته شد. هیچ‌کس نمی‌تواند آن را باز یا دریافت کند. اگر به آن نیاز دارید، نسخهٔ سالم را بارگذاری کنید.', NULL, '{file}', false),
+  ('core.webhook_disabled',    'core.system',   'in_app', 'fa-IR', 'ارسال خبر به برنامهٔ دیگر خاموش شد', 'نشانی {host} پشت سر هم {failures} بار پاسخ درست نداد و ارسال خبر به آن خاموش شد. پس از درست شدن آن برنامه، نشانی را دوباره روشن کنید.', NULL, '{host,failures}', true),
+  -- کاربری که زبانش انگلیسی است همان خبرها را به انگلیسی می‌بیند
+  ('core.new_login',           'core.security', 'in_app', 'en-US', 'New sign-in', 'New sign-in from {client} at {time}', NULL, '{client,time}', false),
+  ('core.impersonation_start', 'core.support',  'in_app', 'en-US', 'Support access', 'Support staff {staff} entered this account until {until}. Reason: {reason}', NULL, '{staff,reason,until}', false),
+  ('core.approval_needed',     'core.approval', 'in_app', 'en-US', 'Approval needed', '{subject} is waiting for your approval.', NULL, '{subject}', true),
+  ('core.approval_rejected',   'core.approval', 'in_app', 'en-US', 'Approval rejected', 'The approval request for {subject} was rejected. The reason is in the request.', NULL, '{subject}', true),
+  ('core.job_dead',            'core.system',   'in_app', 'en-US', 'Processing failed', 'The task {kind} stopped after {attempts} attempts.', NULL, '{kind,attempts}', true),
+  ('core.sms_credit_low',      'core.billing',  'in_app', 'en-US', 'Text message credit is running low', '{percent} percent of the text message credit is used ({remaining} parts left). When the credit ends, normal messages wait for the next top-up. Security messages are always sent.', NULL, '{percent,remaining}', false),
+  ('core.sms_credit_exhausted', 'core.billing', 'in_app', 'en-US', 'Text message credit has ended', 'The text message credit has ended and {held} normal messages wait for the next top-up. Security messages are still sent.', NULL, '{held}', false),
+  ('core.attachment_infected', 'core.security', 'in_app', 'en-US', 'Infected file', 'The file “{file}” was infected and is closed. Nobody can open or download it. If you need it, upload a clean copy.', NULL, '{file}', false),
+  ('core.webhook_disabled',    'core.system',   'in_app', 'en-US', 'A webhook was switched off', 'The address {host} failed {failures} times in a row and was switched off. Switch it on again when the other program works.', NULL, '{host,failures}', true)
 ON CONFLICT DO NOTHING;
 -- کد OTP فقط هنگام ارسال از otp_challenge_id (با کلید OTP بیرون از پایگاه داده) بازسازی می‌شود و ذخیره نمی‌شود (RV-CORE-03)
 UPDATE core.notification_template_def SET runtime_variables = '{code}' WHERE code = 'core.otp' AND runtime_variables <> '{code}';
@@ -5375,7 +5448,8 @@ INSERT INTO core.event_subscriber (subscriber, ordered, max_attempts, requires_w
   ('uplink',                                 false, 25, false, '1.0'),   -- دسته‌های رویداد برای صفحهٔ کنترل
   ('platform_link.audit_anchor',             false, 25, false, '1.0'),
   ('core.notification.impersonation_notice', false, 10, false, '1.0'),
-  ('core.authz.cache_invalidate',            false, 10, false, '1.0')
+  ('core.authz.cache_invalidate',            false, 10, false, '1.0'),
+  ('core.approval.notify',                   false, 10, false, '1.0')    -- خبر به تأییدکنندگان هر گام و خبر رد به درخواست‌دهنده
 ON CONFLICT DO NOTHING;
 INSERT INTO core.event_subscription (event_type, subscriber) VALUES
   ('*',                             'core.webhooks'),
@@ -5383,10 +5457,14 @@ INSERT INTO core.event_subscription (event_type, subscriber) VALUES
   ('core.audit.checkpoint_created', 'uplink'),
   ('core.impersonation.started',    'core.notification.impersonation_notice'),
   ('core.authz.changed',            'core.authz.cache_invalidate'),
+  ('core.approval.requested',       'core.approval.notify'),
+  ('core.approval.rejected',        'core.approval.notify'),
   -- آینهٔ رضایت پشتیبانی، ack ورود به‌جای کاربر و تیکت درون‌برنامه در صفحهٔ کنترل (RV-X1-05؛ 09:CR-PLT-05)
   ('core.support_access.*',         'uplink'),
   ('core.impersonation.*',          'uplink'),
   ('core.support_ticket.opened',    'uplink'),
+  -- شمار بخش‌های هر پیامک خط پلتفرم برای صورتحساب و هزینه (D3-5؛ ۰۹ §۵-۶)
+  ('core.sms.sent',                 'uplink'),
   -- ack فرمان tenant.provision (§۵.۲۱؛ payload {command_id, tenant_id, owner_user_id, company_id}): بی این اشتراک fan-out پایگاه داده
   -- (R-OUTBOX) تحویلی برای uplink نمی‌سازد و صفحهٔ کنترل گذار provisioning → trial/active را هرگز نمی‌بیند (09:CR-PLT-20)
   ('core.tenant.provisioned',       'uplink')
@@ -5616,7 +5694,8 @@ GRANT SELECT (tenant_id, id, membership_id, failed_count, locked_until, created_
 GRANT SELECT (tenant_id, id, device_id, issued_at, expires_at, revoked_at) ON core.device_token TO hk_readonly;
 GRANT SELECT (tenant_id, id, user_id, name, prefix, permissions, allowed_cidrs, expires_at, created_by, created_at,
               last_used_at, revoked_at, revoked_by, updated_at, row_version) ON core.api_key TO hk_readonly;
-GRANT SELECT (tenant_id, id, url, description, event_types, api_version, status, disabled_reason, failure_streak,
+-- نشانی webhook هم راز است: خیلی از برنامه‌ها کلیدشان را در خود نشانی می‌گذارند. پشتیبانی توضیح و وضعیت آن را می‌بیند
+GRANT SELECT (tenant_id, id, description, event_types, api_version, status, disabled_reason, failure_streak,
               first_failure_at, allow_private_network, created_by, created_at, updated_at, row_version)
   ON core.webhook_endpoint TO hk_readonly;
 GRANT SELECT (tenant_id, id, membership_id, channel, role_ids, created_by, created_at, expires_at, accepted_at, revoked_at)

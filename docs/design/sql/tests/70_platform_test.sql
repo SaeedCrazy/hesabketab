@@ -2794,8 +2794,11 @@ BEGIN
   PERFORM plt_t.fails('T21 official verification needs the document hash',
     format($q$INSERT INTO platform.rules_value (package_id, key, effective_from, value, source_ref, confidence, verified_official) VALUES (%L, 'tax.vat.rounding', '2026-03-21', '"trunc"', 'دستورالعمل', 'high', true)$q$, plt_t.u('RP1')),
     '%rules_value_check%');
+  PERFORM plt_t.fails('T21 an official value is always high confidence',
+    format($q$INSERT INTO platform.rules_value (package_id, key, effective_from, value, source_ref, source_doc_sha256, confidence, verified_official) VALUES (%L, 'tax.vat.rounding', '2026-03-21', '"trunc"', 'دستورالعمل', plt_t.h('doc'), 'medium', true)$q$, plt_t.u('RP1')),
+    '%rules_value_official_is_high%');
   INSERT INTO platform.rules_value (package_id, key, effective_from, value, approved_on, source_ref, source_doc_sha256, confidence, verified_official) VALUES
-    (plt_t.u('RP1'), 'tax.vat.standard_rate', '2026-03-21', '"10"', '2026-03-01', 'قانون بودجهٔ ۱۴۰۵', plt_t.h('budget'), 'medium', true),
+    (plt_t.u('RP1'), 'tax.vat.standard_rate', '2026-03-21', '"10"', '2026-03-01', 'قانون بودجهٔ ۱۴۰۵', plt_t.h('budget'), 'high', true),
     (plt_t.u('RP1'), 'tax.threshold.article6', '2026-03-21', '{"amount": "10000000000", "unit": "IRR"}', NULL, 'ماده ۶', NULL, 'low', false),
     (plt_t.u('RP1'), 'tax.vat.rounding', '2026-03-21', '"trunc"', NULL, 'دستورالعمل V7.8', NULL, 'high', false);
   PERFORM plt_t.fails('T21 value ranges do not overlap',

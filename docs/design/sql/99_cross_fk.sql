@@ -123,6 +123,10 @@ SELECT fk, pg_temp.hk_add_fk(fk, src::regclass, cols, dst::regclass, refcols, da
   -- 02-core-platform.md:1533-1535
   ('fk_role_assignment_scope__ledger_dimension_value', 'core.role_assignment_scope', '{tenant_id,cost_center_id}',
    'ledger.dimension_value', '{tenant_id,id}',
+   'L0 core -> L3 ledger; record-scope integrity'),
+  -- پروژه هم مقدار بُعد دفتر کل است؛ همان قاعدهٔ مرکز هزینه
+  ('fk_role_assignment_scope__ledger_dimension_value_project', 'core.role_assignment_scope', '{tenant_id,project_id}',
+   'ledger.dimension_value', '{tenant_id,id}',
    'L0 core -> L3 ledger; record-scope integrity')
 ) AS v(fk, src, cols, dst, refcols, dag);
 
