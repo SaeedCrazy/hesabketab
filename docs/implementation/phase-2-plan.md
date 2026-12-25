@@ -324,8 +324,8 @@ async def load_dataset(conn: AsyncConnection, file: DatasetFile) -> LoadReport: 
 
 Error codes in `kernel/errors.yaml`: `core.import.{file_unreadable,file_too_large,no_rows,column_missing,column_invalid,formula_cell,amount_unit_required}`. They **replace** the same reasons under `ledger.import.*` (nothing was released yet), so the web needs one set of texts. `ledger.import.unit_not_available` stays in the ledger.
 
-**Endpoints** (`permission=None`, `tx=READ`, `ETag` = version of the dataset): `GET /ref/datasets`, `/ref/countries`, `/ref/provinces`, `/ref/cities?province=`, `/ref/banks`, `/ref/bank-of?sheba=|card=`, `/ref/moadian-units`, `/ref/sstids?q=`.
-The contract test for `ScopedQuery` gets one general rule, not a list of routes: a module whose tables have no `tenant_id` needs no scope. `/ref/bank-of` takes the number in the query string, which the access log never writes **[verified]**; a test proves it for an error report too.
+**Endpoints** (`permission=None`, `tx=READ`, `ETag` = version of the dataset): `GET /ref/datasets`, `/ref/countries`, `/ref/provinces`, `/ref/cities?province=`, `/ref/banks`, `/ref/bank-of?sheba_code=|bin=`, `/ref/moadian-units`, `/ref/sstids?q=`.
+The contract test for `ScopedQuery` gets one general rule, not a list of routes: a module whose tables have no `tenant_id` needs no scope. `/ref/bank-of` takes only the part that names the bank: the 3 digits of the bank in the sheba, or the first 6 digits of the card. A longer value is refused (422), so a full account or card number never stands in an address that a proxy or a browser may log. The page cuts the number itself.
 
 **The signed source of the reference data**
 - Files `backend/src/hesabketab/ref/data/<dataset>/<version>.json` in the format `hkref/1`. The image is signed as a whole, so the files are covered by the release signature. `hk migrate` loads them as `hk_migrator` after the schema step, in one transaction per dataset; `hk ref load --file` does the same by hand.
@@ -441,7 +441,7 @@ class PartyQuery:
 
 | Method and path | Permission | Idempotency | Lock |
 |---|---|---|---|
-| GET `/parties` (`q, role, group_id, company_id, status, has_hold, city_code, city_name, cf__<key>`; sort `name` default, `code`, `-id`), `/parties/pick`, `/parties/lookup` | `parties.party.read` | — | — |
+| GET `/parties` (`q, role, group_id, company_id, status, has_hold, city_code, city_name, cf__<key>`; sort `name` default, `code`, `-id`), `/parties/pick`; POST `/parties/lookup` (READ; body with one of national id, economic code, mobile, sheba, old code) | `parties.party.read` | — | — |
 | POST `/parties` | `parties.party.create`; plus `parties.party.override_id` and `parties.bank_account.manage` when the body needs them | recommended | — |
 | POST `/parties/validate` | `parties.party.read` | — | — |
 | GET, PATCH `/parties/{id}`; POST `/parties/{id}/status` | `.read`, `.update` | — | `If-Match` |
@@ -1185,6 +1185,7 @@ The SQL suite of `25_masterdata_test.sql` (labels T01 to T25) covers every row i
 | 35 | Merged rows, snapshots of a merge and tax inquiries can never be changed **[verified]**, but a person can ask to be erased | guards that open only the personal columns and only with an approved request | S14, S15, S17 |
 | 36 | A Moadian unit code outside the list cannot be saved: foreign keys from four tables **[verified]** | refused, the field stays empty until the official list is loaded | S14, S16 |
 | 37 | Every barcode of 13 digits takes a lock of its first two digits **[verified]** | only for the prefixes of scales | S14 |
+| 38 | Doc 04 §6 looks a party up with GET and puts the national id or sheba into the address, where proxies and browsers log it | POST with a body and a read transaction; the bank of a number is asked with its first digits only (S14) | S14, S15 |
 
 ### 4.2 Process gate
 
