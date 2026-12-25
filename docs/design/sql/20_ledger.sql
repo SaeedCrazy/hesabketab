@@ -86,6 +86,9 @@ LANGUAGE sql STABLE AS $$ SELECT base_currency::text FROM core.company WHERE id 
 -- از این شناسه‌ها کدام شعبهٔ این شرکت‌اند (شرط branch قاعدهٔ نگاشت)
 CREATE OR REPLACE FUNCTION ledger.branches_of_company(p_company_id uuid, p_branch_ids uuid[]) RETURNS SETOF uuid
 LANGUAGE sql STABLE AS $$ SELECT id FROM core.branch WHERE company_id = p_company_id AND id = ANY (p_branch_ids) $$;
+-- شعبه‌های این شرکت با کدشان؛ فایل ورودی شعبه را با کد نام می‌برد، نه با شناسه
+CREATE OR REPLACE FUNCTION ledger.branches_by_code(p_company_id uuid, p_codes text[]) RETURNS TABLE (code text, id uuid)
+LANGUAGE sql STABLE AS $$ SELECT b.code, b.id FROM core.branch b WHERE b.company_id = p_company_id AND b.code = ANY (p_codes) $$;
 
 -- =====================================================================
 -- ۱. کاتالوگ‌های سراسری (بدون tenant_id؛ hk_app فقط SELECT؛ با migration/انتشار پر می‌شوند)
@@ -637,6 +640,8 @@ CREATE TABLE IF NOT EXISTS ledger.journal_draft (
   created_via           text NOT NULL DEFAULT 'user'
                         CHECK (created_via IN ('user','api','recurring','copy','import','assistant')),
   created_by            uuid,
+  -- هر کس که پس از ساخت محتوا را عوض کرده است؛ هیچ‌کدام از نویسندگان تأییدکنندهٔ همان سند نمی‌شود (INV-LED-09، ۰۲ §۵-۵)
+  edited_by             uuid[] NOT NULL DEFAULT '{}',
   created_at            timestamptz NOT NULL DEFAULT now(),
   updated_at            timestamptz NOT NULL DEFAULT now(),
   row_version           integer NOT NULL DEFAULT 1,
@@ -650,6 +655,8 @@ CREATE TABLE IF NOT EXISTS ledger.journal_draft (
 SELECT core.enable_tenant_rls('ledger.journal_draft');
 CREATE UNIQUE INDEX IF NOT EXISTS journal_draft_recurring_uq ON ledger.journal_draft (tenant_id, recurring_journal_id, recurring_occurrence)
   WHERE recurring_journal_id IS NOT NULL;
+-- فهرست سندها و پیش‌نویس‌ها یکی است و به ترتیب تاریخ صفحه می‌شود
+CREATE INDEX IF NOT EXISTS journal_draft_date_idx ON ledger.journal_draft (tenant_id, company_id, journal_date);
 
 CREATE TABLE IF NOT EXISTS ledger.journal_draft_line (
   tenant_id      uuid NOT NULL REFERENCES core.tenant(id),
@@ -1726,6 +1733,11 @@ BEGIN
     IF NOT FOUND OR o.status NOT IN ('temporary','permanent') OR o.entry_class <> 'regular' THEN
       PERFORM ledger.raise_error('HK_LEDGER_REVERSAL_TARGET', 'only a temporary or permanent regular journal can be reversed');
     END IF;
+    -- برگشتِ برگشت سند اصلی را زنده می‌کرد ولی «یک برگشت فعال» آن هنوز پر می‌ماند و برگشت بعدی‌اش بی‌اثر می‌شد؛ سند برگشت
+    -- فقط باطل می‌شود و سند اصلی از نو قابل برگشت است
+    IF o.reversal_of_journal_id IS NOT NULL THEN
+      PERFORM ledger.raise_error('HK_LEDGER_REVERSAL_CHAIN', 'a reversal is voided, not reversed');
+    END IF;
     IF NEW.journal_date < o.journal_date OR o.source_module <> NEW.source_module THEN
       PERFORM ledger.raise_error('HK_LEDGER_REVERSAL_DATE', 'a reversal is dated on/after its original and keeps its source module');
     END IF;
@@ -1981,8 +1993,10 @@ DROP TRIGGER IF EXISTS trg_verify ON ledger.journal;
 CREATE CONSTRAINT TRIGGER trg_verify AFTER INSERT ON ledger.journal
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION ledger.journal_verify();
 
+-- plan_cache_mode: پرسش‌های این تریگر همه جست‌وجو با کلید یکتاست، ولی PostgreSQL برای هر سطر برنامهٔ تازه می‌ساخت (برآورد برنامهٔ
+-- مشترک کمی گران‌تر بود). با برنامهٔ مشترک، ده هزار سطر به‌جای ۲٫۴ ثانیه ۰٫۴ ثانیه می‌گیرد؛ خود قاعده‌ها دست نخورده‌اند.
 CREATE OR REPLACE FUNCTION ledger.journal_line_guard() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SET plan_cache_mode = force_generic_plan AS $$
 DECLARE
   h ledger.journal; t ledger.journal_type; a ledger.account;
   v_minor_base smallint; v_minor_txn smallint; v_dims uuid[]; v_val record; v_req text; k integer; r record;
@@ -2267,14 +2281,50 @@ DROP FUNCTION IF EXISTS ledger.forbid_actor_via();
 -- =====================================================================
 -- ۱۵. عملیات (توابع با نقش فراخوان؛ RLS برقرار است)
 -- =====================================================================
--- ابطال سند موقت: سند آینه با همان تاریخ؛ هر دو «باطل» و بیرون از شماره‌گذاری دائم
+-- plan_cache_mode در سه تابع زیر: سنجش کلید خارجی هر سطر هم یک پرسش است و PostgreSQL برای هر سطر برنامهٔ تازه‌ای می‌ساخت. با
+-- برنامهٔ مشترک، سند ده‌هزارسطری یک‌چهارم زودتر ثبت می‌شود. تنظیم با پایان تابع برمی‌گردد و به بقیهٔ تراکنش نمی‌رسد.
+
+-- درج یک سند تازه: سرسند و همهٔ سطرها از دو سند JSON (مبلغ و نرخ متن‌اند، نه عدد JSON) که سرویس ثبت پیش از گرفتن شمارهٔ عطف
+-- ساخته است. قاعده‌ای این‌جا نیست: همهٔ سنجش‌ها در تریگرهای journal و journal_line است و درج مستقیم هم از همان‌ها می‌گذرد.
+CREATE OR REPLACE FUNCTION ledger.insert_voucher(p_header text, p_lines text, p_request_hash bytea, p_reference_no bigint,
+                                                 p_reference_text text, p_number_issued_id uuid)
+RETURNS void LANGUAGE plpgsql SET plan_cache_mode = force_generic_plan AS $$
+DECLARE h ledger.journal;
+BEGIN
+  INSERT INTO ledger.journal (tenant_id, id, company_id, fiscal_year_id, period_id, branch_id, journal_date, journal_type,
+                              entry_class, class_rank, status, reference_no, reference_text, number_issued_id, description,
+                              source_module, source_doc_type, source_doc_id, source_doc_no, source_event, request_hash,
+                              base_currency, line_count, total_debit_base, total_credit_base, memo_debit_base, memo_credit_base,
+                              input_amount_unit, soft_close_override, adjusts_journal_id, recurring_journal_id,
+                              approval_request_id, legacy_ref, legacy_permanent_no, posted_by)
+  SELECT g.tenant_id, g.id, g.company_id, g.fiscal_year_id, g.period_id, g.branch_id, g.journal_date, g.journal_type,
+         g.entry_class, g.class_rank, g.status, p_reference_no, p_reference_text, p_number_issued_id, g.description,
+         g.source_module, g.source_doc_type, g.source_doc_id, g.source_doc_no, g.source_event, p_request_hash,
+         g.base_currency, g.line_count, g.total_debit_base, g.total_credit_base, g.memo_debit_base, g.memo_credit_base,
+         g.input_amount_unit, g.soft_close_override, g.adjusts_journal_id, g.recurring_journal_id,
+         g.approval_request_id, g.legacy_ref, g.legacy_permanent_no, g.posted_by
+    FROM json_populate_record(NULL::ledger.journal, p_header::json) g
+  RETURNING * INTO h;
+  INSERT INTO ledger.journal_line (tenant_id, journal_id, line_no, company_id, fiscal_year_id, period_id, journal_date, entry_class,
+                                   is_memo, account_id, branch_id, dim1_id, dim2_id, dim3_id, dim4_id, dim5_id, dim6_id, currency,
+                                   exchange_rate, rate_type_id, debit_txn, credit_txn, debit_base, credit_base, line_kind,
+                                   quantity, description, posting_key, posting_rule_id, source_line_ref)
+  SELECT h.tenant_id, h.id, l.line_no, h.company_id, h.fiscal_year_id, h.period_id, h.journal_date, h.entry_class,
+         l.is_memo, l.account_id, l.branch_id, l.dim1_id, l.dim2_id, l.dim3_id, l.dim4_id, l.dim5_id, l.dim6_id, l.currency,
+         l.exchange_rate, l.rate_type_id, l.debit_txn, l.credit_txn, l.debit_base, l.credit_base, l.line_kind,
+         l.quantity, l.description, l.posting_key, l.posting_rule_id, l.source_line_ref
+    FROM json_populate_recordset(NULL::ledger.journal_line, p_lines::json) l ORDER BY l.line_no;
+END $$;
+
+-- ابطال سند موقت: سند آینه با همان تاریخ؛ هر دو «باطل» و بیرون از شماره‌گذاری دائم. شرح با پیشوندش از همان سقف ۱۰۰۰ نویسهٔ
+-- شرح سند نمی‌گذرد، وگرنه از سند ابطال یا برگشت رونوشت گرفتن ممکن نبود.
 -- p_number_issued_id: شمارهٔ عطف تازهٔ سند ابطال از core.number_next (RV-IT2-13). اگر داده نشود ولی شماره با doc_id همین سند
 -- صادر شده باشد، تریگر درج پیوند را پر می‌کند؛ journal_verify درستی و اجباری بودن پیوند را می‌سنجد.
 DROP FUNCTION IF EXISTS ledger.void_journal(uuid, uuid, bigint, text, text, boolean);
 CREATE OR REPLACE FUNCTION ledger.void_journal(p_journal_id uuid, p_void_id uuid, p_reference_no bigint, p_reference_text text,
                                                p_reason text, p_soft_close_override boolean DEFAULT false,
                                                p_number_issued_id uuid DEFAULT NULL)
-RETURNS uuid LANGUAGE plpgsql AS $$
+RETURNS uuid LANGUAGE plpgsql SET plan_cache_mode = force_generic_plan AS $$
 DECLARE j ledger.journal;
 BEGIN
   SELECT * INTO j FROM ledger.journal WHERE id = p_journal_id FOR UPDATE;
@@ -2285,7 +2335,7 @@ BEGIN
                               total_debit_base, total_credit_base, memo_debit_base, memo_credit_base, soft_close_override,
                               void_of_journal_id, void_reason, number_issued_id)
   VALUES (j.tenant_id, p_void_id, j.company_id, j.fiscal_year_id, j.period_id, j.branch_id, j.journal_date, 'void',
-          j.entry_class, j.class_rank, 'voided', p_reference_no, p_reference_text, 'ابطال: ' || j.description, j.source_module,
+          j.entry_class, j.class_rank, 'voided', p_reference_no, p_reference_text, left('ابطال: ' || j.description, 1000), j.source_module,
           j.source_doc_type, j.source_doc_id, j.source_doc_no, 'void:' || left(j.source_event, 55), j.base_currency, j.line_count,
           j.total_debit_base, j.total_credit_base, j.memo_debit_base, j.memo_credit_base, p_soft_close_override,
           j.id, p_reason, p_number_issued_id);
@@ -2308,7 +2358,7 @@ CREATE OR REPLACE FUNCTION ledger.reverse_journal(p_journal_id uuid, p_reversal_
                                                   p_reference_text text, p_description text DEFAULT NULL,
                                                   p_source_event text DEFAULT 'reverse', p_soft_close_override boolean DEFAULT false,
                                                   p_number_issued_id uuid DEFAULT NULL)
-RETURNS uuid LANGUAGE plpgsql AS $$
+RETURNS uuid LANGUAGE plpgsql SET plan_cache_mode = force_generic_plan AS $$
 DECLARE j ledger.journal;
 BEGIN
   SELECT * INTO j FROM ledger.journal WHERE id = p_journal_id FOR SHARE;
@@ -2319,7 +2369,7 @@ BEGIN
                               soft_close_override, reversal_of_journal_id, entry_class, class_rank, number_issued_id)
   SELECT j.tenant_id, p_reversal_id, j.company_id, j.branch_id, p_date,
          CASE WHEN j.journal_type = 'fx_revaluation' THEN 'fx_revaluation_reversal' ELSE 'reversal' END,
-         'temporary', p_reference_no, p_reference_text, COALESCE(p_description, 'برگشت: ' || j.description),
+         'temporary', p_reference_no, p_reference_text, COALESCE(p_description, left('برگشت: ' || j.description, 1000)),
          j.source_module, j.source_doc_type, j.source_doc_id, j.source_doc_no, p_source_event,
          f.base_currency, j.line_count, j.total_debit_base, j.total_credit_base, j.memo_debit_base, j.memo_credit_base,
          p_soft_close_override, j.id, 'regular', 1, p_number_issued_id
@@ -3987,6 +4037,8 @@ BEGIN
      WHERE p.module = 'ledger' AND p.code LIKE 'ledger.%.read'
     UNION ALL SELECT 'integration', p.code FROM core.permission p
      WHERE p.module = 'ledger' AND p.allow_service_account AND p.code <> 'ledger.opening.import'
+    -- حسابدار فاکتور را به سند پیوست و سند را از فایل وارد می‌کند و نتیجهٔ همان کار را می‌بیند (ADR 0020 §۷)
+    UNION ALL SELECT 'accountant', p.code FROM core.permission p WHERE p.code IN ('core.attachment.upload', 'core.job.read')
     ON CONFLICT DO NOTHING;
   END IF;
 END $$;

@@ -162,7 +162,8 @@ CREATE OR REPLACE FUNCTION public.t_post(p_company uuid, p_date date, p_lines js
                                          p_soft boolean DEFAULT false, p_unit core.amount_unit DEFAULT NULL,
                                          p_count integer DEFAULT NULL, p_total numeric DEFAULT NULL,
                                          p_no_source boolean DEFAULT false, p_id uuid DEFAULT NULL, p_ref bigint DEFAULT NULL,
-                                         p_number_id uuid DEFAULT NULL, p_doc_type text DEFAULT NULL)
+                                         p_number_id uuid DEFAULT NULL, p_doc_type text DEFAULT NULL,
+                                         p_description text DEFAULT 'آزمون')
 RETURNS uuid LANGUAGE plpgsql AS $$
 DECLARE v_id uuid := COALESCE(p_id, uuidv7()); v_fy uuid; v_base char(3); v_ref bigint; v_n int; v_tot numeric; v_memo numeric;
 BEGIN
@@ -187,7 +188,7 @@ BEGIN
                               input_amount_unit, description, number_issued_id)
   VALUES (core.current_tenant_id(), v_id, p_company, v_fy, p_date, p_type, 'temporary', v_ref, 'T-' || v_ref,
           p_source, CASE WHEN p_doc_id IS NOT NULL THEN COALESCE(p_doc_type, p_source || '.doc') END, p_doc_id, p_event, COALESCE(v_base, 'IRR'),
-          COALESCE(p_count, v_n), COALESCE(p_total, v_tot), COALESCE(p_total, v_tot), v_memo, v_memo, p_soft, p_unit, 'آزمون',
+          COALESCE(p_count, v_n), COALESCE(p_total, v_tot), COALESCE(p_total, v_tot), v_memo, v_memo, p_soft, p_unit, p_description,
           p_number_id);
   INSERT INTO ledger.journal_line (tenant_id, journal_id, line_no, account_id, branch_id, dim1_id, dim2_id, dim3_id, currency,
                                    exchange_rate, debit_txn, credit_txn, debit_base, credit_base, line_kind, posting_key)
@@ -734,6 +735,24 @@ BEGIN
   PERFORM expect_error(format($q$SELECT t_bad_mirror(%L, 'void', %L, %L, %L, false)$q$, j, t_acc(CA, '7202'), t_acc(CA, '1101'), t_dim('cash_box','CB1')),
      'HK_LEDGER_VOID_PAIR', 'T08 void journal requires its original to be voided in the same transaction');
   PERFORM ledger.void_journal(j, uuidv7(), t_ref(CA, '2026-06-05'), 'V-2', 'تست ابطال');
+  -- سند برگشت باطل می‌شود، نه برگشت: وگرنه اصل زنده می‌شد و «یک برگشت فعال» آن هنوز پر می‌ماند (INV-LED-25)
+  PERFORM expect_error(format($q$SELECT ledger.reverse_journal(%L, uuidv7(), '2026-06-11', 996, 'R-c', NULL, 'chain')$q$, r),
+     'HK_LEDGER_REVERSAL_CHAIN', 'T08 a reversal is not reversed');
+  PERFORM expect_error(format($q$SELECT t_direct_reversal(%L, '2026-06-11', 0, 996)$q$, r),
+     'HK_LEDGER_REVERSAL_CHAIN', 'T08 a reversal is not reversed by a direct insert');
+  PERFORM ledger.void_journal(r, uuidv7(), t_ref(CA, '2026-06-10'), 'V-3', 'برگشت لازم نبود');
+  j := (SELECT reversal_of_journal_id FROM ledger.journal WHERE id = r);
+  r := ledger.reverse_journal(j, uuidv7(), '2026-06-11', t_ref(CA, '2026-06-11'), 'R-2', NULL, 'cancel');
+  PERFORM assert_true((SELECT status FROM ledger.journal WHERE id = r) = 'temporary', 'T08 the original is reversed again after its reversal is voided');
+  -- شرح سند آینه با پیشوندش از سقف ۱۰۰۰ نویسهٔ شرح سند نمی‌گذرد
+  j := t_post(CA, '2026-06-05', jsonb_build_array(
+         jsonb_build_object('a','7202','dr',10000), jsonb_build_object('a','1101','cr',10000,'d1',t_dim('cash_box','CB1'))),
+         p_description => repeat('ش', 1000));
+  r := ledger.reverse_journal(j, uuidv7(), '2026-06-05', t_ref(CA, '2026-06-05'), 'R-3');
+  PERFORM assert_true((SELECT description FROM ledger.journal WHERE id = r) = 'برگشت: ' || repeat('ش', 993), 'T08 the description of a reversal keeps the limit');
+  PERFORM ledger.void_journal(r, uuidv7(), t_ref(CA, '2026-06-05'), 'V-4', 'برگشت لازم نبود');
+  v := ledger.void_journal(j, uuidv7(), t_ref(CA, '2026-06-05'), 'V-5', 'تست شرح بلند');
+  PERFORM assert_true((SELECT description FROM ledger.journal WHERE id = v) = 'ابطال: ' || repeat('ش', 993), 'T08 the description of a void keeps the limit');
 END $$;
 
 -- ---------- T09: دوره‌ها، قفل ماژولی، تاریخچه ----------
@@ -1370,6 +1389,7 @@ BEGIN
   VALUES (core.current_tenant_id(), CA2, '2026-05-01', 'assistant') RETURNING id INTO d;
   PERFORM assert_true((SELECT created_via FROM ledger.journal_draft WHERE id = d) = 'assistant', 'T20 draft provenance recorded');
   PERFORM assert_true((SELECT created_via FROM ledger.journal_draft WHERE id <> d LIMIT 1) IS DISTINCT FROM 'assistant', 'T20 draft provenance defaults to user');
+  PERFORM assert_true((SELECT edited_by FROM ledger.journal_draft WHERE id = d) = '{}', 'T20 nobody has edited a new draft');
   PERFORM expect_error(format($q$INSERT INTO ledger.journal_draft (tenant_id, company_id, journal_date, created_via)
      VALUES (core.current_tenant_id(), %L, '2026-05-01', 'recurring')$q$, CA2),
      'journal_draft_check', 'T20 draft provenance recurring requires a recurring template');
@@ -2828,6 +2848,9 @@ BEGIN
                                WHERE template_code = r.template AND permission_code LIKE 'ledger.%' ORDER BY permission_code) = r.expected,
                         format('T31 ledger grants of template %s', r.template));
   END LOOP;
+  PERFORM assert_true((SELECT count(*) = 2 FROM core.role_template_permission WHERE template_code = 'accountant'
+                                                AND permission_code IN ('core.attachment.upload', 'core.job.read')),
+                      'T31 an accountant sends the file of a voucher or an import and follows the import job');
   -- نقش سرویس هرگز مجوزی نمی‌گیرد که حساب سرویس نباید داشته باشد
   PERFORM assert_true(NOT EXISTS (SELECT 1 FROM core.role_template_permission tp JOIN core.permission p ON p.code = tp.permission_code
                                    WHERE tp.template_code = 'integration' AND p.module = 'ledger' AND NOT p.allow_service_account),
@@ -2958,7 +2981,7 @@ INSERT INTO ledger.coa_template_posting_rule (template_code, template_version, p
 SET LOCAL ROLE hk_app;
 DO $$
 DECLARE CG uuid := '0a000000-0000-7000-8000-0000000000d4'; T uuid := '0a000000-0000-7000-8000-000000000001'; k record; fy uuid;
-        rt uuid; p1 uuid; p2 uuid; pr uuid; j uuid; r record; v_run text;
+        rt uuid; p1 uuid; p2 uuid; pr uuid; j uuid; r record; v_run text; v_doc jsonb; v_lines jsonb;
         v_req text := 'UPDATE ledger.account_dimension_rule r SET requirement = %L FROM ledger.dimension_type d
                         WHERE d.id = r.dimension_type_id AND d.code = %L AND r.account_id = %L';
         v_drop text := 'DELETE FROM ledger.account_dimension_rule WHERE account_id = %L';
@@ -3033,6 +3056,12 @@ BEGIN
   PERFORM assert_true((SELECT array_agg(b) FROM ledger.branches_of_company('0a000000-0000-7000-8000-0000000000c1',
       ARRAY['0a000000-0000-7000-8000-0000000000b1','0a000000-0000-7000-8000-0000000000b2','0b000000-0000-7000-8000-0000000000b1']::uuid[]) b)
       = ARRAY['0a000000-0000-7000-8000-0000000000b1']::uuid[], 'T34 only the branches of this company and tenant');
+  PERFORM assert_true((SELECT array_agg(c.id) FROM core.branch b
+      CROSS JOIN LATERAL ledger.branches_by_code(b.company_id, ARRAY[b.code, b.code || '-nobody']) c
+      WHERE b.id = '0a000000-0000-7000-8000-0000000000b1') = ARRAY['0a000000-0000-7000-8000-0000000000b1']::uuid[],
+      'T34 a code of the import file finds the branch of its own company');
+  PERFORM assert_true(NOT EXISTS (SELECT 1 FROM core.branch b, ledger.branches_by_code(CG, ARRAY[b.code]) c
+      WHERE b.company_id <> CG AND c.id = b.id), 'T34 a code never finds the branch of another company');
 
   -- حساب تراز افتتاحیه از روی کلید نگاشت: نگاشت میان دو تکه به حساب بی‌نقش رفته است
   j := t_post(CG, '2026-03-21', '[{"a":"5201","dr":700},{"a":"1304","cr":700}]', 'opening_import', p_unit => 'IRR');
@@ -3077,6 +3106,28 @@ BEGIN
   PERFORM expect_error(format($q$SELECT t_post(%L, '2026-04-22', %L, 'module', 'sales')$q$, CG,
      jsonb_build_array(jsonb_build_object('a','1201','dr',5,'d1',p2,'d3',pr), jsonb_build_object('a','6101','cr',5))),
      '^HK_LEDGER_DIM_NOT_POSTABLE', 'T34 an ordinary line still needs an active dimension');
+
+  -- درج سند از دو سند JSON (insert_voucher): همان سطرها، همان تریگرها، و تنظیم برنامهٔ مشترک بیرون از تابع نمی‌ماند
+  j := t_post(CG, '2026-04-25', '[{"a":"5201","dr":9007199254740993},{"a":"6101","cr":9007199254740993}]', p_unit => 'IRR');
+  SELECT to_jsonb(x) - '{reference_no,reference_text,number_issued_id,request_hash}'::text[] || jsonb_build_object('id', uuidv7()) INTO v_doc
+    FROM ledger.journal x WHERE x.id = j;
+  SELECT jsonb_agg(to_jsonb(l) - '{id,journal_id}'::text[] ORDER BY l.line_no DESC) INTO v_lines FROM ledger.journal_line l WHERE l.journal_id = j;
+  PERFORM ledger.insert_voucher(v_doc::text, v_lines::text, '\x0a0b', t_ref(CG, '2026-04-25'), 'JSON-1', NULL);
+  SET CONSTRAINTS ALL IMMEDIATE;
+  SET CONSTRAINTS ALL DEFERRED;
+  PERFORM assert_true((SELECT array_agg(ROW(l.line_no, l.account_id, l.debit_base, l.credit_base, l.journal_date)::text ORDER BY l.line_no)
+                         FROM ledger.journal_line l WHERE l.journal_id = (v_doc->>'id')::uuid)
+                    = (SELECT array_agg(ROW(l.line_no, l.account_id, l.debit_base, l.credit_base, l.journal_date)::text ORDER BY l.line_no)
+                         FROM ledger.journal_line l WHERE l.journal_id = j), 'T34 insert_voucher stores exactly the lines it was given');
+  PERFORM assert_true((SELECT reference_text = 'JSON-1' AND request_hash = '\x0a0b' AND status = 'temporary' FROM ledger.journal
+                        WHERE id = (v_doc->>'id')::uuid), 'T34 insert_voucher stores the header with its number and hash');
+  PERFORM assert_true(current_setting('plan_cache_mode') = 'auto', 'T34 the plan setting of insert_voucher ends with the call');
+  PERFORM expect_error(format($q$SELECT ledger.insert_voucher(%L, %L, NULL, %s, 'JSON-2', NULL)$q$,
+     v_doc || jsonb_build_object('id', uuidv7()), jsonb_set(v_lines, '{0,credit_base}', '5'), t_ref(CG, '2026-04-25')),
+     '^HK_LEDGER_BASE_MISMATCH', 'T34 the guard of the lines judges insert_voucher like any insert');
+  PERFORM expect_error(format($q$SELECT ledger.insert_voucher(%L, %L, NULL, %s, 'JSON-3', NULL)$q$,
+     v_doc || jsonb_build_object('id', uuidv7(), 'tenant_id', '0b000000-0000-7000-8000-000000000001'), v_lines, t_ref(CG, '2026-04-25')),
+     '^HK_LEDGER_NO_FISCAL_YEAR', 'T34 insert_voucher sees and writes nothing of another tenant');
 END $$;
 ROLLBACK;
 
