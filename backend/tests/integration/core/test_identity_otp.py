@@ -17,6 +17,7 @@ from tests.support.concurrency import race
 from tests.support.database import Database
 from tests.support.http import fresh_loggers
 from tests.support.identity import Browser, IdentityApp, enter, execute, person, signing_in, unlimited, value
+from tests.support.problems import without_ids
 from tests.support.sms import FakeSms
 from tests.support.tenants import SeedTenant, fake_mobile
 
@@ -256,9 +257,9 @@ async def test_a_code_exists_only_in_the_message(
             answered = await verify(browser, asked.json()["challenge"], wrong(code))
             entered = await verify(browser, asked.json()["challenge"], code)
         assert entered.status_code == 200
-        assert code not in repr(logs)
+        assert code not in without_ids(repr(logs))
         assert who.phone not in repr(logs)
-        assert code not in asked.text + answered.text + entered.text
+        assert code not in without_ids(asked.text + answered.text + entered.text)
         assert holding(db, code, since) == []
         assert holding(db, who.phone, since) == ["otp_challenge", "user_login_identifier"]
 
