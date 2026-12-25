@@ -23,6 +23,7 @@
 --         10_core پیش‌تر اعمال شده اجرا می‌شوند (زنجیرهٔ 00 → 10 → 20 یا پایگاه یکپارچه) و در زنجیرهٔ مستقل با NOTICE «SKIP» رد می‌شوند.
 --   T29 (همروندی، postgres + dblink، CA5): مسابقه‌های RV-LEDGER-01..04 و RV-LEDGER-29 با دو نشست واقعی (dblink به همین پایگاه از
 --         سوکت محلی؛ پیش‌نیاز: افزونهٔ contrib «dblink» و احراز trust/peer روی سوکت محلی؛ در نبود آن NOTICE «SKIP»).
+--   T34 (بازبینی برش S09 فاز ۱): حساب کنترلی، نوع حساب مقصد نگاشت، افزونه روی حساب غیرفعال، تراز افتتاحیه، تسعیر پس از ادغام.
 --   بخش ۳ (tamper، نقش postgres، ROLLBACK): دست‌کاری مستقیم سطر دائم با غیرفعال کردن تریگر و کشف آن با
 --         verify_permanent_chain و verify_balance_buckets؛ و آزمون hk_readonly.
 -- خروجی موفق با «ALL 20_ledger TESTS PASSED» پایان می‌یابد؛ هر شکست «TEST FAILED: ...» است و psql با کد ≠ ۰ خارج می‌شود.
@@ -54,7 +55,11 @@ INSERT INTO core.company (tenant_id, id, code, name) VALUES
   ('0a000000-0000-7000-8000-000000000001', '0a000000-0000-7000-8000-0000000000c9', 'C9', 'شرکت الف ۹'),
   -- دور سوم (T30): CAA نگهبان سرفصل کامل D3-7 و تسعیر D3-4؛ CAB دامنهٔ ماژول، قالب‌ها و قرارداد حساب‌های کنترلی
   ('0a000000-0000-7000-8000-000000000001', '0a000000-0000-7000-8000-0000000000ca', 'C10', 'شرکت الف ۱۰'),
-  ('0a000000-0000-7000-8000-000000000001', '0a000000-0000-7000-8000-0000000000cb', 'C11', 'شرکت الف ۱۱');
+  ('0a000000-0000-7000-8000-000000000001', '0a000000-0000-7000-8000-0000000000cb', 'C11', 'شرکت الف ۱۱'),
+  -- دادهٔ پایهٔ دفتر کل (T33): CAD مسابقه‌های حساب، بُعد و نگاشت؛ CAE ارز پایه و سال اول؛ CAF دوره و سال
+  ('0a000000-0000-7000-8000-000000000001', '0a000000-0000-7000-8000-0000000000cd', 'C13', 'شرکت الف ۱۳'),
+  ('0a000000-0000-7000-8000-000000000001', '0a000000-0000-7000-8000-0000000000ce', 'C14', 'شرکت الف ۱۴'),
+  ('0a000000-0000-7000-8000-000000000001', '0a000000-0000-7000-8000-0000000000cf', 'C15', 'شرکت الف ۱۵');
 -- شرکت آزمایشی تمرین انتقال داده (تصمیم مالک D3-3؛ T30): هرگز دفاتر الکترونیکی قانونی ندارد
 INSERT INTO core.company (tenant_id, id, code, name, kind) VALUES
   ('0a000000-0000-7000-8000-000000000001', '0a000000-0000-7000-8000-0000000000cc', 'C12', 'شرکت آزمایشی انتقال', 'rehearsal');
@@ -2538,6 +2543,169 @@ BEGIN
   PERFORM t29.dblink_disconnect('s1'); PERFORM t29.dblink_disconnect('s2');
 END $$;
 
+-- =====================================================================
+-- T33: دو نفر هم‌زمان روی دادهٔ پایهٔ دفتر کل (S09؛ INV-LED-14، 16، 20، 36، 39، 47 و 50)
+-- پیش از این اصلاح هر جفت زیر هر دو COMMIT می‌شد و حالت پایانی قاعده را می‌شکست: نگهبان هر کدام دیگری را نمی‌دید.
+-- =====================================================================
+-- نشست اول p_a را اجرا می‌کند، نگهبان‌های پایان تراکنش را هم می‌گذراند و باز می‌ماند؛ نشست دوم همان را با p_b می‌کند و باید
+-- منتظر بماند. پس از COMMIT اولی، دومی باید با p_error رد شود.
+CREATE OR REPLACE FUNCTION public.t33_race(p_a text, p_b text, p_error text, p_label text) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE v_pid integer; v text;
+BEGIN
+  IF to_regnamespace('t29') IS NULL THEN RETURN; END IF;
+  PERFORM t29_open('r1'); v_pid := t29_open('r2');
+  PERFORM t29.dblink_exec('r1', format('DO $x$ BEGIN %s; SET CONSTRAINTS ALL IMMEDIATE; END $x$', p_a));
+  PERFORM t29.dblink_send_query('r2', format('DO $x$ BEGIN %s; SET CONSTRAINTS ALL IMMEDIATE; END $x$', p_b));
+  PERFORM assert_true(t29_blocked(v_pid), 'T33 ' || p_label || ': the second change waits for the first');
+  PERFORM t29.dblink_exec('r1', 'COMMIT');
+  v := t29_finish('r2');
+  PERFORM assert_true(v ~ ('^ERROR: ' || p_error), 'T33 ' || p_label || ': ' || COALESCE(v, '-'));
+  PERFORM t29.dblink_exec('r2', 'ROLLBACK');
+  PERFORM t29.dblink_disconnect('r1'); PERFORM t29.dblink_disconnect('r2');
+END $$;
+
+BEGIN;
+SET LOCAL ROLE hk_app;
+DO $$
+DECLARE T uuid := '0a000000-0000-7000-8000-000000000001'; CD uuid := '0a000000-0000-7000-8000-0000000000cd';
+        CF uuid := '0a000000-0000-7000-8000-0000000000cf'; v_parent uuid; i integer;
+BEGIN
+  PERFORM t_ctx('A');
+  PERFORM ledger.apply_coa_template(CD, 'ir.general', 1);
+  PERFORM t_make_year(CD, '1405', '2026-03-21', NULL);
+  PERFORM t_make_year(CF, '1405', '2026-03-21', NULL);
+  v_parent := t_acc(CD, '72');
+  FOR i IN 90..97 LOOP
+    INSERT INTO ledger.account (tenant_id, company_id, parent_id, level, code, name, kind, account_type, nature)
+    VALUES (T, CD, v_parent, 3, '72' || i, 'حساب مسابقهٔ ' || i, 'posting', 'expense', 'debit');
+  END LOOP;
+  INSERT INTO ledger.account (tenant_id, company_id, parent_id, level, code, name, kind, account_type, nature)
+  VALUES (T, CD, t_acc(CD, '7'), 2, '78', 'گروه مسابقهٔ ۱', 'group', 'expense', 'debit'),
+         (T, CD, t_acc(CD, '7'), 2, '79', 'گروه مسابقهٔ ۲', 'group', 'expense', 'debit'),
+         (T, CD, NULL, 1, '9', 'ریشهٔ ثبتی مسابقه', 'posting', 'expense', 'debit');
+  INSERT INTO ledger.dimension_type (tenant_id, code, name, slot, kind, owner_module)
+  VALUES (T, 't33_one', 'بُعد مسابقهٔ ۱', 6, 'user', 'ledger'), (T, 't33_two', 'بُعد مسابقهٔ ۲', 6, 'user', 'ledger');
+  INSERT INTO ledger.dimension_value (tenant_id, dimension_type_id, code, name)
+  SELECT T, d.id, 'T33-' || x, 'مقدار ' || x FROM ledger.dimension_type d CROSS JOIN unnest(ARRAY['A','B','C','D','E','F']) x
+   WHERE d.tenant_id = T AND d.code = 't33_one';
+  -- کلید اجباری با دو قاعدهٔ پیش‌فرض (اولویت ۱۰۰ قالب و ۵۰)
+  INSERT INTO ledger.posting_rule (tenant_id, company_id, posting_key, priority, account_id)
+  SELECT T, CD, 'ledger.rounding', 50, r.account_id FROM ledger.posting_rule r
+   WHERE r.tenant_id = T AND r.company_id = CD AND r.posting_key = 'ledger.rounding';
+  UPDATE ledger.fiscal_period p SET status = 'closed' FROM ledger.fiscal_year f
+   WHERE f.id = p.fiscal_year_id AND f.company_id = CF AND p.period_no = 1;
+  PERFORM expect_error(format($q$UPDATE ledger.account SET kind = 'group' WHERE company_id = %L AND code = '1201'$q$, CD),
+     '^HK_LEDGER_RULE_ON_GROUP: remove the dimension rules', 'T33 an account with dimension rules does not become a group');
+  -- سطح بی طول ثابت: کد حساب هر طولی دارد، ولی همچنان با کد والد شروع می‌شود
+  UPDATE ledger.coa_level SET segment_length = NULL WHERE company_id = CD AND level_no = 3;
+  INSERT INTO ledger.account (tenant_id, company_id, parent_id, level, code, name, kind, account_type)
+  VALUES (T, CD, v_parent, 3, '729812345', 'کد با طول آزاد', 'posting', 'expense');
+  PERFORM expect_error(format($q$INSERT INTO ledger.account (tenant_id, company_id, parent_id, level, code, name, kind, account_type)
+                                 VALUES (%L, %L, %L, 3, '99123', 'پیشوند نادرست', 'posting', 'expense')$q$, T, CD, v_parent),
+     '^HK_LEDGER_ACCOUNT_CODE', 'T33 a code of free length still starts with the code of its parent');
+  UPDATE ledger.coa_level SET segment_length = 2 WHERE company_id = CD AND level_no = 3;
+  -- کلید جست‌وجو را پایگاه داده می‌سازد، پس حساب‌هایی که قالب می‌سازد هم با «ي» عربی، نیم‌فاصله و نام انگلیسی پیدا می‌شوند
+  PERFORM assert_true((SELECT count(*) FROM ledger.account WHERE company_id = CD AND name_search IS NULL) = 0, 'T33 every account has its search key');
+  PERFORM assert_true(EXISTS (SELECT 1 FROM ledger.account WHERE company_id = CD AND code = '1201'
+                                 AND name_search LIKE '%' || core.fa_search_key('دريافتني') || '%'), 'T33 the chart is searchable with Arabic letters');
+  PERFORM assert_true(ledger.currency_minor_unit('IRR') = 0 AND ledger.currency_minor_unit('IQD') = 3
+                      AND ledger.currency_minor_unit('ZZZ') IS NULL, 'T33 minor unit of a currency');
+  PERFORM assert_true(ledger.company_base_currency(CD) = 'IRR'
+                      AND ledger.company_base_currency('0b000000-0000-7000-8000-0000000000c1') IS NULL, 'T33 a company of another tenant has no base currency here');
+  -- سال بی ارز پایه، ارز شرکت را می‌گیرد
+  PERFORM assert_true((SELECT bool_and(f.base_currency = 'IRR') FROM ledger.fiscal_year f WHERE f.company_id = CF), 'T33 the years are in the base currency');
+END $$;
+COMMIT;
+
+DO $$
+DECLARE CD uuid := '0a000000-0000-7000-8000-0000000000cd'; CE uuid := '0a000000-0000-7000-8000-0000000000ce';
+        CF uuid := '0a000000-0000-7000-8000-0000000000cf'; T uuid := '0a000000-0000-7000-8000-000000000001'; p1 uuid; f1 uuid; r_100 uuid; r_50 uuid;
+        v_kind text := 'UPDATE ledger.account SET kind = %L WHERE company_id = %L AND code = %L';
+        v_rule text := 'INSERT INTO ledger.account_dimension_rule (tenant_id, account_id, dimension_type_id, requirement)
+                        SELECT %L, a.id, d.id, ''required'' FROM ledger.account a, ledger.dimension_type d WHERE a.company_id = %L AND a.code = %L AND d.code = %L';
+        v_merge text := 'UPDATE ledger.dimension_value x SET merged_into_id = w.id, is_active = false FROM ledger.dimension_value w
+                          WHERE x.code = %L AND w.code = %L';
+        v_child text := 'INSERT INTO ledger.account (tenant_id, company_id, parent_id, level, code, name, kind, account_type, nature)
+                         VALUES (%L, %L, %L, 3, %L, ''زیرحساب'', ''posting'', ''expense'', ''debit'')';
+        v_off text := 'UPDATE ledger.account SET is_active = false WHERE company_id = %L AND code = %L';
+        v_to text := 'UPDATE ledger.posting_rule SET account_id = %L WHERE id = %L';
+        v_year text := 'INSERT INTO ledger.fiscal_year (tenant_id, company_id, code, name, start_date, end_date, base_currency)
+                        VALUES (%L, %L, ''1405'', ''سال ۱۴۰۵'', ''2026-03-21'', ''2027-03-20'', %L);
+                        INSERT INTO ledger.fiscal_period (tenant_id, company_id, fiscal_year_id, period_no, name, start_date, end_date)
+                        SELECT tenant_id, company_id, id, 1, ''سال'', start_date, end_date FROM ledger.fiscal_year WHERE company_id = %L';
+BEGIN
+  IF to_regnamespace('t29') IS NULL THEN RETURN; END IF;
+  PERFORM t_ctx('A');
+  -- درخت حساب و سطر دفتر (INV-LED-16)
+  PERFORM t33_race(format('PERFORM t_post(%L, ''2026-04-05'', ''[{"a":"7290","dr":5},{"a":"7291","cr":5}]'')', CD), format(v_kind, 'group', CD, '7290'),
+                   'HK_LEDGER_ACCOUNT_HAS_POSTINGS', 'an account becomes a group while a journal is being posted to it');
+  PERFORM t33_race(format(v_kind, 'group', CD, '7292'), format('PERFORM t_post(%L, ''2026-04-05'', ''[{"a":"7292","dr":5},{"a":"7291","cr":5}]'')', CD),
+                   'HK_LEDGER_ACCOUNT_NOT_POSTABLE', 'a journal is posted while the account becomes a group');
+  PERFORM t33_race(format(v_child, T, CD, t_acc(CD, '78'), '7801'), format(v_kind, 'posting', CD, '78'),
+                   'HK_LEDGER_ACCOUNT_HAS_CHILDREN', 'a group becomes a posting account while a child is added');
+  PERFORM t33_race(format(v_kind, 'posting', CD, '79'), format(v_child, T, CD, t_acc(CD, '79'), '7901'),
+                   'HK_LEDGER_PARENT_NOT_GROUP', 'a child is added while its parent becomes a posting account');
+  -- قاعدهٔ بُعد (INV-LED-14)
+  PERFORM t33_race(format(v_rule, T, CD, '7293', 't33_one'), format(v_rule, T, CD, '7293', 't33_two'),
+                   'HK_LEDGER_RULE_SLOT_CONFLICT', 'two required dimensions of one slot');
+  PERFORM t33_race(format(v_rule, T, CD, '7294', 't33_one'), format(v_kind, 'group', CD, '7294'),
+                   'HK_LEDGER_RULE_ON_GROUP: remove the dimension rules', 'an account becomes a group while it gets a dimension rule');
+  -- ادغام (INV-LED-39)
+  PERFORM t33_race(format(v_merge, 'T33-A', 'T33-B'), format(v_merge, 'T33-B', 'T33-C'),
+                   'HK_LEDGER_DIM_MERGE_CHAIN: values T33-A still point', 'B is merged into C while A is merged into B');
+  PERFORM t33_race(format(v_merge, 'T33-E', 'T33-F'), format(v_merge, 'T33-D', 'T33-E'),
+                   'HK_LEDGER_DIM_MERGE: merge target must be an unmerged value', 'D is merged into E while E is merged into F');
+  -- نگاشت (INV-LED-36، 50)
+  SELECT id INTO r_100 FROM ledger.posting_rule WHERE company_id = CD AND posting_key = 'ledger.rounding' AND priority = 100;
+  SELECT id INTO r_50 FROM ledger.posting_rule WHERE company_id = CD AND posting_key = 'ledger.rounding' AND priority = 50;
+  PERFORM t33_race(format('UPDATE ledger.posting_rule SET is_active = false WHERE id = %L', r_50),
+                   format('UPDATE ledger.posting_rule SET is_active = false WHERE id = %L', r_100),
+                   'HK_LEDGER_MAPPING_REQUIRED', 'two people each end one of the two rules of a required key');
+  PERFORM t33_race(format(v_to, t_acc(CD, '7295'), r_100), format(v_off, CD, '7295'),
+                   'HK_LEDGER_MAPPING_REQUIRED', 'an account is deactivated while a required key is mapped to it');
+  PERFORM t33_race(format(v_off, CD, '7296'), format(v_to, t_acc(CD, '7296'), r_100),
+                   'HK_LEDGER_MAPPING_REQUIRED', 'a required key is mapped to an account while it is deactivated');
+  PERFORM t33_race(format(v_kind, 'group', CD, '7297'), format('INSERT INTO ledger.posting_rule (tenant_id, company_id, posting_key, conditions, account_id)
+                                                                VALUES (%L, %L, ''ledger.rounding'', ''{"currency":"USD"}'', %L)', T, CD, t_acc(CD, '7297')),
+                   'HK_LEDGER_ACCOUNT_NOT_POSTABLE: a posting rule', 'a rule is added while its account becomes a group');
+  PERFORM t33_race(format('INSERT INTO ledger.posting_rule (tenant_id, company_id, posting_key, conditions, account_id)
+                           VALUES (%L, %L, ''ledger.rounding'', ''{"currency":"EUR"}'', %L)', T, CD, t_acc(CD, '9')),
+                   format('UPDATE ledger.account SET account_type = ''asset'' WHERE id = %L', t_acc(CD, '9')),
+                   'HK_LEDGER_MAPPING_ACCOUNT_TYPE: key ledger.rounding', 'an account changes its type while a conditional rule is written to it');
+  -- ارز پایهٔ شرکت و سال اول (INV-LED-47)
+  PERFORM t33_race(format('UPDATE core.company SET base_currency = ''USD'' WHERE id = %L', CE), format(v_year, T, CE, 'IRR', CE),
+                   'HK_LEDGER_FY_CURRENCY', 'the first year is created while the base currency changes');
+  PERFORM t33_race(format(v_year, T, CE, NULL, CE), format('UPDATE core.company SET base_currency = ''IRR'' WHERE id = %L', CE),
+                   'HK_LEDGER_BASE_CURRENCY_LOCKED', 'the base currency changes while the first year is created');
+  PERFORM assert_true((SELECT f.base_currency = 'USD' FROM ledger.fiscal_year f WHERE f.company_id = CE), 'T33 a year without a currency takes the one of the company');
+  -- دوره و سال (INV-LED-20)
+  SELECT f.id INTO f1 FROM ledger.fiscal_year f WHERE f.company_id = CF;
+  UPDATE ledger.fiscal_period SET status = 'closed' WHERE fiscal_year_id = f1 AND period_no > 1 AND status = 'open';
+END $$;
+DO $$
+DECLARE CF uuid := '0a000000-0000-7000-8000-0000000000cf'; p1 uuid; f1 uuid;
+BEGIN
+  IF to_regnamespace('t29') IS NULL THEN RETURN; END IF;
+  PERFORM t_ctx('A');
+  SELECT f.id, p.id INTO f1, p1 FROM ledger.fiscal_year f JOIN ledger.fiscal_period p ON p.fiscal_year_id = f.id AND p.period_no = 1 WHERE f.company_id = CF;
+  PERFORM t33_race(format('UPDATE ledger.fiscal_period SET status = ''open'', status_reason = ''اصلاح سند'' WHERE id = %L', p1),
+                   format('UPDATE ledger.fiscal_year SET status = ''closing'' WHERE id = %L', f1),
+                   'HK_LEDGER_FY_PERIODS_OPEN', 'the year starts closing while a period is reopened');
+  UPDATE ledger.fiscal_period SET status = 'closed' WHERE id = p1;
+END $$;
+DO $$
+DECLARE CF uuid := '0a000000-0000-7000-8000-0000000000cf'; p1 uuid; f1 uuid;
+BEGIN
+  IF to_regnamespace('t29') IS NULL THEN RETURN; END IF;
+  PERFORM t_ctx('A');
+  SELECT f.id, p.id INTO f1, p1 FROM ledger.fiscal_year f JOIN ledger.fiscal_period p ON p.fiscal_year_id = f.id AND p.period_no = 1 WHERE f.company_id = CF;
+  PERFORM t33_race(format('UPDATE ledger.fiscal_year SET status = ''closing'' WHERE id = %L', f1),
+                   format('UPDATE ledger.fiscal_period SET status = ''open'', status_reason = ''اصلاح سند'' WHERE id = %L', p1),
+                   'HK_LEDGER_PERIOD_TRANSITION: cannot reopen', 'a period is reopened while the year starts closing');
+END $$;
+DROP FUNCTION public.t33_race(text, text, text, text);
+
 DROP EXTENSION IF EXISTS dblink;
 DROP SCHEMA IF EXISTS t29;
 
@@ -2767,6 +2935,148 @@ BEGIN
      '^HK_LEDGER_PERIOD_TRANSITION: cannot reopen', 'T32 a soft-closed period of a year that is not open stays closed');
   PERFORM expect_error(format($q$SELECT t_post(%L, '2027-03-10', '[{"a":"5101","dr":1},{"a":"5201","cr":1}]', p_soft => true)$q$, CA3),
      '^HK_LEDGER_YEAR_NOT_OPEN', 'T32 no ordinary journal in a year that is not open');
+END $$;
+ROLLBACK;
+
+-- =====================================================================
+-- T34: یافته‌های بازبینی دادهٔ پایهٔ دفتر کل (فاز ۱، برش S09): حساب کنترلی، نوع حساب مقصد نگاشت، افزونه روی حساب غیرفعال، حساب
+--      تراز افتتاحیه با نگاشت تازه، تسعیر پس از ادغام تفصیلی
+-- =====================================================================
+BEGIN;
+INSERT INTO core.company (tenant_id, id, code, name) VALUES
+  ('0a000000-0000-7000-8000-000000000001', '0a000000-0000-7000-8000-0000000000d4', 'C34', 'شرکت الف ۳۴');
+INSERT INTO ledger.subledger_source (subledger_kind, owner_module, balance_function, dim_slot, compare_txn, introduced_in) VALUES
+  ('cheque_receivable', 'treasury', 'public.no_such_function', 1, true, '1.0') ON CONFLICT (subledger_kind) DO NOTHING;
+INSERT INTO ledger.coa_template (code, version, industry_pack, extends_code, extends_version, name_fa, code_mode, levels, source, confidence)
+SELECT c, 1, 'test', 'ir.general', 1, 'آزمون افزونه روی حساب غیرفعال', 'hierarchical', '[{"level":1,"name_fa":"گروه","segment_length":1}]', 'test', 'low'
+  FROM (VALUES ('test.t34_same'), ('test.t34_parent'), ('test.t34_rule')) t(c);
+INSERT INTO ledger.coa_template_account (template_code, template_version, code, parent_code, level, name_fa, kind, account_type, nature, tags) VALUES
+  ('test.t34_same', 1, '7199', '71', 3, 'بهای منو', 'posting', 'expense', 'debit', '{pl.cogs}'),
+  ('test.t34_parent', 1, '7901', '79', 3, 'زیر گروه خاموش', 'posting', 'expense', 'debit', '{pl.opex}');
+INSERT INTO ledger.coa_template_posting_rule (template_code, template_version, posting_key, priority, conditions, account_code) VALUES
+  ('test.t34_rule', 1, 'inventory.cogs', 50, '{"attr:item_posting_group":"menu"}', '7199');
+SET LOCAL ROLE hk_app;
+DO $$
+DECLARE CG uuid := '0a000000-0000-7000-8000-0000000000d4'; T uuid := '0a000000-0000-7000-8000-000000000001'; k record; fy uuid;
+        rt uuid; p1 uuid; p2 uuid; pr uuid; j uuid; r record; v_run text;
+        v_req text := 'UPDATE ledger.account_dimension_rule r SET requirement = %L FROM ledger.dimension_type d
+                        WHERE d.id = r.dimension_type_id AND d.code = %L AND r.account_id = %L';
+        v_drop text := 'DELETE FROM ledger.account_dimension_rule WHERE account_id = %L';
+BEGIN
+  PERFORM t_ctx('A');
+  PERFORM ledger.apply_coa_template(CG, 'ir.general', 1);
+  fy := t_make_year(CG, '1405', '2026-03-21', NULL);
+  SET CONSTRAINTS ALL IMMEDIATE;
+  SET CONSTRAINTS ALL DEFERRED;
+
+  -- حساب کنترلی سند دستی نمی‌گیرد و فقط دارایی و بدهی تسعیر می‌شوند
+  PERFORM expect_error(format($q$UPDATE ledger.account SET posting_policy = 'open' WHERE id = %L$q$, t_acc(CG, '1201')),
+     'violates check constraint', 'T34 a control account does not accept manual vouchers');
+  FOR k IN SELECT * FROM (VALUES ('5101','equity'), ('6101','income'), ('7201','expense'), ('8101','memo')) v(code, kind) LOOP
+    PERFORM expect_error(format($q$UPDATE ledger.account SET currency_policy = 'any', revalue_fx = true WHERE id = %L$q$, t_acc(CG, k.code)),
+       'violates check constraint', 'T34 an account of type ' || k.kind || ' is not revalued');
+  END LOOP;
+
+  -- تفصیلی زیردفتر حساب کنترلی (INV-LED-34)
+  PERFORM expect_error(format(v_drop, t_acc(CG, '1201')),
+     '^HK_LEDGER_RULE_CONTROL_DIMENSION: control account 1201 must require the dimension of its subledger party$',
+     'T34 the party of a party control account cannot be removed');
+  PERFORM expect_error(format(v_req, 'optional', 'party', t_acc(CG, '1201')), '^HK_LEDGER_RULE_CONTROL_DIMENSION: control account 1201',
+     'T34 the party of a party control account stays required');
+  PERFORM expect_error(format(v_drop, t_acc(CG, '1203')), '^HK_LEDGER_RULE_CONTROL_DIMENSION: control account 1203',
+     'T34 a cheque control account keeps a required dimension in the slot its subledger is compared by');
+  PERFORM expect_error(format($q$UPDATE ledger.account SET posting_policy = 'subledger_only', allowed_source_modules = '{sales}',
+                                        subledger_kind = 'party' WHERE id = %L$q$, t_acc(CG, '1305')),
+     '^HK_LEDGER_RULE_CONTROL_DIMENSION: control account 1305', 'T34 an account becomes a control account together with its dimension');
+  EXECUTE format(v_drop, t_acc(CG, '1401'));                       -- موجودی در سطح حساب مقایسه می‌شود
+  EXECUTE format(v_drop, t_acc(CG, '1201'));                       -- برداشتن و گذاشتن دوباره در یک تراکنش
+  INSERT INTO ledger.account_dimension_rule (tenant_id, account_id, dimension_type_id, requirement)
+  SELECT T, t_acc(CG, '1201'), d.id, v.req FROM ledger.dimension_type d JOIN (VALUES ('party','required'), ('project','optional')) v(code, req)
+      ON v.code = d.code WHERE d.tenant_id = T;
+  INSERT INTO ledger.account (tenant_id, company_id, parent_id, level, code, name, kind, account_type, posting_policy, allowed_source_modules, subledger_kind)
+  VALUES (T, CG, t_acc(CG, '12'), 3, '1299', 'دریافتنی موقت', 'posting', 'asset', 'subledger_only', '{sales,treasury}', 'party');
+  INSERT INTO ledger.account_dimension_rule (tenant_id, account_id, dimension_type_id, requirement)
+  SELECT T, t_acc(CG, '1299'), d.id, 'required' FROM ledger.dimension_type d WHERE d.tenant_id = T AND d.code = 'party';
+  SET CONSTRAINTS ALL IMMEDIATE;
+  SET CONSTRAINTS ALL DEFERRED;
+  EXECUTE format(v_drop, t_acc(CG, '1299'));                       -- حذف خود حساب با قاعده‌هایش
+  DELETE FROM ledger.account WHERE id = t_acc(CG, '1299');
+  SET CONSTRAINTS ALL IMMEDIATE;
+  SET CONSTRAINTS ALL DEFERRED;
+
+  -- نوع حساب مقصد یک قاعدهٔ شرط‌دار (INV-LED-36)
+  INSERT INTO ledger.account (tenant_id, company_id, level, code, name, kind, account_type) VALUES (T, CG, 1, '9', 'ریشهٔ ثبتی', 'posting', 'expense');
+  INSERT INTO ledger.posting_rule (tenant_id, company_id, posting_key, priority, conditions, account_id)
+  VALUES (T, CG, 'ledger.rounding', 50, '{"currency":"USD"}', t_acc(CG, '9'));
+  PERFORM expect_error(format($q$UPDATE ledger.account SET account_type = 'asset' WHERE id = %L$q$, t_acc(CG, '9')),
+     '^HK_LEDGER_MAPPING_ACCOUNT_TYPE: key ledger.rounding expects \{expense,income\}, account is asset$',
+     'T34 the type of an account follows its conditional rules too');
+  UPDATE ledger.account SET account_type = 'income' WHERE id = t_acc(CG, '9');      -- نوع دیگری که کلید می‌پذیرد
+  SET CONSTRAINTS ALL IMMEDIATE;
+  SET CONSTRAINTS ALL DEFERRED;
+  UPDATE ledger.posting_rule SET is_active = false WHERE account_id = t_acc(CG, '9');
+  UPDATE ledger.account SET account_type = 'asset' WHERE id = t_acc(CG, '9');       -- قاعدهٔ خاموش مانع نیست
+  SET CONSTRAINTS ALL IMMEDIATE;
+  SET CONSTRAINTS ALL DEFERRED;
+
+  -- افزونه روی حساب غیرفعال
+  INSERT INTO ledger.account (tenant_id, company_id, parent_id, level, code, name, kind, account_type, is_active) VALUES
+    (T, CG, t_acc(CG, '71'), 3, '7199', 'بهای منو', 'posting', 'expense', false), (T, CG, t_acc(CG, '7'), 2, '79', 'گروه خاموش', 'group', 'expense', false);
+  FOR k IN SELECT * FROM (VALUES ('test.t34_same', 'account 7199 exists but is inactive'),
+                                 ('test.t34_parent', 'parent 79 of account 7901 is inactive'),
+                                 ('test.t34_rule', 'mapped account 7199 of inventory\.cogs is inactive')) v(code, message) LOOP
+    PERFORM expect_error(format('SELECT ledger.apply_coa_extension(%L, %L, 1)', CG, k.code),
+       '^HK_LEDGER_TEMPLATE_CONFLICT: ' || k.message || '$', 'T34 ' || k.code || ' does not use an inactive account');
+  END LOOP;
+
+  -- شعبه‌های یک شرکت
+  PERFORM assert_true((SELECT array_agg(b) FROM ledger.branches_of_company('0a000000-0000-7000-8000-0000000000c1',
+      ARRAY['0a000000-0000-7000-8000-0000000000b1','0a000000-0000-7000-8000-0000000000b2','0b000000-0000-7000-8000-0000000000b1']::uuid[]) b)
+      = ARRAY['0a000000-0000-7000-8000-0000000000b1']::uuid[], 'T34 only the branches of this company and tenant');
+
+  -- حساب تراز افتتاحیه از روی کلید نگاشت: نگاشت میان دو تکه به حساب بی‌نقش رفته است
+  j := t_post(CG, '2026-03-21', '[{"a":"5201","dr":700},{"a":"1304","cr":700}]', 'opening_import', p_unit => 'IRR');
+  PERFORM t_post(CG, '2026-03-21', '[{"a":"1305","dr":700,"key":"ledger.opening_balance_clearing"},{"a":"5201","cr":700}]', 'opening_import', p_unit => 'IRR');
+  PERFORM expect_error(format($q$UPDATE ledger.fiscal_year SET opening_state = 'posted' WHERE id = %L$q$, fy),
+     'HK_LEDGER_OPENING_CLEARING', 'T34 two clearing accounts do not cancel each other');
+  PERFORM t_post(CG, '2026-03-21', '[{"a":"1304","dr":700},{"a":"5201","cr":700}]', 'opening_import', p_unit => 'IRR');
+  PERFORM expect_error(format($q$UPDATE ledger.fiscal_year SET opening_state = 'posted' WHERE id = %L$q$, fy),
+     'HK_LEDGER_OPENING_CLEARING', 'T34 an account that took lines of the clearing key must net to zero, whatever its role');
+  PERFORM t_post(CG, '2026-03-21', '[{"a":"5201","dr":700},{"a":"1305","cr":700}]', 'opening_import', p_unit => 'IRR');
+  UPDATE ledger.fiscal_year SET opening_state = 'posted' WHERE id = fy;
+
+  -- تسعیر پس از ادغام شخص و غیرفعال شدن پروژه (INV-LED-39)
+  INSERT INTO ledger.rate_type (tenant_id, code, name) VALUES (T, 't34_rates', 'نرخ آزمون T34') RETURNING id INTO rt;
+  INSERT INTO ledger.exchange_rate (tenant_id, rate_type_id, currency, base_currency, rate_date, rate) VALUES (T, rt, 'USD', 'IRR', '2026-04-20', 600000);
+  INSERT INTO ledger.dimension_value (tenant_id, dimension_type_id, code, name, source_module, source_entity_id)
+  SELECT T, d.id, v.code, v.name, CASE WHEN d.code = 'party' THEN t_party_src() ELSE 'ledger' END, CASE WHEN d.code = 'party' THEN uuidv7() END
+    FROM ledger.dimension_type d JOIN (VALUES ('party','T34-L','شخص تکراری'), ('party','T34-W','شخص اصلی'), ('project','T34-P','پروژهٔ پایان‌یافته')) v(kind, code, name)
+      ON v.kind = d.code WHERE d.tenant_id = T;
+  p1 := t_dim('party','T34-L'); p2 := t_dim('party','T34-W'); pr := t_dim('project','T34-P');
+  FOR k IN SELECT * FROM (VALUES (p1), (p2)) v(party) LOOP
+    PERFORM t_post(CG, '2026-04-05', jsonb_build_array(
+       jsonb_build_object('a','1201','dr',5000000,'dtx',10,'cur','USD','rate',500000,'d1',k.party,'d3',pr), jsonb_build_object('a','6101','cr',5000000)), 'module', 'sales');
+  END LOOP;
+  UPDATE ledger.dimension_value SET merged_into_id = p2, is_active = false WHERE id = p1;
+  UPDATE ledger.dimension_value SET is_active = false WHERE id = pr;
+  PERFORM assert_true((SELECT count(*) = 1 AND bool_and(dim1_id = p2 AND dim3_id = pr AND balance_txn = 20 AND balance_base = 10000000 AND delta_base = 2000000)
+                         FROM ledger.fx_revaluation_preview(CG, '2026-04-20', rt)), 'T34 the preview adds a merged party to its winner');
+  v_run := $q$INSERT INTO ledger.fx_revaluation_run (tenant_id, company_id, period_id, as_of_date, rate_type_id, reversal_date, rates_snapshot, journal_id)
+              SELECT p.tenant_id, p.company_id, p.id, '2026-04-20', %L, '2026-04-21', '{"USD":600000}',
+                     t_post(p.company_id, '2026-04-20', jsonb_build_array(
+                       jsonb_build_object('a','1201','dr',2000000,'dtx',0,'ctx',0,'cur','USD','rate',600000,'kind','base_adjustment','d1',%L::uuid,'d3',%L::uuid),
+                       jsonb_build_object('a','6201','cr',2000000,'key','ledger.fx.unrealized_gain')), 'fx_revaluation')
+                FROM ledger.fiscal_period p WHERE p.fiscal_year_id = %L AND p.period_no = 1$q$;
+  PERFORM expect_error(format(v_run, rt, p1, pr, fy), '^HK_LEDGER_FX_REVALUATION: revaluation lines do not bring the balances to the closing rate',
+     'T34 the adjustment belongs to the winner, not to the merged party');
+  EXECUTE format(v_run, rt, p2, pr, fy);
+  SET CONSTRAINTS ALL IMMEDIATE;
+  SET CONSTRAINTS ALL DEFERRED;
+  PERFORM assert_true(NOT EXISTS (SELECT 1 FROM ledger.fx_revaluation_preview(CG, '2026-04-20', rt)),
+     'T34 a receivable of a merged party and an ended project is brought to the closing rate');
+  PERFORM expect_error(format($q$SELECT t_post(%L, '2026-04-22', %L, 'module', 'sales')$q$, CG,
+     jsonb_build_array(jsonb_build_object('a','1201','dr',5,'d1',p2,'d3',pr), jsonb_build_object('a','6101','cr',5))),
+     '^HK_LEDGER_DIM_NOT_POSTABLE', 'T34 an ordinary line still needs an active dimension');
 END $$;
 ROLLBACK;
 

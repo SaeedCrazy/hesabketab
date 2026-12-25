@@ -2038,6 +2038,71 @@ BEGIN
     format($q$UPDATE core.notification SET status = 'held', held_reason = 'sms_credit_exhausted' WHERE id = %L$q$, nid2), 'HK_CORE_INVALID_TRANSITION');
 END $$;
 
+-- T30.6ب: حذف دوره‌ای اعلان — پایان‌یافته، پس از دوره و بی توقیف؛ بخش‌های پیامک عادی حذف‌شده در شمارنده می‌ماند (INV-RET-02/04، D3-5)
+DO $$
+DECLARE t_a uuid := '0a000000-0000-7000-8000-000000000001'; ua1 uuid := '0a000000-0000-7000-8000-00000000a001';
+        old timestamptz := now() - interval '400 days'; n_sms uuid; n_sms2 uuid; n_otp uuid; n_new uuid; n_open uuid; n_user uuid; n_res uuid;
+        v_before bigint; n integer; h uuid; doc uuid := gen_random_uuid();
+BEGIN
+  PERFORM set_config('app.tenant_id', t_a::text, true);
+  SELECT coalesce(sum(purged_parts), 0) INTO v_before FROM core.sms_usage;
+  INSERT INTO core.notification (tenant_id, category, template_code, channel, recipient_address, params, status, sent_at, created_at)
+  VALUES (t_a, 'core.system', 'core.job_dead', 'sms', '09120000001', '{"_sms_parts": 3}', 'sent', old, old) RETURNING id INTO n_sms;
+  INSERT INTO core.notification (tenant_id, category, template_code, channel, recipient_address, params, status, sent_at, created_at)
+  VALUES (t_a, 'core.system', 'core.job_dead', 'sms', '09120000001', '{"_sms_parts": 2}', 'sent', old, old) RETURNING id INTO n_sms2;
+  INSERT INTO core.notification (tenant_id, category, template_code, channel, recipient_address, params, status, sent_at, created_at)
+  VALUES (t_a, 'core.security', 'core.otp', 'sms', '09120000001', '{"_sms_parts": 5}', 'sent', old, old) RETURNING id INTO n_otp;
+  INSERT INTO core.notification (tenant_id, category, template_code, channel, recipient_address, params, status, sent_at)
+  VALUES (t_a, 'core.system', 'core.job_dead', 'sms', '09120000001', '{"_sms_parts": 1}', 'sent', now()) RETURNING id INTO n_new;
+  INSERT INTO core.notification (tenant_id, category, template_code, channel, recipient_address, created_at)
+  VALUES (t_a, 'core.system', 'core.job_dead', 'sms', '09120000001', old) RETURNING id INTO n_open;
+  INSERT INTO core.notification (tenant_id, category, template_code, channel, recipient_user_id, status, created_at)
+  VALUES (t_a, 'core.system', 'core.job_dead', 'in_app', ua1, 'delivered', old) RETURNING id INTO n_user;
+  INSERT INTO core.notification (tenant_id, category, template_code, channel, recipient_address, status, resource_type, resource_id, created_at)
+  VALUES (t_a, 'core.system', 'core.job_dead', 'email', 'a@example.ir', 'failed', 'test.doc', doc, old) RETURNING id INTO n_res;
+  PERFORM public.expect_error('T30 a notification inside its retention period is not purged',
+    format($q$DELETE FROM core.notification WHERE id = %L$q$, n_new), 'HK_RET_PURGE: the retention period of this notification has not passed');
+  PERFORM public.expect_error('T30 an unfinished notification is not purged',
+    format($q$DELETE FROM core.notification WHERE id = %L$q$, n_open), 'HK_RET_PURGE: an unfinished notification is not purged');
+  INSERT INTO core.legal_hold (tenant_id, scope, subject_type, subject_id, reason, placed_by)
+  VALUES (t_a, 'subject', 'user', ua1, 'رسیدگی به شکایت', ua1);
+  PERFORM public.expect_error('T30 a hold on a person covers the notifications of that person',
+    format($q$DELETE FROM core.notification WHERE id = %L$q$, n_user), 'HK_RET_PURGE: a legal hold covers this notification');
+  INSERT INTO core.legal_hold (tenant_id, scope, resource_type, resource_id, reason, placed_by)
+  VALUES (t_a, 'resource', 'test.doc', doc, 'رسیدگی به شکایت', ua1);
+  PERFORM public.expect_error('T30 a hold on a record covers its notifications',
+    format($q$DELETE FROM core.notification WHERE id = %L$q$, n_res), 'HK_RET_PURGE: a legal hold covers this notification');
+  DELETE FROM core.notification WHERE id IN (n_sms, n_otp);
+  GET DIAGNOSTICS n = ROW_COUNT;
+  PERFORM public.assert_true(n = 2 AND (SELECT purged_parts FROM core.sms_usage) = v_before + 3,
+                             'T30 the counter keeps the parts of purged ordinary SMS, never of security SMS');
+  INSERT INTO core.legal_hold (tenant_id, scope, reason, placed_by) VALUES (t_a, 'tenant', 'رسیدگی مالیاتی', ua1) RETURNING id INTO h;
+  PERFORM public.expect_error('T30 a hold on the tenant covers every notification',
+    format($q$DELETE FROM core.notification WHERE id = %L$q$, n_sms2), 'HK_RET_PURGE: a legal hold covers this notification');
+  UPDATE core.legal_hold SET released_at = now(), released_by = ua1 WHERE released_at IS NULL;
+  DELETE FROM core.notification WHERE id IN (n_sms2, n_user, n_res);
+  PERFORM public.assert_true((SELECT purged_parts FROM core.sms_usage) = v_before + 5, 'T30 the counter adds up and other channels add nothing');
+  PERFORM public.expect_error('T30 used SMS parts never shrink',
+    $q$UPDATE core.sms_usage SET purged_parts = 0$q$, 'HK_CORE_IMMUTABLE_FIELD: used SMS parts only grow');
+END $$;
+
+-- T30.6پ: پیشرفت کار شکل ثابت دارد (۰۱ §۵-۹)
+DO $$
+DECLARE t_a uuid := '0a000000-0000-7000-8000-000000000001'; j uuid; bad text;
+BEGIN
+  PERFORM set_config('app.tenant_id', t_a::text, true);
+  INSERT INTO core.job (tenant_id, queue, kind) VALUES (t_a, 'default', 'test.t30_progress') RETURNING id INTO j;
+  UPDATE core.job SET progress = '{"done": 0, "total": 0}' WHERE id = j;
+  UPDATE core.job SET progress = '{"done": 120, "total": 400}' WHERE id = j;
+  PERFORM public.assert_true((SELECT progress ->> 'done' FROM core.job WHERE id = j) = '120', 'T30 a running job tells how far it is');
+  FOREACH bad IN ARRAY ARRAY['{"done": 5}', '{"total": 5}', '{"done": 5, "total": 4}', '{"done": -1, "total": 4}', '{"done": "1", "total": 4}',
+                             '{"done": 1, "total": null}', '{"done": 1, "total": 4, "note": "x"}'] LOOP
+    PERFORM public.expect_error('T30 job progress shape ' || bad,
+      format($q$UPDATE core.job SET progress = %L WHERE id = %L$q$, bad, j), '23514');
+  END LOOP;
+  UPDATE core.job SET status = 'cancelled', finished_at = now() WHERE id = j;
+END $$;
+
 -- T30.7: شرکت آزمایشی (rehearsal) بیرون از سقف پلن است (D3-3)
 DO $$
 DECLARE t_a uuid := '0a000000-0000-7000-8000-000000000001'; sig bytea := decode(repeat('ab', 64), 'hex');
@@ -2054,9 +2119,55 @@ BEGIN
   PERFORM public.expect_error('T30 a second live company still hits the plan limit',
     $q$INSERT INTO core.company (tenant_id, code, name) VALUES ('0a000000-0000-7000-8000-000000000001', 'C9', 'شرکت دوم')$q$, 'HK_CORE_ENTITLEMENT_LIMIT');
   SET CONSTRAINTS ALL DEFERRED;
+  -- سقف کمتر از مصرف امروز: ویرایش و بستن می‌ماند، باز کردن دوباره نه
   PERFORM public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', t_a, 'version', 104, 'status', 'active',
+                               'entitlements', jsonb_build_array(jsonb_build_object('key', 'core.companies', 'limit', 0, 'enforcement', 'hard'),
+                                                                 jsonb_build_object('key', 'core.branches', 'limit', 0, 'enforcement', 'hard'),
+                                                                 jsonb_build_object('key', 'core.members.active', 'limit', 0, 'enforcement', 'hard')))::text,
+                                                      sig, 'plt-2026-1') = 'applied', 'T30 plan limits below the present use');
+  SET CONSTRAINTS ALL IMMEDIATE;
+  UPDATE core.company SET name = name || ' ۲' WHERE id = '0a000000-0000-7000-8000-0000000000c1';
+  UPDATE core.branch SET is_active = false WHERE id = '0a000000-0000-7000-8000-0000000000b1';
+  PERFORM public.expect_error('T30 a closed branch does not open again above the plan limit',
+    $q$UPDATE core.branch SET is_active = true WHERE id = '0a000000-0000-7000-8000-0000000000b1'$q$, 'HK_CORE_ENTITLEMENT_LIMIT');
+  PERFORM public.expect_error('T30 a new branch above the plan limit is refused',
+    $q$INSERT INTO core.branch (tenant_id, company_id, code, name)
+       VALUES ('0a000000-0000-7000-8000-000000000001', '0a000000-0000-7000-8000-0000000000c1', 'x9', 'شعبهٔ تازه')$q$, 'HK_CORE_ENTITLEMENT_LIMIT');
+  SET CONSTRAINTS ALL DEFERRED;
+  PERFORM public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', t_a, 'version', 105, 'status', 'active',
                                                                          'entitlements', '[]'::jsonb)::text, sig, 'plt-2026-1') = 'applied',
                              'T30 plan limits removed');
+  UPDATE core.branch SET is_active = true WHERE id = '0a000000-0000-7000-8000-0000000000b1';
+END $$;
+
+-- T30.7ب: شعبه‌های شرکت بسته جای شعبهٔ دیگری را نمی‌گیرند و باز شدن شرکت سقف شعبه را هم می‌سنجد (COR-11)
+DO $$
+DECLARE t_a uuid := '0a000000-0000-7000-8000-000000000001'; c_old uuid := '0a000000-0000-7000-8000-0000000000c3'; v_used bigint;
+        sig bytea := decode(repeat('ab', 64), 'hex');
+BEGIN
+  PERFORM set_config('app.tenant_id', t_a::text, true);
+  PERFORM set_config('app.user_id', '', true);
+  INSERT INTO core.company (tenant_id, id, code, name) VALUES (t_a, c_old, 'OLD1', 'شرکت پیشین');
+  INSERT INTO core.branch (tenant_id, company_id, code, name) VALUES (t_a, c_old, 'main', 'شعبهٔ مرکزی');
+  SELECT count(*) INTO v_used FROM core.branch b JOIN core.company c ON c.tenant_id = b.tenant_id AND c.id = b.company_id
+   WHERE b.tenant_id = t_a AND b.is_active AND c.is_active AND c.kind = 'live';
+  PERFORM public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', t_a, 'version', 106, 'status', 'active',
+                               'entitlements', jsonb_build_array(jsonb_build_object('key', 'core.branches', 'limit', v_used, 'enforcement', 'hard')))::text,
+                                                      sig, 'plt-2026-1') = 'applied', 'T30 plan limit equals the present branches');
+  SET CONSTRAINTS ALL IMMEDIATE;
+  UPDATE core.company SET is_active = false WHERE id = c_old;
+  INSERT INTO core.branch (tenant_id, company_id, code, name) VALUES (t_a, '0a000000-0000-7000-8000-0000000000c1', 't307b', 'شعبهٔ جای خالی');
+  PERFORM public.assert_true(EXISTS (SELECT 1 FROM core.branch WHERE tenant_id = t_a AND code = 't307b' AND is_active),
+                             'T30 the branches of a closed company leave room for another branch');
+  PERFORM public.expect_error('T30 a company does not open again when its branches exceed the plan limit',
+    $q$UPDATE core.company SET is_active = true WHERE id = '0a000000-0000-7000-8000-0000000000c3'$q$, 'HK_CORE_ENTITLEMENT_LIMIT');
+  UPDATE core.branch SET is_active = false WHERE tenant_id = t_a AND code = 't307b';
+  UPDATE core.company SET is_active = true WHERE id = c_old;
+  UPDATE core.company SET is_active = false WHERE id = c_old;
+  SET CONSTRAINTS ALL DEFERRED;
+  PERFORM public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', t_a, 'version', 107, 'status', 'active',
+                                                                         'entitlements', '[]'::jsonb)::text, sig, 'plt-2026-1') = 'applied',
+                             'T30 plan limits removed again');
 END $$;
 
 -- T30.8: سری دستگاه پیشونددار و یکتا (D3-6)
@@ -2125,10 +2236,26 @@ VALUES ('test_capped', 'created_at', interval '90 days', NULL, interval '1 day',
 SELECT public.expect_error('T30 class cap below its minimum is rejected',
   $q$INSERT INTO core.retention_class (code, basis, default_period, min_period, max_period, action, description_key)
      VALUES ('test_bad_cap', 'created_at', interval '10 days', interval '30 days', interval '20 days', 'delete', 'x')$q$, '23514') \gset
+-- ۳۶۰ روز از «حداقل یک سال» نمی‌گذرد: دوره‌ها همه به روزند، چون PostgreSQL سال را در مقایسه ۳۶۰ روز می‌شمارد
+DO $$
+DECLARE pair text[];
+BEGIN
+  FOREACH pair SLICE 1 IN ARRAY ARRAY[['1 year', '1 day'], ['90 days', '1 month']] LOOP
+    PERFORM public.expect_error('T30 a retention class is in days, not months or years',
+      format($q$INSERT INTO core.retention_class (code, basis, default_period, min_period, action, description_key)
+         VALUES ('test_units', 'created_at', interval %L, interval %L, 'delete', 'x')$q$, pair[1], pair[2]), '23514');
+  END LOOP;
+END $$;
 SET LOCAL ROLE hk_app;
 DO $$
 BEGIN
   PERFORM set_config('app.tenant_id', '0a000000-0000-7000-8000-000000000001', true);
+  PERFORM public.expect_error('T30 a year has 365 days in a retention period',
+    $q$INSERT INTO core.retention_override (tenant_id, class_code, period, set_by)
+       VALUES ('0a000000-0000-7000-8000-000000000001', 'attachment', interval '364 days', '0a000000-0000-7000-8000-00000000a001')$q$, 'HK_RET_TOO_SHORT');
+  PERFORM public.expect_error('T30 tenant retention is in days, not months or years',
+    $q$INSERT INTO core.retention_override (tenant_id, class_code, period, set_by)
+       VALUES ('0a000000-0000-7000-8000-000000000001', 'attachment', interval '2 years', '0a000000-0000-7000-8000-00000000a001')$q$, '23514');
   PERFORM public.expect_error('T30 tenant retention above the class cap is rejected (RV-AST-22)',
     $q$INSERT INTO core.retention_override (tenant_id, class_code, period, set_by)
        VALUES ('0a000000-0000-7000-8000-000000000001', 'test_capped', interval '400 days', '0a000000-0000-7000-8000-00000000a001')$q$, 'HK_RET_TOO_LONG');
@@ -2481,7 +2608,7 @@ SELECT dblink_exec('t30_writer', $q$INSERT INTO public.post_demo (tenant_id, not
 BEGIN;
 SET LOCAL ROLE hk_app;
 SELECT set_config('app.tenant_id', :'A', true) \gset
-SELECT public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', :'A', 'version', 105, 'status', 'exporting')::text,
+SELECT public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', :'A', 'version', 108, 'status', 'exporting')::text,
                                                    decode(repeat('ab', 64), 'hex'), 'plt-2026-1') = 'applied', 'T30 move: tenant exporting') \gset
 COMMIT;
 SELECT clock_timestamp() AS t30_since \gset
@@ -2517,7 +2644,7 @@ SELECT dblink_disconnect('t30_writer') \gset
 BEGIN;
 SET LOCAL ROLE hk_app;
 SELECT set_config('app.tenant_id', :'A', true) \gset
-SELECT public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', :'A', 'version', 106, 'status', 'active')::text,
+SELECT public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', :'A', 'version', 109, 'status', 'active')::text,
                                                    decode(repeat('ab', 64), 'hex'), 'plt-2026-1') = 'applied', 'T30 move aborted: tenant active again') \gset
 COMMIT;
 
@@ -2548,12 +2675,12 @@ BEGIN
   INSERT INTO core.setting_value (tenant_id, setting_key, level, value) VALUES (t_a, 'core.t31_capped_hours', 'tenant', '100');
   PERFORM public.assert_true(core.setting_effective('core.t31_capped_hours') = '100'::jsonb,
                              'T31 D4-4 without a platform cap the tenant value applies within the definition range');
-  PERFORM public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', t_a, 'version', 107, 'status', 'active',
+  PERFORM public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', t_a, 'version', 110, 'status', 'active',
       'entitlements', jsonb_build_array(jsonb_build_object('key', 'core.t31_cap', 'enabled', true, 'limit', 48, 'enforcement', 'hard')))::text,
       sig, 'plt-2026-1') = 'applied', 'T31 D4-4 the platform cap arrives with the signed desired state');
   PERFORM public.assert_true(core.setting_effective('core.t31_capped_hours') = '48'::jsonb,
                              'T31 D4-4 the platform cap clamps an earlier higher tenant value');
-  SELECT details::jsonb INTO a FROM core.audit_log WHERE action = 'core.tenant.desired_state_applied' AND details::jsonb ->> 'version' = '107';
+  SELECT details::jsonb INTO a FROM core.audit_log WHERE action = 'core.tenant.desired_state_applied' AND details::jsonb ->> 'version' = '110';
   PERFORM public.assert_true(a -> 'entitlement_changes'
                                = '[{"key": "core.t31_cap", "old": null, "new": {"limit": 48, "enabled": true, "enforcement": "hard"}}]'::jsonb,
                              'T31 D4-4 the cap change is audited in the tenant chain with old and new value (got '
@@ -2571,20 +2698,20 @@ BEGIN
   PERFORM public.assert_true(core.setting_effective('core.t31_capped_hours', ca) = '24'::jsonb
                              AND core.setting_effective('core.t31_capped_hours') = '48'::jsonb,
                              'T31 D4-4 a stricter (lower) company value applies under the platform cap');
-  PERFORM public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', t_a, 'version', 108, 'status', 'active',
+  PERFORM public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', t_a, 'version', 111, 'status', 'active',
       'entitlements', jsonb_build_array(jsonb_build_object('key', 'core.t31_cap', 'enabled', true, 'limit', 12, 'enforcement', 'hard')))::text,
       sig, 'plt-2026-1') = 'applied', 'T31 D4-4 the platform owner lowers the cap later');
   PERFORM public.assert_true(core.setting_effective('core.t31_capped_hours', ca) = '12'::jsonb
                              AND core.setting_effective('core.t31_capped_hours', ca, ba) = '12'::jsonb,
                              'T31 D4-4 a lowered cap wins over tenant values that are now higher');
-  SELECT details::jsonb INTO a FROM core.audit_log WHERE action = 'core.tenant.desired_state_applied' AND details::jsonb ->> 'version' = '108';
+  SELECT details::jsonb INTO a FROM core.audit_log WHERE action = 'core.tenant.desired_state_applied' AND details::jsonb ->> 'version' = '111';
   PERFORM public.assert_true(a #>> '{entitlement_changes,0,old,limit}' = '48' AND a #>> '{entitlement_changes,0,new,limit}' = '12'
                              AND jsonb_array_length(a -> 'entitlement_changes') = 1, 'T31 D4-4 lowering the cap is audited 48 -> 12');
-  PERFORM public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', t_a, 'version', 109, 'status', 'active',
+  PERFORM public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', t_a, 'version', 112, 'status', 'active',
       'entitlements', jsonb_build_array(jsonb_build_object('key', 'core.t31_cap', 'enabled', false, 'limit', 12, 'enforcement', 'hard')))::text,
       sig, 'plt-2026-1') = 'applied', 'T31 D4-4 a disabled cap row is applied');
   PERFORM public.assert_true(core.setting_effective('core.t31_capped_hours', ca) = '24'::jsonb, 'T31 D4-4 a disabled cap row is no cap');
-  PERFORM public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', t_a, 'version', 110, 'status', 'active',
+  PERFORM public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', t_a, 'version', 113, 'status', 'active',
       'entitlements', '[]'::jsonb)::text, sig, 'plt-2026-1') = 'applied', 'T31 D4-4 the cap is removed');
   PERFORM public.assert_true(core.setting_effective('core.t31_capped_hours') = '48'::jsonb
                              AND core.setting_effective('core.t31_capped_hours', ca) = '24'::jsonb,
@@ -2638,8 +2765,16 @@ BEGIN
   UPDATE core.impersonation_session SET ended_at = now(), end_reason = 'staff_ended' WHERE id = s;
   PERFORM public.assert_true(EXISTS (SELECT 1 FROM core.audit_log WHERE action = 'core.impersonation.ended' AND resource_id = s AND reason = 'staff_ended'),
                              'T31 D4-2 the end of the session is audited too');
+  PERFORM public.assert_true(EXISTS (SELECT 1 FROM core.notification_template_def
+                                      WHERE code = 'core.impersonation_start' AND channel = 'sms' AND sms_pattern_code IS NOT NULL
+                                        AND NOT 'reason' = ANY (variables) AND strpos(body, '{reason}') = 0),
+                             'T31 D4-2 the owners also get a text message, without the free text written by the staff member');
+  PERFORM public.assert_true((SELECT array_agg(subscriber ORDER BY subscriber) FROM core.event_subscription
+                               WHERE event_type = 'core.impersonation.started')
+                             = ARRAY['core.notification.impersonation_notice', 'core.support.session_expiry'],
+                             'T31 D4-2 the start of a session tells the owners and queues its closing job');
   -- مستأجر بدهکار (read_only): فقط نشست فقط‌خواندنی، و ممیزی و اعلان همان لحظه (بی وابستگی به مشترک مکث‌شده)
-  PERFORM public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', t_a, 'version', 111, 'status', 'read_only')::text,
+  PERFORM public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', t_a, 'version', 114, 'status', 'read_only')::text,
                                                       sig, 'plt-2026-1') = 'applied', 'T31 D4-2 tenant becomes read_only (dunning)');
   PERFORM set_config('hk.tenant_write_scope', 'route:core.impersonation.start', true);
   PERFORM public.expect_error('T31 D4-2 a read_only tenant gets only a read-only (help) session',
@@ -2657,7 +2792,7 @@ BEGIN
                              AND EXISTS (SELECT 1 FROM core.notification WHERE resource_id = s2 AND recipient_user_id = ua1),
                              'T31 D4-2 in a read_only tenant the start is audited and shown to the owners at once');
   -- مستأجر در حال خروج (exporting): هرگز؛ حتی وقتی حصار نوشتن در همین تراکنش (حوزهٔ desired_state) گذشته است، نگهبان ردیف رد می‌کند
-  PERFORM public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', t_a, 'version', 112, 'status', 'exporting')::text,
+  PERFORM public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', t_a, 'version', 115, 'status', 'exporting')::text,
                                                       sig, 'plt-2026-1') = 'applied', 'T31 D4-2 tenant starts exporting');
   PERFORM set_config('hk.tenant_write_scope', 'desired_state', true);
   PERFORM public.expect_error('T31 D4-2 never an impersonation session for an exporting tenant (row guard behind the write fence)',
@@ -2665,7 +2800,7 @@ BEGIN
               VALUES (%L, %L, %L, 'پشتیبان', 'jti-t31-4', sha256('jti-t31-4'), 'راهنمایی پرداخت بدهی اشتراک', 'T-31', 'read_only',
                       now() + interval '30 minutes')$q$, t_a, g, staff), 'HK_IMP_TENANT_STATUS');
   PERFORM set_config('hk.tenant_write_scope', '', true);
-  PERFORM public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', t_a, 'version', 113, 'status', 'active')::text,
+  PERFORM public.assert_true(core.apply_desired_state(jsonb_build_object('format', 'hkstate/1', 'tenant_id', t_a, 'version', 116, 'status', 'active')::text,
                                                       sig, 'plt-2026-1') = 'applied', 'T31 tenant active again');
 END $$;
 RESET ROLE;

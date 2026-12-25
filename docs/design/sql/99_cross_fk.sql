@@ -288,6 +288,48 @@ BEGIN
 END $$;
 
 -- =====================================================================
+-- ۷-ب. مالکیت همهٔ اشیاء: hk_migrator (۰۱ D-06؛ ADR 0003 بند ۷)
+--    این فایل‌ها را بار نخست نقش bootstrap (ابرکاربر) اجرا می‌کند و هر جدول، نما، شمارنده و تابع به نام همان نقش ساخته
+--    می‌شود. revisionهای بعدی، پاک‌سازی و درون‌ریزی .hkx با hk_migrator اجرا می‌شوند و ALTER، DISABLE TRIGGER و ساخت
+--    ایندکس فقط از مالک برمی‌آید (وگرنه 42501). تابع SECURITY DEFINER این‌جا هرگز جابه‌جا نمی‌شود: مالک آن حق اجرایش است و در
+--    فایل خودش صریح داده می‌شود (۰۱ D-32). افزونه‌ها مال نقش bootstrap می‌مانند. شمارندهٔ ستون با جدولش می‌رود.
+-- =====================================================================
+DO $$
+DECLARE
+  o     record;
+  v_bad text;
+BEGIN
+  FOR o IN
+    SELECT CASE c.relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' WHEN 'S' THEN 'SEQUENCE'
+                          WHEN 'f' THEN 'FOREIGN TABLE' ELSE 'TABLE' END AS kind, c.oid::regclass::text AS name
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspowner = 'hk_migrator'::regrole AND c.relowner <> 'hk_migrator'::regrole
+       AND c.relkind IN ('r','p','v','m','S','f')
+       AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid
+                         AND (d.deptype = 'e' OR (c.relkind = 'S' AND d.deptype IN ('a','i'))))
+    UNION ALL
+    SELECT 'ROUTINE', p.oid::regprocedure::text
+      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+     WHERE n.nspowner = 'hk_migrator'::regrole AND p.proowner <> 'hk_migrator'::regrole AND NOT p.prosecdef
+       AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+    UNION ALL
+    SELECT 'TYPE', format_type(t.oid, NULL)
+      FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+     WHERE n.nspowner = 'hk_migrator'::regrole AND t.typowner <> 'hk_migrator'::regrole AND t.typtype IN ('d','e','r')
+  LOOP
+    EXECUTE format('ALTER %s %s OWNER TO hk_migrator', o.kind, o.name);
+  END LOOP;
+
+  -- تابع definer فقط مال نقش‌های NOLOGIN همین کار است؛ مانده‌ای به نام نقش bootstrap یعنی فایلی مالکش را ننوشته است
+  SELECT string_agg(p.oid::regprocedure::text, ', ') INTO v_bad
+    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace JOIN pg_roles r ON r.oid = p.proowner
+   WHERE n.nspowner = 'hk_migrator'::regrole AND p.prosecdef AND (r.rolsuper OR r.rolbypassrls OR r.rolcanlogin);
+  IF v_bad IS NOT NULL THEN
+    RAISE EXCEPTION 'HK_XFK_DEFINER_OWNER: SECURITY DEFINER functions without a dedicated owner role: %', v_bad;
+  END IF;
+END $$;
+
+-- =====================================================================
 -- ۸. خودآزمایی پایانی (روی کل پایگاه، نه فقط این فایل): هیچ FK «NOT VALID» نمانده، هر FK بین دو جدول
 --    مستأجری tenant_id دارد، و هر FK بین‌اسکیمایی بیرون از depends_on (core.xfk_dag_violations()) برچسب
 --    HK_DAG_EXCEPTION دارد.

@@ -1308,9 +1308,15 @@ CREATE TABLE IF NOT EXISTS core.job (
   backoff_cap_s    integer NOT NULL DEFAULT 21600 CHECK (backoff_cap_s BETWEEN 1 AND 86400),
   schedule_id      uuid,
   correlation_id   text,
+  -- پیشرفت کار طولانی برای صفحهٔ کاربر (۰۱ §۵-۹): {done, total}؛ کارگر هنگام اجرا می‌نویسد و کارِ بی‌گزارش NULL می‌ماند
+  progress         jsonb,
   PRIMARY KEY (id),
   UNIQUE (tenant_id, id),
   FOREIGN KEY (tenant_id, created_by) REFERENCES core.tenant_membership(tenant_id, user_id),       -- R-ACTOR
+  CONSTRAINT job_progress_shape CHECK (progress IS NULL OR (
+    jsonb_typeof(progress -> 'done') IS NOT DISTINCT FROM 'number' AND jsonb_typeof(progress -> 'total') IS NOT DISTINCT FROM 'number'
+    AND progress - '{done,total}'::text[] = '{}'::jsonb
+    AND (progress ->> 'done')::numeric BETWEEN 0 AND (progress ->> 'total')::numeric)),
   CHECK ((status = 'running') = (lease_owner IS NOT NULL AND lease_expires_at IS NOT NULL)),
   CHECK ((status = 'running') = (lock_token IS NOT NULL)),
   CHECK (attempts <= max_attempts),
@@ -1544,6 +1550,16 @@ CREATE TABLE IF NOT EXISTS core.notification_preference (
 );
 SELECT core.enable_tenant_rls('core.notification_preference');
 
+-- مصرف پیامک ردیف‌هایی که نگهداری حذفشان کرده است (برنامهٔ فاز ۱ §S08). اعتبار پیش‌خرید یک جمع انباشتی است (D3-5)؛ پس
+-- مصرف = بخش‌های ردیف‌های مانده + همین شمارنده. فقط تریگر حذف اعلان آن را می‌نویسد و هرگز کم نمی‌شود.
+CREATE TABLE IF NOT EXISTS core.sms_usage (
+  tenant_id     uuid NOT NULL REFERENCES core.tenant(id),
+  purged_parts  bigint NOT NULL DEFAULT 0 CHECK (purged_parts >= 0),
+  updated_at    timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id)
+);
+SELECT core.enable_tenant_rls('core.sms_usage');
+
 -- =====================================================================
 -- ۱۴. بستهٔ صادراتی مستأجر (.hkx): رجیستری جدول‌ها، صدور، درون‌ریزی
 -- =====================================================================
@@ -1567,6 +1583,7 @@ CREATE TABLE IF NOT EXISTS core.tenant_export (
   status                     text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','completed','failed','expired')),
   requested_by               uuid,
   requested_by_staff_id      uuid,
+  job_id                     uuid,     -- کار سازنده (وضعیت و پیشرفت). بی FK: کار پایان‌یافته پیش از این ردیف پاک می‌شود
   include_secrets            boolean NOT NULL DEFAULT false,
   recipient_key_fingerprint  text,
   format_version             text NOT NULL DEFAULT 'hkx/1',
@@ -1654,7 +1671,12 @@ CREATE TABLE IF NOT EXISTS core.retention_class (
   max_period       interval,
   CHECK (default_period IS NOT NULL OR rules_param_key IS NOT NULL),
   CHECK (max_period IS NULL OR min_period IS NULL OR max_period >= min_period),
-  CHECK (max_period IS NULL OR default_period IS NULL OR default_period <= max_period)
+  CHECK (max_period IS NULL OR default_period IS NULL OR default_period <= max_period),
+  -- دوره فقط روز است: PostgreSQL در مقایسه ماه را ۳۰ و سال را ۳۶۰ روز می‌شمارد و ۳۶۰ روز از حداقل «یک سال» می‌گذشت
+  CONSTRAINT retention_class_in_days CHECK (0 = ALL (ARRAY[
+    date_part('year', default_period), date_part('month', default_period),
+    date_part('year', min_period), date_part('month', min_period),
+    date_part('year', max_period), date_part('month', max_period)]))
 );
 
 CREATE TABLE IF NOT EXISTS core.retention_override (
@@ -1664,6 +1686,7 @@ CREATE TABLE IF NOT EXISTS core.retention_override (
   period       interval NOT NULL,
   set_by       uuid NOT NULL,
   set_at       timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT retention_override_in_days CHECK (0 = ALL (ARRAY[date_part('year', period), date_part('month', period)])),
   row_version  integer NOT NULL DEFAULT 1,
   updated_at   timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (id),
@@ -2557,7 +2580,8 @@ BEGIN
       PERFORM core.raise_hk('HK_IMP_TENANT_STATUS',
         format('support helps a %s tenant read-only only (D4-2): a read_write session needs an active tenant', v_status));
     END IF;
-    SELECT * INTO g FROM core.support_access_grant WHERE tenant_id = NEW.tenant_id AND id = NEW.grant_id;
+    -- FOR SHARE: لغو هم‌زمان یا پیش از این جلسه است و آن را رد می‌کند، یا منتظر می‌ماند و support_grant_cascade آن را می‌بندد (INV-IMP-04)
+    SELECT * INTO g FROM core.support_access_grant WHERE tenant_id = NEW.tenant_id AND id = NEW.grant_id FOR SHARE;
     IF NOT FOUND OR g.revoked_at IS NOT NULL OR NEW.started_at < g.starts_at OR NEW.started_at >= g.expires_at
        OR NEW.grantee_kind <> g.grantee_kind THEN
       PERFORM core.raise_hk('HK_IMP_NO_CONSENT', 'no active tenant consent covers this session');
@@ -4077,6 +4101,55 @@ DROP TRIGGER IF EXISTS trg_secret_guard ON core.notification;
 CREATE TRIGGER trg_secret_guard BEFORE INSERT OR UPDATE ON core.notification
   FOR EACH ROW EXECUTE FUNCTION core.notification_secret_guard();
 
+-- ---------- حذف دوره‌ای اعلان: توقیف، دوره و شمارندهٔ پیامک (INV-RET-02، INV-RET-04، D3-5) ----------
+CREATE OR REPLACE FUNCTION core.notification_purge_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.status IN ('pending','held','sending') THEN
+    PERFORM core.raise_hk('HK_RET_PURGE', 'an unfinished notification is not purged');
+  END IF;
+  IF OLD.created_at > now() - core.retention_period(OLD.tenant_id, 'notification') THEN
+    PERFORM core.raise_hk('HK_RET_PURGE', 'the retention period of this notification has not passed');
+  END IF;
+  IF core.purge_on_hold(OLD.tenant_id) OR EXISTS (
+       SELECT 1 FROM core.legal_hold h
+        WHERE h.tenant_id = OLD.tenant_id AND h.released_at IS NULL
+          AND ((h.scope = 'subject' AND h.subject_type = 'user' AND h.subject_id = OLD.recipient_user_id)
+            OR (h.scope = 'resource' AND h.resource_type = OLD.resource_type AND h.resource_id = OLD.resource_id))) THEN
+    PERFORM core.raise_hk('HK_RET_PURGE', 'a legal hold covers this notification');
+  END IF;
+  RETURN OLD;
+END $$;
+DROP TRIGGER IF EXISTS trg_purge_guard ON core.notification;
+CREATE TRIGGER trg_purge_guard BEFORE DELETE ON core.notification
+  FOR EACH ROW EXECUTE FUNCTION core.notification_purge_guard();
+
+CREATE OR REPLACE FUNCTION core.notification_purge_usage() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO core.sms_usage AS u (tenant_id, purged_parts)
+  SELECT g.tenant_id, sum((g.params ->> '_sms_parts')::bigint)
+    FROM gone g JOIN core.notification_category c ON c.code = g.category
+   WHERE g.channel = 'sms' AND NOT c.is_security AND g.params ->> '_sms_parts' IS NOT NULL
+   GROUP BY g.tenant_id
+  ON CONFLICT (tenant_id) DO UPDATE SET purged_parts = u.purged_parts + EXCLUDED.purged_parts, updated_at = now();
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS trg_purge_usage ON core.notification;
+CREATE TRIGGER trg_purge_usage AFTER DELETE ON core.notification
+  REFERENCING OLD TABLE AS gone FOR EACH STATEMENT EXECUTE FUNCTION core.notification_purge_usage();
+
+CREATE OR REPLACE FUNCTION core.sms_usage_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.tenant_id <> OLD.tenant_id OR NEW.purged_parts < OLD.purged_parts THEN
+    PERFORM core.raise_hk('HK_CORE_IMMUTABLE_FIELD', 'used SMS parts only grow');
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS trg_guard ON core.sms_usage;
+CREATE TRIGGER trg_guard BEFORE UPDATE ON core.sms_usage FOR EACH ROW EXECUTE FUNCTION core.sms_usage_guard();
+
 -- ---------- صدور: مانع فعال (08:CR-MG05) ----------
 CREATE OR REPLACE FUNCTION core.tenant_export_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -4286,10 +4359,20 @@ END $$;
 -- هم‌زمان در ۵/۵ نمی‌توانند هر دو بگذرند. TG_ARGV[0] = feature_key؛ بدون ردیف حق استفاده یا soft ← بدون مانع.
 -- شرکت آزمایشی تمرین انتقال داده (core.company.kind = 'rehearsal'؛ تصمیم مالک D3-3) رایگان و بیرون از سقف پلن است: نه
 -- خودش در core.companies شمرده می‌شود، نه شعبه و دستگاه آن در core.branches و core.devices.active.
+-- شعبهٔ شرکت بسته هم شمرده نمی‌شود: آخرین شعبهٔ یک شرکت بسته نمی‌شود، پس وگرنه تا همیشه جای یک شعبهٔ دیگر را می‌گرفت. باز شدن
+-- دوبارهٔ شرکت سقف شعبه را هم می‌سنجد (trg_entitlement_branches).
+-- فقط ردیفی سنجیده می‌شود که تازه به شمار می‌آید. وقتی سقف از مصرف امروز کمتر شد، تغییر نام یا بستن همان ردیف‌ها باید ممکن
+-- بماند، وگرنه کسب‌وکار نه می‌تواند چیزی را ویرایش کند و نه یکی‌یکی خود را به سقف تازه برساند.
 CREATE OR REPLACE FUNCTION core.entitlement_limit_check() RETURNS trigger
 LANGUAGE plpgsql AS $$
-DECLARE v_key text := TG_ARGV[0]; v_limit bigint; v_count bigint;
+DECLARE v_key text := TG_ARGV[0]; v_limit bigint; v_count bigint; v_new jsonb := to_jsonb(NEW); v_old jsonb;
 BEGIN
+  IF NOT coalesce((v_new ->> 'is_active')::boolean, v_new ->> 'status' = 'active') THEN RETURN NULL; END IF;
+  IF TG_OP = 'UPDATE' THEN
+    v_old := to_jsonb(OLD);
+    IF coalesce((v_old ->> 'is_active')::boolean, v_old ->> 'status' = 'active')
+       AND v_old ->> 'company_id' IS NOT DISTINCT FROM v_new ->> 'company_id' THEN RETURN NULL; END IF;
+  END IF;
   SELECT e.limit_value INTO v_limit FROM core.tenant_entitlement e
    WHERE e.tenant_id = NEW.tenant_id AND e.feature_key = v_key AND e.enabled AND e.enforcement = 'hard';
   IF v_limit IS NULL THEN RETURN NULL; END IF;
@@ -4301,7 +4384,7 @@ BEGIN
     WHEN 'core.devices.active' THEN (SELECT count(*) FROM core.device x JOIN core.company c ON c.tenant_id = x.tenant_id AND c.id = x.company_id
                                        WHERE x.tenant_id = NEW.tenant_id AND x.status = 'active' AND c.kind = 'live')
     WHEN 'core.branches'       THEN (SELECT count(*) FROM core.branch x JOIN core.company c ON c.tenant_id = x.tenant_id AND c.id = x.company_id
-                                       WHERE x.tenant_id = NEW.tenant_id AND x.is_active AND c.kind = 'live')
+                                       WHERE x.tenant_id = NEW.tenant_id AND x.is_active AND c.is_active AND c.kind = 'live')
     WHEN 'core.companies'      THEN (SELECT count(*) FROM core.company x WHERE x.tenant_id = NEW.tenant_id AND x.is_active AND x.kind = 'live')
   END;
   IF v_count > v_limit THEN
@@ -4312,12 +4395,15 @@ END $$;
 DO $$
 DECLARE r record;
 BEGIN
-  FOR r IN SELECT * FROM (VALUES ('core.tenant_membership', 'core.members.active'), ('core.device', 'core.devices.active'),
-                                 ('core.branch', 'core.branches'), ('core.company', 'core.companies')) v(tbl, key)
+  FOR r IN SELECT * FROM (VALUES ('core.tenant_membership', 'core.members.active', 'trg_entitlement_limit'),
+                                 ('core.device', 'core.devices.active', 'trg_entitlement_limit'),
+                                 ('core.branch', 'core.branches', 'trg_entitlement_limit'),
+                                 ('core.company', 'core.companies', 'trg_entitlement_limit'),
+                                 ('core.company', 'core.branches', 'trg_entitlement_branches')) v(tbl, key, trg)
   LOOP
-    EXECUTE format('DROP TRIGGER IF EXISTS trg_entitlement_limit ON %s', r.tbl);
-    EXECUTE format('CREATE CONSTRAINT TRIGGER trg_entitlement_limit AFTER INSERT OR UPDATE ON %s '
-                   'DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION core.entitlement_limit_check(%L)', r.tbl, r.key);
+    EXECUTE format('DROP TRIGGER IF EXISTS %I ON %s', r.trg, r.tbl);
+    EXECUTE format('CREATE CONSTRAINT TRIGGER %I AFTER INSERT OR UPDATE ON %s '
+                   'DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION core.entitlement_limit_check(%L)', r.trg, r.tbl, r.key);
   END LOOP;
 END $$;
 
@@ -5422,12 +5508,16 @@ INSERT INTO core.notification_template_def (code, category, channel, locale, sub
   ('core.otp',                 'core.security', 'sms',    'fa-IR', NULL, 'کد ورود شما: {code}', 'hk-otp', '{code,otp_challenge_id}', false),
   ('core.new_login',           'core.security', 'in_app', 'fa-IR', 'ورود جدید', 'ورود جدید از {client} در {time}', NULL, '{client,time}', false),
   ('core.impersonation_start', 'core.support',  'in_app', 'fa-IR', 'دسترسی پشتیبانی', 'پشتیبان {staff} به دلیل «{reason}» تا {until} وارد حساب شد.', NULL, '{staff,reason,until}', false),
+  -- پیامک همان خبر: دلیل کارمند متن آزاد است و در الگوی ثبت‌شده نمی‌آید
+  ('core.impersonation_start', 'core.support',  'sms',    'fa-IR', NULL, 'پشتیبان {staff} با اجازهٔ شما تا {until} وارد حساب کسب‌وکارتان شد. برای بستن دسترسی، اجازهٔ پشتیبانی را در برنامه پس بگیرید.', 'hk-support-entry', '{staff,until}', false),
   ('core.approval_needed',     'core.approval', 'in_app', 'fa-IR', 'درخواست تأیید', '{subject} منتظر تأیید شماست.', NULL, '{subject}', true),
   ('core.approval_rejected',   'core.approval', 'in_app', 'fa-IR', 'درخواست تأیید رد شد', 'درخواست تأیید {subject} رد شد. دلیلش در خود درخواست است.', NULL, '{subject}', true),
   ('core.job_dead',            'core.system',   'in_app', 'fa-IR', 'خطای پردازش', 'کار {kind} پس از {attempts} تلاش متوقف شد.', NULL, '{kind,attempts}', true),
   ('core.sms_credit_low',      'core.billing',  'in_app', 'fa-IR', 'اعتبار پیامک رو به پایان', '{percent} درصد اعتبار پیامک مصرف شده است ({remaining} بخش مانده). پس از تمام شدن اعتبار، پیامک‌های عادی تا شارژ دوباره ارسال نمی‌شوند؛ پیامک‌های امنیتی همیشه ارسال می‌شوند.', NULL, '{percent,remaining}', false),
   ('core.sms_credit_exhausted', 'core.billing', 'in_app', 'fa-IR', 'اعتبار پیامک تمام شد', 'اعتبار پیامک تمام شده و {held} پیامک عادی تا شارژ دوباره در صف مانده است. پیامک‌های امنیتی همچنان ارسال می‌شوند.', NULL, '{held}', false),
   ('core.attachment_infected', 'core.security', 'in_app', 'fa-IR', 'فایل آلوده', 'فایل «{file}» آلوده بود و بسته شد. هیچ‌کس نمی‌تواند آن را باز یا دریافت کند. اگر به آن نیاز دارید، نسخهٔ سالم را بارگذاری کنید.', NULL, '{file}', false),
+  ('core.export_completed',    'core.system',   'in_app', 'fa-IR', 'خروجی کامل آماده است', 'خروجی کاملی که خواسته بودید ساخته شد. تا {until} می‌توانید آن را دریافت کنید.', NULL, '{until}', true),
+  ('core.export_failed',       'core.system',   'in_app', 'fa-IR', 'خروجی کامل ساخته نشد', 'خروجی کاملی که خواسته بودید ساخته نشد. دلیلش در خود خروجی است؛ می‌توانید دوباره آن را بخواهید.', NULL, '{}', true),
   ('core.webhook_disabled',    'core.system',   'in_app', 'fa-IR', 'ارسال خبر به برنامهٔ دیگر خاموش شد', 'نشانی {host} پشت سر هم {failures} بار پاسخ درست نداد و ارسال خبر به آن خاموش شد. پس از درست شدن آن برنامه، نشانی را دوباره روشن کنید.', NULL, '{host,failures}', true),
   -- کاربری که زبانش انگلیسی است همان خبرها را به انگلیسی می‌بیند
   ('core.new_login',           'core.security', 'in_app', 'en-US', 'New sign-in', 'New sign-in from {client} at {time}', NULL, '{client,time}', false),
@@ -5438,6 +5528,8 @@ INSERT INTO core.notification_template_def (code, category, channel, locale, sub
   ('core.sms_credit_low',      'core.billing',  'in_app', 'en-US', 'Text message credit is running low', '{percent} percent of the text message credit is used ({remaining} parts left). When the credit ends, normal messages wait for the next top-up. Security messages are always sent.', NULL, '{percent,remaining}', false),
   ('core.sms_credit_exhausted', 'core.billing', 'in_app', 'en-US', 'Text message credit has ended', 'The text message credit has ended and {held} normal messages wait for the next top-up. Security messages are still sent.', NULL, '{held}', false),
   ('core.attachment_infected', 'core.security', 'in_app', 'en-US', 'Infected file', 'The file “{file}” was infected and is closed. Nobody can open or download it. If you need it, upload a clean copy.', NULL, '{file}', false),
+  ('core.export_completed',    'core.system',   'in_app', 'en-US', 'Your full export is ready', 'The full export you asked for is ready. You can download it until {until}.', NULL, '{until}', true),
+  ('core.export_failed',       'core.system',   'in_app', 'en-US', 'Your full export failed', 'The full export you asked for could not be made. The reason is on the export; you can ask for it again.', NULL, '{}', true),
   ('core.webhook_disabled',    'core.system',   'in_app', 'en-US', 'A webhook was switched off', 'The address {host} failed {failures} times in a row and was switched off. Switch it on again when the other program works.', NULL, '{host,failures}', true)
 ON CONFLICT DO NOTHING;
 -- کد OTP فقط هنگام ارسال از otp_challenge_id (با کلید OTP بیرون از پایگاه داده) بازسازی می‌شود و ذخیره نمی‌شود (RV-CORE-03)
@@ -5449,6 +5541,7 @@ INSERT INTO core.event_subscriber (subscriber, ordered, max_attempts, requires_w
   ('platform_link.audit_anchor',             false, 25, false, '1.0'),
   ('core.notification.impersonation_notice', false, 10, false, '1.0'),
   ('core.authz.cache_invalidate',            false, 10, false, '1.0'),
+  ('core.support.session_expiry',            false, 10, false, '1.0'),   -- کار پایان جلسهٔ پشتیبانی را برای لحظهٔ پایان مهلت در صف می‌گذارد
   ('core.approval.notify',                   false, 10, false, '1.0')    -- خبر به تأییدکنندگان هر گام و خبر رد به درخواست‌دهنده
 ON CONFLICT DO NOTHING;
 INSERT INTO core.event_subscription (event_type, subscriber) VALUES
@@ -5456,6 +5549,7 @@ INSERT INTO core.event_subscription (event_type, subscriber) VALUES
   ('core.audit.checkpoint_created', 'platform_link.audit_anchor'),
   ('core.audit.checkpoint_created', 'uplink'),
   ('core.impersonation.started',    'core.notification.impersonation_notice'),
+  ('core.impersonation.started',    'core.support.session_expiry'),
   ('core.authz.changed',            'core.authz.cache_invalidate'),
   ('core.approval.requested',       'core.approval.notify'),
   ('core.approval.rejected',        'core.approval.notify'),
@@ -5505,7 +5599,7 @@ ON CONFLICT (executor_kind, name_pattern) DO UPDATE
 INSERT INTO core.retention_class (code, basis, default_period, rules_param_key, min_period, action, description_key) VALUES
   ('accounting_records', 'fiscal_year_end', NULL, 'retention.accounting_records.years', NULL, 'archive_then_delete', 'ret.accounting_records'),
   ('audit_log',          'fiscal_year_end', NULL, 'retention.accounting_records.years', NULL, 'archive_then_delete', 'ret.audit_log'),
-  ('attachment',         'created_at', interval '10 years', NULL, interval '1 year', 'delete', 'ret.attachment'),
+  ('attachment',         'created_at', interval '3650 days', NULL, interval '365 days', 'delete', 'ret.attachment'),
   ('technical_log',      'created_at', interval '365 days', NULL, interval '90 days', 'delete', 'ret.technical_log'),
   ('idempotency',        'expires_at', interval '7 days', NULL, interval '1 day', 'delete', 'ret.idempotency'),
   ('job_finished',       'closed_at', interval '30 days', NULL, interval '7 days', 'delete', 'ret.job_finished'),
@@ -5561,6 +5655,7 @@ INSERT INTO core.export_table_registry (schema_name, table_name, module, mode, e
   ('core','notification_template', 'core', 'rows', 420, '{}', '{}', NULL),
   ('core','notification',          'core', 'rows', 430, '{recipient_address}', '{}', NULL),
   ('core','notification_preference','core','rows', 440, '{}', '{}', NULL),
+  ('core','sms_usage',             'core', 'rows', 445, '{}', '{}', NULL),
   ('core','tenant_export',         'core', 'skip', 0,   '{}', '{}', 'describes exports of the source placement'),
   ('core','tenant_import',         'core', 'skip', 0,   '{}', '{}', 'written by the importer on the target'),
   ('core','retention_override',    'core', 'rows', 450, '{}', '{}', NULL),
@@ -5616,7 +5711,7 @@ GRANT SELECT, INSERT, UPDATE ON core.app_user, core.user_credential, core.user_s
                                 core.outbox_delivery, core.idempotency_key, core.notification,
                                 core.notification_preference, core.tenant_export, core.retention_override,
                                 core.legal_hold, core.data_subject_request, core.print_template, core.letterhead,
-                                core.export_blocker
+                                core.export_blocker, core.sms_usage
   TO hk_app;
 -- حالت مطلوب و حق استفاده فقط با core.apply_desired_state؛ provisioning: گام‌های ماژول‌ها را خود برنامه ثبت می‌کند
 GRANT SELECT ON core.tenant_desired_state, core.tenant_entitlement, core.tenant_provisioning TO hk_app;
@@ -5627,6 +5722,8 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON core.user_login_identifier, core.user_re
                                         core.custom_field_index, core.attachment_link, core.notification_template,
                                         core.rate_limit_counter
   TO hk_app;
+-- حذف اعلان فقط پس از دورهٔ نگهداری و بی توقیف (trg_purge_guard)؛ مصرف پیامکش در core.sms_usage می‌ماند
+GRANT DELETE ON core.notification TO hk_app;
 GRANT SELECT ON core.audit_chain_head TO hk_app;
 GRANT SELECT ON core.deployment_info TO hk_app, hk_dispatcher, hk_readonly;
 GRANT UPDATE (max_seen_at) ON core.deployment_info TO hk_app;

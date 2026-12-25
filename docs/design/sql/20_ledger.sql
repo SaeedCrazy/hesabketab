@@ -76,6 +76,17 @@ BEGIN
   RAISE EXCEPTION 'HK_LEDGER_ROUNDING_MODE: unknown rounding mode %', p_mode USING ERRCODE = 'P0001';
 END $$;
 
+-- رقم اعشار یک ارز برای سرویس‌ها (FxService.convert): ref.currency جدول این ماژول نیست و پایتون فقط جدول ماژول خودش را می‌خواند.
+-- ارز ناشناخته یا غیرفعال: NULL
+CREATE OR REPLACE FUNCTION ledger.currency_minor_unit(p_currency text) RETURNS smallint
+LANGUAGE sql STABLE AS $$ SELECT minor_unit FROM ref.currency WHERE code = p_currency AND is_active $$;
+-- ارز پایهٔ شرکت؛ NULL یعنی این مستأجر چنین شرکتی ندارد (core.company هم جدول این ماژول نیست)
+CREATE OR REPLACE FUNCTION ledger.company_base_currency(p_company_id uuid) RETURNS text
+LANGUAGE sql STABLE AS $$ SELECT base_currency::text FROM core.company WHERE id = p_company_id $$;
+-- از این شناسه‌ها کدام شعبهٔ این شرکت‌اند (شرط branch قاعدهٔ نگاشت)
+CREATE OR REPLACE FUNCTION ledger.branches_of_company(p_company_id uuid, p_branch_ids uuid[]) RETURNS SETOF uuid
+LANGUAGE sql STABLE AS $$ SELECT id FROM core.branch WHERE company_id = p_company_id AND id = ANY (p_branch_ids) $$;
+
 -- =====================================================================
 -- ۱. کاتالوگ‌های سراسری (بدون tenant_id؛ hk_app فقط SELECT؛ با migration/انتشار پر می‌شوند)
 -- =====================================================================
@@ -333,7 +344,7 @@ CREATE TABLE IF NOT EXISTS ledger.dimension_value (
   slot               smallint NOT NULL CHECK (slot BETWEEN 1 AND 6),   -- = نوع؛ با FK ترکیبی تضمین می‌شود
   code               text NOT NULL CHECK (code ~ '^[0-9A-Za-z._/-]{1,40}$'),
   name               text NOT NULL,
-  name_search        text,                -- نرمال‌شده با fa-norm (سرویس core)
+  name_search        text GENERATED ALWAYS AS (core.fa_search_key(name)) STORED,
   parent_id          uuid,
   company_id         uuid,                -- NULL = مشترک بین شرکت‌های مستأجر
   is_group           boolean NOT NULL DEFAULT false,
@@ -374,7 +385,7 @@ CREATE TABLE IF NOT EXISTS ledger.account (
   code                    text NOT NULL CHECK (code ~ '^[0-9A-Za-z._-]{1,40}$'),
   name                    text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 200),
   name_en                 text,
-  name_search             text,
+  name_search             text GENERATED ALWAYS AS (core.fa_search_key(name || ' ' || COALESCE(name_en, ''))) STORED,
   kind                    text NOT NULL CHECK (kind IN ('group','posting')),
   account_type            text NOT NULL CHECK (account_type IN ('asset','liability','equity','income','expense','memo')),
   nature                  text NOT NULL DEFAULT 'none' CHECK (nature IN ('debit','credit','none')),
@@ -405,7 +416,10 @@ CREATE TABLE IF NOT EXISTS ledger.account (
   CHECK ((currency_policy = 'fixed') = (fixed_currency IS NOT NULL)),
   CHECK (posting_policy <> 'subledger_only' OR cardinality(allowed_source_modules) > 0),
   CHECK (NOT revalue_fx OR currency_policy <> 'base_only'),
-  CHECK (account_type <> 'memo' OR NOT revalue_fx)
+  -- حساب کنترلی را فقط ماژول زیردفترش پر می‌کند؛ سند دستی روی آن، مانده را از زیردفتر جدا می‌کرد
+  CHECK (subledger_kind IS NULL OR posting_policy = 'subledger_only'),
+  -- فقط دارایی و بدهی پولی تسعیر می‌شوند؛ غیرپولی بودن (پیش‌پرداخت، موجودی و …) را سرویس از برچسب حساب می‌سنجد
+  CHECK (NOT revalue_fx OR account_type IN ('asset','liability'))
 );
 SELECT core.enable_tenant_rls('ledger.account');
 CREATE INDEX IF NOT EXISTS account_parent_idx ON ledger.account (tenant_id, parent_id);
@@ -1081,6 +1095,12 @@ BEGIN
     IF NEW.tenant_id <> OLD.tenant_id OR NEW.id <> OLD.id OR NEW.company_id <> OLD.company_id OR NEW.level <> OLD.level THEN
       PERFORM ledger.raise_error('HK_LEDGER_ACCOUNT_IMMUTABLE', 'tenant, company and level of an account are immutable');
     END IF;
+    -- سطر دفتر، زیرحساب و قاعدهٔ بُعدِ در جریان ردیف حساب را FOR KEY SHARE نگه داشته‌اند و قفل خود UPDATE با آن تعارض ندارد. پس
+    -- تغییر شکل حساب اول منتظر آن‌ها می‌ماند و سپس با snapshot تازه می‌سنجد (journal_line_guard و خواندن والد در پایین همین
+    -- قفل را می‌گیرند و پشت تغییر در جریان می‌ایستند).
+    IF NEW.kind <> OLD.kind OR NEW.account_type <> OLD.account_type THEN
+      PERFORM 1 FROM ledger.account WHERE tenant_id = OLD.tenant_id AND id = OLD.id FOR UPDATE;
+    END IF;
     v_has_lines := EXISTS (SELECT 1 FROM ledger.journal_line l
                             WHERE l.tenant_id = OLD.tenant_id AND l.company_id = OLD.company_id AND l.account_id = OLD.id);
     IF NEW.account_type <> OLD.account_type AND (v_has_lines OR EXISTS (
@@ -1090,6 +1110,10 @@ BEGIN
     IF OLD.kind = 'posting' AND NEW.kind = 'group' AND v_has_lines THEN
       PERFORM ledger.raise_error('HK_LEDGER_ACCOUNT_HAS_POSTINGS', 'an account with postings cannot become a group account');
     END IF;
+    IF OLD.kind = 'posting' AND NEW.kind = 'group' AND EXISTS (
+         SELECT 1 FROM ledger.account_dimension_rule r WHERE r.tenant_id = OLD.tenant_id AND r.account_id = OLD.id) THEN
+      PERFORM ledger.raise_error('HK_LEDGER_RULE_ON_GROUP', 'remove the dimension rules of the account before it becomes a group account');
+    END IF;
     IF OLD.kind = 'group' AND NEW.kind = 'posting' AND EXISTS (
          SELECT 1 FROM ledger.account c WHERE c.tenant_id = OLD.tenant_id AND c.parent_id = OLD.id) THEN
       PERFORM ledger.raise_error('HK_LEDGER_ACCOUNT_HAS_CHILDREN', 'a group account with children cannot become a posting account');
@@ -1097,7 +1121,7 @@ BEGIN
   END IF;
 
   IF NEW.parent_id IS NOT NULL THEN
-    SELECT * INTO p FROM ledger.account WHERE tenant_id = NEW.tenant_id AND id = NEW.parent_id;
+    SELECT * INTO p FROM ledger.account WHERE tenant_id = NEW.tenant_id AND id = NEW.parent_id FOR KEY SHARE;
     IF p.kind <> 'group' THEN
       PERFORM ledger.raise_error('HK_LEDGER_PARENT_NOT_GROUP', 'parent account must be a group account');
     END IF;
@@ -1117,7 +1141,8 @@ BEGIN
 
   SELECT c.code_mode INTO v_mode FROM ledger.company_config c WHERE c.tenant_id = NEW.tenant_id AND c.company_id = NEW.company_id;
   IF v_mode = 'hierarchical' THEN
-    SELECT sum(segment_length) INTO v_len FROM ledger.coa_level
+    -- سطح بی طول ثابت (segment_length تهی) طول کد را در آن سطح و سطح‌های پس از آن آزاد می‌گذارد؛ پیشوند والد همیشه لازم است
+    SELECT CASE WHEN bool_and(segment_length IS NOT NULL) THEN sum(segment_length) END INTO v_len FROM ledger.coa_level
      WHERE tenant_id = NEW.tenant_id AND company_id = NEW.company_id AND level_no <= NEW.level;
     IF NEW.code !~ '^[0-9]+$' OR (v_len IS NOT NULL AND char_length(NEW.code) <> v_len)
        OR (NEW.parent_id IS NOT NULL AND left(NEW.code, char_length(p.code)) <> p.code) THEN
@@ -1153,7 +1178,8 @@ LANGUAGE plpgsql AS $$
 DECLARE v_bad integer; v_kind text;
 BEGIN
   PERFORM ledger.assert_tenant_context(NEW.tenant_id);
-  SELECT kind INTO v_kind FROM ledger.account WHERE tenant_id = NEW.tenant_id AND id = NEW.account_id;
+  -- قفل حساب: دو نفر که هم‌زمان برای یک حساب قاعده می‌گذارند یکی‌یکی سنجیده می‌شوند، وگرنه هر دو قاعدهٔ دیگری را نمی‌دیدند
+  SELECT kind INTO v_kind FROM ledger.account WHERE tenant_id = NEW.tenant_id AND id = NEW.account_id FOR NO KEY UPDATE;
   IF v_kind IS DISTINCT FROM 'posting' THEN
     PERFORM ledger.raise_error('HK_LEDGER_RULE_ON_GROUP', 'dimension rules are defined on posting accounts only');
   END IF;
@@ -1173,6 +1199,42 @@ END $$;
 DROP TRIGGER IF EXISTS trg_verify ON ledger.account_dimension_rule;
 CREATE CONSTRAINT TRIGGER trg_verify AFTER INSERT OR UPDATE ON ledger.account_dimension_rule
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION ledger.account_rule_verify();
+
+-- حساب کنترلی تفصیلی زیردفترش را اجباری می‌کند، وگرنه check_control_accounts نمی‌داند مانده مال کیست: نوعی که کدش همان
+-- subledger_kind است (party، fixed_asset)، و اگر چنین نوعی نیست (چک و تضمین) یک نوع اجباری در جایگاهی که زیردفتر با آن
+-- مقایسه می‌شود (subledger_source.dim_slot؛ تهی = مقایسه در سطح حساب، مثل موجودی کالا).
+CREATE OR REPLACE FUNCTION ledger.control_dimension_verify() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE v_tenant uuid; v_account uuid; a ledger.account; v_type uuid; v_slot smallint;
+BEGIN
+  IF TG_TABLE_NAME = 'account' THEN
+    v_tenant := NEW.tenant_id; v_account := NEW.id;
+  ELSE
+    v_tenant := OLD.tenant_id; v_account := OLD.account_id;
+  END IF;
+  PERFORM ledger.assert_tenant_context(v_tenant);
+  SELECT * INTO a FROM ledger.account WHERE tenant_id = v_tenant AND id = v_account FOR NO KEY UPDATE;
+  IF a.subledger_kind IS NULL OR a.kind <> 'posting' THEN RETURN NULL; END IF;   -- یا حساب در همین تراکنش حذف شده
+  SELECT t.id INTO v_type FROM ledger.dimension_type t WHERE t.tenant_id = v_tenant AND t.code = a.subledger_kind;
+  IF v_type IS NULL THEN
+    SELECT s.dim_slot INTO v_slot FROM ledger.subledger_source s WHERE s.subledger_kind = a.subledger_kind;
+    IF v_slot IS NULL THEN RETURN NULL; END IF;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM ledger.account_dimension_rule r
+                   JOIN ledger.dimension_type t ON t.tenant_id = r.tenant_id AND t.id = r.dimension_type_id
+                  WHERE r.tenant_id = v_tenant AND r.account_id = a.id AND r.requirement = 'required'
+                    AND (t.id = v_type OR t.slot = v_slot)) THEN
+    PERFORM ledger.raise_error('HK_LEDGER_RULE_CONTROL_DIMENSION',
+      format('control account %s must require the dimension of its subledger %s', a.code, a.subledger_kind));
+  END IF;
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS trg_control_dimension ON ledger.account_dimension_rule;
+CREATE CONSTRAINT TRIGGER trg_control_dimension AFTER UPDATE OR DELETE ON ledger.account_dimension_rule
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (OLD.requirement = 'required') EXECUTE FUNCTION ledger.control_dimension_verify();
+DROP TRIGGER IF EXISTS trg_control_dimension ON ledger.account;
+CREATE CONSTRAINT TRIGGER trg_control_dimension AFTER INSERT OR UPDATE OF subledger_kind, kind ON ledger.account
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.subledger_kind IS NOT NULL) EXECUTE FUNCTION ledger.control_dimension_verify();
 
 CREATE OR REPLACE FUNCTION ledger.dimension_value_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -1195,7 +1257,8 @@ BEGIN
                          AND x.merged_into_id = NEW.merged_into_id) THEN
       PERFORM ledger.raise_error('HK_LEDGER_DIM_MERGE', 'a merge can only be re-pointed along the chain of its target');
     END IF;
-    SELECT * INTO p FROM ledger.dimension_value WHERE tenant_id = NEW.tenant_id AND id = NEW.merged_into_id;
+    -- FOR SHARE: مقصدی که هم‌زمان خودش ادغام می‌شود پیش یا پس از این ادغام است، نه کنار آن (زنجیرهٔ A→B و B→C)
+    SELECT * INTO p FROM ledger.dimension_value WHERE tenant_id = NEW.tenant_id AND id = NEW.merged_into_id FOR SHARE;
     IF p.dimension_type_id <> NEW.dimension_type_id OR p.merged_into_id IS NOT NULL OR p.is_group <> NEW.is_group THEN
       PERFORM ledger.raise_error('HK_LEDGER_DIM_MERGE', 'merge target must be an unmerged value of the same type and kind');
     END IF;
@@ -1239,7 +1302,7 @@ CREATE OR REPLACE FUNCTION ledger.posting_rule_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE a ledger.account; k ledger.posting_key;
 BEGIN
-  SELECT * INTO a FROM ledger.account WHERE tenant_id = NEW.tenant_id AND id = NEW.account_id;
+  SELECT * INTO a FROM ledger.account WHERE tenant_id = NEW.tenant_id AND id = NEW.account_id FOR SHARE;
   SELECT * INTO k FROM ledger.posting_key WHERE key = NEW.posting_key;
   IF a.kind <> 'posting' THEN
     PERFORM ledger.raise_error('HK_LEDGER_ACCOUNT_NOT_POSTABLE', 'a posting rule must target a posting account');
@@ -1262,7 +1325,9 @@ BEGIN
     IF NEW.status <> 'open' OR NEW.finalized_through IS NOT NULL OR NEW.last_permanent_no <> 0 THEN
       PERFORM ledger.raise_error('HK_LEDGER_FY_INSERT', 'a new fiscal year starts open, unfinalized and without permanent numbers');
     END IF;
-    SELECT base_currency INTO v_base FROM core.company WHERE tenant_id = NEW.tenant_id AND id = NEW.company_id;
+    -- FOR SHARE: تغییر هم‌زمان ارز پایهٔ شرکت پیش یا پس از ساخت سال است (INV-LED-47)؛ NULL یعنی همان ارز شرکت
+    SELECT base_currency INTO v_base FROM core.company WHERE tenant_id = NEW.tenant_id AND id = NEW.company_id FOR SHARE;
+    NEW.base_currency := COALESCE(NEW.base_currency, v_base);
     IF NEW.base_currency <> v_base THEN
       PERFORM ledger.raise_error('HK_LEDGER_FY_CURRENCY', 'fiscal year base currency must equal the company base currency');
     END IF;
@@ -1343,11 +1408,14 @@ BEGIN
                        AND j.entry_class = 'opening' AND j.status <> 'voided') THEN
         PERFORM ledger.raise_error('HK_LEDGER_FY_NO_OPENING', 'no opening journal exists');
       END IF;
-      -- افتتاحیهٔ چندتکه (دفتر کل + زیردفترها) فقط وقتی کامل است که حساب تراز افتتاحیه صفر شده باشد
+      -- افتتاحیهٔ چندتکه (دفتر کل + زیردفترها) فقط وقتی کامل است که هر حساب تراز افتتاحیه صفر شده باشد: حساب نقش‌دار، و هر
+      -- حسابی که سطری از کلید ledger.opening_balance_clearing گرفته است (نگاشت شاید میان دو تکه عوض شده باشد)
       IF EXISTS (SELECT 1 FROM ledger.journal_line l JOIN ledger.account a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
                   WHERE l.tenant_id = OLD.tenant_id AND l.company_id = OLD.company_id AND l.fiscal_year_id = OLD.id
-                    AND l.entry_class = 'opening' AND a.role = 'OPENING_BALANCE_CLEARING'
-                 HAVING sum(l.debit_base - l.credit_base) <> 0) THEN
+                    AND l.entry_class = 'opening'
+                 GROUP BY l.account_id
+                 HAVING bool_or(a.role = 'OPENING_BALANCE_CLEARING' OR l.posting_key = 'ledger.opening_balance_clearing')
+                    AND sum(l.debit_base - l.credit_base) <> 0) THEN
         PERFORM ledger.raise_error('HK_LEDGER_OPENING_CLEARING', 'opening balance clearing account must net to zero');
       END IF;
     ELSIF (OLD.opening_state, NEW.opening_state) = ('pending','not_required') THEN
@@ -1461,7 +1529,8 @@ CREATE OR REPLACE FUNCTION ledger.fiscal_period_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE fy ledger.fiscal_year; v_rank_old int; v_rank_new int;
 BEGIN
-  SELECT * INTO fy FROM ledger.fiscal_year WHERE tenant_id = NEW.tenant_id AND id = NEW.fiscal_year_id;
+  -- FOR KEY SHARE: گذار سال (بستن، بُرش) ردیف سال را FOR UPDATE می‌گیرد؛ بازگشایی دوره و شروع بستن سال یکی‌یکی انجام می‌شوند
+  SELECT * INTO fy FROM ledger.fiscal_year WHERE tenant_id = NEW.tenant_id AND id = NEW.fiscal_year_id FOR KEY SHARE;
   IF TG_OP = 'INSERT' THEN
     IF NEW.status <> 'open' THEN
       PERFORM ledger.raise_error('HK_LEDGER_PERIOD_INSERT', 'a new period starts open');
@@ -1932,7 +2001,7 @@ BEGIN
   NEW.journal_date := h.journal_date; NEW.entry_class := h.entry_class; NEW.created_at := now();
 
   SELECT * INTO t FROM ledger.journal_type WHERE code = h.journal_type;
-  SELECT * INTO a FROM ledger.account WHERE tenant_id = NEW.tenant_id AND id = NEW.account_id;
+  SELECT * INTO a FROM ledger.account WHERE tenant_id = NEW.tenant_id AND id = NEW.account_id FOR KEY SHARE;
   IF NOT FOUND OR a.company_id <> h.company_id THEN
     PERFORM ledger.raise_error('HK_LEDGER_ACCOUNT_COMPANY', 'account does not belong to the journal company');
   END IF;
@@ -1996,7 +2065,8 @@ BEGIN
     IF v_val.slot <> k THEN
       PERFORM ledger.raise_error('HK_LEDGER_DIM_SLOT', format('dimension value in dim%s_id belongs to slot %s', k, v_val.slot));
     END IF;
-    IF NOT v_val.is_active OR v_val.is_group THEN
+    -- سطر تعدیل تسعیر گردش تازه نیست: ماندهٔ ارزی همان تفصیلی را می‌رساند، هرچند پروژه یا شخص دیگر غیرفعال باشد
+    IF (NOT v_val.is_active AND NEW.line_kind <> 'base_adjustment') OR v_val.is_group THEN
       PERFORM ledger.raise_error('HK_LEDGER_DIM_NOT_POSTABLE', format('dimension value in slot %s is inactive or a group', k));
     END IF;
     IF v_val.company_id IS NOT NULL AND v_val.company_id <> h.company_id THEN
@@ -2478,13 +2548,13 @@ END $$;
 
 -- افزونهٔ کدینگ بستهٔ صنفی روی کدینگ پایهٔ شرکت (RV-LEDGER-09؛ AccountService.apply_extension؛ Applier بستهٔ ۰۵):
 -- فقط اگر قالب پایهٔ اعمال‌شدهٔ شرکت همان extends افزونه باشد. حساب‌ها و قواعد بُعد و نگاشت‌های نبوده افزوده می‌شوند؛
--- حساب هم‌کد باید هم‌شکل باشد و قاعدهٔ هم‌کلید (کلید، اولویت، شرط) باید به همان حساب اشاره کند، وگرنه کل اعمال برمی‌گردد.
+-- حساب هم‌کد باید هم‌شکل و فعال باشد و قاعدهٔ هم‌کلید (کلید، اولویت، شرط) باید به همان حساب اشاره کند، وگرنه کل اعمال برمی‌گردد.
 -- اعمال دوبارهٔ همان نسخه بی‌اثر است (۰ برمی‌گرداند).
 CREATE OR REPLACE FUNCTION ledger.apply_coa_extension(p_company_id uuid, p_code text, p_version integer)
 RETURNS integer LANGUAGE plpgsql AS $$
 DECLARE v_tenant uuid := core.current_tenant_id(); tpl ledger.coa_template; cfg ledger.company_config; prev ledger.coa_extension_applied;
         ta record; ex ledger.account; pa ledger.account; v_parent uuid; v_id uuid; v_acc integer := 0; v_rules integer := 0;
-        d record; v_type uuid; r record; v_target uuid; v_existing uuid;
+        d record; v_type uuid; r record; v_target uuid; v_existing uuid; v_active boolean;
 BEGIN
   IF v_tenant IS NULL THEN PERFORM ledger.raise_error('HK_LEDGER_TENANT_CONTEXT', 'tenant context is required'); END IF;
   SELECT * INTO tpl FROM ledger.coa_template WHERE code = p_code AND version = p_version AND status = 'published';
@@ -2513,12 +2583,19 @@ BEGIN
          OR pa.code IS DISTINCT FROM ta.parent_code THEN
         PERFORM ledger.raise_error('HK_LEDGER_TEMPLATE_CONFLICT', format('account %s exists with a different shape', ta.code));
       END IF;
+      IF NOT ex.is_active THEN
+        PERFORM ledger.raise_error('HK_LEDGER_TEMPLATE_CONFLICT', format('account %s exists but is inactive', ta.code));
+      END IF;
       CONTINUE;
     END IF;
     v_parent := NULL;
     IF ta.parent_code IS NOT NULL THEN
-      SELECT id INTO v_parent FROM ledger.account WHERE tenant_id = v_tenant AND company_id = p_company_id AND code = ta.parent_code;
+      SELECT id, is_active INTO v_parent, v_active FROM ledger.account
+       WHERE tenant_id = v_tenant AND company_id = p_company_id AND code = ta.parent_code;
       IF v_parent IS NULL THEN PERFORM ledger.raise_error('HK_LEDGER_TEMPLATE_PARENT', format('parent %s missing', ta.parent_code)); END IF;
+      IF NOT v_active THEN
+        PERFORM ledger.raise_error('HK_LEDGER_TEMPLATE_CONFLICT', format('parent %s of account %s is inactive', ta.parent_code, ta.code));
+      END IF;
     END IF;
     INSERT INTO ledger.account (tenant_id, company_id, parent_id, level, code, name, name_en, kind, account_type, nature, role, tags,
                                 posting_policy, allowed_source_modules, subledger_kind, currency_policy, revalue_fx, branch_rule)
@@ -2534,8 +2611,12 @@ BEGIN
   END LOOP;
   FOR r IN SELECT * FROM ledger.coa_template_posting_rule
             WHERE template_code = p_code AND template_version = p_version ORDER BY posting_key, priority LOOP
-    SELECT id INTO v_target FROM ledger.account WHERE tenant_id = v_tenant AND company_id = p_company_id AND code = r.account_code;
+    SELECT id, is_active INTO v_target, v_active FROM ledger.account
+     WHERE tenant_id = v_tenant AND company_id = p_company_id AND code = r.account_code;
     IF v_target IS NULL THEN PERFORM ledger.raise_error('HK_LEDGER_TEMPLATE_PARENT', format('mapped account %s missing', r.account_code)); END IF;
+    IF NOT v_active THEN   -- نگاشت روی آن نخستین سند این کلید را رد می‌کرد
+      PERFORM ledger.raise_error('HK_LEDGER_TEMPLATE_CONFLICT', format('mapped account %s of %s is inactive', r.account_code, r.posting_key));
+    END IF;
     SELECT pr.account_id INTO v_existing FROM ledger.posting_rule pr
      WHERE pr.tenant_id = v_tenant AND pr.company_id = p_company_id AND pr.posting_key = r.posting_key AND pr.is_active
        AND pr.priority = r.priority AND pr.conditions = r.conditions;
@@ -2603,23 +2684,37 @@ $$;
 -- حذف، غیرفعال کردن یا پایان اعتبار قاعدهٔ بی‌شرط؛ غیرفعال، گروه یا هم‌نوع‌نبودن حساب مقصد؛ گسترش mapped_modules به ماژولی
 -- که کلیدش نگاشت ندارد. جایگزینی در همان تراکنش (پایان قاعدهٔ قدیم + قاعدهٔ تازه) مجاز است. تاریخ سنجش: آغاز قدیمی‌ترین سال
 -- open/closing شرکت (ثبت گذشته‌تاریخ در سال باز هم نباید هنگام ثبت بشکند)، یا امروز. شرکت بی‌پیکربندی (کدینگ راه‌نیفتاده) آزاد است.
+-- نوع حساب برای قاعدهٔ شرط‌دار هم سنجیده می‌شود: تغییر نوع حسابِ مقصد مثل نوشتن قاعده روی حساب ناهم‌نوع است.
 CREATE OR REPLACE FUNCTION ledger.mapping_required_verify() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE v_tenant uuid; v_company uuid; v_keys text[]; v_from date; v_gaps text; cfg ledger.company_config;
 BEGIN
   IF TG_TABLE_NAME = 'posting_rule' THEN
-    v_tenant := OLD.tenant_id; v_company := OLD.company_id; v_keys := ARRAY[OLD.posting_key];
-  ELSIF TG_TABLE_NAME = 'account' THEN
+    v_tenant := OLD.tenant_id; v_company := OLD.company_id;
+  ELSE
     v_tenant := NEW.tenant_id; v_company := NEW.company_id;
+  END IF;
+  PERFORM ledger.assert_tenant_context(v_tenant);
+  -- همهٔ سنجش‌های یک شرکت پشت این قفل‌اند: دو نفر که هر کدام یکی از دو قاعدهٔ یک کلید را پایان می‌دهند، یا یکی حساب را غیرفعال
+  -- می‌کند و دیگری قاعده را روی همان حساب می‌برد، یکی‌یکی سنجیده می‌شوند و دومی نتیجهٔ اولی را می‌بیند.
+  SELECT * INTO cfg FROM ledger.company_config c WHERE c.tenant_id = v_tenant AND c.company_id = v_company FOR NO KEY UPDATE;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  IF TG_TABLE_NAME = 'posting_rule' THEN
+    v_keys := ARRAY[OLD.posting_key];
+  ELSIF TG_TABLE_NAME = 'account' THEN
+    -- نوع حساب برای هر قاعدهٔ فعال، شرط‌دار هم (INV-LED-36): همان سنجش posting_rule_guard، وقتی حساب عوض می‌شود نه قاعده
+    SELECT format('key %s expects %s, account is %s', k.key, k.expected_account_types, a.account_type) INTO v_gaps
+      FROM ledger.posting_rule r
+      JOIN ledger.account a ON a.tenant_id = r.tenant_id AND a.id = r.account_id
+      JOIN ledger.posting_key k ON k.key = r.posting_key
+     WHERE r.tenant_id = NEW.tenant_id AND r.account_id = NEW.id AND r.is_active
+       AND cardinality(k.expected_account_types) > 0 AND NOT (a.account_type = ANY (k.expected_account_types))
+     ORDER BY k.key LIMIT 1;
+    IF v_gaps IS NOT NULL THEN PERFORM ledger.raise_error('HK_LEDGER_MAPPING_ACCOUNT_TYPE', v_gaps); END IF;
     SELECT array_agg(DISTINCT r.posting_key) INTO v_keys FROM ledger.posting_rule r
      WHERE r.tenant_id = NEW.tenant_id AND r.account_id = NEW.id AND r.is_active AND r.conditions = '{}'::jsonb;
     IF v_keys IS NULL THEN RETURN NULL; END IF;
-  ELSE
-    v_tenant := NEW.tenant_id; v_company := NEW.company_id; v_keys := NULL;
   END IF;
-  PERFORM ledger.assert_tenant_context(v_tenant);
-  SELECT * INTO cfg FROM ledger.company_config c WHERE c.tenant_id = v_tenant AND c.company_id = v_company;
-  IF NOT FOUND THEN RETURN NULL; END IF;
   IF v_keys IS NOT NULL THEN
     SELECT array_agg(pk.key) INTO v_keys FROM ledger.posting_key pk
      WHERE pk.key = ANY (v_keys) AND (pk.is_required OR cfg.mapped_modules IS NULL OR pk.owner_module = ANY (cfg.mapped_modules));
@@ -2652,7 +2747,7 @@ CREATE CONSTRAINT TRIGGER trg_mapping_required AFTER UPDATE OF mapped_modules ON
 -- ---------- D3-4: تسعیر ارز پایان دوره در v1 (D-L17، §۵-۸) ----------
 -- پیش‌نمایش قطعی FxService.revalue و همان محاسبه برای سنجش سند: برای هر کلید (حساب revalue_fx، شعبه، شش بُعد، ارز ≠ ارز پایهٔ
 -- سال) در سالِ شامل p_as_of، ماندهٔ ارزی T و پایه B تا p_as_of (افتتاحیهٔ همان سال + همهٔ اسناد عادی؛ کلاس closing کنار؛
--- p_exclude_journal_id = سندِ خودِ تسعیر هنگام سنجش)، نرخ = rate_on(p_rate_type_id، ارز، پایه، p_as_of) با کهنگی ≤ max_staleness_days،
+-- p_exclude_journal_id = سندِ خودِ تسعیر هنگام سنجش؛ بُعد ادغام‌شده با مقدار مؤثرش جمع می‌شود، پس تعدیل روی برنده می‌نشیند)، نرخ = rate_on(p_rate_type_id، ارز، پایه، p_as_of) با کهنگی ≤ max_staleness_days،
 -- target = round_amount(T × نرخ، minor ارز پایه، fx_rounding_mode شرکت) و delta = target − B (مثبت = بدهکار = سود). فقط delta ≠ 0.
 CREATE OR REPLACE FUNCTION ledger.fx_revaluation_preview(p_company_id uuid, p_as_of date, p_rate_type_id uuid,
                                                          p_exclude_journal_id uuid DEFAULT NULL)
@@ -2669,10 +2764,18 @@ BEGIN
   SELECT t.max_staleness_days INTO v_stale FROM ledger.rate_type t WHERE t.id = p_rate_type_id;
   IF NOT FOUND THEN PERFORM ledger.raise_error('HK_LEDGER_FX_RATE_MISSING', 'unknown rate type'); END IF;
   FOR r IN
-    SELECT l.account_id AS acc, l.branch_id AS br, l.dim1_id AS d1, l.dim2_id AS d2, l.dim3_id AS d3, l.dim4_id AS d4,
-           l.dim5_id AS d5, l.dim6_id AS d6, l.currency AS cur,
+    SELECT l.account_id AS acc, l.branch_id AS br,
+           COALESCE(v1.merged_into_id, l.dim1_id) AS d1, COALESCE(v2.merged_into_id, l.dim2_id) AS d2,
+           COALESCE(v3.merged_into_id, l.dim3_id) AS d3, COALESCE(v4.merged_into_id, l.dim4_id) AS d4,
+           COALESCE(v5.merged_into_id, l.dim5_id) AS d5, COALESCE(v6.merged_into_id, l.dim6_id) AS d6, l.currency AS cur,
            sum(l.debit_txn - l.credit_txn) AS t, sum(l.debit_base - l.credit_base) AS b
       FROM ledger.journal_line l JOIN ledger.account a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
+      LEFT JOIN ledger.dimension_value v1 ON v1.tenant_id = l.tenant_id AND v1.id = l.dim1_id
+      LEFT JOIN ledger.dimension_value v2 ON v2.tenant_id = l.tenant_id AND v2.id = l.dim2_id
+      LEFT JOIN ledger.dimension_value v3 ON v3.tenant_id = l.tenant_id AND v3.id = l.dim3_id
+      LEFT JOIN ledger.dimension_value v4 ON v4.tenant_id = l.tenant_id AND v4.id = l.dim4_id
+      LEFT JOIN ledger.dimension_value v5 ON v5.tenant_id = l.tenant_id AND v5.id = l.dim5_id
+      LEFT JOIN ledger.dimension_value v6 ON v6.tenant_id = l.tenant_id AND v6.id = l.dim6_id
      WHERE l.company_id = p_company_id AND l.fiscal_year_id = fy.id AND l.journal_date <= p_as_of
        AND l.entry_class <> 'closing' AND a.revalue_fx AND l.currency <> fy.base_currency
        AND (p_exclude_journal_id IS NULL OR l.journal_id <> p_exclude_journal_id)
@@ -2734,6 +2837,7 @@ BEGIN
   WITH p AS (
     SELECT * FROM ledger.fx_revaluation_preview(NEW.company_id, NEW.as_of_date, NEW.rate_type_id, j.id)
   ), jl AS (
+    -- پیش‌نمایش مقدار مؤثر بُعد را می‌دهد؛ سطری که روی مقدار ادغام‌شده نشسته باشد با آن نمی‌خواند و رد می‌شود
     SELECT l.account_id, l.branch_id, l.dim1_id, l.dim2_id, l.dim3_id, l.dim4_id, l.dim5_id, l.dim6_id, l.currency,
            sum(l.debit_base - l.credit_base) AS d
       FROM ledger.journal_line l JOIN ledger.account a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
