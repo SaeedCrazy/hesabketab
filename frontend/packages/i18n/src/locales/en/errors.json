@@ -1102,9 +1102,17 @@
         }
       },
       "finalize": {
+        "blocked": {
+          "title": "Finalization is blocked",
+          "detail": "Finish the listed work. Items that may be ignored need your confirmation and a reason."
+        },
         "not_allowed": {
           "title": "Finalization not allowed",
           "detail": "Complete the temporary vouchers of the range and the opening voucher first."
+        },
+        "too_many": {
+          "title": "Too many vouchers at once",
+          "detail": "The range has too many vouchers. Finalize up to the earlier date in the answer first, then go on."
         }
       },
       "fiscal_year": {
@@ -1141,6 +1149,14 @@
         "duplicate_rate_type": {
           "title": "Rate type exists",
           "detail": "Another rate type has this code."
+        },
+        "no_rate_type": {
+          "title": "No rate type",
+          "detail": "Choose the default rate type in the currency settings, or pick one for this revaluation."
+        },
+        "period_not_ended": {
+          "title": "The period has not ended",
+          "detail": "A revaluation uses the rate of the last day of the period. Come back after it ends."
         },
         "rate_missing": {
           "title": "Exchange rate missing",
@@ -1278,9 +1294,29 @@
         }
       },
       "opening": {
+        "already_imported": {
+          "title": "Opening already imported",
+          "detail": "Other balances were posted under the same reference. Reset the opening before you import again."
+        },
         "clearing_not_zero": {
           "title": "Opening does not balance",
           "detail": "The balance of the opening clearing account must be zero."
+        },
+        "control_account_via_subledger": {
+          "title": "Opening of a control account",
+          "detail": "This balance is built from its details. Enter it in the module that owns the account."
+        },
+        "not_available": {
+          "title": "The opening of this year is not open",
+          "detail": "Opening balances are entered only in the first year, before its opening is complete."
+        },
+        "nothing_entered": {
+          "title": "No opening balance yet",
+          "detail": "Enter the opening balances, or say that the business starts without any."
+        },
+        "temporary_account": {
+          "title": "Income or expense in the opening",
+          "detail": "This account starts the year at zero. If you begin mid-year, post its movement as a summary voucher."
         }
       },
       "period": {
@@ -1315,16 +1351,60 @@
           "detail": "The same source document already has a voucher with other content. Void it, or post the correction under a new source event."
         }
       },
+      "recurring": {
+        "duplicate_code": {
+          "title": "Duplicate code",
+          "detail": "Another recurring voucher has this code."
+        },
+        "in_use": {
+          "title": "The pattern is in use",
+          "detail": "A pattern that made vouchers cannot be deleted. End it instead."
+        },
+        "no_occurrence": {
+          "title": "No occurrence",
+          "detail": "These dates and rules give no occurrence. Check the start and end dates."
+        },
+        "not_active": {
+          "title": "The pattern is not active",
+          "detail": "This pattern is paused or has ended."
+        }
+      },
       "report": {
+        "account_or_dimension_required": {
+          "title": "Choose an account or a detail",
+          "detail": "Choose an account or a detail, for example a party."
+        },
+        "company_scope_required": {
+          "title": "This report covers the whole company",
+          "detail": "You see only some branches or cost centres, and this report is wrong without the rest. Ask an admin for report access to the whole company."
+        },
+        "dimension_type_required": {
+          "title": "Choose a kind of detail",
+          "detail": "To split the trial balance by detail, say which kind: for example party or cost centre."
+        },
+        "file_too_large": {
+          "title": "The file of the report is too large",
+          "detail": "This report is larger than the file limit ({limit}). Choose a shorter range or raise the limit in the settings."
+        },
         "invalid_range": {
           "title": "Invalid report range",
           "detail": "The range must lie inside one fiscal year."
+        },
+        "too_many_rows": {
+          "title": "The report does not fit in one sheet",
+          "detail": "An Excel sheet holds at most 1,048,576 rows. Choose a shorter range or one account."
         }
       },
       "request": {
         "reason_required": {
           "title": "Reason required",
           "detail": "Give a reason for this action."
+        }
+      },
+      "year": {
+        "close_blocked": {
+          "title": "The year cannot be closed yet",
+          "detail": "Finish the listed work, then close the year again."
         }
       }
     },

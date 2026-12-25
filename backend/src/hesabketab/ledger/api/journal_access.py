@@ -107,3 +107,10 @@ async def sees_voucher(uow: UnitOfWork, company_id: UUID, branch_ids: Iterable[U
 async def may_post_soft_closed(uow: UnitOfWork, company_id: UUID) -> bool:
     """مجوز ثبت در دورهٔ نیمه‌بسته. دوره مال همهٔ شرکت است، پس این مجوز هم فقط دامنهٔ شرکت دارد."""
     return await current_authorizer().holds(uow, POST_SOFT_CLOSED, ScopeRef(company_id))
+
+
+async def require_soft_closed(uow: UnitOfWork, company_id: UUID) -> None:
+    """خواستهٔ صریح ثبت در دورهٔ نیمه‌بسته، مجوز جدا می‌خواهد. کار پس‌زمینهٔ خود سامانه (برگشت تسعیر) کاربر و مجوز ندارد؛
+    آن را کاربری که تسعیر کرده پیش‌تر پذیرفته است."""
+    if uow.ctx.principal.kind != "system":
+        await current_authorizer().require(uow, POST_SOFT_CLOSED, ScopeRef(company_id))

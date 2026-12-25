@@ -2697,6 +2697,30 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/v1/ledger/companies/{id}/report-account-map': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Get Placements
+     * @description Accounts that the company has placed in a statement row by hand, and accounts that still have no row.
+     */
+    get: operations['ledger_report_account_map_get']
+    /**
+     * Set Placements
+     * @description Replace the placements of one template. A placement by hand wins over the tags of the account.
+     */
+    put: operations['ledger_report_account_map_set']
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/v1/ledger/dimension-types': {
     parameters: {
       query?: never
@@ -3317,6 +3341,231 @@ export interface paths {
     patch: operations['ledger_rate_type_update']
     trace?: never
   }
+  '/api/v1/ledger/reports/{report}/export': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Request Export
+     * @description Make an Excel file of a report in the background. It needs a recent second factor.
+     *
+     *     The file has the numbers that you see on the page and nothing of a branch that you do not see. The `result` of the
+     *     job has `file_id`, `file_name`, `size_bytes` and `rows`. The file belongs to you alone and is deleted later.
+     */
+    post: operations['ledger_report_export']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/ledger/reports/abnormal-balances': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Abnormal Balances
+     * @description Accounts whose balance is on the wrong side, such as a cash account with a credit balance.
+     */
+    get: operations['ledger_report_abnormal_balances']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/ledger/reports/account-ledger': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Account Ledger
+     * @description Lines of an account, of a detail such as a party, or of both, with the balance after each line.
+     *
+     *     Values merged into the asked one are included. Go both ways with the two cursors of `page`.
+     */
+    get: operations['ledger_report_account_ledger']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/ledger/reports/control-reconciliation': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Control Reconciliation
+     * @description Each control account next to the details that another part of the program keeps for it, as of `to`.
+     */
+    get: operations['ledger_report_control_reconciliation']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/ledger/reports/exports': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * List Exports
+     * @description The files that you asked for and that are not deleted yet.
+     */
+    get: operations['ledger_report_export_list']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/ledger/reports/exports/{id}/download': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Download Export
+     * @description One of your own files. It needs a recent second factor, and each download is recorded.
+     */
+    get: operations['ledger_report_export_download']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/ledger/reports/general-ledger-book': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * General Ledger Book
+     * @description Statutory general ledger book: permanent vouchers under each book account, with the running balance.
+     */
+    get: operations['ledger_report_general_ledger_book']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/ledger/reports/journal-book': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Journal Book
+     * @description Journal book. The statutory one adds lines up at the book level of the company; permanent vouchers only.
+     */
+    get: operations['ledger_report_journal_book']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/ledger/reports/statements': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Statement Templates
+     * @description Published statements, each in its latest version.
+     */
+    get: operations['ledger_report_statement_list']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/ledger/reports/statements/{template_code}': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Statement
+     * @description A financial statement. Look at `checks` and `unplaced` first: a difference there makes the statement wrong.
+     */
+    get: operations['ledger_report_statement_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/ledger/reports/trial-balance': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Trial Balance
+     * @description Trial balance with 2, 4, 6 or 8 columns. A group account in `account_id` means every account below it.
+     */
+    get: operations['ledger_report_trial_balance']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/v1/me': {
     parameters: {
       query?: never
@@ -3857,6 +4106,33 @@ export interface paths {
 export type webhooks = Record<string, never>
 export interface components {
   schemas: {
+    /** AbnormalBalance */
+    AbnormalBalance: {
+      /** Account Code */
+      account_code: string
+      /**
+       * Account Id
+       * Format: uuid
+       */
+      account_id: Uuid
+      /** Account Name */
+      account_name: string
+      balance: components['schemas']['DebitCredit']
+      /**
+       * Nature
+       * @description The side where the balance of this account should be: `debit` or `credit`.
+       */
+      nature: string
+    }
+    /** AbnormalBalances */
+    AbnormalBalances: {
+      basis: components['schemas']['ReportBasis']
+      /**
+       * Data
+       * @description Only a warning: nothing is stopped because of it.
+       */
+      data: components['schemas']['AbnormalBalance'][]
+    }
     /**
      * AccountDimensionRulesIn
      * @description قاعدهٔ هر نوع تفصیلی برای یک حساب؛ جای همهٔ قاعده‌های پیشین را می‌گیرد.
@@ -3962,6 +4238,113 @@ export interface components {
        * @description A posting account needs the tag of its row in the balance sheet or the profit and loss statement (`bs.*`, `pl.*`). When it is left out and all accounts beside it with the same normal side share one, that one is used.
        */
       tags?: string[]
+    }
+    /** AccountLedger */
+    AccountLedger: {
+      /**
+       * Accounts
+       * @description The asked accounts. Accounts below a group are included.
+       */
+      accounts: components['schemas']['ReportAccount'][]
+      basis: components['schemas']['ReportBasis']
+      /** @description Before the first line of this page. */
+      carried: components['schemas']['RunningBalance']
+      closing: components['schemas']['RunningBalance']
+      /**
+       * Dimensions
+       * @description The asked values.
+       */
+      dimensions: components['schemas']['ReportDimension'][]
+      /** @description Before `from_date`, opening voucher included. */
+      opening: components['schemas']['RunningBalance']
+      page: components['schemas']['TwoWayPage']
+      /** Rows */
+      rows: components['schemas']['AccountLedgerRow'][]
+      /** @description Of the whole range, not of this page. */
+      turnover: components['schemas']['DebitCredit']
+    }
+    /** AccountLedgerRow */
+    AccountLedgerRow: {
+      account: components['schemas']['ReportAccount']
+      /** @description After this line. */
+      balance: components['schemas']['RunningBalance']
+      branch: components['schemas']['ReportBranch'] | null
+      /**
+       * Credit
+       * Format: decimal
+       */
+      credit: Amount
+      /**
+       * Credit In Currency
+       * Format: decimal
+       */
+      credit_in_currency: Amount
+      /** Currency */
+      currency: string
+      /**
+       * Debit
+       * Format: decimal
+       */
+      debit: Amount
+      /**
+       * Debit In Currency
+       * Format: decimal
+       */
+      debit_in_currency: Amount
+      /** Description */
+      description: string | null
+      /**
+       * Dimensions
+       * @description As they stand today: a merged value shows the value it went into.
+       */
+      dimensions: components['schemas']['ReportDimension'][]
+      /**
+       * Exchange Rate
+       * Format: decimal
+       */
+      exchange_rate: Rate
+      /**
+       * Journal Date
+       * Format: date
+       */
+      journal_date: IsoDate
+      /** Journal Description */
+      journal_description: string
+      /**
+       * Journal Id
+       * Format: uuid
+       */
+      journal_id: Uuid
+      /** Journal Type */
+      journal_type: string
+      /**
+       * Journal Visible
+       * @description False when the voucher has lines in a branch that you do not see, so it cannot be opened.
+       */
+      journal_visible: boolean
+      /**
+       * Line Id
+       * Format: uuid
+       */
+      line_id: Uuid
+      /** Line No */
+      line_no: number
+      /** Permanent No */
+      permanent_no: number | null
+      /** Reference No */
+      reference_no: number
+      /** Reference Text */
+      reference_text: string | null
+      /** Source Doc Id */
+      source_doc_id: Uuid | null
+      /** Source Doc No */
+      source_doc_no: string | null
+      /** Source Doc Type */
+      source_doc_type: string | null
+      /** Source Module */
+      source_module: string
+      /** Status */
+      status: string
     }
     /** AccountMove */
     AccountMove: {
@@ -4932,6 +5315,8 @@ export interface components {
       /** Name */
       name?: string | null
     }
+    /** @enum {string} */
+    Breakdown: 'none' | 'dimension' | 'branch' | 'currency'
     /** CancelIn */
     CancelIn: {
       /** Reason */
@@ -5058,6 +5443,8 @@ export interface components {
       /** Version */
       version: number
     }
+    /** @enum {integer} */
+    ColumnCount: 2 | 4 | 6 | 8
     /** CompanyConfigOut */
     CompanyConfigOut: {
       /** Coa Template Code */
@@ -5213,6 +5600,64 @@ export interface components {
     }
     /** @enum {string} */
     Confidence: 'high' | 'medium' | 'low' | 'unverified'
+    /** ControlAccount */
+    ControlAccount: {
+      account: components['schemas']['ReportAccount']
+      /**
+       * Balance
+       * Format: decimal
+       */
+      balance: Amount
+      /** Difference Count */
+      difference_count: number
+      /**
+       * Differences
+       * @description At most 200.
+       */
+      differences: components['schemas']['ControlDifferenceOut'][]
+      /** Owner Module */
+      owner_module: string | null
+      /**
+       * State
+       * @enum {string}
+       */
+      state: 'ok' | 'difference' | 'not_compared'
+      /** Subledger Kind */
+      subledger_kind: string
+    }
+    /** ControlDifferenceOut */
+    ControlDifferenceOut: {
+      /** Currency */
+      currency: string
+      dimension: components['schemas']['ReportDimension'] | null
+      /**
+       * Ledger
+       * Format: decimal
+       * @description Balance in the general ledger, in the base currency.
+       */
+      ledger: Amount
+      /**
+       * Ledger In Currency
+       * Format: decimal
+       */
+      ledger_in_currency: Amount
+      /**
+       * Subledger
+       * Format: decimal
+       */
+      subledger: Amount
+      /**
+       * Subledger In Currency
+       * Format: decimal
+       */
+      subledger_in_currency: Amount
+    }
+    /** ControlReconciliation */
+    ControlReconciliation: {
+      basis: components['schemas']['ReportBasis']
+      /** Data */
+      data: components['schemas']['ControlAccount'][]
+    }
     /** CopyChartIn */
     CopyChartIn: {
       /**
@@ -5562,6 +6007,19 @@ export interface components {
      * @enum {string}
      */
     DataType: 'text' | 'long_text' | 'int' | 'decimal' | 'bool' | 'date' | 'enum' | 'multi_enum' | 'ref'
+    /** DebitCredit */
+    DebitCredit: {
+      /**
+       * Credit
+       * Format: decimal
+       */
+      credit: Amount
+      /**
+       * Debit
+       * Format: decimal
+       */
+      debit: Amount
+    }
     /** DecisionIn */
     DecisionIn: {
       /**
@@ -6531,6 +6989,65 @@ export interface components {
        */
       status: 'open' | 'closing' | 'closed' | 'locked'
     }
+    /** GeneralLedgerBook */
+    GeneralLedgerBook: {
+      basis: components['schemas']['ReportBasis']
+      /** Level */
+      level: number
+      page: components['schemas']['PageInfo']
+      /** Rows */
+      rows: components['schemas']['GeneralLedgerRow'][]
+      /** Sections */
+      sections: components['schemas']['GeneralLedgerSection'][]
+    }
+    /** GeneralLedgerRow */
+    GeneralLedgerRow: {
+      /**
+       * Account Id
+       * Format: uuid
+       */
+      account_id: Uuid
+      /** @description Of this account after this row. */
+      balance: components['schemas']['RunningBalance']
+      /**
+       * Credit
+       * Format: decimal
+       */
+      credit: Amount
+      /**
+       * Debit
+       * Format: decimal
+       */
+      debit: Amount
+      /** Description */
+      description: string
+      /**
+       * Journal Date
+       * Format: date
+       */
+      journal_date: IsoDate
+      /**
+       * Journal Id
+       * Format: uuid
+       */
+      journal_id: Uuid
+      /** Permanent No */
+      permanent_no: number
+    }
+    /**
+     * GeneralLedgerSection
+     * @description An account that has rows on this page.
+     */
+    GeneralLedgerSection: {
+      account: components['schemas']['ReportAccount']
+      /** @description Before the first row of this account on this page. */
+      carried: components['schemas']['RunningBalance']
+      closing: components['schemas']['RunningBalance']
+      /** Is Memo */
+      is_memo: boolean
+      /** @description Of the whole range. */
+      turnover: components['schemas']['DebitCredit']
+    }
     /**
      * GrantState
      * @enum {string}
@@ -6794,6 +7311,72 @@ export interface components {
      * @enum {string}
      */
     JobStatus: 'queued' | 'running' | 'succeeded' | 'failed' | 'dead' | 'cancelled'
+    /** JournalBook */
+    JournalBook: {
+      basis: components['schemas']['ReportBasis']
+      /** @description Total of the vouchers of the range before this page. */
+      carried: components['schemas']['DebitCredit']
+      /** @description `carried` plus this page. */
+      carried_forward: components['schemas']['DebitCredit']
+      /**
+       * Legal
+       * @description The statutory book: only permanent vouchers, in the order of their numbers.
+       */
+      legal: boolean
+      /**
+       * Level
+       * @description Chart level at which lines are added up.
+       */
+      level: number
+      page: components['schemas']['PageInfo']
+      /** Vouchers */
+      vouchers: components['schemas']['JournalBookVoucher'][]
+    }
+    /** JournalBookEntry */
+    JournalBookEntry: {
+      account: components['schemas']['ReportAccount']
+      /**
+       * Credit
+       * Format: decimal
+       */
+      credit: Amount
+      /**
+       * Debit
+       * Format: decimal
+       */
+      debit: Amount
+      /** Is Memo */
+      is_memo: boolean
+    }
+    /** JournalBookVoucher */
+    JournalBookVoucher: {
+      /** Daily No */
+      daily_no: number | null
+      /** Description */
+      description: string
+      /**
+       * Entries
+       * @description Debits first; one entry for an account and a side.
+       */
+      entries: components['schemas']['JournalBookEntry'][]
+      /**
+       * Journal Date
+       * Format: date
+       */
+      journal_date: IsoDate
+      /**
+       * Journal Id
+       * Format: uuid
+       */
+      journal_id: Uuid
+      /**
+       * Permanent No
+       * @description Only a voucher that is not permanent yet has no number.
+       */
+      permanent_no: number | null
+      /** Reference No */
+      reference_no: number
+    }
     /** JournalLineOut */
     JournalLineOut: {
       /** Account Code */
@@ -7570,6 +8153,31 @@ export interface components {
       /** Status */
       status: string
     }
+    /** @enum {string} */
+    NoticeCode:
+      | 'temporary_included'
+      | 'permanent_only'
+      | 'permanent_through'
+      | 'nothing_permanent'
+      | 'closing_included'
+      | 'closing_excluded'
+      | 'voided_included'
+      | 'scope_limited'
+      | 'rehearsal_company'
+      | 'opening_pending'
+      | 'buckets_unverified'
+      | 'buckets_broken'
+      | 'buckets_broken_used'
+      | 'rows_truncated'
+      | 'unplaced_accounts'
+      | 'shared_accounts'
+      | 'check_failed'
+      | 'template_unapproved'
+      | 'no_previous_year'
+      | 'previous_currency_differs'
+      | 'hidden_vouchers'
+      | 'module_inactive'
+      | 'books_code_missing'
     /**
      * NotificationMarkIn
      * @description `all` یا فهرست شناسه.
@@ -8381,6 +8989,66 @@ export interface components {
        */
       pin: string
     }
+    /** PlacementIn */
+    PlacementIn: {
+      /**
+       * Account Id
+       * Format: uuid
+       */
+      account_id: Uuid
+      /** Row Code */
+      row_code: string
+    }
+    /** PlacementOut */
+    PlacementOut: {
+      account: components['schemas']['ReportAccount']
+      /** Row Code */
+      row_code: string
+    }
+    /** PlacementRow */
+    PlacementRow: {
+      /** Indent */
+      indent: number
+      /** Label */
+      label: string
+      /** Row Code */
+      row_code: string
+    }
+    /** PlacementsIn */
+    PlacementsIn: {
+      /**
+       * Placements
+       * @description Replaces every placement of this template.
+       */
+      placements: components['schemas']['PlacementIn'][]
+      /** Template Code */
+      template_code: string
+      /**
+       * Template Version
+       * @description Default: the latest published one.
+       */
+      template_version?: number | null
+    }
+    /** PlacementsOut */
+    PlacementsOut: {
+      /**
+       * Company Id
+       * Format: uuid
+       */
+      company_id: Uuid
+      /** Placements */
+      placements: components['schemas']['PlacementOut'][]
+      /** Row Version */
+      row_version: number
+      /**
+       * Rows
+       * @description Rows of the template that accounts can be placed in.
+       */
+      rows: components['schemas']['PlacementRow'][]
+      template: components['schemas']['StatementTemplate']
+      /** Unplaced */
+      unplaced: components['schemas']['UnplacedAccount'][]
+    }
     /**
      * Plane
      * @description صفحهٔ داده (سلول‌ها) یا صفحهٔ کنترل (پایگاه جدای platform؛ D-02).
@@ -8613,6 +9281,21 @@ export interface components {
       /** Valid To */
       valid_to?: IsoDate | null
     }
+    /** PreviousRange */
+    PreviousRange: {
+      /** Fiscal Year Code */
+      fiscal_year_code: string
+      /**
+       * From Date
+       * Format: date
+       */
+      from_date: IsoDate
+      /**
+       * To Date
+       * Format: date
+       */
+      to_date: IsoDate
+    }
     /**
      * Problem
      * @description بدنهٔ problem+json (۰۱ §۵-۲۲-۲).
@@ -8757,6 +9440,246 @@ export interface components {
        * @description Each works once. Shown once.
        */
       recovery_codes: string[]
+    }
+    /** ReportAccount */
+    ReportAccount: {
+      /** Code */
+      code: string
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: Uuid
+      /** Name */
+      name: string
+    }
+    /**
+     * ReportBasis
+     * @description What the numbers of a report are made of. Show it together with the numbers.
+     */
+    ReportBasis: {
+      /**
+       * As Of
+       * Format: date-time
+       * @description Moment of the data. All numbers of the report belong to this moment.
+       */
+      as_of: IsoDateTime
+      /**
+       * Balances Checked At
+       * @description When stored balances last matched the vouchers.
+       */
+      balances_checked_at: IsoDateTime | null
+      /**
+       * Company Id
+       * Format: uuid
+       */
+      company_id: Uuid
+      /** Company Name */
+      company_name: string
+      /**
+       * Counted Through
+       * @description Last day that is counted: earlier than `to_date` when only permanent vouchers are asked.
+       */
+      counted_through: IsoDate | null
+      /**
+       * Currency
+       * @description Every amount of the report is in this currency.
+       */
+      currency: string
+      /**
+       * Finalized Through
+       * @description Vouchers through this day are permanent.
+       */
+      finalized_through: IsoDate | null
+      /** Fiscal Year Code */
+      fiscal_year_code: string
+      /**
+       * Fiscal Year Id
+       * Format: uuid
+       */
+      fiscal_year_id: Uuid
+      /**
+       * From Date
+       * Format: date
+       */
+      from_date: IsoDate
+      /** Include Closing */
+      include_closing: boolean
+      /** Include Voided */
+      include_voided: boolean
+      /** Notices */
+      notices: components['schemas']['ReportNotice'][]
+      /** Permanent Only */
+      permanent_only: boolean
+      /**
+       * Scope Limited
+       * @description You see only some branches or cost centres of this company.
+       */
+      scope_limited: boolean
+      /**
+       * To Date
+       * Format: date
+       */
+      to_date: IsoDate
+    }
+    /** ReportBranch */
+    ReportBranch: {
+      /** Code */
+      code: string
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: Uuid
+      /** Name */
+      name: string
+    }
+    /** ReportDimension */
+    ReportDimension: {
+      /** Code */
+      code: string
+      /**
+       * Id
+       * Format: uuid
+       * @description The value that stands today; a merged value is shown as the value it went into.
+       */
+      id: Uuid
+      /** Name */
+      name: string
+      /** Type Code */
+      type_code: string
+    }
+    /**
+     * ReportExportIn
+     * @description The same choices as the page of the report. A choice that the report does not have is refused.
+     */
+    ReportExportIn: {
+      /** Account Ids */
+      account_ids?: Uuid[]
+      /** Branch Ids */
+      branch_ids?: Uuid[]
+      /** @default none */
+      breakdown: components['schemas']['Breakdown']
+      /**
+       * Columns
+       * @default 4
+       * @enum {integer}
+       */
+      columns: 2 | 4 | 6 | 8
+      /**
+       * Company Id
+       * Format: uuid
+       */
+      company_id: Uuid
+      /**
+       * Comparative
+       * @default true
+       */
+      comparative: boolean
+      /** Currency */
+      currency?: string | null
+      /** Dimension Type Id */
+      dimension_type_id?: Uuid | null
+      /** Dimension Value Ids */
+      dimension_value_ids?: Uuid[]
+      /**
+       * From Date
+       * @description Default: the start of the fiscal year of `to_date`.
+       */
+      from_date?: IsoDate | null
+      /**
+       * Include Closing
+       * @description Default: the same as the page.
+       */
+      include_closing?: boolean | null
+      /**
+       * Include Voided
+       * @default false
+       */
+      include_voided: boolean
+      /**
+       * Kind
+       * @default legal
+       * @enum {string}
+       */
+      kind: 'legal' | 'operational'
+      /** Level */
+      level?: number | null
+      /**
+       * Opening As
+       * @default net
+       * @enum {string}
+       */
+      opening_as: 'net' | 'gross'
+      /**
+       * Permanent Only
+       * @default false
+       */
+      permanent_only: boolean
+      /**
+       * Template Code
+       * @description Only for a statement.
+       */
+      template_code?: string | null
+      /** Template Version */
+      template_version?: number | null
+      /**
+       * To Date
+       * @description Default: today.
+       */
+      to_date?: IsoDate | null
+    }
+    /** ReportFileOut */
+    ReportFileOut: {
+      /** Company Id */
+      company_id: Uuid | null
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: IsoDateTime
+      /**
+       * Delete After
+       * @description The file is deleted some time after this moment.
+       */
+      delete_after: IsoDateTime | null
+      /** File Name */
+      file_name: string
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: Uuid
+      /** Size Bytes */
+      size_bytes: number
+      /**
+       * State
+       * @description Only `ready` can be downloaded. `checking`: the malware scan has not finished. `unchecked`: the scan could not run; an admin can allow such files in the settings. `blocked`: malware was found.
+       * @enum {string}
+       */
+      state: 'checking' | 'ready' | 'unchecked' | 'blocked'
+    }
+    /** ReportFilesOut */
+    ReportFilesOut: {
+      /**
+       * Data
+       * @description Your own files, newest first, at most 200.
+       */
+      data: components['schemas']['ReportFileOut'][]
+    }
+    /** ReportNotice */
+    ReportNotice: {
+      code: components['schemas']['NoticeCode']
+      /**
+       * Message
+       * @description Ready to show, in the language of the reader.
+       */
+      message: string
+      /** Params */
+      params?: {
+        [key: string]: components['schemas']['JsonValue']
+      }
+      severity: components['schemas']['Severity']
     }
     /** ReservationCloseIn */
     ReservationCloseIn: {
@@ -9196,6 +10119,25 @@ export interface components {
       /** Unit */
       unit: string | null
       value_type: components['schemas']['ValueType']
+    }
+    /** RunningBalance */
+    RunningBalance: {
+      /**
+       * Amount
+       * Format: decimal
+       * @description Always zero or more; `side` says which side it is on.
+       */
+      amount: Amount
+      /**
+       * In Currency
+       * @description Debit minus credit in the asked currency; only with `currency`.
+       */
+      in_currency: Amount | null
+      /**
+       * Side
+       * @description Null when the balance is zero.
+       */
+      side: ('debit' | 'credit') | null
     }
     /** ScheduleIn */
     ScheduleIn: {
@@ -9722,6 +10664,8 @@ export interface components {
       /** Tasks */
       tasks: components['schemas']['SetupTask'][]
     }
+    /** @enum {string} */
+    Severity: 'info' | 'warning' | 'error'
     /**
      * SnapshotOut
      * @description «چرا این رقم؟»: مقدارهایی که یک محاسبه خوانده و بسته‌هایی که از آن‌ها آمده‌اند.
@@ -9922,6 +10866,90 @@ export interface components {
      * @enum {string}
      */
     Source: 'default' | 'platform' | 'tenant' | 'company' | 'branch' | 'user'
+    /** Statement */
+    Statement: {
+      basis: components['schemas']['ReportBasis']
+      /** Checks */
+      checks: components['schemas']['StatementCheck'][]
+      /** @description What the column of the previous year is made of. */
+      previous: components['schemas']['PreviousRange'] | null
+      /** Rows */
+      rows: components['schemas']['StatementRowOut'][]
+      template: components['schemas']['StatementTemplate']
+      /**
+       * Unplaced
+       * @description Accounts without a row, or counted in more than one row.
+       */
+      unplaced: components['schemas']['UnplacedAccount'][]
+    }
+    /** StatementCheck */
+    StatementCheck: {
+      /**
+       * Difference
+       * Format: decimal
+       */
+      difference: Amount
+      /** Label */
+      label: string
+      /** Ok */
+      ok: boolean
+      /** Row Code */
+      row_code: string
+    }
+    /** @enum {string} */
+    StatementKind: 'balance_sheet' | 'profit_loss' | 'cash_flow' | 'equity_changes' | 'custom'
+    /** StatementRowOut */
+    StatementRowOut: {
+      /**
+       * Account Ids
+       * @description Accounts added up in this row; only when asked.
+       */
+      account_ids: Uuid[] | null
+      /** Indent */
+      indent: number
+      /**
+       * Is Check Row
+       * @description Must be zero. A difference is an error of the books or of the layout.
+       */
+      is_check_row: boolean
+      /** Label */
+      label: string
+      /**
+       * Previous
+       * @description The same row of the previous year; null when there is none.
+       */
+      previous: Amount | null
+      /** Row Code */
+      row_code: string
+      /**
+       * Row Type
+       * @enum {string}
+       */
+      row_type: 'heading' | 'accounts' | 'formula' | 'pl_result'
+      /**
+       * Value
+       * @description Null only for a heading.
+       */
+      value: Amount | null
+    }
+    /** StatementTemplate */
+    StatementTemplate: {
+      /** Code */
+      code: string
+      /**
+       * Confidence
+       * @description `low` until an official accountant has approved the layout.
+       * @enum {string}
+       */
+      confidence: 'high' | 'medium' | 'low'
+      kind: components['schemas']['StatementKind']
+      /** Name */
+      name: string
+      /** Standard Ref */
+      standard_ref: string | null
+      /** Version */
+      version: number
+    }
     /**
      * SubmitOut
      * @description نتیجهٔ ارسال: یا سند ثبت شد، یا تأیید می‌خواهد و پس از تأیید باید دوباره فرستاده شود.
@@ -10159,6 +11187,92 @@ export interface components {
        */
       uri: string
     }
+    /** TrialBalance */
+    TrialBalance: {
+      basis: components['schemas']['ReportBasis']
+      breakdown: components['schemas']['Breakdown']
+      columns: components['schemas']['ColumnCount']
+      /** Level */
+      level: number | null
+      /** @description Of memo accounts; null when none has turnover. */
+      memo_totals: components['schemas']['TrialBalanceTotals'] | null
+      /**
+       * Row Count
+       * @description All rows. More than the rows here when the report was cut.
+       */
+      row_count: number
+      /** Rows */
+      rows: components['schemas']['TrialBalanceRow'][]
+      /** @description Of all rows except memo accounts. */
+      totals: components['schemas']['TrialBalanceTotals']
+    }
+    /** TrialBalanceRow */
+    TrialBalanceRow: {
+      /** Account Code */
+      account_code: string
+      /**
+       * Account Id
+       * Format: uuid
+       */
+      account_id: Uuid
+      /** Account Name */
+      account_name: string
+      /**
+       * Against Nature
+       * @description The balance is on the wrong side for this account.
+       */
+      against_nature: boolean
+      branch: components['schemas']['ReportBranch'] | null
+      closing: components['schemas']['DebitCredit']
+      /** @description Closing balance in the currency of the row. */
+      closing_in_currency: components['schemas']['DebitCredit'] | null
+      /** @description Turnover from the start of the year. With 8 columns. */
+      cumulative: components['schemas']['DebitCredit'] | null
+      /**
+       * Currency
+       * @description Only with `breakdown=currency`.
+       */
+      currency: string | null
+      /** @description Null when the line has no value of the asked type. */
+      dimension: components['schemas']['ReportDimension'] | null
+      /** Is Group */
+      is_group: boolean
+      /**
+       * Is Memo
+       * @description A memo account. It has its own totals.
+       */
+      is_memo: boolean
+      /** Level */
+      level: number
+      /** @description With 6 or 8 columns. */
+      opening: components['schemas']['DebitCredit'] | null
+      /** @description With 4, 6 or 8 columns. */
+      turnover: components['schemas']['DebitCredit'] | null
+    }
+    /** TrialBalanceTotals */
+    TrialBalanceTotals: {
+      /** Balanced */
+      readonly balanced: boolean
+      closing: components['schemas']['DebitCredit']
+      cumulative: components['schemas']['DebitCredit'] | null
+      opening: components['schemas']['DebitCredit'] | null
+      turnover: components['schemas']['DebitCredit'] | null
+    }
+    /** TwoWayPage */
+    TwoWayPage: {
+      /** Limit */
+      limit: number
+      /**
+       * Next Cursor
+       * @description Send it as `cursor` for the page after this one.
+       */
+      next_cursor: string | null
+      /**
+       * Previous Cursor
+       * @description Send it as `cursor` for the page before this one.
+       */
+      previous_cursor: string | null
+    }
     /** UnlockRequestIn */
     UnlockRequestIn: {
       /**
@@ -10179,6 +11293,22 @@ export interface components {
        * Format: uuid
        */
       period_id: Uuid
+    }
+    /** UnplacedAccount */
+    UnplacedAccount: {
+      account: components['schemas']['ReportAccount']
+      /** Has Balance */
+      has_balance: boolean
+      /**
+       * Problem
+       * @enum {string}
+       */
+      problem: 'unmapped' | 'multi_mapped'
+      /**
+       * Rows
+       * @description Rows where it is counted, as `template:row`.
+       */
+      rows: string[]
     }
     /** UserSettingIn */
     UserSettingIn: {
@@ -16643,6 +17773,82 @@ export interface operations {
       }
     }
   }
+  ledger_report_account_map_get: {
+    parameters: {
+      query: {
+        template_code: string
+        /** @description Default: the latest published version. */
+        template_version?: number | null
+      }
+      header?: never
+      path: {
+        id: Uuid
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['PlacementsOut']
+        }
+      }
+      /** @description Problem (RFC 9457) */
+      default: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  ledger_report_account_map_set: {
+    parameters: {
+      query?: never
+      header: {
+        'Idempotency-Key'?: string
+        /** @description ETag of the version you read: `"<row_version>"`. Missing: 428, other version: 412. */
+        'If-Match': string
+      }
+      path: {
+        id: Uuid
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PlacementsIn']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          /** @description Present when the stored response of an earlier identical request is replayed. */
+          'Idempotent-Replayed'?: string
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['PlacementsOut']
+        }
+      }
+      /** @description Problem (RFC 9457) */
+      default: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
   ledger_dimension_type_list: {
     parameters: {
       query?: {
@@ -18241,6 +19447,490 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['RateTypeOut']
+        }
+      }
+      /** @description Problem (RFC 9457) */
+      default: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  ledger_report_export: {
+    parameters: {
+      query?: never
+      header: {
+        'Idempotency-Key': string
+      }
+      path: {
+        report:
+          | 'trial-balance'
+          | 'account-ledger'
+          | 'journal-book'
+          | 'general-ledger-book'
+          | 'statement'
+          | 'abnormal-balances'
+          | 'control-reconciliation'
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ReportExportIn']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          /** @description Present when the stored response of an earlier identical request is replayed. */
+          'Idempotent-Replayed'?: string
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['JobOut']
+        }
+      }
+      /** @description Problem (RFC 9457) */
+      default: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  ledger_report_abnormal_balances: {
+    parameters: {
+      query: {
+        company_id: Uuid
+        /** @description First day. Default: the start of the fiscal year of `to`. */
+        from?: IsoDate | null
+        /** @description Count year-closing vouchers. */
+        include_closing?: boolean
+        /** @description Show voided vouchers and their mirrors. Balances are the same either way. */
+        include_voided?: boolean
+        /** @description Leave out vouchers that are not permanent yet. */
+        permanent_only?: boolean
+        /** @description Last day. Default: today. Both days must lie inside one fiscal year. */
+        to?: IsoDate | null
+      }
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          /** @description The data of this report is complete up to this time. */
+          'X-HK-Data-As-Of'?: IsoDateTime
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['AbnormalBalances']
+        }
+      }
+      /** @description Problem (RFC 9457) */
+      default: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  ledger_report_account_ledger: {
+    parameters: {
+      query: {
+        /** @description Ids separated by commas, at most 100. */
+        account_id?: string | null
+        /** @description Ids separated by commas, at most 100. */
+        branch_id?: string | null
+        company_id: Uuid
+        /** @description Only lines in this currency. */
+        currency?: string | null
+        /** @description `previous_cursor` or `next_cursor` of a page. */
+        cursor?: string | null
+        /** @description Ids separated by commas, at most 100. */
+        dimension_value_id?: string | null
+        /** @description First day. Default: the start of the fiscal year of `to`. */
+        from?: IsoDate | null
+        /** @description Without a cursor: start at the last page. */
+        from_end?: boolean
+        /** @description Count year-closing vouchers. */
+        include_closing?: boolean
+        /** @description Show voided vouchers and their mirrors. Balances are the same either way. */
+        include_voided?: boolean
+        limit?: number
+        /** @description Leave out vouchers that are not permanent yet. */
+        permanent_only?: boolean
+        /** @description Last day. Default: today. Both days must lie inside one fiscal year. */
+        to?: IsoDate | null
+      }
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          /** @description The data of this report is complete up to this time. */
+          'X-HK-Data-As-Of'?: IsoDateTime
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['AccountLedger']
+        }
+      }
+      /** @description Problem (RFC 9457) */
+      default: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  ledger_report_control_reconciliation: {
+    parameters: {
+      query: {
+        company_id: Uuid
+        /** @description First day. Default: the start of the fiscal year of `to`. */
+        from?: IsoDate | null
+        /** @description Count year-closing vouchers. */
+        include_closing?: boolean
+        /** @description Show voided vouchers and their mirrors. Balances are the same either way. */
+        include_voided?: boolean
+        /** @description Leave out vouchers that are not permanent yet. */
+        permanent_only?: boolean
+        /** @description Last day. Default: today. Both days must lie inside one fiscal year. */
+        to?: IsoDate | null
+      }
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          /** @description The data of this report is complete up to this time. */
+          'X-HK-Data-As-Of'?: IsoDateTime
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ControlReconciliation']
+        }
+      }
+      /** @description Problem (RFC 9457) */
+      default: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  ledger_report_export_list: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ReportFilesOut']
+        }
+      }
+      /** @description Problem (RFC 9457) */
+      default: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  ledger_report_export_download: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        id: Uuid
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': string
+        }
+      }
+      /** @description Problem (RFC 9457) */
+      default: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  ledger_report_general_ledger_book: {
+    parameters: {
+      query: {
+        /** @description Only the book account of this account. */
+        account_id?: Uuid | null
+        company_id: Uuid
+        cursor?: string | null
+        /** @description First day. Default: the start of the fiscal year of `to`. */
+        from?: IsoDate | null
+        /** @description Count year-closing vouchers. */
+        include_closing?: boolean
+        /** @description Show voided vouchers and their mirrors. Balances are the same either way. */
+        include_voided?: boolean
+        limit?: number
+        /** @description Leave out vouchers that are not permanent yet. */
+        permanent_only?: boolean
+        /** @description Last day. Default: today. Both days must lie inside one fiscal year. */
+        to?: IsoDate | null
+      }
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          /** @description The data of this report is complete up to this time. */
+          'X-HK-Data-As-Of'?: IsoDateTime
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['GeneralLedgerBook']
+        }
+      }
+      /** @description Problem (RFC 9457) */
+      default: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  ledger_report_journal_book: {
+    parameters: {
+      query: {
+        company_id: Uuid
+        cursor?: string | null
+        /** @description First day. Default: the start of the fiscal year of `to`. */
+        from?: IsoDate | null
+        /** @description Count year-closing vouchers. */
+        include_closing?: boolean
+        /** @description Show voided vouchers and their mirrors. Balances are the same either way. */
+        include_voided?: boolean
+        /** @description `legal`: permanent vouchers in the order of their numbers. */
+        kind?: 'legal' | 'operational'
+        /** @description Only with `kind=operational`. */
+        level?: number | null
+        limit?: number
+        /** @description Leave out vouchers that are not permanent yet. */
+        permanent_only?: boolean
+        /** @description Last day. Default: today. Both days must lie inside one fiscal year. */
+        to?: IsoDate | null
+      }
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          /** @description The data of this report is complete up to this time. */
+          'X-HK-Data-As-Of'?: IsoDateTime
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['JournalBook']
+        }
+      }
+      /** @description Problem (RFC 9457) */
+      default: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  ledger_report_statement_list: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['StatementTemplate'][]
+        }
+      }
+      /** @description Problem (RFC 9457) */
+      default: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  ledger_report_statement_get: {
+    parameters: {
+      query: {
+        company_id: Uuid
+        /** @description Add the column of the previous year. */
+        comparative?: boolean
+        /** @description First day. Default: the start of the fiscal year of `to`. */
+        from?: IsoDate | null
+        /** @description Count year-closing vouchers. */
+        include_closing?: boolean
+        /** @description Show voided vouchers and their mirrors. Balances are the same either way. */
+        include_voided?: boolean
+        /** @description Leave out vouchers that are not permanent yet. */
+        permanent_only?: boolean
+        /** @description Last day. Default: today. Both days must lie inside one fiscal year. */
+        to?: IsoDate | null
+        /** @description Default: the latest published version. */
+        version?: number | null
+        /** @description List the accounts of each row. */
+        with_accounts?: boolean
+      }
+      header?: never
+      path: {
+        template_code: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          /** @description The data of this report is complete up to this time. */
+          'X-HK-Data-As-Of'?: IsoDateTime
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['Statement']
+        }
+      }
+      /** @description Problem (RFC 9457) */
+      default: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  ledger_report_trial_balance: {
+    parameters: {
+      query: {
+        /** @description Ids separated by commas, at most 100. */
+        account_id?: string | null
+        /** @description Ids separated by commas, at most 100. */
+        branch_id?: string | null
+        /** @description A row for each value of this kind under an account. */
+        breakdown?: components['schemas']['Breakdown']
+        columns?: 2 | 4 | 6 | 8
+        company_id: Uuid
+        /** @description Only lines in this currency. */
+        currency?: string | null
+        /** @description With `breakdown=dimension`. */
+        dimension_type_id?: Uuid | null
+        /** @description Ids separated by commas, at most 100. */
+        dimension_value_id?: string | null
+        /** @description First day. Default: the start of the fiscal year of `to`. */
+        from?: IsoDate | null
+        /** @description Count year-closing vouchers. */
+        include_closing?: boolean
+        /** @description Show voided vouchers and their mirrors. Balances are the same either way. */
+        include_voided?: boolean
+        /** @description Chart level. Default: the accounts that take vouchers. */
+        level?: number | null
+        /** @description Opening columns as a balance or as turnover before `from`. */
+        opening_as?: 'net' | 'gross'
+        /** @description Leave out vouchers that are not permanent yet. */
+        permanent_only?: boolean
+        /** @description Last day. Default: today. Both days must lie inside one fiscal year. */
+        to?: IsoDate | null
+      }
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          /** @description The data of this report is complete up to this time. */
+          'X-HK-Data-As-Of'?: IsoDateTime
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['TrialBalance']
         }
       }
       /** @description Problem (RFC 9457) */

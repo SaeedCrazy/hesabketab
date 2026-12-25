@@ -1870,9 +1870,12 @@ BEGIN
         PERFORM ledger.raise_error('HK_LEDGER_CHAIN_LINK', 'first permanent journal must link to the genesis hash');
       END IF;
     ELSE
+      -- «آخرین شمارهٔ کوچک‌تر» و نه «شماره = n−1»: ترتیبش همان ایندکس یکتای شمارهٔ دائم است؛ با تساوی، برنامه‌ریز در جدول
+      -- بی آمار (پایگاه تازه بازیابی‌شده) ایندکس تاریخ را برمی‌داشت و قطعی کردن انبوه O(n²) می‌شد
       SELECT * INTO prev FROM ledger.journal j WHERE j.tenant_id = OLD.tenant_id AND j.company_id = OLD.company_id
-         AND j.fiscal_year_id = OLD.fiscal_year_id AND j.permanent_no = NEW.permanent_no - 1;
-      IF NOT FOUND THEN
+         AND j.fiscal_year_id = OLD.fiscal_year_id AND j.permanent_no < NEW.permanent_no
+       ORDER BY j.permanent_no DESC LIMIT 1;
+      IF NOT FOUND OR prev.permanent_no <> NEW.permanent_no - 1 THEN
         PERFORM ledger.raise_error('HK_LEDGER_PERMANENT_GAP', format('permanent number %s skips %s', NEW.permanent_no, NEW.permanent_no - 1));
       END IF;
       IF (OLD.journal_date, OLD.class_rank) < (prev.journal_date, prev.class_rank) THEN
@@ -2388,11 +2391,18 @@ BEGIN
   RETURN p_reversal_id;
 END $$;
 
--- قطعی (دائم) کردن اسناد موقت تا یک تاریخ: شمارهٔ دائم ۱..n به ترتیب (تاریخ، کلاس، شمارهٔ عطف) + زنجیرهٔ hash
+-- قطعی (دائم) کردن اسناد موقت تا یک تاریخ: شمارهٔ دائم ۱..n به ترتیب (تاریخ، کلاس، شمارهٔ عطف) + زنجیرهٔ hash.
+-- زنجیره یک بار حساب و همهٔ سندها با یک دستور نوشته می‌شوند (ADR 0021): UPDATE جدا برای هر سند، ۳۰٬۰۰۰ سند را از سقف
+-- ۳۰ ثانیهٔ دستور بیرون می‌برد. ترتیب نوشتن مهم است، چون trigger هر سند شمارهٔ پیشین را می‌خواند؛ MERGE با شاخهٔ NOT MATCHED
+-- (که هرگز رخ نمی‌دهد: ردیف‌ها قفل‌اند) پیوند بیرونی است و با nested loop منبع مرتب را به همان ترتیب می‌خواند. پیوند ساده را
+-- برنامه‌ریز می‌توانست وارونه کند. enable_sort = off همان ایندکس شمارهٔ دائم را در trigger سند نگه می‌دارد، حتی وقتی جدول
+-- هنوز آمار ندارد؛ مرتب‌سازی‌های لازم همچنان انجام می‌شوند.
 CREATE OR REPLACE FUNCTION ledger.finalize_through(p_fiscal_year_id uuid, p_through date)
-RETURNS integer LANGUAGE plpgsql AS $$
+RETURNS integer LANGUAGE plpgsql
+SET plan_cache_mode = force_generic_plan SET enable_hashjoin = off SET enable_mergejoin = off SET enable_sort = off AS $$
 DECLARE fy ledger.fiscal_year; j ledger.journal; n integer; v_prev bytea; v_last_date date; v_daily integer;
-        v_hash bytea; v_count integer := 0; v_user uuid := core.current_user_id(); v_now timestamptz := now();
+        v_count integer := 0; v_user uuid := core.current_user_id(); v_now timestamptz := now();
+        v_ids uuid[] := '{}'; v_dailies integer[] := '{}'; v_prevs bytea[] := '{}'; v_hashes bytea[] := '{}';
 BEGIN
   SELECT * INTO fy FROM ledger.fiscal_year WHERE id = p_fiscal_year_id FOR UPDATE;
   IF NOT FOUND THEN PERFORM ledger.raise_error('HK_LEDGER_NO_FISCAL_YEAR', 'fiscal year not found'); END IF;
@@ -2414,20 +2424,138 @@ BEGIN
               AND x.status = 'temporary' AND x.journal_date <= p_through
             ORDER BY x.journal_date, x.class_rank, x.legacy_permanent_no NULLS LAST, x.reference_no
             FOR UPDATE LOOP
-    n := n + 1;
+    n := n + 1; v_count := v_count + 1;
     v_daily := CASE WHEN v_last_date = j.journal_date THEN v_daily + 1 ELSE 1 END;
     j.status := 'permanent'; j.permanent_no := n;
-    v_hash := sha256(v_prev || convert_to(ledger.journal_canonical(j), 'UTF8'));
-    UPDATE ledger.journal SET status = 'permanent', permanent_no = n, daily_no = v_daily, finalized_at = v_now,
-                              finalized_by = v_user, chain_prev_hash = v_prev, chain_hash = v_hash
-     WHERE tenant_id = j.tenant_id AND id = j.id;
-    v_prev := v_hash; v_last_date := j.journal_date; v_count := v_count + 1;
+    v_ids[v_count] := j.id; v_dailies[v_count] := v_daily; v_prevs[v_count] := v_prev;
+    v_prev := sha256(v_prev || convert_to(ledger.journal_canonical(j), 'UTF8'));
+    v_hashes[v_count] := v_prev; v_last_date := j.journal_date;
   END LOOP;
+  MERGE INTO ledger.journal t
+  USING (SELECT * FROM unnest(v_ids, v_dailies, v_prevs, v_hashes) WITH ORDINALITY AS u(id, daily_no, prev, hash, i)
+          ORDER BY u.i) x
+     ON t.tenant_id = fy.tenant_id AND t.id = x.id
+   WHEN MATCHED THEN UPDATE SET status = 'permanent', permanent_no = fy.last_permanent_no + x.i, daily_no = x.daily_no,
+                                finalized_at = v_now, finalized_by = v_user, chain_prev_hash = x.prev, chain_hash = x.hash
+   WHEN NOT MATCHED THEN INSERT (id) VALUES (x.id);
   UPDATE ledger.fiscal_year
      SET finalized_through = p_through, last_permanent_no = n,
          chain_head_hash = CASE WHEN n = 0 THEN NULL ELSE v_prev END
    WHERE tenant_id = fy.tenant_id AND id = fy.id;
   RETURN v_count;
+END $$;
+
+-- سطرهای یک سند بستن سال، از خود سطرهای دفتر (نه سطل‌های مانده) و همیشه با همین یک قاعده (§۵-۷؛ RV-LEDGER-14، RV-LEDGER-16):
+--   closing_pl      : قرینهٔ ماندهٔ هر کلید درآمد و هزینه؛ طرف مقابل خلاصهٔ سود و زیان
+--   closing_re      : قرینهٔ خلاصهٔ سود و زیان همین اجرا؛ طرف مقابل سود انباشته
+--   closing_balance : قرینهٔ ماندهٔ هر کلید باقی‌مانده، انتظامی هم؛ بی طرف مقابل
+--   opening         : قرینهٔ سند اختتامیهٔ همین اجرا × conversion_factor، به ارز پایهٔ سال بعد؛ طرف مقابل، اگر گرد کردن تفاوتی
+--                     گذاشته باشد، سطر rounding. تفاوت سطرهای انتظامی روی بزرگ‌ترین حساب انتظامی می‌نشیند تا جمعشان صفر بماند.
+-- کلید = (حساب، شعبه، شش بُعد، ارز). کلید ارزی یک سطر با نرخ P/T است؛ اگر علامت ارزی و پایه یکی نباشد یا یکی از دو صفر باشد،
+-- سطر ارزی با نرخ مرجع (نرخ پایان سال، وگرنه میانگین نرخ سطرهای کلید) به‌علاوهٔ سطر base_adjustment برای بقیهٔ مبلغ پایه.
+-- p_counter: ستون‌های سطر مقابل (account_id، بُعدها، posting_key، posting_rule_id) از نگاشت؛ مبلغش همین‌جا حساب می‌شود.
+CREATE OR REPLACE FUNCTION ledger.year_end_lines(p_run_id uuid, p_step text, p_rate_type_id uuid, p_counter text)
+RETURNS TABLE (line_no integer, is_memo boolean, account_id uuid, branch_id uuid,
+               dim1_id uuid, dim2_id uuid, dim3_id uuid, dim4_id uuid, dim5_id uuid, dim6_id uuid,
+               currency char(3), exchange_rate numeric, debit_txn numeric, credit_txn numeric, debit_base numeric, credit_base numeric,
+               line_kind text, posting_key text, posting_rule_id uuid)
+LANGUAGE plpgsql STABLE AS $$
+#variable_conflict use_column
+DECLARE
+  run ledger.year_close_run; fy ledger.fiscal_year; nxt ledger.fiscal_year; c ledger.journal_line;
+  v_factor numeric := 1; v_base char(3); v_minor smallint; v_unit numeric; v_source uuid; v_opening boolean := p_step = 'opening';
+BEGIN
+  SELECT * INTO run FROM ledger.year_close_run r WHERE r.id = p_run_id;
+  SELECT * INTO fy FROM ledger.fiscal_year f WHERE f.tenant_id = run.tenant_id AND f.id = run.fiscal_year_id;
+  SELECT * INTO nxt FROM ledger.fiscal_year f WHERE f.tenant_id = run.tenant_id AND f.id = run.next_fiscal_year_id;
+  c := json_populate_record(NULL::ledger.journal_line, p_counter::json);
+  v_base := fy.base_currency;
+  IF p_step = 'closing_re' THEN v_source := run.pl_closing_journal_id; END IF;
+  IF v_opening THEN
+    v_source := run.balance_closing_journal_id; v_factor := run.conversion_factor; v_base := nxt.base_currency;
+  END IF;
+  SELECT u.minor_unit INTO v_minor FROM ref.currency u WHERE u.code = v_base;
+  v_unit := power(10::numeric, -v_minor);
+  RETURN QUERY
+  WITH src AS (
+    SELECT l.account_id AS acc, l.branch_id AS br, l.dim1_id AS d1, l.dim2_id AS d2, l.dim3_id AS d3, l.dim4_id AS d4,
+           l.dim5_id AS d5, l.dim6_id AS d6, l.currency AS cur, sum(l.debit_txn - l.credit_txn) AS t,
+           sum(l.debit_base - l.credit_base) AS b, avg(l.exchange_rate) AS r
+      FROM ledger.journal_line l JOIN ledger.account a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
+     WHERE l.tenant_id = fy.tenant_id AND l.company_id = fy.company_id AND l.fiscal_year_id = fy.id
+       AND CASE p_step WHEN 'closing_pl' THEN a.account_type IN ('income','expense')
+                       WHEN 'closing_balance' THEN true
+                       WHEN 'closing_re' THEN l.journal_id = v_source AND l.posting_key = 'ledger.income_summary'
+                       WHEN 'opening' THEN l.journal_id = v_source END
+     GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9
+  ), key AS (
+    -- مبلغ سطر تازه: قرینهٔ مانده؛ در افتتاحیه به ارز پایهٔ سال بعد
+    SELECT s.acc, s.br, s.d1, s.d2, s.d3, s.d4, s.d5, s.d6,
+           CASE WHEN s.cur = fy.base_currency THEN v_base ELSE s.cur END AS cur,
+           CASE WHEN s.cur = fy.base_currency THEN -round(s.b * v_factor, v_minor) ELSE -s.t END AS t,
+           -round(s.b * v_factor, v_minor) AS b, round(s.r * v_factor, 12) AS r
+      FROM src s
+  ), priced AS (
+    SELECT k.*, a.code, a.account_type = 'memo' AS memo, x.exact,
+           CASE WHEN k.cur = v_base THEN 1 WHEN x.exact THEN round(k.b / k.t, 12)
+                WHEN v_opening THEN k.r
+                ELSE COALESCE((SELECT o.rate FROM ledger.rate_on(p_rate_type_id, k.cur, v_base, fy.end_date) o), k.r) END AS rate
+      FROM key k JOIN ledger.account a ON a.tenant_id = fy.tenant_id AND a.id = k.acc
+     CROSS JOIN LATERAL (SELECT CASE WHEN k.t * k.b > 0
+                                     THEN round(k.b / k.t, 12) > 0 AND abs(k.b - k.t * round(k.b / k.t, 12)) < v_unit
+                                     ELSE false END AS exact) x
+     WHERE k.t <> 0 OR k.b <> 0
+  ), normal AS (
+    SELECT p.*, CASE WHEN p.t = 0 THEN 0 WHEN p.cur = v_base OR p.exact THEN p.b ELSE round(p.t * p.rate, v_minor) END AS nb
+      FROM priced p
+  ), ln AS (
+    SELECT 1 AS part, n.*, n.t AS lt, n.nb AS lb, 'normal'::text AS kind, NULL::text AS pkey, NULL::uuid AS prule FROM normal n WHERE n.t <> 0
+    UNION ALL
+    SELECT 1, n.*, 0, n.b - n.nb, 'base_adjustment', NULL, NULL FROM normal n WHERE n.b <> n.nb
+    UNION ALL
+    SELECT 2, m.*, m.t, m.b, CASE WHEN v_opening THEN 'rounding' ELSE 'normal' END, c.posting_key, c.posting_rule_id FROM (
+      SELECT CASE WHEN g.memo THEN g.big ELSE c.account_id END AS acc, CASE WHEN NOT g.memo THEN c.branch_id END AS br,
+             CASE WHEN NOT g.memo THEN c.dim1_id END AS d1, CASE WHEN NOT g.memo THEN c.dim2_id END AS d2,
+             CASE WHEN NOT g.memo THEN c.dim3_id END AS d3, CASE WHEN NOT g.memo THEN c.dim4_id END AS d4,
+             CASE WHEN NOT g.memo THEN c.dim5_id END AS d5, CASE WHEN NOT g.memo THEN c.dim6_id END AS d6,
+             v_base AS cur, -g.b AS t, -g.b AS b, 1::numeric AS r, NULL::text AS code, g.memo, true AS exact, 1::numeric AS rate, -g.b AS nb
+        FROM (SELECT p.memo, sum(p.b) AS b, (array_agg(p.acc ORDER BY abs(p.b) DESC, p.code))[1] AS big
+                FROM priced p GROUP BY p.memo) g
+       WHERE g.b <> 0 AND p_step <> 'closing_balance'
+    ) m
+  )
+  SELECT row_number() OVER (ORDER BY z.part, z.memo, z.code, z.br, z.d1, z.d2, z.d3, z.d4, z.d5, z.d6, z.cur, z.kind DESC)::integer,
+         z.memo, z.acc, z.br, z.d1, z.d2, z.d3, z.d4, z.d5, z.d6, z.cur::char(3), z.rate,
+         greatest(z.lt, 0), greatest(-z.lt, 0), greatest(z.lb, 0), greatest(-z.lb, 0), z.kind, z.pkey, z.prule
+    FROM ln z;
+END $$;
+
+-- جمع‌های همان سطرها، برای سرسند. سندی که سطری ندارد نوشته نمی‌شود و شمارهٔ عطفی هم نمی‌گیرد.
+CREATE OR REPLACE FUNCTION ledger.year_end_totals(p_run_id uuid, p_step text, p_rate_type_id uuid, p_counter text)
+RETURNS TABLE (line_count integer, total_debit_base numeric, total_credit_base numeric, memo_debit_base numeric, memo_credit_base numeric,
+               counter_base numeric)
+LANGUAGE sql STABLE AS $$
+  SELECT count(*)::integer, COALESCE(sum(l.debit_base), 0), COALESCE(sum(l.credit_base), 0),
+         COALESCE(sum(l.debit_base) FILTER (WHERE l.is_memo), 0), COALESCE(sum(l.credit_base) FILTER (WHERE l.is_memo), 0),
+         COALESCE(sum(l.debit_base - l.credit_base) FILTER (WHERE l.posting_key IS NOT NULL), 0)
+    FROM ledger.year_end_lines(p_run_id, p_step, p_rate_type_id, p_counter) l
+$$;
+
+-- نوشتن یک سند بستن سال با یک دستور: سرسند از همان insert_voucher و سطرها از year_end_lines. مرحله همان نوع سند است.
+CREATE OR REPLACE FUNCTION ledger.insert_year_end_voucher(p_header text, p_run_id uuid, p_rate_type_id uuid, p_counter text,
+                                                          p_reference_no bigint, p_reference_text text, p_number_issued_id uuid)
+RETURNS void LANGUAGE plpgsql SET plan_cache_mode = force_generic_plan AS $$
+DECLARE j ledger.journal;
+BEGIN
+  PERFORM ledger.insert_voucher(p_header, '[]', NULL, p_reference_no, p_reference_text, p_number_issued_id);
+  SELECT * INTO j FROM ledger.journal WHERE id = (p_header::json ->> 'id')::uuid;
+  INSERT INTO ledger.journal_line (tenant_id, journal_id, line_no, company_id, fiscal_year_id, period_id, journal_date, entry_class,
+                                   is_memo, account_id, branch_id, dim1_id, dim2_id, dim3_id, dim4_id, dim5_id, dim6_id, currency,
+                                   exchange_rate, debit_txn, credit_txn, debit_base, credit_base, line_kind, posting_key, posting_rule_id)
+  SELECT j.tenant_id, j.id, l.line_no, j.company_id, j.fiscal_year_id, j.period_id, j.journal_date, j.entry_class,
+         l.is_memo, l.account_id, l.branch_id, l.dim1_id, l.dim2_id, l.dim3_id, l.dim4_id, l.dim5_id, l.dim6_id, l.currency,
+         l.exchange_rate, l.debit_txn, l.credit_txn, l.debit_base, l.credit_base, l.line_kind, l.posting_key, l.posting_rule_id
+    FROM ledger.year_end_lines(p_run_id, j.journal_type, p_rate_type_id, p_counter) l ORDER BY l.line_no;
 END $$;
 
 -- حل حساب از روی کلید نگاشت و ویژگی‌های زمینه (قطعی؛ گره → خطا)
@@ -2830,6 +2958,8 @@ BEGIN
        AND l.entry_class <> 'closing' AND a.revalue_fx AND l.currency <> fy.base_currency
        AND (p_exclude_journal_id IS NULL OR l.journal_id <> p_exclude_journal_id)
      GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9
+    -- کلیدی که کاملاً صفر شده نرخ نمی‌خواهد: ارزی که دیگر در دفتر نیست جلو تسعیر بقیه را نمی‌گیرد
+    HAVING sum(l.debit_txn - l.credit_txn) <> 0 OR sum(l.debit_base - l.credit_base) <> 0
      ORDER BY 9, 1, 2, 3, 4, 5, 6, 7, 8
   LOOP
     SELECT o.rate, o.rate_date INTO x FROM ledger.rate_on(p_rate_type_id, r.cur, fy.base_currency, p_as_of) o;
@@ -2895,15 +3025,16 @@ BEGIN
        AND l.line_kind = 'base_adjustment'
      GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9
   )
-  SELECT string_agg(format('%s/%s: expected %s, journal %s', COALESCE(p.account_id, jl.account_id), COALESCE(p.currency, jl.currency),
-                           COALESCE(p.delta_base, 0), COALESCE(jl.d, 0)), '; ')
+  SELECT string_agg(format('%s/%s: expected %s, journal %s', k.account_id, k.currency, k.expected, k.posted), '; ')
     INTO v_bad
-    FROM p FULL JOIN jl ON p.account_id = jl.account_id AND p.currency = jl.currency
-                       AND p.branch_id IS NOT DISTINCT FROM jl.branch_id
-                       AND p.dim1_id IS NOT DISTINCT FROM jl.dim1_id AND p.dim2_id IS NOT DISTINCT FROM jl.dim2_id
-                       AND p.dim3_id IS NOT DISTINCT FROM jl.dim3_id AND p.dim4_id IS NOT DISTINCT FROM jl.dim4_id
-                       AND p.dim5_id IS NOT DISTINCT FROM jl.dim5_id AND p.dim6_id IS NOT DISTINCT FROM jl.dim6_id
-   WHERE COALESCE(p.delta_base, 0) <> COALESCE(jl.d, 0);
+    FROM (SELECT x.account_id, x.currency, sum(x.expected) AS expected, sum(x.posted) AS posted
+            FROM (SELECT p.account_id, p.branch_id, p.dim1_id, p.dim2_id, p.dim3_id, p.dim4_id, p.dim5_id, p.dim6_id, p.currency,
+                         p.delta_base AS expected, 0 AS posted FROM p
+                  UNION ALL
+                  SELECT jl.account_id, jl.branch_id, jl.dim1_id, jl.dim2_id, jl.dim3_id, jl.dim4_id, jl.dim5_id, jl.dim6_id, jl.currency,
+                         0, jl.d FROM jl) x
+           GROUP BY x.account_id, x.branch_id, x.dim1_id, x.dim2_id, x.dim3_id, x.dim4_id, x.dim5_id, x.dim6_id, x.currency) k
+   WHERE k.expected <> k.posted;
   IF v_bad IS NOT NULL THEN
     PERFORM ledger.raise_error('HK_LEDGER_FX_REVALUATION', 'revaluation lines do not bring the balances to the closing rate: ' || v_bad);
   END IF;
@@ -3008,7 +3139,8 @@ ALTER FUNCTION ledger.rebuild_balance_buckets(uuid, uuid) OWNER TO hk_ledger_def
 COMMENT ON FUNCTION ledger.rebuild_balance_buckets(uuid, uuid) IS
   'HK_DEFINER_REVIEWED: 2026-11-17 section 03; rebuilds derived buckets of the current tenant from journal_line in one statement; fixed search_path; no dynamic SQL';
 
--- تفاوت سطل‌ها با سطرها (خالی = درست)
+-- تفاوت سطل‌ها با سطرها (خالی = درست). شعبه و بُعد خالی با COALESCE کلید پیوند hash می‌شوند (IS NOT DISTINCT FROM نمی‌شود) تا
+-- حسابی با ده‌ها هزار تفصیلی هر سطر را با همهٔ سطرهای دیگر همان حساب نسنجد
 CREATE OR REPLACE FUNCTION ledger.verify_balance_buckets(p_company_id uuid, p_fiscal_year_id uuid)
 RETURNS TABLE (period_id uuid, account_id uuid, entry_class text, currency char(3),
                line_debit numeric, bucket_debit numeric, line_credit numeric, bucket_credit numeric)
@@ -3028,10 +3160,13 @@ LANGUAGE sql STABLE AS $$
          COALESCE(l.currency, b.currency), l.dr, b.dr, l.cr, b.cr
     FROM l FULL JOIN b
       ON (l.period_id, l.account_id, l.entry_class, l.currency) = (b.period_id, b.account_id, b.entry_class, b.currency)
-     AND l.branch_id IS NOT DISTINCT FROM b.branch_id
-     AND l.dim1_id IS NOT DISTINCT FROM b.dim1_id AND l.dim2_id IS NOT DISTINCT FROM b.dim2_id
-     AND l.dim3_id IS NOT DISTINCT FROM b.dim3_id AND l.dim4_id IS NOT DISTINCT FROM b.dim4_id
-     AND l.dim5_id IS NOT DISTINCT FROM b.dim5_id AND l.dim6_id IS NOT DISTINCT FROM b.dim6_id
+     AND COALESCE(l.branch_id, '00000000-0000-0000-0000-000000000000'::uuid) = COALESCE(b.branch_id, '00000000-0000-0000-0000-000000000000'::uuid)
+     AND COALESCE(l.dim1_id, '00000000-0000-0000-0000-000000000000'::uuid) = COALESCE(b.dim1_id, '00000000-0000-0000-0000-000000000000'::uuid)
+     AND COALESCE(l.dim2_id, '00000000-0000-0000-0000-000000000000'::uuid) = COALESCE(b.dim2_id, '00000000-0000-0000-0000-000000000000'::uuid)
+     AND COALESCE(l.dim3_id, '00000000-0000-0000-0000-000000000000'::uuid) = COALESCE(b.dim3_id, '00000000-0000-0000-0000-000000000000'::uuid)
+     AND COALESCE(l.dim4_id, '00000000-0000-0000-0000-000000000000'::uuid) = COALESCE(b.dim4_id, '00000000-0000-0000-0000-000000000000'::uuid)
+     AND COALESCE(l.dim5_id, '00000000-0000-0000-0000-000000000000'::uuid) = COALESCE(b.dim5_id, '00000000-0000-0000-0000-000000000000'::uuid)
+     AND COALESCE(l.dim6_id, '00000000-0000-0000-0000-000000000000'::uuid) = COALESCE(b.dim6_id, '00000000-0000-0000-0000-000000000000'::uuid)
    WHERE l.dr IS DISTINCT FROM b.dr OR l.cr IS DISTINCT FROM b.cr OR l.tdr IS DISTINCT FROM b.tdr
       OR l.tcr IS DISTINCT FROM b.tcr OR l.n IS DISTINCT FROM b.n
 $$;
@@ -3205,7 +3340,8 @@ BEGIN
       )
       SELECT $4::text, COALESCE(gl.acc, sub.acc), COALESCE(gl.dim, sub.dim), COALESCE(gl.cur, sub.cur)::char(3),
              gl.base, sub.base, gl.txn, sub.txn, 'difference'::text
-        FROM gl FULL JOIN sub ON gl.acc = sub.acc AND gl.dim IS NOT DISTINCT FROM sub.dim AND gl.cur = sub.cur
+        FROM gl FULL JOIN sub ON gl.acc = sub.acc AND gl.cur = sub.cur
+                             AND COALESCE(gl.dim, '00000000-0000-0000-0000-000000000000') = COALESCE(sub.dim, '00000000-0000-0000-0000-000000000000')
        WHERE COALESCE(gl.base, 0) <> COALESCE(sub.base, 0)
           OR ($5 AND COALESCE(gl.txn, 0) <> COALESCE(sub.txn, 0))
     $q$, v_dim, s.balance_function)
@@ -3265,18 +3401,21 @@ LANGUAGE sql STABLE AS $$
        AND (l.line_kind <> 'rounding' OR (SELECT f FROM run) = 1)
      GROUP BY 1,2,3,4,5,6,7,8,9,10
   ),
+  -- گروه‌بندی، نه FULL JOIN: شعبه و بُعد خالی کلید پیوند hash نمی‌شوند و با صدهزار تفصیلی روی یک حساب، پیوند چند ساعت می‌کشید
+  pair AS (
+    SELECT c.account_id, c.branch_id, c.dim1_id, c.dim2_id, c.dim3_id, c.dim4_id, c.dim5_id, c.dim6_id, c.open_cur AS currency, c.is_base,
+           c.b * run.f AS b, c.t * CASE WHEN c.is_base THEN run.f ELSE 1 END AS t
+      FROM close_bal c CROSS JOIN run
+    UNION ALL
+    SELECT o.account_id, o.branch_id, o.dim1_id, o.dim2_id, o.dim3_id, o.dim4_id, o.dim5_id, o.dim6_id, o.currency, o.is_base, o.b, o.t
+      FROM open_bal o
+  ),
   om AS (
-    SELECT COALESCE(c.account_id, o.account_id) AS account_id,
-           COALESCE(o.b, 0) + COALESCE(c.b, 0) * run.f AS diff_b,
-           COALESCE(o.t, 0) + COALESCE(c.t, 0) * CASE WHEN COALESCE(c.is_base, o.is_base) THEN run.f ELSE 1 END AS diff_t,
+    SELECT p.account_id, sum(p.b) AS diff_b, sum(p.t) AS diff_t,
            CASE WHEN run.f = 1 THEN 0 ELSE run.half END AS tol_b,
-           CASE WHEN run.f = 1 OR NOT COALESCE(c.is_base, o.is_base) THEN 0 ELSE run.half END AS tol_t
-      FROM close_bal c FULL JOIN open_bal o
-        ON c.account_id = o.account_id AND c.open_cur = o.currency AND c.branch_id IS NOT DISTINCT FROM o.branch_id
-       AND c.dim1_id IS NOT DISTINCT FROM o.dim1_id AND c.dim2_id IS NOT DISTINCT FROM o.dim2_id
-       AND c.dim3_id IS NOT DISTINCT FROM o.dim3_id AND c.dim4_id IS NOT DISTINCT FROM o.dim4_id
-       AND c.dim5_id IS NOT DISTINCT FROM o.dim5_id AND c.dim6_id IS NOT DISTINCT FROM o.dim6_id
-      CROSS JOIN run
+           CASE WHEN run.f = 1 OR NOT bool_or(p.is_base) THEN 0 ELSE run.half END AS tol_t
+      FROM pair p CROSS JOIN run
+     GROUP BY p.account_id, p.branch_id, p.dim1_id, p.dim2_id, p.dim3_id, p.dim4_id, p.dim5_id, p.dim6_id, p.currency, run.f, run.half
   )
   SELECT 'temporary_account_not_closed', k.account_id, k.b_pre FROM key_bal k
    WHERE k.account_type IN ('income','expense') AND (COALESCE(k.b_pre, 0) <> 0 OR COALESCE(k.t_pre, 0) <> 0)

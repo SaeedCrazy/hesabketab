@@ -34,6 +34,13 @@ PERIOD_UNLOCK: Final = "ledger.period.unlock"
 FX_MANAGE: Final = "ledger.fx.manage"
 MAPPING_READ: Final = "ledger.mapping.read"
 MAPPING_MANAGE: Final = "ledger.mapping.manage"
+FINALIZE: Final = "ledger.journal.finalize"
+YEAR_CLOSE: Final = "ledger.year.close"
+YEAR_REOPEN: Final = "ledger.year.reopen"
+YEAR_LOCK: Final = "ledger.year.lock"
+FX_REVALUE: Final = "ledger.fx.revalue"
+OPENING_IMPORT: Final = "ledger.opening.import"
+RECURRING_MANAGE: Final = "ledger.recurring.manage"
 
 # مجوزی که رد شدنش می‌تواند بگوید «چنین شرکتی هست»: کسی که خواندن را هم ندارد ۴۰۴ می‌گیرد، نه ۴۰۳
 _READ_OF: Final = {
@@ -46,9 +53,30 @@ _READ_OF: Final = {
     PERIOD_LOCK: FISCAL_READ,
     PERIOD_UNLOCK: FISCAL_READ,
     MAPPING_MANAGE: MAPPING_READ,
+    FINALIZE: FISCAL_READ,
+    YEAR_CLOSE: FISCAL_READ,
+    YEAR_REOPEN: FISCAL_READ,
+    YEAR_LOCK: FISCAL_READ,
+    FX_REVALUE: FISCAL_READ,
+    OPENING_IMPORT: FISCAL_READ,
+    RECURRING_MANAGE: FISCAL_READ,
 }
 # همان‌ها که در `core.permission` بحرانی‌اند (`tests/integration/ledger/test_accounts_roles.py` برابری را می‌سنجد)
-CRITICAL: Final = frozenset({COA_SETUP, FISCAL_MANAGE, PERIOD_REOPEN, PERIOD_LOCK, PERIOD_UNLOCK, MAPPING_MANAGE})
+CRITICAL: Final = frozenset(
+    {
+        COA_SETUP,
+        FISCAL_MANAGE,
+        PERIOD_REOPEN,
+        PERIOD_LOCK,
+        PERIOD_UNLOCK,
+        MAPPING_MANAGE,
+        FINALIZE,
+        YEAR_CLOSE,
+        YEAR_REOPEN,
+        YEAR_LOCK,
+        OPENING_IMPORT,
+    }
+)
 
 _clock: Clock = SystemClock()
 

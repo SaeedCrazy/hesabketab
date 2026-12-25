@@ -12,3 +12,49 @@ errors:
     since: "2026.12.0"
     db:
       message_prefix: [HK_LEDGER_REPORT_RANGE]
+  - code: ledger.report.company_scope_required
+    status: 403
+    category: forbidden
+    retryable: false
+    title: {fa: "این گزارش مال کل شرکت است", en: "This report covers the whole company"}
+    detail:
+      fa: "شما فقط بخشی از شعبه‌ها یا مرکزهای هزینه را می‌بینید و این گزارش بدون بقیه درست نیست. از مدیر بخواهید دسترسی گزارش را برای همهٔ شرکت بدهد."
+      en: "You see only some branches or cost centres, and this report is wrong without the rest. Ask an admin for report access to the whole company."
+    since: "2026.12.0"
+  - code: ledger.report.account_or_dimension_required
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "حساب یا تفصیلی را انتخاب کنید", en: "Choose an account or a detail"}
+    detail:
+      fa: "برای دیدن کارت، یک حساب یا یک تفصیلی (مثلاً یک شخص) لازم است."
+      en: "Choose an account or a detail, for example a party."
+    since: "2026.12.0"
+  - code: ledger.report.dimension_type_required
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "نوع تفصیلی را انتخاب کنید", en: "Choose a kind of detail"}
+    detail:
+      fa: "برای تفکیک تراز به تفصیلی، نوع آن را مشخص کنید؛ مثلاً شخص یا مرکز هزینه."
+      en: "To split the trial balance by detail, say which kind: for example party or cost centre."
+    since: "2026.12.0"
+  - code: ledger.report.too_many_rows
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "گزارش در یک برگهٔ اکسل جا نمی‌شود", en: "The report does not fit in one sheet"}
+    detail:
+      fa: "یک برگهٔ اکسل بیش از ۱٬۰۴۸٬۵۷۶ ردیف نمی‌گیرد. بازه را کوتاه‌تر کنید یا یک حساب را جدا بگیرید."
+      en: "An Excel sheet holds at most 1,048,576 rows. Choose a shorter range or one account."
+    since: "2026.12.0"
+  - code: ledger.report.file_too_large
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "فایل گزارش از سقف حجم فایل بیشتر شد", en: "The file of the report is too large"}
+    detail:
+      fa: "حجم این گزارش از سقف حجم فایل ({limit}) بیشتر است. بازه را کوتاه‌تر کنید، یا سقف حجم فایل را در تنظیمات بالا ببرید."
+      en: "This report is larger than the file limit ({limit}). Choose a shorter range or raise the limit in the settings."
+    params: {limit: string}
+    since: "2026.12.0"

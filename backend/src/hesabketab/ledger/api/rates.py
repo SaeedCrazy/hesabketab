@@ -211,6 +211,10 @@ class FxRateService:
             raise ProblemError(ErrorCode.LEDGER_FX_RATE_MISSING, params={"currency": currency, "last_rate_date": last})
         return convert_at(amount, point, minor_unit, mode)
 
+    async def type_for(self, uow: UnitOfWork, company_id: UUID, code: str | None = None) -> RowMapping | None:
+        """نوع نرخ این شرکت: آنچه خواسته‌اند، سپس پیش‌فرض شرکت، سپس پیش‌فرض کسب‌وکار؛ None یعنی نوع فعالی نیست."""
+        return await self._type_for(uow, code, await config_of(uow, company_id))
+
     # ------------------------------------------------------------ درون سرویس
 
     async def _type_for(self, uow: UnitOfWork, code: str | None, config: RowMapping | None) -> RowMapping | None:

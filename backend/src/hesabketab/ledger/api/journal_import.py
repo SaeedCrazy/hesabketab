@@ -26,6 +26,7 @@ from hesabketab.kernel.ids import uuid7
 from hesabketab.kernel.money import Amount, AmountUnit, AmountUnitConverter, MoneyError, Qty, Rate
 from hesabketab.ledger.api.access import audited, forbid_assistant_actor
 from hesabketab.ledger.api.journal_access import JOURNAL_CREATE, permit_voucher
+from hesabketab.ledger.api.redenomination import redenomination_factors
 from hesabketab.ledger.domain.journal_import import (
     ACCOUNT,
     BRANCH,
@@ -44,12 +45,10 @@ from hesabketab.ledger.domain.posting import fits_amount, has_precision
 from hesabketab.ledger.infra.company import base_currency_of, minor_units_of
 from hesabketab.ledger.infra.drafts import CodeRepository, DraftRepository
 from hesabketab.ledger.infra.tables_posting import DIMS
-from hesabketab.rules.api import evaluator_for
 
 __all__ = ["DraftImportService", "ImportDraftsIn", "ImportFile", "ImportRequest", "ImportResult"]
 
 _OWN: Final = "ledger"
-_REDENOMINATION: Final = "currency.redenomination.factor"
 _AMOUNT: Final[TypeAdapter[Decimal]] = TypeAdapter(Amount)
 _RATE: Final[TypeAdapter[Decimal]] = TypeAdapter(Rate)
 _QTY: Final[TypeAdapter[Decimal]] = TypeAdapter(Qty)
@@ -213,24 +212,8 @@ class DraftImportService:
             branches=await self._codes.branches(uow, company_id, branches) if branches else {},
             values=await self._codes.dimension_values(uow, company_id, values) if values else {},
             minor_units=await minor_units_of(uow, currencies),
-            factors=await _factors(uow, days),
+            factors=await redenomination_factors(uow, days),
         )
-
-
-async def _factors(uow: UnitOfWork, days: Collection[date]) -> dict[date, Decimal | None]:
-    """ضریب ریال جدید در هر روز؛ تا وقتی رسماً معین نشده، هیچ عددی جای آن نمی‌نشیند. همهٔ روزها یک بار خوانده می‌شود."""
-    evaluator = evaluator_for(uow)
-    factors: dict[date, Decimal | None] = {}
-    for day in days:
-        try:
-            found = await evaluator.statutory(_REDENOMINATION, day)
-        except ProblemError as exc:
-            if exc.code is not ErrorCode.RULES_PARAMETER_UNAVAILABLE:
-                raise
-            factors[day] = None
-        else:
-            factors[day] = Decimal(found.value["v"])
-    return factors
 
 
 class _VoucherRows:

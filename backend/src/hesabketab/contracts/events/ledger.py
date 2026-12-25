@@ -17,6 +17,10 @@ __all__ = [
     "AccountChanged",
     "ChartChanged",
     "DimensionValueMerged",
+    "FiscalYearClosed",
+    "FiscalYearFinalized",
+    "FiscalYearLocked",
+    "FiscalYearReopened",
     "JournalPosted",
     "JournalReversed",
     "JournalVoided",
@@ -135,3 +139,39 @@ class JournalReversed(DomainEvent):
     reversal_journal_id: UUID
     reversal_date: date
     source_event: str
+
+
+class FiscalYearFinalized(DomainEvent):
+    """دفتر تا این روز قطعی شد. aggregate سال مالی است. شماره‌ها خالی است وقتی سند موقتی نبود و فقط بُرش جلو رفت."""
+
+    EVENT_TYPE: ClassVar[str] = "ledger.fiscal_year.finalized"
+
+    fiscal_year_id: UUID
+    through: date
+    from_permanent_no: int | None
+    to_permanent_no: int | None
+    chain_head: str | None = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class _YearRun(DomainEvent):
+    fiscal_year_id: UUID
+    run_id: UUID | None
+    net_result_base: str | None = Field(pattern=r"^-?[0-9]{1,20}(\.[0-9]{1,4})?$")  # سود سال؛ منفی یعنی زیان
+
+
+class FiscalYearClosed(_YearRun):
+    """سال با سندهای پایان سال بسته شد و افتتاحیهٔ سال بعد ثبت است. aggregate سال مالی است."""
+
+    EVENT_TYPE: ClassVar[str] = "ledger.fiscal_year.closed"
+
+
+class FiscalYearReopened(_YearRun):
+    """بستن سال برگشت خورد: سندهای پایان سال و افتتاحیهٔ سال بعد باطل شدند. aggregate سال مالی است."""
+
+    EVENT_TYPE: ClassVar[str] = "ledger.fiscal_year.reopened"
+
+
+class FiscalYearLocked(_YearRun):
+    """سال برای همیشه قفل شد: همهٔ سندها قطعی و همهٔ دوره‌ها قفل‌اند. aggregate سال مالی است."""
+
+    EVENT_TYPE: ClassVar[str] = "ledger.fiscal_year.locked"

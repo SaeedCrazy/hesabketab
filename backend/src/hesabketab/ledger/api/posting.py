@@ -19,11 +19,10 @@ from hesabketab.contracts.events.ledger import JournalPosted, JournalReversed, J
 from hesabketab.core.api import AllocatedNumber, NumberedWrite, NumberingService
 from hesabketab.kernel.canonical import decimal_text
 from hesabketab.kernel.db.uow import AuditEntry, UnitOfWork
-from hesabketab.kernel.http.authorizer import ScopeRef, current_authorizer
 from hesabketab.kernel.http.errors import ErrorCode, ProblemError
 from hesabketab.kernel.ids import uuid7
 from hesabketab.ledger.api.access import forbid_assistant_actor
-from hesabketab.ledger.api.journal_access import POST_SOFT_CLOSED, Problems, may_post_soft_closed
+from hesabketab.ledger.api.journal_access import Problems, may_post_soft_closed, require_soft_closed
 from hesabketab.ledger.api.posting_lines import LineResolver, VoucherContext
 from hesabketab.ledger.domain.posting import (
     MAX_EVENT,
@@ -75,6 +74,8 @@ class OwnVoucher:
     legacy_ref: str | None = None
     legacy_permanent_no: int | None = None
     recurring_journal_id: UUID | None = None
+    # سندی که خود دفتر کل از رکورد دیگری می‌سازد (نوبت یک الگو) مبدأ دارد و یکتایی مبدأ جلو ثبت دوبارهٔ آن را می‌گیرد
+    keeps_source: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,6 +162,7 @@ class LedgerPostingService:
         req, own = voucher.request, voucher.own
         approval_id = await self._approval_of(uow, voucher)
         journal_id = own.journal_id if own is not None else uuid7()
+        sourced = own is None or own.keeps_source
         header = {
             "tenant_id": uow.tenant_id,
             "id": journal_id,
@@ -175,9 +177,9 @@ class LedgerPostingService:
             "status": "temporary",
             "description": req.description,
             "source_module": req.source_module,
-            "source_doc_type": None if own is not None else req.source_doc_type,
-            "source_doc_id": None if own is not None else req.source_doc_id,
-            "source_doc_no": None if own is not None else req.source_doc_no,
+            "source_doc_type": req.source_doc_type if sourced else None,
+            "source_doc_id": req.source_doc_id if sourced else None,
+            "source_doc_no": req.source_doc_no if sourced else None,
             "source_event": req.source_event,
             "request_hash": voucher.digest,
             "base_currency": voucher.day.base_currency,
@@ -208,8 +210,7 @@ class LedgerPostingService:
             )
             for number_of_line, line in enumerate(voucher.lines, start=1)
         )
-        number = await self._number(uow, req.company_id, journal_id, req.journal_date, write)
-        self._announce_posted(uow, header | {"reference_no": number.value, "reference_text": number.formatted})
+        number = await self.record(uow, header, write)
         return PostingResult(
             journal_id=journal_id,
             reference_no=number.value,
@@ -218,6 +219,18 @@ class LedgerPostingService:
             period_id=voucher.day.period_id,
             lines=lines,
         )
+
+    async def record(self, uow: UnitOfWork, header: Mapping[str, Any], write: NumberedWrite) -> AllocatedNumber:
+        """شماره و درج سندی که سرسندش آماده است، با رویداد و ممیزی.
+
+        ثبت عادی و سندهای پایان سال هر دو از همین‌جا می‌گذرند؛ سطرهای پایان سال را پایگاه داده می‌سازد و به برنامه نمی‌آید.
+        """
+        forbid_assistant_actor(uow)
+        number = await self._number(uow, header["company_id"], header["id"], header["journal_date"], write)
+        self._announce_posted(
+            uow, dict(header) | {"reference_no": number.value, "reference_text": number.formatted}
+        )
+        return number
 
     # ------------------------------------------------------------ برگشت و ابطال
 
@@ -467,7 +480,7 @@ class LedgerPostingService:
         """ثبت در دورهٔ نیمه‌بسته فقط با خواست صریح و مجوز جدا؛ درخواست بی‌مجوز ۴۰۳ است، نه بی‌اثر."""
         if day.period_status != "soft_closed" or not req.soft_close_override:
             return req.soft_close_override
-        await current_authorizer().require(uow, POST_SOFT_CLOSED, ScopeRef(req.company_id))
+        await require_soft_closed(uow, req.company_id)
         return True
 
     async def _mirror_day(
@@ -484,7 +497,7 @@ class LedgerPostingService:
         if day is None:
             raise ProblemError(ErrorCode.LEDGER_FISCAL_YEAR_NOT_FOUND_FOR_DATE, params={"date": on})
         if soft_close_override and day.period_status == "soft_closed":
-            await current_authorizer().require(uow, POST_SOFT_CLOSED, ScopeRef(original["company_id"]))
+            await require_soft_closed(uow, original["company_id"])
         module = original["source_module"]
         for code in _state_problems(kind, day, on, module, soft_close_override=soft_close_override):
             raise ProblemError(code)

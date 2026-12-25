@@ -46,3 +46,140 @@ errors:
     since: "2026.12.0"
     db:
       message_prefix: [HK_LEDGER_EXPORT_REHEARSAL]
+  - code: ledger.finalize.blocked
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "هنوز نمی‌توان قطعی کرد", en: "Finalization is blocked"}
+    detail:
+      fa: "کارهای این فهرست را تمام کنید. موردهایی را که می‌شود نادیده گرفت، با نوشتن دلیل رد کنید."
+      en: "Finish the listed work. Items that may be ignored need your confirmation and a reason."
+    params: {blockers: list}
+    since: "2026.12.0"
+  - code: ledger.finalize.too_many
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "سند زیاد در یک بار", en: "Too many vouchers at once"}
+    detail:
+      fa: "این بازه سند زیادی دارد. اول تا تاریخ کم‌تری که در پاسخ آمده قطعی کنید، سپس ادامه دهید."
+      en: "The range has too many vouchers. Finalize up to the earlier date in the answer first, then go on."
+    params: {max: integer, count: integer, through: date}
+    since: "2026.12.0"
+  - code: ledger.year.close_blocked
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "سال هنوز بسته نمی‌شود", en: "The year cannot be closed yet"}
+    detail:
+      fa: "کارهای این فهرست را تمام کنید و دوباره سال را ببندید."
+      en: "Finish the listed work, then close the year again."
+    params: {blockers: list}
+    since: "2026.12.0"
+  - code: ledger.opening.control_account_via_subledger
+    status: 422
+    category: rule
+    retryable: false
+    title: {fa: "افتتاحیهٔ این حساب از ماژول خودش می‌آید", en: "Opening of a control account"}
+    detail:
+      fa: "ماندهٔ اول دورهٔ این حساب از ریز آن ساخته می‌شود. آن را در بخش صاحب حساب (اشخاص، چک، کالا یا دارایی) وارد کنید."
+      en: "This balance is built from its details. Enter it in the module that owns the account."
+    params: {account: string, kind: string}
+    since: "2026.12.0"
+  - code: ledger.opening.temporary_account
+    status: 422
+    category: rule
+    retryable: false
+    title: {fa: "درآمد و هزینه در افتتاحیه نمی‌آید", en: "Income or expense in the opening"}
+    detail:
+      fa: "این حساب اول سال مانده ندارد. اگر وسط سال شروع کرده‌اید، گردش آن را با یک سند خلاصه ثبت کنید."
+      en: "This account starts the year at zero. If you begin mid-year, post its movement as a summary voucher."
+    params: {account: string}
+    since: "2026.12.0"
+  - code: ledger.opening.not_available
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "افتتاحیهٔ این سال باز نیست", en: "The opening of this year is not open"}
+    detail:
+      fa: "ماندهٔ اول دوره فقط در سال اول و پیش از کامل شدن افتتاحیه وارد می‌شود. سال‌های بعد آن را از بستن سال قبل می‌گیرند."
+      en: "Opening balances are entered only in the first year, before its opening is complete."
+    params: {reason: string}
+    since: "2026.12.0"
+  - code: ledger.opening.nothing_entered
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "هنوز مانده‌ای وارد نشده است", en: "No opening balance yet"}
+    detail:
+      fa: "ماندهٔ اول دوره را وارد کنید. اگر کسب‌وکار تازه است و مانده‌ای ندارد، همین را در درخواست بگویید."
+      en: "Enter the opening balances, or say that the business starts without any."
+    since: "2026.12.0"
+  - code: ledger.opening.already_imported
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "این افتتاحیه پیش‌تر ثبت شده است", en: "Opening already imported"}
+    detail:
+      fa: "با همین نشانه، ماندهٔ دیگری ثبت شده است. برای ورود دوباره، اول افتتاحیه را پاک کنید."
+      en: "Other balances were posted under the same reference. Reset the opening before you import again."
+    params: {reference: string}
+    since: "2026.12.0"
+  - code: ledger.recurring.duplicate_code
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "کد تکراری", en: "Duplicate code"}
+    detail:
+      fa: "سند تکرارشوندهٔ دیگری همین کد را دارد."
+      en: "Another recurring voucher has this code."
+    since: "2026.12.0"
+    db:
+      constraint: [recurring_journal_tenant_id_company_id_code_key]
+  - code: ledger.recurring.in_use
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "این الگو سند ساخته است", en: "The pattern is in use"}
+    detail:
+      fa: "الگویی که سند ساخته حذف نمی‌شود. آن را پایان‌یافته کنید."
+      en: "A pattern that made vouchers cannot be deleted. End it instead."
+    since: "2026.12.0"
+  - code: ledger.recurring.not_active
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "الگو فعال نیست", en: "The pattern is not active"}
+    detail:
+      fa: "این الگو متوقف یا تمام شده است."
+      en: "This pattern is paused or has ended."
+    params: {status: string}
+    since: "2026.12.0"
+  - code: ledger.recurring.no_occurrence
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "هیچ نوبتی ندارد", en: "No occurrence"}
+    detail:
+      fa: "با این تاریخ‌ها و تکرار، هیچ سندی ساخته نمی‌شود. تاریخ شروع و پایان را ببینید."
+      en: "These dates and rules give no occurrence. Check the start and end dates."
+    since: "2026.12.0"
+  - code: ledger.fx.period_not_ended
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "دوره هنوز تمام نشده است", en: "The period has not ended"}
+    detail:
+      fa: "تسعیر با نرخ آخرین روز دوره انجام می‌شود. پس از پایان دوره دوباره بیایید."
+      en: "A revaluation uses the rate of the last day of the period. Come back after it ends."
+    params: {end_date: date}
+    since: "2026.12.0"
+  - code: ledger.fx.no_rate_type
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "نوع نرخ ارز معلوم نیست", en: "No rate type"}
+    detail:
+      fa: "نوع نرخ پیش‌فرض را در تنظیمات ارز تعیین کنید یا نوع نرخ این تسعیر را انتخاب کنید."
+      en: "Choose the default rate type in the currency settings, or pick one for this revaluation."
+    since: "2026.12.0"

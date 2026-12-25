@@ -1,6 +1,63 @@
 {
   "components": {
     "schemas": {
+      "AbnormalBalance": {
+        "additionalProperties": false,
+        "properties": {
+          "account_code": {
+            "title": "Account Code",
+            "type": "string"
+          },
+          "account_id": {
+            "format": "uuid",
+            "title": "Account Id",
+            "type": "string"
+          },
+          "account_name": {
+            "title": "Account Name",
+            "type": "string"
+          },
+          "balance": {
+            "$ref": "#/components/schemas/DebitCredit"
+          },
+          "nature": {
+            "description": "The side where the balance of this account should be: `debit` or `credit`.",
+            "title": "Nature",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_id",
+          "account_code",
+          "account_name",
+          "nature",
+          "balance"
+        ],
+        "title": "AbnormalBalance",
+        "type": "object"
+      },
+      "AbnormalBalances": {
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "$ref": "#/components/schemas/ReportBasis"
+          },
+          "data": {
+            "description": "Only a warning: nothing is stopped because of it.",
+            "items": {
+              "$ref": "#/components/schemas/AbnormalBalance"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "basis",
+          "data"
+        ],
+        "title": "AbnormalBalances",
+        "type": "object"
+      },
       "AccountDimensionRulesIn": {
         "additionalProperties": false,
         "description": "قاعدهٔ هر نوع تفصیلی برای یک حساب؛ جای همهٔ قاعده‌های پیشین را می‌گیرد.",
@@ -279,6 +336,278 @@
           "name"
         ],
         "title": "AccountIn",
+        "type": "object"
+      },
+      "AccountLedger": {
+        "additionalProperties": false,
+        "properties": {
+          "accounts": {
+            "description": "The asked accounts. Accounts below a group are included.",
+            "items": {
+              "$ref": "#/components/schemas/ReportAccount"
+            },
+            "title": "Accounts",
+            "type": "array"
+          },
+          "basis": {
+            "$ref": "#/components/schemas/ReportBasis"
+          },
+          "carried": {
+            "$ref": "#/components/schemas/RunningBalance",
+            "description": "Before the first line of this page."
+          },
+          "closing": {
+            "$ref": "#/components/schemas/RunningBalance"
+          },
+          "dimensions": {
+            "description": "The asked values.",
+            "items": {
+              "$ref": "#/components/schemas/ReportDimension"
+            },
+            "title": "Dimensions",
+            "type": "array"
+          },
+          "opening": {
+            "$ref": "#/components/schemas/RunningBalance",
+            "description": "Before `from_date`, opening voucher included."
+          },
+          "page": {
+            "$ref": "#/components/schemas/TwoWayPage"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/AccountLedgerRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "turnover": {
+            "$ref": "#/components/schemas/DebitCredit",
+            "description": "Of the whole range, not of this page."
+          }
+        },
+        "required": [
+          "basis",
+          "accounts",
+          "dimensions",
+          "opening",
+          "turnover",
+          "closing",
+          "carried",
+          "rows",
+          "page"
+        ],
+        "title": "AccountLedger",
+        "type": "object"
+      },
+      "AccountLedgerRow": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/ReportAccount"
+          },
+          "balance": {
+            "$ref": "#/components/schemas/RunningBalance",
+            "description": "After this line."
+          },
+          "branch": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReportBranch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "credit": {
+            "format": "decimal",
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,4})?$",
+            "title": "Credit",
+            "type": "string",
+            "x-hk-type": "amount"
+          },
+          "credit_in_currency": {
+            "format": "decimal",
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,4})?$",
+            "title": "Credit In Currency",
+            "type": "string",
+            "x-hk-type": "amount"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "debit": {
+            "format": "decimal",
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,4})?$",
+            "title": "Debit",
+            "type": "string",
+            "x-hk-type": "amount"
+          },
+          "debit_in_currency": {
+            "format": "decimal",
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,4})?$",
+            "title": "Debit In Currency",
+            "type": "string",
+            "x-hk-type": "amount"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "dimensions": {
+            "description": "As they stand today: a merged value shows the value it went into.",
+            "items": {
+              "$ref": "#/components/schemas/ReportDimension"
+            },
+            "title": "Dimensions",
+            "type": "array"
+          },
+          "exchange_rate": {
+            "format": "decimal",
+            "pattern": "^-?\\d{1,16}(\\.\\d{1,12})?$",
+            "title": "Exchange Rate",
+            "type": "string",
+            "x-hk-type": "rate"
+          },
+          "journal_date": {
+            "format": "date",
+            "title": "Journal Date",
+            "type": "string"
+          },
+          "journal_description": {
+            "title": "Journal Description",
+            "type": "string"
+          },
+          "journal_id": {
+            "format": "uuid",
+            "title": "Journal Id",
+            "type": "string"
+          },
+          "journal_type": {
+            "title": "Journal Type",
+            "type": "string"
+          },
+          "journal_visible": {
+            "description": "False when the voucher has lines in a branch that you do not see, so it cannot be opened.",
+            "title": "Journal Visible",
+            "type": "boolean"
+          },
+          "line_id": {
+            "format": "uuid",
+            "title": "Line Id",
+            "type": "string"
+          },
+          "line_no": {
+            "title": "Line No",
+            "type": "integer"
+          },
+          "permanent_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Permanent No"
+          },
+          "reference_no": {
+            "title": "Reference No",
+            "type": "integer"
+          },
+          "reference_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Text"
+          },
+          "source_doc_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Doc Id"
+          },
+          "source_doc_no": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Doc No"
+          },
+          "source_doc_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Doc Type"
+          },
+          "source_module": {
+            "title": "Source Module",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "line_id",
+          "journal_id",
+          "journal_visible",
+          "journal_date",
+          "reference_no",
+          "reference_text",
+          "permanent_no",
+          "journal_type",
+          "status",
+          "journal_description",
+          "source_module",
+          "source_doc_type",
+          "source_doc_id",
+          "source_doc_no",
+          "line_no",
+          "description",
+          "account",
+          "dimensions",
+          "branch",
+          "currency",
+          "exchange_rate",
+          "debit",
+          "credit",
+          "debit_in_currency",
+          "credit_in_currency",
+          "balance"
+        ],
+        "title": "AccountLedgerRow",
         "type": "object"
       },
       "AccountMove": {
@@ -3045,6 +3374,15 @@
         "title": "BranchPatch",
         "type": "object"
       },
+      "Breakdown": {
+        "enum": [
+          "none",
+          "dimension",
+          "branch",
+          "currency"
+        ],
+        "type": "string"
+      },
       "CancelIn": {
         "additionalProperties": false,
         "properties": {
@@ -3368,6 +3706,15 @@
         ],
         "title": "CoaTemplateOut",
         "type": "object"
+      },
+      "ColumnCount": {
+        "enum": [
+          2,
+          4,
+          6,
+          8
+        ],
+        "type": "integer"
       },
       "CompanyConfigOut": {
         "additionalProperties": false,
@@ -3873,6 +4220,147 @@
           "unverified"
         ],
         "type": "string"
+      },
+      "ControlAccount": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/ReportAccount"
+          },
+          "balance": {
+            "format": "decimal",
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,4})?$",
+            "title": "Balance",
+            "type": "string",
+            "x-hk-type": "amount"
+          },
+          "difference_count": {
+            "title": "Difference Count",
+            "type": "integer"
+          },
+          "differences": {
+            "description": "At most 200.",
+            "items": {
+              "$ref": "#/components/schemas/ControlDifferenceOut"
+            },
+            "title": "Differences",
+            "type": "array"
+          },
+          "owner_module": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Module"
+          },
+          "state": {
+            "enum": [
+              "ok",
+              "difference",
+              "not_compared"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "subledger_kind": {
+            "title": "Subledger Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account",
+          "subledger_kind",
+          "owner_module",
+          "balance",
+          "state",
+          "differences",
+          "difference_count"
+        ],
+        "title": "ControlAccount",
+        "type": "object"
+      },
+      "ControlDifferenceOut": {
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "dimension": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReportDimension"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ledger": {
+            "description": "Balance in the general ledger, in the base currency.",
+            "format": "decimal",
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,4})?$",
+            "title": "Ledger",
+            "type": "string",
+            "x-hk-type": "amount"
+          },
+          "ledger_in_currency": {
+            "format": "decimal",
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,4})?$",
+            "title": "Ledger In Currency",
+            "type": "string",
+            "x-hk-type": "amount"
+          },
+          "subledger": {
+            "format": "decimal",
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,4})?$",
+            "title": "Subledger",
+            "type": "string",
+            "x-hk-type": "amount"
+          },
+          "subledger_in_currency": {
+            "format": "decimal",
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,4})?$",
+            "title": "Subledger In Currency",
+            "type": "string",
+            "x-hk-type": "amount"
+          }
+        },
+        "required": [
+          "dimension",
+          "currency",
+          "ledger",
+          "subledger",
+          "ledger_in_currency",
+          "subledger_in_currency"
+        ],
+        "title": "ControlDifferenceOut",
+        "type": "object"
+      },
+      "ControlReconciliation": {
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "$ref": "#/components/schemas/ReportBasis"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ControlAccount"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "basis",
+          "data"
+        ],
+        "title": "ControlReconciliation",
+        "type": "object"
       },
       "CopyChartIn": {
         "additionalProperties": false,
@@ -4866,6 +5354,31 @@
         ],
         "title": "DataType",
         "type": "string"
+      },
+      "DebitCredit": {
+        "additionalProperties": false,
+        "properties": {
+          "credit": {
+            "format": "decimal",
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,4})?$",
+            "title": "Credit",
+            "type": "string",
+            "x-hk-type": "amount"
+          },
+          "debit": {
+            "format": "decimal",
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,4})?$",
+            "title": "Debit",
+            "type": "string",
+            "x-hk-type": "amount"
+          }
+        },
+        "required": [
+          "debit",
+          "credit"
+        ],
+        "title": "DebitCredit",
+        "type": "object"
       },
       "DecisionIn": {
         "additionalProperties": false,
@@ -7217,6 +7730,135 @@
         "title": "FiscalYearSummary",
         "type": "object"
       },
+      "GeneralLedgerBook": {
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "$ref": "#/components/schemas/ReportBasis"
+          },
+          "level": {
+            "title": "Level",
+            "type": "integer"
+          },
+          "page": {
+            "$ref": "#/components/schemas/PageInfo"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/GeneralLedgerRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/GeneralLedgerSection"
+            },
+            "title": "Sections",
+            "type": "array"
+          }
+        },
+        "required": [
+          "basis",
+          "level",
+          "sections",
+          "rows",
+          "page"
+        ],
+        "title": "GeneralLedgerBook",
+        "type": "object"
+      },
+      "GeneralLedgerRow": {
+        "additionalProperties": false,
+        "properties": {
+          "account_id": {
+            "format": "uuid",
+            "title": "Account Id",
+            "type": "string"
+          },
+          "balance": {
+            "$ref": "#/components/schemas/RunningBalance",
+            "description": "Of this account after this row."
+          },
+          "credit": {
+            "format": "decimal",
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,4})?$",
+            "title": "Credit",
+            "type": "string",
+            "x-hk-type": "amount"
+          },
+          "debit": {
+            "format": "decimal",
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,4})?$",
+            "title": "Debit",
+            "type": "string",
+            "x-hk-type": "amount"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "journal_date": {
+            "format": "date",
+            "title": "Journal Date",
+            "type": "string"
+          },
+          "journal_id": {
+            "format": "uuid",
+            "title": "Journal Id",
+            "type": "string"
+          },
+          "permanent_no": {
+            "title": "Permanent No",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "account_id",
+          "journal_id",
+          "permanent_no",
+          "journal_date",
+          "description",
+          "debit",
+          "credit",
+          "balance"
+        ],
+        "title": "GeneralLedgerRow",
+        "type": "object"
+      },
+      "GeneralLedgerSection": {
+        "additionalProperties": false,
+        "description": "An account that has rows on this page.",
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/ReportAccount"
+          },
+          "carried": {
+            "$ref": "#/components/schemas/RunningBalance",
+            "description": "Before the first row of this account on this page."
+          },
+          "closing": {
+            "$ref": "#/components/schemas/RunningBalance"
+          },
+          "is_memo": {
+            "title": "Is Memo",
+            "type": "boolean"
+          },
+          "turnover": {
+            "$ref": "#/components/schemas/DebitCredit",
+            "description": "Of the whole range."
+          }
+        },
+        "required": [
+          "account",
+          "is_memo",
+          "carried",
+          "turnover",
+          "closing"
+        ],
+        "title": "GeneralLedgerSection",
+        "type": "object"
+      },
       "GrantState": {
         "enum": [
           "active",
@@ -7754,6 +8396,152 @@
         ],
         "title": "JobStatus",
         "type": "string"
+      },
+      "JournalBook": {
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "$ref": "#/components/schemas/ReportBasis"
+          },
+          "carried": {
+            "$ref": "#/components/schemas/DebitCredit",
+            "description": "Total of the vouchers of the range before this page."
+          },
+          "carried_forward": {
+            "$ref": "#/components/schemas/DebitCredit",
+            "description": "`carried` plus this page."
+          },
+          "legal": {
+            "description": "The statutory book: only permanent vouchers, in the order of their numbers.",
+            "title": "Legal",
+            "type": "boolean"
+          },
+          "level": {
+            "description": "Chart level at which lines are added up.",
+            "title": "Level",
+            "type": "integer"
+          },
+          "page": {
+            "$ref": "#/components/schemas/PageInfo"
+          },
+          "vouchers": {
+            "items": {
+              "$ref": "#/components/schemas/JournalBookVoucher"
+            },
+            "title": "Vouchers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "basis",
+          "legal",
+          "level",
+          "carried",
+          "vouchers",
+          "carried_forward",
+          "page"
+        ],
+        "title": "JournalBook",
+        "type": "object"
+      },
+      "JournalBookEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/ReportAccount"
+          },
+          "credit": {
+            "format": "decimal",
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,4})?$",
+            "title": "Credit",
+            "type": "string",
+            "x-hk-type": "amount"
+          },
+          "debit": {
+            "format": "decimal",
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,4})?$",
+            "title": "Debit",
+            "type": "string",
+            "x-hk-type": "amount"
+          },
+          "is_memo": {
+            "title": "Is Memo",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "account",
+          "is_memo",
+          "debit",
+          "credit"
+        ],
+        "title": "JournalBookEntry",
+        "type": "object"
+      },
+      "JournalBookVoucher": {
+        "additionalProperties": false,
+        "properties": {
+          "daily_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily No"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "entries": {
+            "description": "Debits first; one entry for an account and a side.",
+            "items": {
+              "$ref": "#/components/schemas/JournalBookEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "journal_date": {
+            "format": "date",
+            "title": "Journal Date",
+            "type": "string"
+          },
+          "journal_id": {
+            "format": "uuid",
+            "title": "Journal Id",
+            "type": "string"
+          },
+          "permanent_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only a voucher that is not permanent yet has no number.",
+            "title": "Permanent No"
+          },
+          "reference_no": {
+            "title": "Reference No",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "journal_id",
+          "permanent_no",
+          "daily_no",
+          "reference_no",
+          "journal_date",
+          "description",
+          "entries"
+        ],
+        "title": "JournalBookVoucher",
+        "type": "object"
       },
       "JournalLineOut": {
         "additionalProperties": false,
@@ -9972,6 +10760,34 @@
         ],
         "title": "MyTenant",
         "type": "object"
+      },
+      "NoticeCode": {
+        "enum": [
+          "temporary_included",
+          "permanent_only",
+          "permanent_through",
+          "nothing_permanent",
+          "closing_included",
+          "closing_excluded",
+          "voided_included",
+          "scope_limited",
+          "rehearsal_company",
+          "opening_pending",
+          "buckets_unverified",
+          "buckets_broken",
+          "buckets_broken_used",
+          "rows_truncated",
+          "unplaced_accounts",
+          "shared_accounts",
+          "check_failed",
+          "template_unapproved",
+          "no_previous_year",
+          "previous_currency_differs",
+          "hidden_vouchers",
+          "module_inactive",
+          "books_code_missing"
+        ],
+        "type": "string"
       },
       "NotificationMarkIn": {
         "additionalProperties": false,
@@ -12360,6 +13176,158 @@
         "title": "PinSet",
         "type": "object"
       },
+      "PlacementIn": {
+        "additionalProperties": false,
+        "properties": {
+          "account_id": {
+            "format": "uuid",
+            "title": "Account Id",
+            "type": "string"
+          },
+          "row_code": {
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Row Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_id",
+          "row_code"
+        ],
+        "title": "PlacementIn",
+        "type": "object"
+      },
+      "PlacementOut": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/ReportAccount"
+          },
+          "row_code": {
+            "title": "Row Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account",
+          "row_code"
+        ],
+        "title": "PlacementOut",
+        "type": "object"
+      },
+      "PlacementRow": {
+        "additionalProperties": false,
+        "properties": {
+          "indent": {
+            "title": "Indent",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "row_code": {
+            "title": "Row Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "row_code",
+          "label",
+          "indent"
+        ],
+        "title": "PlacementRow",
+        "type": "object"
+      },
+      "PlacementsIn": {
+        "additionalProperties": false,
+        "properties": {
+          "placements": {
+            "description": "Replaces every placement of this template.",
+            "items": {
+              "$ref": "#/components/schemas/PlacementIn"
+            },
+            "maxItems": 5000,
+            "title": "Placements",
+            "type": "array"
+          },
+          "template_code": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Template Code",
+            "type": "string"
+          },
+          "template_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Default: the latest published one.",
+            "title": "Template Version"
+          }
+        },
+        "required": [
+          "template_code",
+          "placements"
+        ],
+        "title": "PlacementsIn",
+        "type": "object"
+      },
+      "PlacementsOut": {
+        "additionalProperties": false,
+        "properties": {
+          "company_id": {
+            "format": "uuid",
+            "title": "Company Id",
+            "type": "string"
+          },
+          "placements": {
+            "items": {
+              "$ref": "#/components/schemas/PlacementOut"
+            },
+            "title": "Placements",
+            "type": "array"
+          },
+          "row_version": {
+            "title": "Row Version",
+            "type": "integer"
+          },
+          "rows": {
+            "description": "Rows of the template that accounts can be placed in.",
+            "items": {
+              "$ref": "#/components/schemas/PlacementRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "template": {
+            "$ref": "#/components/schemas/StatementTemplate"
+          },
+          "unplaced": {
+            "items": {
+              "$ref": "#/components/schemas/UnplacedAccount"
+            },
+            "title": "Unplaced",
+            "type": "array"
+          }
+        },
+        "required": [
+          "company_id",
+          "template",
+          "rows",
+          "placements",
+          "unplaced",
+          "row_version"
+        ],
+        "title": "PlacementsOut",
+        "type": "object"
+      },
       "Plane": {
         "description": "صفحهٔ داده (سلول‌ها) یا صفحهٔ کنترل (پایگاه جدای platform؛ D-02).",
         "enum": [
@@ -12985,6 +13953,32 @@
         "title": "PostingRulePatch",
         "type": "object"
       },
+      "PreviousRange": {
+        "additionalProperties": false,
+        "properties": {
+          "fiscal_year_code": {
+            "title": "Fiscal Year Code",
+            "type": "string"
+          },
+          "from_date": {
+            "format": "date",
+            "title": "From Date",
+            "type": "string"
+          },
+          "to_date": {
+            "format": "date",
+            "title": "To Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fiscal_year_code",
+          "from_date",
+          "to_date"
+        ],
+        "title": "PreviousRange",
+        "type": "object"
+      },
       "Problem": {
         "description": "بدنهٔ problem+json (۰۱ §۵-۲۲-۲).",
         "properties": {
@@ -13348,6 +14342,525 @@
           "recovery_codes"
         ],
         "title": "RecoveryCodes",
+        "type": "object"
+      },
+      "ReportAccount": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name"
+        ],
+        "title": "ReportAccount",
+        "type": "object"
+      },
+      "ReportBasis": {
+        "additionalProperties": false,
+        "description": "What the numbers of a report are made of. Show it together with the numbers.",
+        "properties": {
+          "as_of": {
+            "description": "Moment of the data. All numbers of the report belong to this moment.",
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "balances_checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When stored balances last matched the vouchers.",
+            "title": "Balances Checked At"
+          },
+          "company_id": {
+            "format": "uuid",
+            "title": "Company Id",
+            "type": "string"
+          },
+          "company_name": {
+            "title": "Company Name",
+            "type": "string"
+          },
+          "counted_through": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Last day that is counted: earlier than `to_date` when only permanent vouchers are asked.",
+            "title": "Counted Through"
+          },
+          "currency": {
+            "description": "Every amount of the report is in this currency.",
+            "title": "Currency",
+            "type": "string"
+          },
+          "finalized_through": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Vouchers through this day are permanent.",
+            "title": "Finalized Through"
+          },
+          "fiscal_year_code": {
+            "title": "Fiscal Year Code",
+            "type": "string"
+          },
+          "fiscal_year_id": {
+            "format": "uuid",
+            "title": "Fiscal Year Id",
+            "type": "string"
+          },
+          "from_date": {
+            "format": "date",
+            "title": "From Date",
+            "type": "string"
+          },
+          "include_closing": {
+            "title": "Include Closing",
+            "type": "boolean"
+          },
+          "include_voided": {
+            "title": "Include Voided",
+            "type": "boolean"
+          },
+          "notices": {
+            "items": {
+              "$ref": "#/components/schemas/ReportNotice"
+            },
+            "title": "Notices",
+            "type": "array"
+          },
+          "permanent_only": {
+            "title": "Permanent Only",
+            "type": "boolean"
+          },
+          "scope_limited": {
+            "description": "You see only some branches or cost centres of this company.",
+            "title": "Scope Limited",
+            "type": "boolean"
+          },
+          "to_date": {
+            "format": "date",
+            "title": "To Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "as_of",
+          "company_id",
+          "company_name",
+          "fiscal_year_id",
+          "fiscal_year_code",
+          "from_date",
+          "to_date",
+          "counted_through",
+          "currency",
+          "finalized_through",
+          "permanent_only",
+          "include_closing",
+          "include_voided",
+          "scope_limited",
+          "balances_checked_at",
+          "notices"
+        ],
+        "title": "ReportBasis",
+        "type": "object"
+      },
+      "ReportBranch": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name"
+        ],
+        "title": "ReportBranch",
+        "type": "object"
+      },
+      "ReportDimension": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "id": {
+            "description": "The value that stands today; a merged value is shown as the value it went into.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "type_code": {
+            "title": "Type Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type_code",
+          "code",
+          "name"
+        ],
+        "title": "ReportDimension",
+        "type": "object"
+      },
+      "ReportExportIn": {
+        "additionalProperties": false,
+        "description": "The same choices as the page of the report. A choice that the report does not have is refused.",
+        "properties": {
+          "account_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Account Ids",
+            "type": "array"
+          },
+          "branch_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Branch Ids",
+            "type": "array"
+          },
+          "breakdown": {
+            "$ref": "#/components/schemas/Breakdown",
+            "default": "none"
+          },
+          "columns": {
+            "default": 4,
+            "enum": [
+              2,
+              4,
+              6,
+              8
+            ],
+            "title": "Columns",
+            "type": "integer"
+          },
+          "company_id": {
+            "format": "uuid",
+            "title": "Company Id",
+            "type": "string"
+          },
+          "comparative": {
+            "default": true,
+            "title": "Comparative",
+            "type": "boolean"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "dimension_type_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dimension Type Id"
+          },
+          "dimension_value_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Dimension Value Ids",
+            "type": "array"
+          },
+          "from_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Default: the start of the fiscal year of `to_date`.",
+            "title": "From Date"
+          },
+          "include_closing": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Default: the same as the page.",
+            "title": "Include Closing"
+          },
+          "include_voided": {
+            "default": false,
+            "title": "Include Voided",
+            "type": "boolean"
+          },
+          "kind": {
+            "default": "legal",
+            "enum": [
+              "legal",
+              "operational"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "maximum": 10.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
+          "opening_as": {
+            "default": "net",
+            "enum": [
+              "net",
+              "gross"
+            ],
+            "title": "Opening As",
+            "type": "string"
+          },
+          "permanent_only": {
+            "default": false,
+            "title": "Permanent Only",
+            "type": "boolean"
+          },
+          "template_code": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only for a statement.",
+            "title": "Template Code"
+          },
+          "template_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Version"
+          },
+          "to_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Default: today.",
+            "title": "To Date"
+          }
+        },
+        "required": [
+          "company_id"
+        ],
+        "title": "ReportExportIn",
+        "type": "object"
+      },
+      "ReportFileOut": {
+        "additionalProperties": false,
+        "properties": {
+          "company_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company Id"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "delete_after": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The file is deleted some time after this moment.",
+            "title": "Delete After"
+          },
+          "file_name": {
+            "title": "File Name",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "state": {
+            "description": "Only `ready` can be downloaded. `checking`: the malware scan has not finished. `unchecked`: the scan could not run; an admin can allow such files in the settings. `blocked`: malware was found.",
+            "enum": [
+              "checking",
+              "ready",
+              "unchecked",
+              "blocked"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "company_id",
+          "file_name",
+          "size_bytes",
+          "state",
+          "created_at",
+          "delete_after"
+        ],
+        "title": "ReportFileOut",
+        "type": "object"
+      },
+      "ReportFilesOut": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "description": "Your own files, newest first, at most 200.",
+            "items": {
+              "$ref": "#/components/schemas/ReportFileOut"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ReportFilesOut",
+        "type": "object"
+      },
+      "ReportNotice": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/NoticeCode"
+          },
+          "message": {
+            "description": "Ready to show, in the language of the reader.",
+            "title": "Message",
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "title": "Params",
+            "type": "object"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/Severity"
+          }
+        },
+        "required": [
+          "code",
+          "severity",
+          "message"
+        ],
+        "title": "ReportNotice",
         "type": "object"
       },
       "ReservationCloseIn": {
@@ -14494,6 +16007,57 @@
           "deprecated"
         ],
         "title": "RuleParamOut",
+        "type": "object"
+      },
+      "RunningBalance": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "description": "Always zero or more; `side` says which side it is on.",
+            "format": "decimal",
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,4})?$",
+            "title": "Amount",
+            "type": "string",
+            "x-hk-type": "amount"
+          },
+          "in_currency": {
+            "anyOf": [
+              {
+                "format": "decimal",
+                "pattern": "^-?\\d{1,20}(\\.\\d{1,4})?$",
+                "type": "string",
+                "x-hk-type": "amount"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Debit minus credit in the asked currency; only with `currency`.",
+            "title": "In Currency"
+          },
+          "side": {
+            "anyOf": [
+              {
+                "enum": [
+                  "debit",
+                  "credit"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when the balance is zero.",
+            "title": "Side"
+          }
+        },
+        "required": [
+          "amount",
+          "side",
+          "in_currency"
+        ],
+        "title": "RunningBalance",
         "type": "object"
       },
       "ScheduleIn": {
@@ -15854,6 +17418,14 @@
         "title": "SetupTasksOut",
         "type": "object"
       },
+      "Severity": {
+        "enum": [
+          "info",
+          "warning",
+          "error"
+        ],
+        "type": "string"
+      },
       "SnapshotOut": {
         "additionalProperties": false,
         "description": "«چرا این رقم؟»: مقدارهایی که یک محاسبه خوانده و بسته‌هایی که از آن‌ها آمده‌اند.",
@@ -16389,6 +17961,243 @@
         ],
         "title": "Source",
         "type": "string"
+      },
+      "Statement": {
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "$ref": "#/components/schemas/ReportBasis"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/StatementCheck"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "previous": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PreviousRange"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the column of the previous year is made of."
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/StatementRowOut"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "template": {
+            "$ref": "#/components/schemas/StatementTemplate"
+          },
+          "unplaced": {
+            "description": "Accounts without a row, or counted in more than one row.",
+            "items": {
+              "$ref": "#/components/schemas/UnplacedAccount"
+            },
+            "title": "Unplaced",
+            "type": "array"
+          }
+        },
+        "required": [
+          "basis",
+          "template",
+          "previous",
+          "rows",
+          "checks",
+          "unplaced"
+        ],
+        "title": "Statement",
+        "type": "object"
+      },
+      "StatementCheck": {
+        "additionalProperties": false,
+        "properties": {
+          "difference": {
+            "format": "decimal",
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,4})?$",
+            "title": "Difference",
+            "type": "string",
+            "x-hk-type": "amount"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "row_code": {
+            "title": "Row Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "row_code",
+          "label",
+          "difference",
+          "ok"
+        ],
+        "title": "StatementCheck",
+        "type": "object"
+      },
+      "StatementKind": {
+        "enum": [
+          "balance_sheet",
+          "profit_loss",
+          "cash_flow",
+          "equity_changes",
+          "custom"
+        ],
+        "type": "string"
+      },
+      "StatementRowOut": {
+        "additionalProperties": false,
+        "properties": {
+          "account_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Accounts added up in this row; only when asked.",
+            "title": "Account Ids"
+          },
+          "indent": {
+            "title": "Indent",
+            "type": "integer"
+          },
+          "is_check_row": {
+            "description": "Must be zero. A difference is an error of the books or of the layout.",
+            "title": "Is Check Row",
+            "type": "boolean"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "previous": {
+            "anyOf": [
+              {
+                "format": "decimal",
+                "pattern": "^-?\\d{1,20}(\\.\\d{1,4})?$",
+                "type": "string",
+                "x-hk-type": "amount"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The same row of the previous year; null when there is none.",
+            "title": "Previous"
+          },
+          "row_code": {
+            "title": "Row Code",
+            "type": "string"
+          },
+          "row_type": {
+            "enum": [
+              "heading",
+              "accounts",
+              "formula",
+              "pl_result"
+            ],
+            "title": "Row Type",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "format": "decimal",
+                "pattern": "^-?\\d{1,20}(\\.\\d{1,4})?$",
+                "type": "string",
+                "x-hk-type": "amount"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null only for a heading.",
+            "title": "Value"
+          }
+        },
+        "required": [
+          "row_code",
+          "label",
+          "indent",
+          "row_type",
+          "is_check_row",
+          "value",
+          "previous",
+          "account_ids"
+        ],
+        "title": "StatementRowOut",
+        "type": "object"
+      },
+      "StatementTemplate": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "confidence": {
+            "description": "`low` until an official accountant has approved the layout.",
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ],
+            "title": "Confidence",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/StatementKind"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "standard_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Standard Ref"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code",
+          "version",
+          "kind",
+          "name",
+          "standard_ref",
+          "confidence"
+        ],
+        "title": "StatementTemplate",
+        "type": "object"
       },
       "SubmitOut": {
         "additionalProperties": false,
@@ -16940,6 +18749,297 @@
         "title": "TotpEnrollment",
         "type": "object"
       },
+      "TrialBalance": {
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "$ref": "#/components/schemas/ReportBasis"
+          },
+          "breakdown": {
+            "$ref": "#/components/schemas/Breakdown"
+          },
+          "columns": {
+            "$ref": "#/components/schemas/ColumnCount"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
+          "memo_totals": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrialBalanceTotals"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Of memo accounts; null when none has turnover."
+          },
+          "row_count": {
+            "description": "All rows. More than the rows here when the report was cut.",
+            "title": "Row Count",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/TrialBalanceRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/TrialBalanceTotals",
+            "description": "Of all rows except memo accounts."
+          }
+        },
+        "required": [
+          "basis",
+          "columns",
+          "level",
+          "breakdown",
+          "rows",
+          "row_count",
+          "totals",
+          "memo_totals"
+        ],
+        "title": "TrialBalance",
+        "type": "object"
+      },
+      "TrialBalanceRow": {
+        "additionalProperties": false,
+        "properties": {
+          "account_code": {
+            "title": "Account Code",
+            "type": "string"
+          },
+          "account_id": {
+            "format": "uuid",
+            "title": "Account Id",
+            "type": "string"
+          },
+          "account_name": {
+            "title": "Account Name",
+            "type": "string"
+          },
+          "against_nature": {
+            "description": "The balance is on the wrong side for this account.",
+            "title": "Against Nature",
+            "type": "boolean"
+          },
+          "branch": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReportBranch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "closing": {
+            "$ref": "#/components/schemas/DebitCredit"
+          },
+          "closing_in_currency": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DebitCredit"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Closing balance in the currency of the row."
+          },
+          "cumulative": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DebitCredit"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Turnover from the start of the year. With 8 columns."
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only with `breakdown=currency`.",
+            "title": "Currency"
+          },
+          "dimension": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReportDimension"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when the line has no value of the asked type."
+          },
+          "is_group": {
+            "title": "Is Group",
+            "type": "boolean"
+          },
+          "is_memo": {
+            "description": "A memo account. It has its own totals.",
+            "title": "Is Memo",
+            "type": "boolean"
+          },
+          "level": {
+            "title": "Level",
+            "type": "integer"
+          },
+          "opening": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DebitCredit"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With 6 or 8 columns."
+          },
+          "turnover": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DebitCredit"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With 4, 6 or 8 columns."
+          }
+        },
+        "required": [
+          "account_id",
+          "account_code",
+          "account_name",
+          "level",
+          "is_group",
+          "is_memo",
+          "dimension",
+          "branch",
+          "currency",
+          "opening",
+          "turnover",
+          "cumulative",
+          "closing",
+          "closing_in_currency",
+          "against_nature"
+        ],
+        "title": "TrialBalanceRow",
+        "type": "object"
+      },
+      "TrialBalanceTotals": {
+        "additionalProperties": false,
+        "properties": {
+          "balanced": {
+            "readOnly": true,
+            "title": "Balanced",
+            "type": "boolean"
+          },
+          "closing": {
+            "$ref": "#/components/schemas/DebitCredit"
+          },
+          "cumulative": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DebitCredit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "opening": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DebitCredit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "turnover": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DebitCredit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "opening",
+          "turnover",
+          "cumulative",
+          "closing",
+          "balanced"
+        ],
+        "title": "TrialBalanceTotals",
+        "type": "object"
+      },
+      "TwoWayPage": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Send it as `cursor` for the page after this one.",
+            "title": "Next Cursor"
+          },
+          "previous_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Send it as `cursor` for the page before this one.",
+            "title": "Previous Cursor"
+          }
+        },
+        "required": [
+          "limit",
+          "previous_cursor",
+          "next_cursor"
+        ],
+        "title": "TwoWayPage",
+        "type": "object"
+      },
       "UnlockRequestIn": {
         "additionalProperties": false,
         "properties": {
@@ -16976,6 +19076,42 @@
           "approval_request_id"
         ],
         "title": "UnlockRequestOut",
+        "type": "object"
+      },
+      "UnplacedAccount": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/ReportAccount"
+          },
+          "has_balance": {
+            "title": "Has Balance",
+            "type": "boolean"
+          },
+          "problem": {
+            "enum": [
+              "unmapped",
+              "multi_mapped"
+            ],
+            "title": "Problem",
+            "type": "string"
+          },
+          "rows": {
+            "description": "Rows where it is counted, as `template:row`.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Rows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "account",
+          "problem",
+          "rows",
+          "has_balance"
+        ],
+        "title": "UnplacedAccount",
         "type": "object"
       },
       "UserSettingIn": {
@@ -38620,6 +40756,182 @@
         "x-hk-rate-class": "read"
       }
     },
+    "/api/v1/ledger/companies/{id}/report-account-map": {
+      "get": {
+        "description": "Accounts that the company has placed in a statement row by hand, and accounts that still have no row.",
+        "operationId": "ledger_report_account_map_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "template_code",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Template Code",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Default: the latest published version.",
+            "in": "query",
+            "name": "template_version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Default: the latest published version.",
+              "title": "Template Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlacementsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Get Placements",
+        "tags": [
+          "ledger"
+        ],
+        "x-hk-idempotency": "none",
+        "x-hk-money-moving": false,
+        "x-hk-permission": "ledger.mapping.read",
+        "x-hk-rate-class": "read"
+      },
+      "put": {
+        "description": "Replace the placements of one template. A placement by hand wins over the tags of the account.",
+        "operationId": "ledger_report_account_map_set",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "ETag of the version you read: `\"<row_version>\"`. Missing: 428, other version: 412.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "pattern": "^\"([1-9][0-9]{0,9})\"$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._:-]{16,255}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlacementsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlacementsOut"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "Idempotent-Replayed": {
+                "description": "Present when the stored response of an earlier identical request is replayed.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Set Placements",
+        "tags": [
+          "ledger"
+        ],
+        "x-hk-idempotency": "optional",
+        "x-hk-money-moving": false,
+        "x-hk-permission": "ledger.mapping.manage",
+        "x-hk-rate-class": "write"
+      }
+    },
     "/api/v1/ledger/dimension-types": {
       "get": {
         "description": "Dimension types of the business: party, bank account, cost centre, project and your own types.",
@@ -43895,6 +46207,1662 @@
         "x-hk-money-moving": false,
         "x-hk-permission": "ledger.fx.manage",
         "x-hk-rate-class": "write"
+      }
+    },
+    "/api/v1/ledger/reports/abnormal-balances": {
+      "get": {
+        "description": "Accounts whose balance is on the wrong side, such as a cash account with a credit balance.",
+        "operationId": "ledger_report_abnormal_balances",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Company Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "First day. Default: the start of the fiscal year of `to`.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "First day. Default: the start of the fiscal year of `to`.",
+              "title": "From"
+            }
+          },
+          {
+            "description": "Last day. Default: today. Both days must lie inside one fiscal year.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Last day. Default: today. Both days must lie inside one fiscal year.",
+              "title": "To"
+            }
+          },
+          {
+            "description": "Leave out vouchers that are not permanent yet.",
+            "in": "query",
+            "name": "permanent_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Leave out vouchers that are not permanent yet.",
+              "title": "Permanent Only",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Count year-closing vouchers.",
+            "in": "query",
+            "name": "include_closing",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Count year-closing vouchers.",
+              "title": "Include Closing",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Show voided vouchers and their mirrors. Balances are the same either way.",
+            "in": "query",
+            "name": "include_voided",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Show voided vouchers and their mirrors. Balances are the same either way.",
+              "title": "Include Voided",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AbnormalBalances"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-HK-Data-As-Of": {
+                "description": "The data of this report is complete up to this time.",
+                "schema": {
+                  "format": "date-time",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Abnormal Balances",
+        "tags": [
+          "ledger"
+        ],
+        "x-hk-idempotency": "none",
+        "x-hk-money-moving": false,
+        "x-hk-permission": "ledger.report.read",
+        "x-hk-rate-class": "report"
+      }
+    },
+    "/api/v1/ledger/reports/account-ledger": {
+      "get": {
+        "description": "Lines of an account, of a detail such as a party, or of both, with the balance after each line.\n\nValues merged into the asked one are included. Go both ways with the two cursors of `page`.",
+        "operationId": "ledger_report_account_ledger",
+        "parameters": [
+          {
+            "description": "Ids separated by commas, at most 100.",
+            "in": "query",
+            "name": "account_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 3700,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Ids separated by commas, at most 100.",
+              "title": "Account Id"
+            }
+          },
+          {
+            "description": "Ids separated by commas, at most 100.",
+            "in": "query",
+            "name": "dimension_value_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 3700,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Ids separated by commas, at most 100.",
+              "title": "Dimension Value Id"
+            }
+          },
+          {
+            "description": "Ids separated by commas, at most 100.",
+            "in": "query",
+            "name": "branch_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 3700,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Ids separated by commas, at most 100.",
+              "title": "Branch Id"
+            }
+          },
+          {
+            "description": "Only lines in this currency.",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only lines in this currency.",
+              "title": "Currency"
+            }
+          },
+          {
+            "in": "query",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Company Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "First day. Default: the start of the fiscal year of `to`.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "First day. Default: the start of the fiscal year of `to`.",
+              "title": "From"
+            }
+          },
+          {
+            "description": "Last day. Default: today. Both days must lie inside one fiscal year.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Last day. Default: today. Both days must lie inside one fiscal year.",
+              "title": "To"
+            }
+          },
+          {
+            "description": "Leave out vouchers that are not permanent yet.",
+            "in": "query",
+            "name": "permanent_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Leave out vouchers that are not permanent yet.",
+              "title": "Permanent Only",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Count year-closing vouchers.",
+            "in": "query",
+            "name": "include_closing",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "Count year-closing vouchers.",
+              "title": "Include Closing",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Show voided vouchers and their mirrors. Balances are the same either way.",
+            "in": "query",
+            "name": "include_voided",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Show voided vouchers and their mirrors. Balances are the same either way.",
+              "title": "Include Voided",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`previous_cursor` or `next_cursor` of a page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 8192,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`previous_cursor` or `next_cursor` of a page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Without a cursor: start at the last page.",
+            "in": "query",
+            "name": "from_end",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Without a cursor: start at the last page.",
+              "title": "From End",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountLedger"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-HK-Data-As-Of": {
+                "description": "The data of this report is complete up to this time.",
+                "schema": {
+                  "format": "date-time",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Account Ledger",
+        "tags": [
+          "ledger"
+        ],
+        "x-hk-idempotency": "none",
+        "x-hk-money-moving": false,
+        "x-hk-permission": "ledger.report.read",
+        "x-hk-rate-class": "report"
+      }
+    },
+    "/api/v1/ledger/reports/control-reconciliation": {
+      "get": {
+        "description": "Each control account next to the details that another part of the program keeps for it, as of `to`.",
+        "operationId": "ledger_report_control_reconciliation",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Company Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "First day. Default: the start of the fiscal year of `to`.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "First day. Default: the start of the fiscal year of `to`.",
+              "title": "From"
+            }
+          },
+          {
+            "description": "Last day. Default: today. Both days must lie inside one fiscal year.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Last day. Default: today. Both days must lie inside one fiscal year.",
+              "title": "To"
+            }
+          },
+          {
+            "description": "Leave out vouchers that are not permanent yet.",
+            "in": "query",
+            "name": "permanent_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Leave out vouchers that are not permanent yet.",
+              "title": "Permanent Only",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Count year-closing vouchers.",
+            "in": "query",
+            "name": "include_closing",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Count year-closing vouchers.",
+              "title": "Include Closing",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Show voided vouchers and their mirrors. Balances are the same either way.",
+            "in": "query",
+            "name": "include_voided",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Show voided vouchers and their mirrors. Balances are the same either way.",
+              "title": "Include Voided",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ControlReconciliation"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-HK-Data-As-Of": {
+                "description": "The data of this report is complete up to this time.",
+                "schema": {
+                  "format": "date-time",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Control Reconciliation",
+        "tags": [
+          "ledger"
+        ],
+        "x-hk-idempotency": "none",
+        "x-hk-money-moving": false,
+        "x-hk-permission": "ledger.report.read",
+        "x-hk-rate-class": "report"
+      }
+    },
+    "/api/v1/ledger/reports/exports": {
+      "get": {
+        "description": "The files that you asked for and that are not deleted yet.",
+        "operationId": "ledger_report_export_list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportFilesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "List Exports",
+        "tags": [
+          "ledger"
+        ],
+        "x-hk-idempotency": "none",
+        "x-hk-money-moving": false,
+        "x-hk-permission": "ledger.report.export",
+        "x-hk-rate-class": "read"
+      }
+    },
+    "/api/v1/ledger/reports/exports/{id}/download": {
+      "get": {
+        "description": "One of your own files. It needs a recent second factor, and each download is recorded.",
+        "operationId": "ledger_report_export_download",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Download Export",
+        "tags": [
+          "ledger"
+        ],
+        "x-hk-idempotency": "none",
+        "x-hk-money-moving": false,
+        "x-hk-permission": "ledger.report.export",
+        "x-hk-rate-class": "read"
+      }
+    },
+    "/api/v1/ledger/reports/general-ledger-book": {
+      "get": {
+        "description": "Statutory general ledger book: permanent vouchers under each book account, with the running balance.",
+        "operationId": "ledger_report_general_ledger_book",
+        "parameters": [
+          {
+            "description": "Only the book account of this account.",
+            "in": "query",
+            "name": "account_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the book account of this account.",
+              "title": "Account Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Company Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "First day. Default: the start of the fiscal year of `to`.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "First day. Default: the start of the fiscal year of `to`.",
+              "title": "From"
+            }
+          },
+          {
+            "description": "Last day. Default: today. Both days must lie inside one fiscal year.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Last day. Default: today. Both days must lie inside one fiscal year.",
+              "title": "To"
+            }
+          },
+          {
+            "description": "Leave out vouchers that are not permanent yet.",
+            "in": "query",
+            "name": "permanent_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Leave out vouchers that are not permanent yet.",
+              "title": "Permanent Only",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Count year-closing vouchers.",
+            "in": "query",
+            "name": "include_closing",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "Count year-closing vouchers.",
+              "title": "Include Closing",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Show voided vouchers and their mirrors. Balances are the same either way.",
+            "in": "query",
+            "name": "include_voided",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Show voided vouchers and their mirrors. Balances are the same either way.",
+              "title": "Include Voided",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 8192,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeneralLedgerBook"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-HK-Data-As-Of": {
+                "description": "The data of this report is complete up to this time.",
+                "schema": {
+                  "format": "date-time",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "General Ledger Book",
+        "tags": [
+          "ledger"
+        ],
+        "x-hk-idempotency": "none",
+        "x-hk-money-moving": false,
+        "x-hk-permission": "ledger.report.read",
+        "x-hk-rate-class": "report"
+      }
+    },
+    "/api/v1/ledger/reports/journal-book": {
+      "get": {
+        "description": "Journal book. The statutory one adds lines up at the book level of the company; permanent vouchers only.",
+        "operationId": "ledger_report_journal_book",
+        "parameters": [
+          {
+            "description": "`legal`: permanent vouchers in the order of their numbers.",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "default": "legal",
+              "description": "`legal`: permanent vouchers in the order of their numbers.",
+              "enum": [
+                "legal",
+                "operational"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only with `kind=operational`.",
+            "in": "query",
+            "name": "level",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 10,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only with `kind=operational`.",
+              "title": "Level"
+            }
+          },
+          {
+            "in": "query",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Company Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "First day. Default: the start of the fiscal year of `to`.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "First day. Default: the start of the fiscal year of `to`.",
+              "title": "From"
+            }
+          },
+          {
+            "description": "Last day. Default: today. Both days must lie inside one fiscal year.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Last day. Default: today. Both days must lie inside one fiscal year.",
+              "title": "To"
+            }
+          },
+          {
+            "description": "Leave out vouchers that are not permanent yet.",
+            "in": "query",
+            "name": "permanent_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Leave out vouchers that are not permanent yet.",
+              "title": "Permanent Only",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Count year-closing vouchers.",
+            "in": "query",
+            "name": "include_closing",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "Count year-closing vouchers.",
+              "title": "Include Closing",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Show voided vouchers and their mirrors. Balances are the same either way.",
+            "in": "query",
+            "name": "include_voided",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Show voided vouchers and their mirrors. Balances are the same either way.",
+              "title": "Include Voided",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 8192,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JournalBook"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-HK-Data-As-Of": {
+                "description": "The data of this report is complete up to this time.",
+                "schema": {
+                  "format": "date-time",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Journal Book",
+        "tags": [
+          "ledger"
+        ],
+        "x-hk-idempotency": "none",
+        "x-hk-money-moving": false,
+        "x-hk-permission": "ledger.report.read",
+        "x-hk-rate-class": "report"
+      }
+    },
+    "/api/v1/ledger/reports/statements": {
+      "get": {
+        "description": "Published statements, each in its latest version.",
+        "operationId": "ledger_report_statement_list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/StatementTemplate"
+                  },
+                  "title": "Response Ledger Report Statement List",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Statement Templates",
+        "tags": [
+          "ledger"
+        ],
+        "x-hk-idempotency": "none",
+        "x-hk-money-moving": false,
+        "x-hk-permission": "ledger.report.read",
+        "x-hk-rate-class": "read"
+      }
+    },
+    "/api/v1/ledger/reports/statements/{template_code}": {
+      "get": {
+        "description": "A financial statement. Look at `checks` and `unplaced` first: a difference there makes the statement wrong.",
+        "operationId": "ledger_report_statement_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "template_code",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Template Code",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Default: the latest published version.",
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Default: the latest published version.",
+              "title": "Version"
+            }
+          },
+          {
+            "description": "Add the column of the previous year.",
+            "in": "query",
+            "name": "comparative",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "Add the column of the previous year.",
+              "title": "Comparative",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "List the accounts of each row.",
+            "in": "query",
+            "name": "with_accounts",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "List the accounts of each row.",
+              "title": "With Accounts",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Company Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "First day. Default: the start of the fiscal year of `to`.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "First day. Default: the start of the fiscal year of `to`.",
+              "title": "From"
+            }
+          },
+          {
+            "description": "Last day. Default: today. Both days must lie inside one fiscal year.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Last day. Default: today. Both days must lie inside one fiscal year.",
+              "title": "To"
+            }
+          },
+          {
+            "description": "Leave out vouchers that are not permanent yet.",
+            "in": "query",
+            "name": "permanent_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Leave out vouchers that are not permanent yet.",
+              "title": "Permanent Only",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Count year-closing vouchers.",
+            "in": "query",
+            "name": "include_closing",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Count year-closing vouchers.",
+              "title": "Include Closing",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Show voided vouchers and their mirrors. Balances are the same either way.",
+            "in": "query",
+            "name": "include_voided",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Show voided vouchers and their mirrors. Balances are the same either way.",
+              "title": "Include Voided",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Statement"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-HK-Data-As-Of": {
+                "description": "The data of this report is complete up to this time.",
+                "schema": {
+                  "format": "date-time",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Statement",
+        "tags": [
+          "ledger"
+        ],
+        "x-hk-idempotency": "none",
+        "x-hk-money-moving": false,
+        "x-hk-permission": "ledger.report.read",
+        "x-hk-rate-class": "report"
+      }
+    },
+    "/api/v1/ledger/reports/trial-balance": {
+      "get": {
+        "description": "Trial balance with 2, 4, 6 or 8 columns. A group account in `account_id` means every account below it.",
+        "operationId": "ledger_report_trial_balance",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "columns",
+            "required": false,
+            "schema": {
+              "default": 4,
+              "enum": [
+                2,
+                4,
+                6,
+                8
+              ],
+              "title": "Columns",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Chart level. Default: the accounts that take vouchers.",
+            "in": "query",
+            "name": "level",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 10,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Chart level. Default: the accounts that take vouchers.",
+              "title": "Level"
+            }
+          },
+          {
+            "description": "Opening columns as a balance or as turnover before `from`.",
+            "in": "query",
+            "name": "opening_as",
+            "required": false,
+            "schema": {
+              "default": "net",
+              "description": "Opening columns as a balance or as turnover before `from`.",
+              "enum": [
+                "net",
+                "gross"
+              ],
+              "title": "Opening As",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A row for each value of this kind under an account.",
+            "in": "query",
+            "name": "breakdown",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Breakdown",
+              "default": "none",
+              "description": "A row for each value of this kind under an account."
+            }
+          },
+          {
+            "description": "With `breakdown=dimension`.",
+            "in": "query",
+            "name": "dimension_type_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With `breakdown=dimension`.",
+              "title": "Dimension Type Id"
+            }
+          },
+          {
+            "description": "Ids separated by commas, at most 100.",
+            "in": "query",
+            "name": "account_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 3700,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Ids separated by commas, at most 100.",
+              "title": "Account Id"
+            }
+          },
+          {
+            "description": "Ids separated by commas, at most 100.",
+            "in": "query",
+            "name": "dimension_value_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 3700,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Ids separated by commas, at most 100.",
+              "title": "Dimension Value Id"
+            }
+          },
+          {
+            "description": "Ids separated by commas, at most 100.",
+            "in": "query",
+            "name": "branch_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 3700,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Ids separated by commas, at most 100.",
+              "title": "Branch Id"
+            }
+          },
+          {
+            "description": "Only lines in this currency.",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only lines in this currency.",
+              "title": "Currency"
+            }
+          },
+          {
+            "in": "query",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Company Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "First day. Default: the start of the fiscal year of `to`.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "First day. Default: the start of the fiscal year of `to`.",
+              "title": "From"
+            }
+          },
+          {
+            "description": "Last day. Default: today. Both days must lie inside one fiscal year.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Last day. Default: today. Both days must lie inside one fiscal year.",
+              "title": "To"
+            }
+          },
+          {
+            "description": "Leave out vouchers that are not permanent yet.",
+            "in": "query",
+            "name": "permanent_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Leave out vouchers that are not permanent yet.",
+              "title": "Permanent Only",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Count year-closing vouchers.",
+            "in": "query",
+            "name": "include_closing",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Count year-closing vouchers.",
+              "title": "Include Closing",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Show voided vouchers and their mirrors. Balances are the same either way.",
+            "in": "query",
+            "name": "include_voided",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Show voided vouchers and their mirrors. Balances are the same either way.",
+              "title": "Include Voided",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrialBalance"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-HK-Data-As-Of": {
+                "description": "The data of this report is complete up to this time.",
+                "schema": {
+                  "format": "date-time",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Trial Balance",
+        "tags": [
+          "ledger"
+        ],
+        "x-hk-idempotency": "none",
+        "x-hk-money-moving": false,
+        "x-hk-permission": "ledger.report.read",
+        "x-hk-rate-class": "report"
+      }
+    },
+    "/api/v1/ledger/reports/{report}/export": {
+      "post": {
+        "description": "Make an Excel file of a report in the background. It needs a recent second factor.\n\nThe file has the numbers that you see on the page and nothing of a branch that you do not see. The `result` of the\njob has `file_id`, `file_name`, `size_bytes` and `rows`. The file belongs to you alone and is deleted later.",
+        "operationId": "ledger_report_export",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "report",
+            "required": true,
+            "schema": {
+              "enum": [
+                "trial-balance",
+                "account-ledger",
+                "journal-book",
+                "general-ledger-book",
+                "statement",
+                "abnormal-balances",
+                "control-reconciliation"
+              ],
+              "title": "Report",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._:-]{16,255}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportExportIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobOut"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "Idempotent-Replayed": {
+                "description": "Present when the stored response of an earlier identical request is replayed.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Request Export",
+        "tags": [
+          "ledger"
+        ],
+        "x-hk-idempotency": "required",
+        "x-hk-money-moving": false,
+        "x-hk-permission": "ledger.report.export",
+        "x-hk-rate-class": "report"
       }
     },
     "/api/v1/me": {
