@@ -10,7 +10,14 @@ test.describe('web: the file of a page is not there', () => {
     await expect(menu(page)).toBeVisible()
     let old = true
     await page.route(PAGE, (route) => (old ? route.fulfill({ status: 404, body: '' }) : route.continue()))
-    page.on('load', () => (old = false)) // نسخهٔ تازهٔ برنامه فایل‌های خودش را می‌شناسد
+    // از لحظه‌ای که خود صفحه از نو خواسته شد، سرور نسخهٔ تازه را می‌دهد. رویداد `load` دیر است: صفحهٔ تازه فایلش را زودتر می‌خواهد
+    await page.route(
+      (url) => url.pathname === '/settings/roles',
+      (route) => {
+        old = false
+        return route.continue()
+      },
+    )
     await menu(page).getByRole('link', { name: 'نقش‌ها' }).click()
     await expect(page.getByRole('heading', { level: 1, name: 'نقش‌ها' })).toBeVisible()
     await expect(page).toHaveURL('/settings/roles')
