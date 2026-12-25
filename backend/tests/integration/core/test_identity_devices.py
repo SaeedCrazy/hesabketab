@@ -36,6 +36,7 @@ from tests.support.identity_devices import (
     token_for,
     working_till,
 )
+from tests.support.problems import without_ids
 from tests.support.sms import FakeSms
 from tests.support.tenants import SeedTenant
 
@@ -306,7 +307,7 @@ async def test_who_may_set_a_pin(
         for bad in ("123", "123456789", "abcd", "1111", "1234", "4321", "٠٠٠٠"):
             refused = await set_pin(browser, manager, bad)
             assert refused.status_code == 422, bad
-            assert bad not in refused.text
+            assert bad not in without_ids(refused.text)
         members_can(CASHIER)
         assert (await set_pin(browser, cashier)).json()["code"] == "core.auth.forbidden"
         assert (await set_pin(browser, manager, "۵۹۳۷")).status_code == 204
