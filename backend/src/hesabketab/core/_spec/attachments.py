@@ -25,10 +25,6 @@ FRAGMENT = SpecFragment(
         PermissionSpec(
             _DELETE, f"perm.{_DELETE}", risk="sensitive", scope_dimensions=_COMPANY, allow_service_account=False
         ),
-        # تنظیم «دانلود پیش از اسکن» این مجوز را می‌خواهد؛ مالک کسب‌وکار آن را دارد و هیچ نقش آماده‌ای نه
-        PermissionSpec(
-            "core.security.manage", "perm.core.security.manage", risk="critical", allow_service_account=False
-        ),
     ),
     role_template_grants={"admin": (_READ, _UPLOAD, _DELETE), **dict.fromkeys(_READERS, (_READ,))},
     settings=(

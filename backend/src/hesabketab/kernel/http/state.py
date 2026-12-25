@@ -97,4 +97,5 @@ def host_tenant(request: Request) -> TenantRef | None:
 
 
 def is_anonymous(context: RequestContext) -> bool:
-    return context.principal.kind == "anonymous"
+    """جلسهٔ پشتیبانی که به‌جای هیچ عضوی نیست هم کاربر ندارد، ولی گواهی معتبر دارد."""
+    return context.principal.kind == "anonymous" and context.impersonation is None

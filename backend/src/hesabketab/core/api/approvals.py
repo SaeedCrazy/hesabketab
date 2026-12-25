@@ -192,7 +192,8 @@ class ApprovalNotice:
 
 
 class ApprovalHandler(Protocol):
-    """ماژول صاحب سند آن را پیاده می‌کند و با `provides={"approval_handler": ...}` می‌بندد."""
+    """ماژول صاحب سند برای هر نوع سند یکی دارد و با `provides={"approval_handler": ("...",)}` می‌بندد؛ هر ناحیهٔ ماژول
+    چندتایی خودش را می‌نویسد."""
 
     subject_type: str
 

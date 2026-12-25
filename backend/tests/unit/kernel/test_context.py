@@ -64,7 +64,7 @@ def test_only_active_and_provisioning_tenants_are_writable() -> None:
         (WriteScope.job(JOB, TOKEN), f"job:{JOB}"),
         (WriteScope.delivery(JOB, "tax.moadian", "w1"), f"delivery:{JOB}:tax.moadian"),
         (WriteScope.route("core.support_grant"), "route:core.support_grant"),
-        (WriteScope.desired_state(), ""),
+        (WriteScope.desired_state(), "desired_state"),
     ],
 )
 def test_write_scope_names_what_the_database_checks(scope: WriteScope, guc: str) -> None:

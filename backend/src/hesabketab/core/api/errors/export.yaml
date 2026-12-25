@@ -31,3 +31,75 @@ errors:
       en: "One of the modules has no export hook. Quote the request id to support."
     params: {table: string}
     since: "2026.12.0"
+  - code: core.export.not_configured
+    status: 503
+    category: unavailable
+    retryable: false
+    title: {fa: "خروجی کامل در این نصب روشن نیست", en: "Full export is not set up"}
+    detail:
+      fa: "کلید امضای خروجی کامل در این نصب گذاشته نشده است. مدیر سامانه باید آن را تنظیم کند."
+      en: "This installation has no key to sign full exports. The administrator must set it up."
+    since: "2026.12.0"
+  - code: core.export.already_running
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "یک خروجی در حال ساخت است", en: "An export is already running"}
+    detail:
+      fa: "تا پایان ساخت خروجی کنونی صبر کنید و سپس خروجی تازه بخواهید."
+      en: "Wait for the current export to finish before you ask for another."
+    since: "2026.12.0"
+  - code: core.export.not_available
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "بستهٔ خروجی آماده نیست", en: "The package is not available"}
+    detail:
+      fa: "ساخت این خروجی پایان نیافته، شکست خورده یا مهلت نگهداری آن گذشته است."
+      en: "This export is not finished, has failed or is past its storage period."
+    since: "2026.12.0"
+  - code: core.export.cancelled
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "ساخت خروجی لغو شد", en: "The export was cancelled"}
+    detail:
+      fa: "پیش از پایان ساخت، آن را لغو کرده‌اند. اگر هنوز خروجی می‌خواهید دوباره درخواست دهید."
+      en: "Somebody cancelled it before it was finished. Ask again if you still need an export."
+    since: "2026.12.0"
+  - code: core.export.source_changed
+    status: 409
+    category: rule
+    retryable: true
+    title: {fa: "هنگام ساخت خروجی فایلی حذف شد", en: "A file was deleted during the export"}
+    detail:
+      fa: "یکی از پیوست‌ها در میانهٔ ساخت خروجی حذف شد، پس بسته با داده‌ها یکی نبود. دوباره تلاش کنید."
+      en: "An attached file was deleted while the package was being made, so the two did not match. Try again."
+    since: "2026.12.0"
+  - code: core.export.wrong_state
+    status: 409
+    category: rule
+    retryable: true
+    title: {fa: "کسب‌وکار هنوز برای جابه‌جایی بسته نشده است", en: "The business is not closed for the move"}
+    detail:
+      fa: "خروجی جابه‌جایی فقط وقتی ساخته می‌شود که ثبت در کسب‌وکار متوقف شده باشد."
+      en: "A package for a move is built only while the business is in the exporting state."
+    since: "2026.12.0"
+  - code: core.internal.export_file_unreadable
+    status: 500
+    category: internal
+    retryable: false
+    title: {fa: "یکی از فایل‌های پیوست خوانده نشد", en: "An attached file cannot be read"}
+    detail:
+      fa: "محتوای یکی از پیوست‌ها با آنچه ثبت شده یکی نیست، پس خروجی کامل نمی‌شد و ساخته نشد. به پشتیبانی خبر دهید."
+      en: "The content of one attached file is not what was recorded, so no incomplete package was made. Tell support."
+    since: "2026.12.0"
+  - code: core.export.too_large
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "خروجی از اندازهٔ مجاز بزرگ‌تر است", en: "The export is too large"}
+    detail:
+      fa: "یک ردیف یا شمار فایل‌ها از سقف بستهٔ خروجی بیشتر است. به پشتیبانی خبر دهید."
+      en: "One row or the number of files is above the limit of the package format. Tell support."
+    since: "2026.12.0"

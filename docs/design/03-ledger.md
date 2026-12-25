@@ -298,7 +298,7 @@
 - **تصمیم:**
   - **کاتالوگ کلیدها:** `ledger.posting_key` سراسری است، مثل `sales.revenue`، `tax.vat_payable`، `inventory.asset`، `inventory.cogs`، `ledger.rounding` و `ledger.fx.realized_gain`. هر کلید «نوع حساب مورد انتظار» دارد.
   - **قاعدهٔ شرکت:** `ledger.posting_rule` برای هر شرکت، با `priority`، `conditions` (jsonb)، `valid_from` و `valid_to`، و `dimension_defaults`.
-    - کلید شرط: `branch`، `currency`، `dim:<type>` و `attr:<name>`، مثلاً `attr:item_posting_group` (گروه حساب کالا در catalog).
+    - کلید شرط: `branch`، `currency`، `dim:<type>` و `attr:<name>`، مثلاً `attr:item_posting_group` (گروه حساب کالا در catalog). مقدار `branch` شناسهٔ شعبه، مقدار `dim:<type>` شناسهٔ همان تفصیلی و مقدار `currency` کد ارز است، نه نام یا کد نمایشی (ADR 0017).
     - مقدار شرط: رشته یا فهرست.
   - **حل حساب** (`ledger.resolve_account`):
     - قاعده‌های فعال و منطبق را بر اساس اولویت و سپس «تعداد شرط بیشتر» مرتب می‌کند.
@@ -761,9 +761,12 @@ class AccountService:
     async def move(self, uow, account_id: UUID, new_parent_id: UUID, new_code: str | None) -> AccountOut: ...  # بازکدگذاری زیردرخت در یک تراکنش
     async def set_dimension_rules(self, uow, account_id: UUID, rules: dict[str, Literal["required","optional","forbidden"]]) -> None: ...
     async def apply_template(self, uow, company_id: UUID, code: str, version: int, *, keep_legacy: bool = False,
-                             modules: Iterable[str] | None = None) -> int: ...  # ledger.apply_coa_template؛ دروازهٔ پوشش کلیدهای ماژول‌های فعال
-    async def apply_extension(self, uow, company_id: UUID, code: str, version: int) -> int: ...   # ledger.apply_coa_extension (D-L28)
-    async def copy_chart(self, uow, from_company: UUID, to_company: UUID) -> int: ...
+                             modules: Iterable[str] | None = None, replace_unused: bool = False) -> int: ...
+    #   ledger.apply_coa_template؛ دروازهٔ پوشش کلیدهای ماژول‌های فعال
+    async def apply_extension(self, uow, company_id: UUID, code: str, version: int) -> int: ...
+    #   ledger.apply_coa_extension (D-L28)؛ شمار حساب و قاعدهٔ افزوده. افزونهٔ اعمال‌شده صفر برمی‌گرداند، نه خطا
+    async def copy_chart(self, uow, from_company: UUID, to_company: UUID, *, replace_unused: bool = False) -> ChartCopyOut: ...
+    #   ChartCopyOut: accounts_added، rules_added، rules_skipped، dimension_defaults_dropped (مقدار تفصیلی شرکت دیگر رونوشت نمی‌شود)
 
 class DimensionService:
     async def ensure_value(self, uow, *, type_code: str, source_module: str, entity_id: UUID, code: str, name: str,
@@ -787,7 +790,8 @@ class FiscalCalendarService:
     async def create_year(self, uow, company_id: UUID, *, code: str, start: date, end: date,
                           scheme: Literal["jalali_month","jalali_quarter","custom"], custom_periods=None) -> UUID: ...
     async def set_period_status(self, uow, period_id: UUID, to: PeriodStatus, *, reason: str | None,
-                                approval_request_id: UUID | None) -> None: ...
+                                approval_request_id: UUID | None = None, override_blockers: bool = False) -> None: ...
+    async def request_unlock(self, uow, period_id: UUID, reason: str) -> UUID: ...   # درخواست تأیید با دلیل؛ گام قفل ← بسته آن را می‌خواهد
     async def lock_module(self, uow, period_id: UUID, module: str, reason: str) -> None: ...   # منتظر ثبت‌های در جریان (D-L09)
     async def unlock_module(self, uow, period_id: UUID, module: str, reason: str) -> None: ...
     async def reset_opening(self, uow, fiscal_year_id: UUID, reason: str) -> None: ...  # opening_state → pending پس از ابطال تکه‌ها (08:CR-MG03)
@@ -1172,17 +1176,20 @@ VALUES ('cheque_receivable', 'treasury', 'treasury.ledger_subledger_cheques', 1,
 | نوع | aggregate | payload |
 |---|---|---|
 | `ledger.journal.posted` | journal | journal_id، company_id، fiscal_year_id، journal_date، journal_type، source_*، reference_no، total_debit_base، line_count |
-| `ledger.journal.voided` | journal | journal_id، void_journal_id، reason |
+| `ledger.journal.voided` | journal | journal_id، void_journal_id |
 | `ledger.journal.reversed` | journal | journal_id، reversal_journal_id، reversal_date، source_event |
 | `ledger.fiscal_year.finalized` | fiscal_year | fiscal_year_id، through، from_permanent_no، to_permanent_no، chain_head (hex) |
-| `ledger.period.status_changed` | fiscal_period | period_id، from، to، reason، approval_ref |
-| `ledger.period.module_locked` و `ledger.period.module_unlocked` | fiscal_period | period_id، module، reason |
+| `ledger.period.status_changed` | fiscal_period | period_id، from، to، approval_ref |
+| `ledger.period.module_locked` و `ledger.period.module_unlocked` | fiscal_period | period_id، module |
 | `ledger.fiscal_year.closed`، `ledger.fiscal_year.reopened` و `ledger.fiscal_year.locked` | fiscal_year | fiscal_year_id، run_id، net_result_base |
 | `ledger.account.changed` | account | account_id، changed_fields |
+| `ledger.coa.changed` | company_config | company_id، change (`template_applied`، `extension_applied`، `copied`). یک رویداد به جای صدها رویداد حساب و نگاشت؛ گیرنده کش کدینگ و همهٔ کلیدهای نگاشت آن شرکت را کهنه می‌کند |
 | `ledger.dimension_value.merged` | dimension_value | loser_id، winner_id |
 | `ledger.mapping.changed` | posting_rule | company_id، posting_key |
 | `ledger.eledger_export.generated` و `ledger.eledger_export.submitted` | eledger_export | export_id، format_version، from، to، totals |
 | `ledger.integrity.violated` | integrity_run | check_code، violations، company_id، fiscal_year_id |
+
+متن آزاد در هیچ رویدادی نیست، چون رویداد به وب‌هوک هم می‌رود. دلیل ابطال، تغییر دوره و قفل ماژول در تاریخچه و ممیزی است.
 
 **اشتراک‌ها** (مشترک `ledger.party_dimension`، ترتیب‌دار، ثبت‌شده در `core.event_subscriber` و `core.event_subscription` در 20_ledger؛ RV-MD-08، RV-X1-03):
 - `parties.party.created` → `ensure_value` (idempotent با `party_id`)
@@ -1209,7 +1216,7 @@ VALUES ('cheque_receivable', 'treasury', 'treasury.ledger_subledger_cheques', 1,
 | `HK_LEDGER_DIM_*` و `HK_LEDGER_BRANCH_*` | `ledger.dimension.invalid` (پارامترها: slot، rule) | 422 |
 | `HK_LEDGER_AMOUNT_PRECISION`، `_BASE_MISMATCH` و `_BASE_ONLY_LINE` | `ledger.journal_line.amount_invalid` | 422 |
 | `HK_LEDGER_MAPPING_MISSING` و `_AMBIGUOUS` | `ledger.mapping.missing` و `ledger.mapping.ambiguous` (سد آخر؛ با readiness پیشاپیش رخ نمی‌دهد، D-L30) | 422 |
-| `HK_LEDGER_MAPPING_REQUIRED` | `ledger.mapping.setup_required` (پارامتر: کلیدها، مسئله و جزئیات = کار راه‌اندازی؛ D3-7) | 409 |
+| `HK_LEDGER_MAPPING_REQUIRED` | `ledger.mapping.setup_required` (پارامتر: کلیدها، مسئله و جزئیات = کار راه‌اندازی؛ D3-7). خاموش کردن حسابی که نگاشت به آن بسته است پیش از پایگاه داده `ledger.account.mapped` با همان کلیدها می‌گیرد | 409 |
 | `HK_LEDGER_FX_RATE_MISSING` | `ledger.fx.rate_missing` (پارامتر: ارز، تاریخ آخرین نرخ) | 422 |
 | `HK_LEDGER_FX_REVALUATION` | `ledger.fx.revaluation_mismatch` (همروندی یا باگ سرویس؛ UoW یک بار دوباره می‌سازد) | 409 |
 | `HK_LEDGER_EXPORT_REHEARSAL` | `ledger.eledger_export.rehearsal_company` (D3-3) | 409 |
@@ -1230,7 +1237,7 @@ VALUES ('cheque_receivable', 'treasury', 'treasury.ledger_subledger_cheques', 1,
 | `HK_LEDGER_ACCOUNT_IMMUTABLE`، `_TYPE_LOCKED`، `_HAS_POSTINGS` و `_HAS_CHILDREN` | `ledger.account.locked` | 409 |
 | `HK_LEDGER_RULE_ON_GROUP` و `HK_LEDGER_RULE_SLOT_CONFLICT` | `ledger.account.dimension_rule_invalid` | 422 |
 | `HK_LEDGER_MAPPING_ACCOUNT_TYPE` | `ledger.mapping.account_type_mismatch` | 422 |
-| `HK_LEDGER_COA_NOT_EMPTY`، `HK_LEDGER_TEMPLATE_NOT_FOUND`، `_EXTENDS`، `_PARENT`، `_NOT_EXTENSION`، `_BASE_MISMATCH`، `_CONFLICT`، `_EXTENSION_APPLIED` و `HK_LEDGER_DIM_TYPE_MISSING` | `ledger.coa.template_not_applicable` (پارامتر `reason`) | 409 |
+| `HK_LEDGER_COA_NOT_EMPTY`، `HK_LEDGER_TEMPLATE_NOT_FOUND`، `_EXTENDS`، `_PARENT`، `_NOT_EXTENSION`، `_BASE_MISMATCH`، `_CONFLICT`، `_EXTENSION_APPLIED` و `HK_LEDGER_DIM_TYPE_MISSING` | `ledger.coa.template_not_applicable` (پارامتر `reason`؛ برای تعارض افزونه `accounts` هم، یعنی کد حساب‌های مانع) | 409 |
 | `HK_LEDGER_TEMPLATE_COVERAGE` | `ledger.coa.template_coverage` (پارامتر: کلیدهای بی‌نگاشت) | 409 |
 | `HK_LEDGER_REPORT_RANGE` | `ledger.report.invalid_range` | 422 |
 | `HK_LEDGER_JOURNAL_NOT_FOUND` | `ledger.journal.not_found` | 404 |
@@ -1287,23 +1294,26 @@ VALUES ('cheque_receivable', 'treasury', 'treasury.ledger_subledger_cheques', 1,
 | GET | `/coa-templates/{code}/{version}/coverage` | کلیدهای بی‌نگاشت قالب (`modules`؛ `posting_key_coverage`) | `ledger.account.read` | — |
 | POST | `/companies/{company_id}/coa/copy-from/{source_company_id}` | کپی کدینگ | `ledger.coa.setup` | اجباری |
 | GET، PUT | `/companies/{company_id}/coa/levels` | سطوح و طول کد | `ledger.account.read` / `ledger.coa.setup` | اختیاری |
-| GET | `/companies/{company_id}/accounts` | درخت یا فهرست (فیلتر: نوع، نقش، برچسب، legacy، جست‌وجو) | `ledger.account.read` | — |
+| GET | `/companies/{company_id}/accounts` · `/companies/{company_id}/accounts/tree` | فهرست صفحه‌ای (فیلتر: نوع، نقش، برچسب، legacy، جست‌وجو) و درخت کامل | `ledger.account.read` | — |
+| GET، PATCH | `/companies/{company_id}/config` | پیکربندی حسابداری شرکت (ارز پایه، گرد کردن، سطح دفتر) | `ledger.account.read` / `ledger.coa.setup` | اختیاری |
 | POST | `/companies/{company_id}/accounts` | ساخت حساب | `ledger.account.manage` | اختیاری |
 | GET، PATCH، DELETE | `/accounts/{account_id}` | خواندن، ویرایش، حذف (فقط بی‌استفاده) | `ledger.account.read` / `.manage` | اختیاری |
 | POST | `/accounts/{account_id}/move` | جابه‌جایی یا بازکدگذاری زیردرخت | `ledger.account.manage` | اختیاری |
 | GET، PUT | `/accounts/{account_id}/dimension-rules` | قواعد بُعد | `ledger.account.read` / `.manage` | اختیاری |
 | GET، POST | `/dimension-types` | انواع بُعد | `ledger.dimension.read` / `.manage` | اختیاری |
-| PATCH | `/dimension-types/{id}` | نام، فعال بودن (جایگاه تغییرناپذیر) | `ledger.dimension.manage` | اختیاری |
+| GET، PATCH | `/dimension-types/{id}` | خواندن؛ نام، فعال بودن (جایگاه تغییرناپذیر) | `ledger.dimension.read` / `.manage` | اختیاری |
 | GET، POST | `/dimension-types/{type_id}/values` | تفصیلی‌ها (مرکز هزینه، پروژه، کاربر) | `ledger.dimension.read` / `.manage` | اختیاری |
-| PATCH | `/dimension-values/{id}` | ویرایش یا غیرفعال کردن | `ledger.dimension.manage` | اختیاری |
+| GET، PATCH | `/dimension-values/{id}` | خواندن؛ ویرایش یا غیرفعال کردن | `ledger.dimension.read` / `.manage` | اختیاری |
 | POST | `/dimension-values/{id}/merge` | ادغام در مقدار دیگر | `ledger.dimension.manage` | اجباری |
 | GET، POST | `/companies/{company_id}/fiscal-years` | فهرست، ساخت سال با دوره‌ها | `ledger.fiscal.read` / `.manage` | اجباری (POST) |
 | GET | `/fiscal-years/{id}` | جزئیات سال و دوره‌ها و بُرش | `ledger.fiscal.read` | — |
 | PATCH | `/fiscal-years/{id}` | `books_registration_code` (کد رهگیری پلمپ؛ پس از رسید ارسال قفل) | `ledger.fiscal.manage` | اختیاری |
 | POST | `/fiscal-years/{id}/opening/reset` | بازگرداندن `opening_state` به pending پس از ابطال تکه‌ها (`reason`؛ 08:CR-MG03) | `ledger.opening.import` | اجباری |
 | GET | `/fiscal-years/for-date?company_id&date` | `FiscalYearQuery.for_date` | `ledger.fiscal.read` | — |
-| POST | `/fiscal-periods/{id}/status` | گذار وضعیت دوره (`to`، `reason`، `approval_request_id`) | `ledger.period.close` / `.reopen` / `.lock` / `.unlock` | اجباری |
-| PUT، DELETE | `/fiscal-periods/{id}/module-locks/{module}` | قفل یا گشودن ماژول | `ledger.period.lock` | اختیاری |
+| GET | `/fiscal-periods/{id}` · `/fiscal-periods/{id}/history` | دوره با قفل‌هایش؛ تاریخچهٔ صفحه‌ای آن | `ledger.fiscal.read` | — |
+| POST | `/fiscal-periods/{id}/status` | گذار وضعیت دوره (`to`، `reason`، `approval_request_id`، `override_blockers`) | درگاه `ledger.fiscal.read`؛ مجوز همان گذار (`ledger.period.close` / `.reopen` / `.lock` / `.unlock`) درون مسیر و پس از گرفتن قفل سنجیده می‌شود | اجباری |
+| POST | `/fiscal-periods/{id}/unlock-requests` | درخواست تأیید برای باز کردن قفل (`reason`، تا ۱۰۰ نویسه) | `ledger.period.unlock` | اجباری |
+| PUT، DELETE | `/fiscal-periods/{id}/module-locks/{module}` | قفل یا گشودن ماژول (دلیل: در PUT درون بدنه، در DELETE پارامتر `reason`) | `ledger.period.lock` | اختیاری |
 | POST | `/fiscal-years/{id}/finalize` | قطعی کردن تا تاریخ (`through`) | `ledger.journal.finalize` | اجباری |
 | GET | `/fiscal-years/{id}/close-checklist` | موانع بستن سال | `ledger.year.close` | — |
 | POST | `/fiscal-years/{id}/close` | بستن سال (۲۰۲ و job برای سال بزرگ) | `ledger.year.close` | اجباری |
@@ -1325,13 +1335,13 @@ VALUES ('cheque_receivable', 'treasury', 'treasury.ledger_subledger_cheques', 1,
 | GET، POST | `/companies/{company_id}/recurring-journals` | الگوهای تکرارشونده | `ledger.journal.read` / `ledger.recurring.manage` | اختیاری |
 | PATCH، DELETE | `/recurring-journals/{id}` | ویرایش، توقف، حذف | `ledger.recurring.manage` | اختیاری |
 | POST | `/recurring-journals/{id}/run-now` | اجرای نوبت جاری (`RecurringJournalService.run_now`) | `ledger.recurring.manage` | اجباری |
-| GET، POST | `/rate-types` | انواع نرخ | `ledger.fx.manage` | اختیاری |
+| GET، POST، PATCH | `/rate-types` · `/rate-types/{id}` | انواع نرخ | `ledger.fx.manage` | اختیاری |
 | GET، POST | `/exchange-rates` | نرخ‌ها (فیلتر نوع، ارز، بازه) | `ledger.fx.manage` | اختیاری |
 | POST | `/exchange-rates/import` | ورود دسته‌ای نرخ | `ledger.fx.manage` | اجباری |
 | POST | `/fiscal-periods/{id}/fx-revaluation` | پیش‌نمایش (`preview=true`؛ `fx_revaluation_preview`) یا ثبت تسعیر با برگشت خودکار روز بعد (v1؛ D3-4) | `ledger.fx.revalue` | اجباری |
 | GET | `/posting-keys` | کاتالوگ کلیدهای نگاشت | `ledger.mapping.read` | — |
 | GET، POST | `/companies/{company_id}/posting-rules` | قواعد نگاشت | `ledger.mapping.read` / `.manage` | اختیاری |
-| PATCH، DELETE | `/posting-rules/{id}` | ویرایش یا غیرفعال کردن | `ledger.mapping.manage` | اختیاری |
+| GET، PATCH، DELETE | `/posting-rules/{id}` | خواندن؛ ویرایش یا غیرفعال کردن | `ledger.mapping.read` / `.manage` | اختیاری |
 | POST | `/companies/{company_id}/posting-rules/resolve` | آزمون حل حساب (کلید، تاریخ، ویژگی‌ها) | `ledger.mapping.read` | — |
 | GET | `/companies/{company_id}/posting-rules/coverage` | کلیدهای بی‌نگاشت ماژول‌های فعال | `ledger.mapping.read` | — |
 | GET | `/companies/{company_id}/mapping/readiness` | آمادگی نگاشت برای یک عملیات یا ماژول (`keys`، `modules`، `on`؛ `MappingService.readiness` ← فهرست «کار راه‌اندازی»؛ D3-7) | `ledger.mapping.read` | — |
@@ -1350,6 +1360,8 @@ VALUES ('cheque_receivable', 'treasury', 'treasury.ledger_subledger_cheques', 1,
 | POST | `/eledger-exports/{id}/mark-submitted` | ثبت رسید و قفل دوره‌ها (`ELedgerExportService.mark_submitted`) | `ledger.eledger.export` | اجباری |
 | POST | `/companies/{company_id}/integrity/run` | اجرای فوری راستی‌آزمایی (`IntegrityService.run`) | `ledger.integrity.verify` | اختیاری |
 | GET | `/companies/{company_id}/integrity/runs` | نتایج | `ledger.integrity.verify` | — |
+
+فهرست در پرس‌وجو با ویرگول نوشته می‌شود، نه با تکرار نام: `modules=sales,pos` و `keys=sales.revenue,vat.output`.
 
 `PostingRequest` مسیر HTTP عمومی ندارد. ماژول‌ها درون‌فرایندی صدا می‌زنند. API عمومی (یکپارچگی بیرونی) سند را از مسیر پیش‌نویس می‌سازد، یا از سند مبدأ ماژول صاحب آن.
 
@@ -1449,7 +1461,7 @@ VALUES ('cheque_receivable', 'treasury', 'treasury.ledger_subledger_cheques', 1,
 25. **بازگشایی و بستن دوبارهٔ سال:** اسناد بستن باطل‌شده و آینه‌هایشان در `check_year_close` شمرده نمی‌شوند؛ سال دوباره بسته می‌شود (T22).
 26. **کدینگ بستهٔ صنفی برای شرکتی که با `ir.general` راه افتاده:** `apply_coa_extension` حساب‌ها و نگاشت‌های صنف را می‌افزاید؛ حساب هم‌کدِ ناهم‌شکل کل اعمال را برمی‌گرداند (D-L28، T24).
 27. **ثبت نخستین فاکتور چند ثانیه پس از ساخت مشتری:** `post` مقدار بُعد شخص را تنبل در همان تراکنش می‌سازد؛ رویداد `parties.party.created` بعداً بی‌اثر می‌رسد (idempotent؛ D-L03).
-28. **حسابدار نگاشت پیش‌فرض کلیدی از ماژول فعال را حذف یا غیرفعال می‌کند، یا حساب مقصد را غیرفعال می‌کند:** در commit با `ledger.mapping.setup_required` و فهرست کلیدها رد می‌شود. تغییر نگاشت با پایان قاعدهٔ قدیم و قاعدهٔ تازه از روز بعد در یک تراکنش انجام می‌شود (D-L30، T30).
+28. **حسابدار نگاشت پیش‌فرض کلیدی از ماژول فعال را حذف یا غیرفعال می‌کند، یا حساب مقصد را غیرفعال می‌کند:** تغییر نگاشت در commit با `ledger.mapping.setup_required` و فهرست کلیدها رد می‌شود و غیرفعال کردن حساب مقصد با `ledger.account.mapped`. تغییر نگاشت با پایان قاعدهٔ قدیم و قاعدهٔ تازه از روز بعد در یک تراکنش انجام می‌شود (D-L30، T30).
 29. **فعال‌سازی ماژول تازه برای شرکتی که کلیدهای آن ماژول را نگاشت نکرده:** پیش از هر کاری «کار راه‌اندازی» نشان داده می‌شود و `mapped_modules` تا نگاشت کامل گسترش نمی‌یابد؛ هیچ فاکتور، شیفت یا فیشی نیمه‌کاره با خطای ثبت برنمی‌گردد (D3-7).
 30. **نسخهٔ تازهٔ محصول کلید نگاشت تازه می‌افزاید:** migration همان نسخه قاعدهٔ قالب را می‌آورد و روی شرکت‌های موجود نگاشت می‌سازد یا کار راه‌اندازی ثبت می‌کند؛ readiness پیش از نخستین استفاده آن را نشان می‌دهد (D-L30).
 31. **تسعیر بی نرخ پایان دوره یا با نرخ کهنه:** `ledger.fx.rate_missing` با تاریخ آخرین نرخ؛ پیش‌نمایش و ثبت هر دو متوقف می‌شوند (T30).

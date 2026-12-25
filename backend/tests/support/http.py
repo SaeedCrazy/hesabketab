@@ -112,11 +112,12 @@ async def serving(
     http: HttpSettings | None = None,
     tenant_router: TenantRouter | None = None,
     credentials: FakeCredentials | None = None,
+    internal: bool = False,
 ) -> AsyncIterator[EdgeUnderTest]:
-    """برنامهٔ واقعی با lifespan، روترهای نمونه زیر `/api/v1` و `FakeCredentials`."""
+    """برنامهٔ واقعی با lifespan، روترهای نمونه زیر `/api/v1` و `FakeCredentials`. `internal`: شنوندهٔ `/internal/v1`."""
     if http is not None:
         settings = settings.model_copy(update={"http": http})
-    app = create_app(settings.plane, settings.role, settings=settings)
+    app = create_app(settings.plane, settings.role, settings=settings, internal=internal)
     for router in routers:
         app.include_router(router, prefix="/api/v1")
     resolver = credentials or FakeCredentials()

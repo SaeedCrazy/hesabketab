@@ -135,6 +135,16 @@
           "detail": "Your identity could not be verified. Sign in and try again."
         }
       },
+      "branch": {
+        "code_taken": {
+          "title": "Branch code taken",
+          "detail": "Another branch of this company has this code. Choose a different one."
+        },
+        "last_active": {
+          "title": "Last active branch",
+          "detail": "A company needs at least one active branch. Activate another one first."
+        }
+      },
       "client": {
         "upgrade_required": {
           "title": "Update required",
@@ -142,9 +152,17 @@
         }
       },
       "company": {
+        "code_taken": {
+          "title": "Company code taken",
+          "detail": "Another company has this code. Choose a different one."
+        },
         "kind_fixed": {
           "title": "Company kind is fixed",
           "detail": "A trial company and a live company cannot be converted into each other."
+        },
+        "last_active": {
+          "title": "Last active company",
+          "detail": "A workspace needs at least one active company. Activate another one first."
         }
       },
       "concurrency": {
@@ -198,9 +216,17 @@
         }
       },
       "data_request": {
+        "own_decision": {
+          "title": "Another person must decide",
+          "detail": "The person who entered the request cannot approve it."
+        },
         "state_invalid": {
           "title": "Invalid request state",
           "detail": "The request is finished or in another state."
+        },
+        "subject_unsupported": {
+          "title": "Subject type not supported",
+          "detail": "The module that keeps data of this kind of subject is not part of this version."
         }
       },
       "db": {
@@ -248,13 +274,41 @@
         }
       },
       "export": {
+        "already_running": {
+          "title": "An export is already running",
+          "detail": "Wait for the current export to finish before you ask for another."
+        },
         "blocked": {
           "title": "Export is blocked",
           "detail": "Another operation (for example a data import) is committing. Try again when it is done."
         },
+        "cancelled": {
+          "title": "The export was cancelled",
+          "detail": "Somebody cancelled it before it was finished. Ask again if you still need an export."
+        },
         "drain_timeout": {
           "title": "Writers still active",
           "detail": "Running work did not finish in time. Retry later."
+        },
+        "not_available": {
+          "title": "The package is not available",
+          "detail": "This export is not finished, has failed or is past its storage period."
+        },
+        "not_configured": {
+          "title": "Full export is not set up",
+          "detail": "This installation has no key to sign full exports. The administrator must set it up."
+        },
+        "source_changed": {
+          "title": "A file was deleted during the export",
+          "detail": "An attached file was deleted while the package was being made, so the two did not match. Try again."
+        },
+        "too_large": {
+          "title": "The export is too large",
+          "detail": "One row or the number of files is above the limit of the package format. Tell support."
+        },
+        "wrong_state": {
+          "title": "The business is not closed for the move",
+          "detail": "A package for a move is built only while the business is in the exporting state."
         }
       },
       "field": {
@@ -372,6 +426,10 @@
           "title": "Desired state rejected",
           "detail": "The desired-state document is not valid and was not applied. Quote the request id to support."
         },
+        "export_file_unreadable": {
+          "title": "An attached file cannot be read",
+          "detail": "The content of one attached file is not what was recorded, so no incomplete package was made. Tell support."
+        },
         "export_hook_missing": {
           "title": "Export hook missing",
           "detail": "One of the modules has no export hook. Quote the request id to support."
@@ -440,6 +498,10 @@
         }
       },
       "legal_hold": {
+        "active": {
+          "title": "A legal hold blocks the deletion",
+          "detail": "Personal data of this subject cannot be erased until the legal hold is released."
+        },
         "fixed": {
           "title": "Legal hold is fixed",
           "detail": "A hold starts now and can only be released once."
@@ -653,6 +715,10 @@
         "period_out_of_range": {
           "title": "Retention period not accepted",
           "detail": "The period must be between the minimum and maximum of this class."
+        },
+        "purge_refused": {
+          "title": "This data cannot be deleted now",
+          "detail": "Its retention period has not passed, it is unfinished or a legal hold keeps it."
         }
       },
       "role": {
@@ -763,6 +829,16 @@
           "detail": "One of the requested topics does not exist."
         }
       },
+      "support_access": {
+        "grantee_unavailable": {
+          "title": "Support group not in your plan",
+          "detail": "Your plan only covers access by the support team of the platform."
+        },
+        "too_long": {
+          "title": "Consent is too long",
+          "detail": "A support consent lasts at most {max} hours."
+        }
+      },
       "tenant": {
         "already_provisioned": {
           "title": "Workspace already exists",
@@ -787,6 +863,10 @@
         "read_only": {
           "title": "Workspace is read-only",
           "detail": "You can only view and export data now. Check your subscription to enable changes."
+        },
+        "slug_taken": {
+          "title": "Workspace address taken",
+          "detail": "Another workspace has this address. Choose a different one."
         }
       },
       "validation": {
@@ -900,6 +980,10 @@
     },
     "ledger": {
       "account": {
+        "control_dimension_required": {
+          "title": "Control account needs its dimension",
+          "detail": "Its balance is compared with a subledger, so that dimension stays required."
+        },
         "control_only": {
           "title": "Control account",
           "detail": "Do not post here directly; use the module that owns this account."
@@ -912,6 +996,18 @@
           "title": "Invalid dimension rule",
           "detail": "Dimension rules belong to posting accounts, with one required type per slot."
         },
+        "duplicate_code": {
+          "title": "Account code exists",
+          "detail": "Another account of this company has this code."
+        },
+        "has_fx_balance": {
+          "title": "Account has a foreign balance",
+          "detail": "Clear its foreign currency balance first, or it would keep an old rate."
+        },
+        "in_use": {
+          "title": "Account is in use",
+          "detail": "An account with postings, children or mappings cannot be deleted. Deactivate it instead."
+        },
         "invalid_tree": {
           "title": "Invalid position in the chart",
           "detail": "The code, level or type does not fit the parent account."
@@ -920,12 +1016,24 @@
           "title": "Account is locked",
           "detail": "An account with postings or children cannot be changed this way."
         },
+        "mapped": {
+          "title": "Account is a mapping target",
+          "detail": "Mapping keys use this account. Give them another account first."
+        },
         "not_postable": {
           "title": "Account not postable",
           "detail": "The account is a group, inactive, or belongs to another company."
+        },
+        "statement_row": {
+          "title": "Account has no single statement row",
+          "detail": "Choose one row of the balance sheet or of the profit and loss statement."
         }
       },
       "coa": {
+        "levels_in_use": {
+          "title": "Levels do not fit",
+          "detail": "Some account codes would no longer fit these levels. Change those codes first."
+        },
         "template_coverage": {
           "title": "Template has gaps",
           "detail": "The template has no default account for some operations."
@@ -939,16 +1047,40 @@
         "base_currency_locked": {
           "title": "Base currency is locked",
           "detail": "A company with fiscal years changes its base currency only through a redenomination."
+        },
+        "book_levels_locked": {
+          "title": "Book levels are locked",
+          "detail": "Books are already finalized, closed or sent with these levels."
         }
       },
       "dimension": {
+        "duplicate_code": {
+          "title": "Dimension code exists",
+          "detail": "The code of the dimension or of its type is already used."
+        },
+        "has_children": {
+          "title": "Group has active members",
+          "detail": "Move or deactivate the {children} active values below this group first."
+        },
         "invalid": {
           "title": "Invalid dimension",
           "detail": "The dimension or branch of the line breaks the rule of the account."
         },
+        "managed_elsewhere": {
+          "title": "Managed by another module",
+          "detail": "Change this item in the module that owns it. The ledger follows."
+        },
+        "mapped": {
+          "title": "Dimension is used by the mapping",
+          "detail": "Mapping rules depend on this dimension. Change them first."
+        },
         "merge_chain": {
           "title": "Merge chain",
           "detail": "First move the values merged into this one to the new target."
+        },
+        "type_required": {
+          "title": "Dimension type is required",
+          "detail": "Some accounts require this dimension type. Change their rules first."
         }
       },
       "eledger_export": {
@@ -976,6 +1108,14 @@
           "title": "Books code is locked",
           "detail": "The books registration code is fixed after the e-ledger is submitted."
         },
+        "duplicate": {
+          "title": "Fiscal year exists",
+          "detail": "The code is used or another year covers these days."
+        },
+        "not_continuous": {
+          "title": "Fiscal years must be continuous",
+          "detail": "A new fiscal year starts the day after the previous one ends."
+        },
         "not_found_for_date": {
           "title": "No fiscal year for the date",
           "detail": "Define a fiscal year or period for this date."
@@ -994,6 +1134,10 @@
         }
       },
       "fx": {
+        "duplicate_rate_type": {
+          "title": "Rate type exists",
+          "detail": "Another rate type has this code."
+        },
         "rate_missing": {
           "title": "Exchange rate missing",
           "detail": "Enter the rate of this currency for the date."
@@ -1052,6 +1196,10 @@
         }
       },
       "mapping": {
+        "account_role_required": {
+          "title": "Key needs a dedicated account",
+          "detail": "This key only accepts the account that the chart keeps for it."
+        },
         "account_type_mismatch": {
           "title": "Wrong account type",
           "detail": "The type of this account does not fit the mapping key."
@@ -1060,13 +1208,17 @@
           "title": "Ambiguous mapping",
           "detail": "Two rules match with the same priority. Change one of the priorities."
         },
+        "duplicate_rule": {
+          "title": "Mapping rule exists",
+          "detail": "A rule with this key, condition and priority is active in these dates."
+        },
         "missing": {
           "title": "Account mapping missing",
           "detail": "No account is set for this operation. Complete the account mapping."
         },
         "setup_required": {
           "title": "Mapping setup required",
-          "detail": "This change leaves a required mapping empty. Set a replacement first."
+          "detail": "Set a default account for each required mapping key and try again."
         }
       },
       "opening": {
@@ -1076,6 +1228,10 @@
         }
       },
       "period": {
+        "close_blocked": {
+          "title": "Period cannot be closed yet",
+          "detail": "Some modules have unfinished work in this period. Finish it, or close with a reason."
+        },
         "closed": {
           "title": "Period is closed",
           "detail": "No voucher can be posted in a closed period. Use another date or reopen the period."

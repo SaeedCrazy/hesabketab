@@ -51,6 +51,11 @@ class ServiceRuntime:
     def vault(self) -> ContentVault:
         return ContentVault(self.store(), self.keys())
 
+    @property
+    def export_vault(self) -> ContentVault:
+        """بسته‌های `.hkx` نگه‌داشته‌شده؛ کلیدشان در `core.tenant_export` است."""
+        return ContentVault(self.store(), self.keys(), table="core.tenant_export")
+
     def webhook_policy(self, tenant_id: UUID, *, allow_private_network: bool) -> EgressPolicy:
         return EgressPolicy.tenant_supplied(self.settings, tenant_id, allow_private_network=allow_private_network)
 

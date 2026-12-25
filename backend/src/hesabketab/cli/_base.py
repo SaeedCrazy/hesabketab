@@ -31,6 +31,11 @@ _GROUP_HELP = {
     "config": "Configuration.",
     "migrations": "Migration tooling.",
     "tenant": "Tenant maintenance.",
+    "control": "Minimal control plane: build and sign the documents that a cell reads.",
+    "state": "Desired state of a business.",
+    "route": "Routing snapshot.",
+    "provision": "Orders for new businesses.",
+    "hkx": "Export, check and import packages of one business.",
 }
 
 

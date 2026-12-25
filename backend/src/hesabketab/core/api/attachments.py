@@ -416,11 +416,20 @@ class AttachmentService:
             raise ProblemError(ErrorCode.ATTACHMENT_LOCKED)
         if row.status == "scanning":
             raise ProblemError(ErrorCode.ATTACHMENT_NOT_READY)
-        await self._rows.remove_links(uow, attachment_id)
+        await self._erase(uow, row, "core.attachment.deleted")
+
+    async def purge(self, uow: UnitOfWork, attachment_id: UUID) -> None:
+        """حذف پیوستی که دورهٔ نگهداری‌اش گذشته و همین تراکنش قفلش کرده است؛ شرط‌ها و توقیف را کار نگهداری سنجیده است."""
+        row = await self._rows.get(uow, attachment_id, lock=True)
+        assert row is not None  # noqa: S101 — همین تراکنش قفلش کرده است
+        await self._erase(uow, row, "core.attachment.purged")
+
+    async def _erase(self, uow: UnitOfWork, row: AttachmentRow, action: str) -> None:
+        await self._rows.remove_links(uow, row.id)
         await self._rows.update(
-            uow, attachment_id, {"status": "deleted", "deleted_at": func.now(), "encryption_key_ref": DESTROYED}
+            uow, row.id, {"status": "deleted", "deleted_at": func.now(), "encryption_key_ref": DESTROYED}
         )
-        self._record(uow, "core.attachment.deleted", row, {"size": row.size_bytes})
+        self._record(uow, action, row, {"size": row.size_bytes})
 
         async def discard() -> None:
             await _discard(row.object_key)

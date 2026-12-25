@@ -1139,7 +1139,7 @@ PartyMergeService.merge(req):
 
 | ماژول | جابه‌جا می‌شود | جابه‌جا نمی‌شود |
 |---|---|---|
-| ledger | `DimensionService.merge(value(loser), value(winner))`: `merged_into_id` و غیرفعال. قاعده‌های نگاشت با `dim:party = کد بازنده` گزارش می‌شوند تا حسابدار اصلاح کند | سطرهای سند |
+| ledger | `DimensionService.merge(value(loser), value(winner))`: `merged_into_id` و غیرفعال. قاعده‌های نگاشت که شرطشان مقدار بازنده است (`dim:party = شناسهٔ مقدار بازنده`، نه کد شخص) جابه‌جا نمی‌شوند؛ کلیدهایشان در ممیزی ادغام می‌آید (`rule_keys`) تا حسابدار اصلاحشان کند (ADR 0017) | سطرهای سند |
 | catalog (`catalog.party_merge` → `catalog.rewire_merged_party`) | `price_list_assignment.party_id` و `item_supplier.supplier_party_id` به جانشینِ فعلی برنده؛ ردیفی که روی جانشین هم‌ارز دارد (همان فهرست، شعبه، شرکت و کانال؛ یا همان کالا و variant؛ یا همان کد کالای تأمین‌کننده) جابه‌جا نمی‌شود و روی بازنده غیرفعال می‌ماند؛ `item.warranty_provider_party_id` | — |
 | sales و purchase | پیش‌نویس، پیش‌فاکتور و سفارش باز | فاکتور و برگشت قطعی |
 | treasury | چک‌های در جریان: فقط فیلد «طرف‌حساب جاری» برای پیگیری. حساب‌های بانکی شخص در treasury | سند دریافت و پرداخت قطعی |

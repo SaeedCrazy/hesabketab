@@ -29,14 +29,14 @@ from hesabketab.kernel.http.openapi import install_openapi
 from hesabketab.kernel.http.problem import install_problem_handlers
 from hesabketab.kernel.http.runtime import http_runtime_of
 from hesabketab.kernel.http.settings import HttpSettings
-from hesabketab.kernel.http.surface import check_surface
-from hesabketab.kernel.http.tenancy import slug_of, tenant_router
+from hesabketab.kernel.http.surface import INTERNAL_PREFIX, check_surface
+from hesabketab.kernel.http.tenancy import slug_of
 from hesabketab.kernel.modules import PLANE_ROLES, ModuleSpec, Plane, Role
 from hesabketab.kernel.observability.logging import configure_logging
 from hesabketab.kernel.settings import Settings
 from hesabketab.registry import load_specs, resolve_ref, wire
 
-__all__ = ["DevTenantRouter", "create_app", "create_app_from_env", "modules_for"]
+__all__ = ["DevTenantRouter", "create_app", "create_app_from_env", "create_internal_app_from_env", "modules_for"]
 
 API_PREFIX = "/api/v1"  # روترهای ماژول‌ها مسیر نسبی دارند: `/core/jobs`
 _TITLES = {Plane.DATA: "Hesabketab data-plane API", Plane.CONTROL: "Hesabketab control-plane API"}
@@ -54,7 +54,8 @@ def _load_router(dotted: str) -> APIRouter:
 
 
 class DevTenantRouter:
-    """فقط `deployment` = `dev` یا `test`: مستأجر را با slug میزبان از `core.tenant` همین پایگاه می‌خواند.
+    """فقط `deployment` = `dev` یا `test` و بی `HK_CONTROL__ROUTING_FILE`: مستأجر را با slug میزبان از `core.tenant`
+    همین پایگاه می‌خواند.
 
     نقش `hk_dispatcher` لازم است، چون `hk_app` بی زمینهٔ مستأجر هیچ مستأجری نمی‌بیند. محصول نمای امضاشدهٔ مسیریابی را از
     درگاه `tenant_router` می‌گیرد (ماژول core).
@@ -80,13 +81,20 @@ def create_app(
     role: Role | str = Role.API,
     *,
     settings: Settings | None = None,
+    internal: bool = False,
 ) -> FastAPI:
-    """بی `settings` فقط برای خواندن مسیرها و سند OpenAPI است و سرویس نمی‌دهد."""
+    """بی `settings` فقط برای خواندن مسیرها و سند OpenAPI است و سرویس نمی‌دهد.
+
+    `internal`: برنامهٔ جدای `/internal/v1` برای شنونده‌ای که فقط گواهی صفحهٔ کنترل را می‌پذیرد (`hk serve --internal`).
+    برنامهٔ عمومی این مسیرها را هرگز ندارد و برنامهٔ داخلی بی `HK_SUPPORT_ACCESS_ENABLED=true` ساخته نمی‌شود (ADR 0018).
+    """
     plane, role = Plane(plane), Role(role)
     if role not in PLANE_ROLES[plane]:
         raise ValueError(f"role {role} does not run on the {plane} plane")
     if settings is not None and (settings.plane, settings.role) != (plane, role):
         raise ValueError("settings.plane/settings.role differ from create_app(plane, role)")
+    if internal and settings is not None and not settings.support_access_enabled:
+        raise ValueError("support access is switched off: the internal listener needs HK_SUPPORT_ACCESS_ENABLED=true")
     modules = modules_for(plane, role)
 
     @asynccontextmanager
@@ -106,7 +114,7 @@ def create_app(
         )
         app.state.hk_readiness = DatabaseReadiness(engine=probe, plane=plane, expected_head=expected_head(plane))
         app.state.hk_settings = cfg
-        local = cfg.deployment in {"dev", "test"} and not any(tenant_router.name in s.provides for s in modules)
+        local = cfg.plane is Plane.DATA and cfg.routing_file is None  # فقط dev و test
         dev_tenants = DevTenantRouter(router, cfg.public.app_domain or "localhost") if local else None
         try:
             async with http_runtime_of(cfg, router, tenant_router=dev_tenants) as runtime:
@@ -120,7 +128,7 @@ def create_app(
     app = FastAPI(
         title=_TITLES[plane],
         version=__version__,
-        openapi_url=f"{API_PREFIX}/meta/openapi.json",
+        openapi_url=None if internal else f"{API_PREFIX}/meta/openapi.json",
         docs_url=None,  # صفحه‌های Swagger و ReDoc فایل از CDN می‌خوانند (INV-ARCH-10)
         redoc_url=None,
         # مسیر با `/` اضافه ۴۰۴ است؛ تغییر مسیر پشت پراکسی به http:// می‌رود و گواهی و بدنه را بی‌رمز می‌فرستد
@@ -133,14 +141,21 @@ def create_app(
     app.state.hk_modules = tuple(s.name for s in modules)
     install_problem_handlers(app)
     app.include_router(health_router)
-    app.include_router(meta_router, prefix=API_PREFIX)
-    if plane is Plane.DATA:
-        app.include_router(data_meta_router, prefix=API_PREFIX)
-    for spec in modules:
-        for dotted in spec.routers:
-            app.include_router(_load_router(dotted), prefix=API_PREFIX)
+    if internal:
+        for spec in modules:
+            for dotted in spec.internal_routers:
+                app.include_router(_load_router(dotted), prefix=INTERNAL_PREFIX)
+    else:
+        app.include_router(meta_router, prefix=API_PREFIX)
+        if plane is Plane.DATA:
+            app.include_router(data_meta_router, prefix=API_PREFIX)
+        for spec in modules:
+            for dotted in spec.routers:
+                app.include_router(_load_router(dotted), prefix=API_PREFIX)
     install_openapi(app)
-    check_surface(app, plane)  # lint پیش از ادغام می‌سنجد؛ این آخرین سد است: برنامه با مسیر بی‌سیاست ساخته نمی‌شود
+    check_surface(
+        app, plane, internal=internal
+    )  # lint پیش از ادغام می‌سنجد؛ این آخرین سد است: برنامه با مسیر بی‌سیاست ساخته نمی‌شود
     return app
 
 
@@ -149,3 +164,10 @@ def create_app_from_env() -> FastAPI:
     settings = Settings()
     configure_logging(settings.log_level, settings.log_format)  # پیش از نخستین سطر uvicorn (hk serve: log_config=None)
     return create_app(settings.plane, settings.role, settings=settings)
+
+
+def create_internal_app_from_env() -> FastAPI:
+    """همان برای `hk serve --internal`."""
+    settings = Settings()
+    configure_logging(settings.log_level, settings.log_format)
+    return create_app(settings.plane, settings.role, settings=settings, internal=True)

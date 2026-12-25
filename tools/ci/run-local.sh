@@ -52,7 +52,7 @@ declare -A DESC=(
   [migrations-lint]="hk migrations lint + squawk on the offline SQL of every revision after the baseline"
   [test-py]="pytest: unit tests with -n auto, DB tests on PostgreSQL 18 with 3 workers, then the serial ones (HYPOTHESIS_PROFILE=ci)"
   [openapi]="hk openapi export --check, then breaking changes since the last release tag (oasdiff)"
-  [api-contract]="schemathesis on the running API with PostgreSQL 18: every operation against its OpenAPI document"
+  [api-contract]="schemathesis on the running API with PostgreSQL 18 and 3 workers: every operation against its OpenAPI document"
   [uplink-catalog]="uplink event names: cell subscriptions against the catalogue of the control plane (both databases)"
   [lint-fe]="pnpm -r lint (eslint + prettier --check)"
   [type-fe]="pnpm -r typecheck (vue-tsc / tsc)"
@@ -311,7 +311,23 @@ prepare_dev_roles() {
 # با نتیجهٔ SKIP تمام می‌شود، نه PASS.
 PGB_DIR=""
 start_pgbouncer() {
-  local port="${HK_CI_PGBOUNCER_PORT:-6439}"
+  # چند اجرا روی یک ماشین (دو برش، دو کپی) درگاه مشترک ندارند: درگاه آزاد تصادفی زیر بازهٔ موقت هسته؛ اگر در همین فاصله
+  # گرفته شد، یکی دیگر. HK_CI_PGBOUNCER_PORT درگاه ثابت می‌گذارد
+  local fixed="${HK_CI_PGBOUNCER_PORT:-}" port rc attempt
+  for attempt in 1 2 3 4 5; do
+    port="${fixed:-$((20000 + RANDOM % 10000))}"; rc=0
+    try_pgbouncer "$port" || rc=$?
+    [[ $rc -eq 0 ]] && return 0
+    [[ $rc -eq 2 && -z "$fixed" ]] || break
+    log "port $port is in use (attempt $attempt); trying another one"
+    stop_pgbouncer
+  done
+  log "pgbouncer does not answer on 127.0.0.1:$port"; cat "$PGB_DIR/pgbouncer.log" 2>/dev/null
+  return 1
+}
+# کد ۲: درگاه در دست دیگری است
+try_pgbouncer() {
+  local port="$1"
   # با root، PgBouncer با کاربر postgres اجرا می‌شود و باید به پوشه دسترسی داشته باشد؛ پس /tmp، نه out/
   PGB_DIR="$(mktemp -d /tmp/hk-pgbouncer.XXXXXX)"; chmod 755 "$PGB_DIR"
   local dir="$PGB_DIR"
@@ -325,12 +341,15 @@ start_pgbouncer() {
   pgbouncer -d "${as[@]}" "$dir/pgbouncer.ini" || return 1
   local i ready=0
   for i in $(seq 1 50); do
+    # `-d` پیش از گرفتن درگاه برمی‌گردد؛ درگاه گرفته‌شده فقط در لاگ دیده می‌شود و پاسخ آن درگاه از PgBouncer ما نیست
+    grep -qs 'cannot listen on .*in use' "$dir/pgbouncer.log" && return 2
     # رمز خود hk_app، نه PGPASSWORD ابرکاربر
     PGPASSWORD=hk_app psql -X -q -h 127.0.0.1 -p "$port" -U hk_app -d postgres -c 'SELECT 1' >/dev/null 2>&1 &&
       { ready=1; break; }
     sleep 0.2
   done
-  [[ $ready -eq 1 ]] || { log "pgbouncer does not answer on 127.0.0.1:$port"; cat "$dir/pgbouncer.log"; return 1; }
+  grep -qs 'cannot listen on .*in use' "$dir/pgbouncer.log" && return 2
+  [[ $ready -eq 1 ]] || return 1
   export HK_TEST_PGBOUNCER_DSN="postgresql://hk_app:hk_app@127.0.0.1:${port}/postgres"
   log "pgbouncer $(pgbouncer --version | head -1) on 127.0.0.1:$port (transaction mode)"
 }
@@ -402,8 +421,11 @@ job_api-contract() {
   [[ "${HK_UV_MIRROR:-0}" == 1 ]] && ensure_py backend --package
   local root; root="$(sql_root)" || return 1
   prepare_dev_roles "$root" || return 1
+  # همان کارگرهای test-py: هر کارگر پایگاه خودش را دارد. شمار مثال‌ها و seed (نمایهٔ ci) با اجرای یکی‌یکی یکی است
+  local workers="${HK_CI_PYTEST_DB_WORKERS:-3}" parallel=()
+  [[ "$workers" == 0 ]] || parallel=(-n "$workers" --dist worksteal)
   (cd backend && run env HK_DESIGN_SQL_DIR="$root/docs/design/sql" HK_TEST_DB_PREFIX="${DB_PREFIX}api_" \
-     uv run --frozen pytest -p no:cacheprovider tests/contract/test_schemathesis.py)
+     uv run --frozen pytest -p no:cacheprovider "${parallel[@]}" tests/contract/test_schemathesis.py)
 }
 
 # رویدادی که صفحهٔ کنترل نمی‌شناسد بی‌صدا نادیده گرفته می‌شود؛ پس دو پایگاه این‌جا با هم سنجیده می‌شوند (INV-OPS-17)

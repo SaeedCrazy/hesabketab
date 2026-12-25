@@ -15,7 +15,9 @@ from starlette.routing import BaseRoute
 from hesabketab.kernel.http.route import Idem, policy_of
 from hesabketab.kernel.modules import Plane
 
-__all__ = ["OPEN_PATHS", "check_surface", "surface_problems"]
+__all__ = ["INTERNAL_PREFIX", "OPEN_PATHS", "check_surface", "surface_problems"]
+
+INTERNAL_PREFIX = "/internal/v1"
 
 # تنها مسیرهایی که سیاست ندارند: probeهای زیرساخت و خود قرارداد
 OPEN_PATHS = frozenset(
@@ -29,10 +31,13 @@ OPEN_PATHS = frozenset(
 )
 
 
-def surface_problems(app: FastAPI, plane: Plane) -> Iterator[str]:
+def surface_problems(app: FastAPI, plane: Plane, *, internal: bool = False) -> Iterator[str]:
+    """`internal`: شنوندهٔ داخلی فقط `/internal/v1` و probeها را دارد و شنوندهٔ عمومی هیچ‌کدام از آن‌ها را (ADR 0018)."""
     for route in app.routes:
         path = getattr(route, "path", "")
         policy = policy_of(route.endpoint) if isinstance(route, APIRoute) else None
+        if path not in OPEN_PATHS and path.startswith(INTERNAL_PREFIX) is not internal:
+            yield f"{_name(route)}: {path} is on the wrong listener"
         if policy is None:
             if path not in OPEN_PATHS:
                 yield f"{_name(route)}: the route is not declared with hk_route"
@@ -46,6 +51,6 @@ def _name(route: BaseRoute) -> str:
     return str(named or f"{type(route).__name__} {getattr(route, 'path', '')}")
 
 
-def check_surface(app: FastAPI, plane: Plane) -> None:
-    if problems := sorted(surface_problems(app, plane)):
+def check_surface(app: FastAPI, plane: Plane, *, internal: bool = False) -> None:
+    if problems := sorted(surface_problems(app, plane, internal=internal)):
         raise RuntimeError("the application does not start: " + "; ".join(problems))

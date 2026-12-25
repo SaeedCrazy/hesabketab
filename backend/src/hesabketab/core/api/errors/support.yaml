@@ -67,3 +67,22 @@ errors:
     since: "2026.12.0"
     db:
       message_prefix: [HK_IMP_CLOCK, HK_IMP_INVALID]
+  - code: core.support_access.too_long
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "مدت اجازه بیش از حد است", en: "Consent is too long"}
+    detail:
+      fa: "اجازهٔ پشتیبانی حداکثر {max} ساعت است."
+      en: "A support consent lasts at most {max} hours."
+    params: {max: integer}
+    since: "2026.12.0"
+  - code: core.support_access.grantee_unavailable
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "این گروه پشتیبانی در طرح شما نیست", en: "Support group not in your plan"}
+    detail:
+      fa: "طرح شما فقط ورود پشتیبانی خود سامانه را دارد."
+      en: "Your plan only covers access by the support team of the platform."
+    since: "2026.12.0"

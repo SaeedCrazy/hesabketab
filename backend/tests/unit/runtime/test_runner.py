@@ -7,7 +7,7 @@ import json
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from typing import Any, cast
+from typing import Any, cast, override
 from uuid import uuid4
 
 import psycopg
@@ -82,7 +82,8 @@ async def test_the_result_is_committed_with_the_effect() -> None:
     assert tx.scope == WriteScope.job(job.id, job.lock_token)
     assert (tx.ctx.request_id, tx.ctx.tenant) == ("req-1", TENANT)
     assert b.store.results == [{"text": "سلام"}]
-    assert seen == [JobContext(job.id, TENANT.tenant_id, 1, 3, "d", datetime(2026, 12, 23, 3, 30, tzinfo=UTC))]
+    [facts] = seen
+    assert facts[:6] == (job.id, TENANT.tenant_id, 1, 3, "d", datetime(2026, 12, 23, 3, 30, tzinfo=UTC))
     assert b.reported == [None, Outcome.SUCCEEDED]  # آغاز و پایان
 
 
@@ -119,6 +120,16 @@ async def test_the_last_attempt_ends_in_dead() -> None:
     assert b.store.settled[-1].delay == timedelta(hours=1)
     assert await b.runner.run(claimed(attempts=3)) is Outcome.DEAD
     assert b.store.settled[-1].status == "dead"
+
+
+async def test_a_job_that_waits_for_something_else_never_runs_out_of_attempts() -> None:
+    waiting = Retryable("core.export.wrong_state", after=timedelta(minutes=1), counted=False)
+    b = Bench(failing(waiting))
+    for attempt in (1, 3):  # سقف این کار ۳ است
+        assert await b.runner.run(claimed(attempts=attempt)) is Outcome.PAUSED
+        settled = b.store.settled[-1]
+        assert (settled.status, settled.refund, settled.delay) == ("queued", True, timedelta(minutes=1))
+        assert settled.error["code"] == "core.export.wrong_state"
 
 
 async def test_jobs_this_version_does_not_understand_wait_for_a_newer_one() -> None:
@@ -350,6 +361,53 @@ async def test_prepare_may_say_there_is_nothing_left_to_do(status: TenantStatus)
     uows.append(b.uows)
     assert await b.runner.run(claimed()) is Outcome.SUCCEEDED
     assert (call.steps, b.store.results) == ([("prepare", 1)], [None])
+
+
+class Long(Call):
+    """کاری که در مرحلهٔ بی‌تراکنش پیشرفت خود را می‌گوید."""
+
+    def __init__(self, uows: list[FakeUows], before: Callable[[], None] = lambda: None) -> None:
+        super().__init__(uows)
+        self._before = before
+
+    @override
+    async def call(self, prepared: str, job: JobContext) -> str:
+        self._before()
+        for done in range(501):
+            await job.report(done, 500)
+        return await super().call(prepared, job)
+
+
+async def test_progress_is_told_at_most_once_a_second_and_always_at_the_end() -> None:
+    uows: list[FakeUows] = []
+    b, job = Bench(Long(uows)), claimed()
+    uows.append(b.uows)
+    assert await b.runner.run(job) is Outcome.SUCCEEDED
+    assert (b.store.progressed[0], b.store.progressed[-1]) == ((0, 500), (500, 500))
+    assert len(b.store.progressed) < 20
+    told = b.uows.opened[1:-1]  # میان prepare و finish، هر خبر در تراکنش کوتاه خودش
+    assert len(told) == len(b.store.progressed)
+    assert all(tx.committed and tx.scope == WriteScope.job(job.id, job.lock_token) for tx in told)
+    assert b.reported == [None, *[None] * len(told), Outcome.SUCCEEDED]
+
+
+async def test_a_worker_that_lost_the_job_stops_at_the_next_report() -> None:
+    uows: list[FakeUows] = []
+    work = Long(uows, lambda: setattr(b.store, "owned", False))
+    b = Bench(work)
+    uows.append(b.uows)
+    assert await b.runner.run(claimed()) is Outcome.LOST
+    assert [step for step, _ in work.steps] == ["prepare"]
+    assert (b.store.progressed, b.store.results, b.store.settled) == ([(0, 500)], [], [])
+
+
+async def test_progress_that_cannot_be_written_does_not_spoil_the_work() -> None:
+    uows: list[FakeUows] = []
+    refused = ProblemError(ErrorCode.TENANT_READ_ONLY)
+    b = Bench(Long(uows, lambda: b.store.trouble.append(refused)))
+    uows.append(b.uows)
+    assert await b.runner.run(claimed()) is Outcome.SUCCEEDED
+    assert b.store.progressed == [(500, 500)]
 
 
 def conflict_once(step: Callable[..., Awaitable[Any]]) -> Any:

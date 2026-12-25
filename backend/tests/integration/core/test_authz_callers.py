@@ -143,6 +143,8 @@ ANSWERS_TO_A_KEY: dict[str, tuple[object, str | None]] = {
     "system_version_get": (None, None),
     "meta_client_config": (None, None),
     "core_me_get": (None, None),  # نام صاحب کلید و کسب‌وکار؛ شماره و نشست‌ها را نه (INV-IAM-10)
+    "core_me_company_list": (None, None),  # فهرست خالی: خواندن اعضا کار هیچ شرکتی نیست
+    "core_me_branch_list": (None, None),
     # حساب شخصی صاحب کلید
     "core_auth_pin_login": (
         {"membership_id": OWN_ID, "pin": "2580"},
@@ -198,6 +200,8 @@ async def test_what_a_narrow_key_gets_from_the_routes_without_a_permission(
             path = address(route.path, ids) + ("?level=tenant" if name == "core_setting_delete" else "")
             response = await key.call(method, path, body, headers=headers(1))
             found[name] = None if response.is_success else response.json()["code"]
+            if response.is_success and "data" in response.json():
+                assert response.json()["data"] == [], name
         assert found == {name: code for name, (_, code) in ANSWERS_TO_A_KEY.items()}
         assert (await read_request(tenant_a.owner, waiting)).status == "pending"
 

@@ -214,7 +214,7 @@ def run_env(plane: Plane) -> None:
     try:
         with engine.connect() as conn:
             _guard_database(conn, plane)
-            conn.execute(text(f"CREATE SCHEMA IF NOT EXISTS {schema}"))
+            _ensure_schema(conn, schema)
             installed = current_revision(conn, plane)
             if installed is not None:  # نصب تازه کاربر هم‌زمان ندارد
                 conn.execute(text("SELECT set_config('lock_timeout', :value, false)"), {"value": LOCK_TIMEOUT})
@@ -246,6 +246,13 @@ def run_env(plane: Plane) -> None:
                 conn.commit()
     finally:
         engine.dispose()
+
+
+def _ensure_schema(conn: Connection, schema: str) -> None:
+    """`CREATE SCHEMA IF NOT EXISTS` پیش از نگاه کردن به وجود اسکیما حق CREATE روی خود پایگاه را می‌خواهد.
+    `hk_migrator` که ارتقاهای بعدی را اجرا می‌کند این حق را ندارد و لازم هم ندارد."""
+    if conn.execute(text("SELECT to_regnamespace(:name) IS NULL"), {"name": schema}).scalar_one():
+        conn.execute(text(f"CREATE SCHEMA {schema}"))
 
 
 def _guard_database(conn: Connection, plane: Plane) -> None:

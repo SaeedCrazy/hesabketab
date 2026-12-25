@@ -2,6 +2,9 @@
 
 ماژول جاری نزدیک‌ترین قاب پشته در بستهٔ `hesabketab.<module>` است؛ سرویس چیزی اعلام نمی‌کند، پس فراموش هم نمی‌شود.
 SQLAlchemy ناهمگام دستور را در greenlet جدا اجرا می‌کند، برای همین پشتهٔ greenlet والد هم خوانده می‌شود. کد آزمون آزاد است.
+
+تنها استثنا درون‌ریز `.hkx` است (R-IMPORT، ADR 0018): ردیف همهٔ ماژول‌ها را بی تغییر برمی‌گرداند، پس همان یک فایل روی اتصال
+نگهداری که `replica_transaction` ساخته آزاد است. همان فایل روی اتصال دیگر و هر فایل دیگر روی همان اتصال رد می‌شود.
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ from sqlalchemy import event
 from sqlalchemy.engine import Engine
 from tests.support.source import written_tables
 
+from hesabketab.kernel.db.maintenance import MAINTENANCE
 from hesabketab.registry import specs_by_name
 
 __all__ = ["KERNEL_TABLES", "CrossModuleWriteError", "check_write", "install"]
@@ -38,6 +42,9 @@ KERNEL_TABLES = frozenset(
 )
 
 
+VERBATIM_IMPORT = "hesabketab.core.infra.export_import"
+
+
 class CrossModuleWriteError(AssertionError):
     """یک ماژول در اسکیمای ماژول دیگر نوشت (INV-ARCH-08)."""
 
@@ -54,13 +61,15 @@ def _frames() -> Iterator[FrameType]:
         frame = frame.f_back
 
 
-def _current_module() -> str | None:
+def _current_module(*, maintenance: bool = False) -> str | None:
     """ماژول نویسنده، یا None برای کدی که محدود نیست."""
     for frame in _frames():
         name = str(frame.f_globals.get("__name__", ""))
         if name == __name__:
             continue
         if name.startswith(("tests.", "alembic.")):  # آزمون و خود مهاجرت همهٔ اسکیماها را می‌نویسند
+            return None
+        if maintenance and name == VERBATIM_IMPORT:
             return None
         if name.startswith("hesabketab.") and not name.startswith("hesabketab.kernel.db."):
             return name.split(".")[1]
@@ -81,9 +90,10 @@ def check_write(module: str | None, statement: str) -> None:
         raise CrossModuleWriteError(f"{module} writes to {', '.join('.'.join(w) for w in foreign)}")
 
 
-def _before_cursor_execute(_c: Any, _cur: Any, statement: str, _p: Any, _ctx: Any, _many: bool) -> None:
+def _before_cursor_execute(conn: Any, _cur: Any, statement: str, _p: Any, _ctx: Any, _many: bool) -> None:
     if written_tables(statement):
-        check_write(_current_module(), statement)
+        maintenance = bool(conn.get_execution_options().get(MAINTENANCE))
+        check_write(_current_module(maintenance=maintenance), statement)
 
 
 def install() -> None:

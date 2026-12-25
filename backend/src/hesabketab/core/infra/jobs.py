@@ -82,6 +82,7 @@ _JOB_VIEW = (
     JOB.c.schedule_id,
     JOB.c.last_error,
     JOB.c.result,
+    JOB.c.progress,
     _BLOCKED,
 )
 
@@ -110,7 +111,7 @@ class JobRepository:
         stmt = (
             update(JOB)
             .where(JOB.c.id == job_id, JOB.c.status.in_(("failed", "dead")))
-            .values(status="queued", attempts=0, run_after=func.now(), finished_at=None)
+            .values(status="queued", attempts=0, run_after=func.now(), finished_at=None, progress=null())
             .returning(JOB.c.id)
         )
         return await uow.session.scalar(stmt) is not None

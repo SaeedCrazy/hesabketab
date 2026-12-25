@@ -184,6 +184,35 @@ def test_pgbouncer_that_never_answers_is_a_failure(tmp_path: Path) -> None:
     assert "pgbouncer does not answer" in out
 
 
+# نخستین اجرا درگاهی را می‌خواهد که در دست دیگری است؛ مثل PgBouncer واقعی با -d کد صفر می‌دهد و فقط لاگ می‌نویسد
+PORT_IN_USE_ONCE = """
+[[ "$1" == --version ]] && exit 0
+if [[ $(grep -c "^pgbouncer -d" "$STUB_LOG") -eq 1 ]]; then
+  echo "WARNING cannot listen on 127.0.0.1: bind(): Address already in use" >> "$(dirname "${@: -1}")/pgbouncer.log"
+fi"""
+
+
+def probe_ports(calls: list[str]) -> list[str]:
+    return [c.split("-p ")[1].split()[0] for c in calls if c.startswith("psql") and "-h 127.0.0.1" in c]
+
+
+def test_two_runs_on_one_machine_do_not_share_the_pgbouncer_port(tmp_path: Path) -> None:
+    """درگاه گرفته‌شده پاسخ می‌دهد (PgBouncer اجرای دیگر)، ولی از آن ما نیست؛ پس اجرا درگاه دیگری برمی‌دارد."""
+    code, out, calls = run_local(tmp_path, "--ci", "test-py", stubs={**TEST_PY, "pgbouncer": PORT_IN_USE_ONCE})
+    assert code == 0, out
+    assert len([c for c in calls if c.startswith("pgbouncer -d")]) == 2
+    (port,) = probe_ports(calls)  # درگاه اول هرگز پرسیده نشد
+    assert 20000 <= int(port) < 30000
+
+
+def test_a_fixed_pgbouncer_port_in_use_is_a_failure(tmp_path: Path) -> None:
+    stubs, fixed = {**TEST_PY, "pgbouncer": PORT_IN_USE_ONCE}, {"HK_CI_PGBOUNCER_PORT": "6439"}
+    code, out, calls = run_local(tmp_path, "--ci", "test-py", stubs=stubs, settings=fixed)
+    assert code == 1, out
+    assert "pgbouncer does not answer on 127.0.0.1:6439" in out
+    assert not [c for c in calls if "pytest" in c]
+
+
 def test_ci_fails_when_postgresql_is_missing_for_unit_fe(tmp_path: Path) -> None:
     code, out, calls = run_local(tmp_path, "--ci", "unit-fe", stubs={"psql": "exit 2", "pnpm": OK})
     assert code == 1, out
@@ -248,7 +277,11 @@ def test_schemathesis_runs_once_and_in_its_own_job(tmp_path: Path) -> None:
     assert "PASS=2 FAIL=0 SKIP=0" in out
     runs = [c for c in calls if "-m db" in c or c.endswith("test_schemathesis.py")]
     assert ["--ignore=tests/contract/test_schemathesis.py" in c for c in runs] == [True, True, False]
-    assert runs[2].endswith("no:cacheprovider tests/contract/test_schemathesis.py")
+    assert runs[2].endswith("no:cacheprovider -n 3 --dist worksteal tests/contract/test_schemathesis.py")
+    one = {"HK_CI_PYTEST_DB_WORKERS": "0"}
+    code, out, calls = run_local(tmp_path / "one", "--ci", "api-contract", stubs=TEST_PY, settings=one)
+    assert code == 0, out
+    assert [c for c in calls if c.endswith("no:cacheprovider tests/contract/test_schemathesis.py")]
 
 
 def test_api_contract_fails_without_postgresql_or_when_a_check_fails(tmp_path: Path) -> None:

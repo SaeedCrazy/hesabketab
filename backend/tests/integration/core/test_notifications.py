@@ -356,11 +356,10 @@ async def test_the_support_subscriber_adds_nothing_twice(
     for _ in range(2):
         async with unit_of_work(RequestContext.system(tenant_a.ref, request_id="r"), TxMode.WRITE) as uow:
             await tell_owners_of_support(uow, event)
-    sql = "SELECT dedupe_key FROM core.notification WHERE strpos(dedupe_key, %s) > 0"
-    found = rows(db, sql, str(session.session_id))
-    assert [r["dedupe_key"] for r in found] == [
-        f"core.impersonation_start:{session.session_id}:{tenant_a.owner.user_id}"
-    ]
+    sql = "SELECT dedupe_key, channel FROM core.notification WHERE strpos(dedupe_key, %s) > 0 ORDER BY channel"
+    key = f"core.impersonation_start:{session.session_id}:{tenant_a.owner.user_id}"
+    found = [(r["channel"], r["dedupe_key"]) for r in rows(db, sql, str(session.session_id))]
+    assert found == [("in_app", key), ("sms", f"{key}:sms")]
 
 
 # ---------------------------------------------------------------- ترجیح
@@ -491,6 +490,7 @@ async def test_a_security_text_is_fixed(
     assert (refused.status_code, refused.json()["code"]) == (409, "core.notification.template_fixed")
 
 
+@pytest.mark.fresh_db  # کاتالوگ قالب‌ها مشترک است و آزمون‌های دیگر به آن می‌افزایند
 async def test_template_list_filters_and_missing_ones(
     tenant_a: SeedTenant, edge: EdgeUnderTest, members_can: Allow
 ) -> None:

@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 import asyncio
+import math
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
@@ -33,6 +35,7 @@ from hesabketab.kernel.jobs.spec import (
     JobFailed,
     JobResult,
     JobSpec,
+    ProgressReport,
     Retryable,
     TwoPhaseJob,
 )
@@ -45,6 +48,7 @@ __all__ = ["JobRunner", "LeaseLostError", "Outcome", "UowFactory", "is_pause", "
 log = structlog.get_logger("hesabketab.jobs")
 _READ_ONLY_TRANSACTION = "25006"
 _REPORT_S = 1.0
+_PROGRESS_EVERY_S = 1.0  # بیشتر از این صفحه را نو نمی‌کند، فقط پایگاه داده را مشغول می‌کند
 
 
 class UowFactory(Protocol):
@@ -248,9 +252,42 @@ class JobRunner:
             spec=spec,
             payload=payload,
             context=RequestContext.system(tenant, request_id=job.request_id or f"job-{job.id}"),
-            facts=JobContext(job.id, job.tenant_id, job.attempts, job.max_attempts, job.dedupe_key, due),
+            facts=JobContext(
+                job.id,
+                job.tenant_id,
+                job.attempts,
+                job.max_attempts,
+                job.dedupe_key,
+                due,
+                self._progress_of(job, tenant),
+            ),
             read_only=not tenant.status.writable and spec.read_only_tenant == "read",
         )
+
+    def _progress_of(self, job: ClaimedJob, tenant: TenantRef) -> ProgressReport:
+        """خبر پیشرفت در تراکنش کوتاه خودش، حداکثر یکی در ثانیه. خبری که ثبت نشود کار را خراب نمی‌کند؛ ولی کارگری که کار
+        را از دست داده همین‌جا می‌فهمد و ادامه نمی‌دهد."""
+        context = RequestContext.system(tenant, request_id=job.request_id or f"job-{job.id}")
+        scope = WriteScope.job(job.id, job.lock_token)
+        last = -math.inf
+
+        async def report(done: int, total: int) -> None:
+            nonlocal last
+            now = time.monotonic()
+            if done < total and now - last < _PROGRESS_EVERY_S:
+                return
+            last = now
+            try:
+                async with self._uow(context, TxMode.WRITE, write_scope=scope) as uow:
+                    held = await self._store.progress(uow, job, done, total)
+            except ProblemError as exc:
+                log.warning("job_progress_failed", job_id=str(job.id), code=exc.code.value)
+                return
+            if not held:
+                raise LeaseLostError
+            await self._tell(job, None)
+
+        return report
 
     @asynccontextmanager
     async def _locked(self, run: _Run) -> AsyncIterator[UnitOfWork]:
@@ -310,6 +347,10 @@ class JobRunner:
             return await self._settle(job, tenant, Outcome.PAUSED, code=f"tenant_{status}")
         if isinstance(exc, JobFailed):
             return await self._settle(job, tenant, Outcome.FAILED, code=code, params=exc.params)
+        if isinstance(exc, Retryable) and not exc.counted:
+            log.info("job_waits", job_id=str(job.id), kind=job.kind, code=code)
+            wait = exc.after or timedelta(seconds=self._registry.get(job.kind).backoff_base_s)
+            return await self._settle(job, tenant, Outcome.PAUSED, code=code, delay=wait)
         log.warning(
             "job_attempt_failed",
             job_id=str(job.id),

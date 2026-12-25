@@ -162,7 +162,7 @@ async def client_config(request: Request, uow: Uow) -> ClientConfigOut:
 async def _features(uow: UnitOfWork) -> list[str] | None:
     try:
         source = feature_source.get()
-    except ProblemError:  # تا آمدن مستأجرداری core هیچ ماژولی این درگاه را ندارد
+    except ProblemError:  # فرایندی که core در آن سیم‌کشی نشده است
         return None
     return sorted(await source.features(uow))
 

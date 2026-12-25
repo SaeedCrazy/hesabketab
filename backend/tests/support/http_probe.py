@@ -99,8 +99,8 @@ def probe_router(probe: Probe) -> APIRouter:
         await work(uow)
         return {"isolation": level}
 
-    # نام این مسیر در `core.tenant_write_allowlist` هست و نام بعدی نیست
-    @router.post("/core/exports", operation_id="core_export_request")
+    # نام این مسیر (همان مسیر درخواست خروجی) در `core.tenant_write_allowlist` هست و نام بعدی نیست
+    @router.post("/core/probe/listed", operation_id="core_export_request")
     @hk_route(permission=PERMISSION, tx=TxMode.WRITE, allow_in_read_only_tenant=True)
     async def listed(uow: Uow) -> dict[str, bool]:
         await work(uow)

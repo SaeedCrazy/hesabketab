@@ -336,7 +336,7 @@ def canonical_json(obj: Any) -> str: ...                            # audit deta
 # kernel/modules.py: ModuleSpec v2 fields
 role_template_grants, settings, event_subscriptions, export_tables, export_hooks, control_totals, custom_field_entities, retention, erasure,
 notification_categories, notification_templates, field_guards, approval_subject_types, job_kinds, on_tenant_provisioned, on_company_created,
-onboarding_steps, import_hook, posting_tables, gucs, readiness_checks, print_models, provides
+onboarding_steps, import_hook, posting_tables, gucs, readiness_checks, print_models, internal_routers, provides   # provides: port name → one reference or a tuple of them
 ```
 
 **SQL batch** (one commit, with tests; the design files have these gaps **[verified]**)
@@ -648,29 +648,35 @@ in this wave the only slice that may touch SQL 10. Commit in three steps: provis
 **Publishes**
 
 ```python
-# contracts/control: SignedDoc, TenantDesiredState (hkstate/1), RoutingSnapshot (hkroute/1), TenantProvisionCommand, TenantExportCommand
+# Built. Reasons in ADR 0018.
+# contracts/control/v1.py: SignedDoc, TenantDesiredState (hkstate/1), RoutingSnapshot (hkroute/1), TenantProvisionCommand (with optional first_fiscal_year), TenantExportCommand, DRAINED
 class DesiredStateBuilder: def next(self, previous: TenantDesiredState | None, change: StateChange) -> TenantDesiredState      # platform
-class DocumentSigner(Protocol): def sign(self, body: bytes, purpose: KeyPurpose) -> SignedDoc                                    # file key in dev, OpenBao later
+class DocumentSigner(Protocol): def sign(self, body: bytes, purpose: KeyPurpose) -> SignedDoc                                    # KeyedDocumentSigner reads a key file; OpenBao later
 class DesiredStateApplier: async def apply(self, doc: SignedDoc) -> Literal["applied", "ignored"]                                # verifies Ed25519, then core.apply_desired_state
 class TenantProvisioningService: async def handle(self, cmd: TenantProvisionCommand) -> ProvisionAck                             # resumes at the failed module step
-class TenantProvisionHook(Protocol): async def __call__(self, uow, p: ProvisionInput) -> None;  class CompanyHook(Protocol): ...  # ledger registers in S09
-class ReadinessService: async def setup_tasks(self, uow, company_id: UUID) -> list[SetupTask]
-class SupportAccessService: grant; revoke; start_session; end_session
-class HkxExporter / HkxImporter: export(tenant_id, purpose, target) -> ExportManifest;  import_(package, keys) -> ImportReport
-class ExportHook, ImportHook, ControlTotals, RetentionHook, ErasureHook (protocols; signatures of doc 02 §5.15 and §5.16)
+class TenantProvisionHook(Protocol): async def __call__(self, uow, tenant: ProvisionInput) -> None
+class CompanyHook(Protocol): async def __call__(self, uow, company: CompanyInput) -> None     # company_id, code, name, kind, created_by, industry_packs, first_fiscal_year; also for a company added later
+class ReadinessService: setup_tasks(uow, company_id) -> list[SetupTask]; visible_tasks (the page); require(uow, company_id, checks) -> None      # 409 core.setup.required
+class SupportAccessService: grants; sessions; grant; revoke; start_session(uow, assertion); end_session; session_ends_at
+class HkxExporter: async def export(self, order, target, *, report=None) -> ExportedPackage
+class HkxImporter: async def import_(self, package, *, check=False, unseal_with=None, staff_id=None) -> ImportResult       # hk_migrator only
+class ExportService: request; get; open; open_for_operator; record_download; content; order(cmd)
+class ExportHook, ControlTotals, ImportHook (core/api/export_hooks.py); RetentionHook, ErasureHook (core/api/retention_hooks.py; ErasureHook also has read(uow, subject, table, *, limit))
+class Retryable(code, *, after=None, counted=True)                                             # kernel/jobs: counted=False = the job waits for something outside itself
+JobContext.report(done, total)                                                                 # writes core.job.progress, at most once a second
 ```
 
 **CLI**
 
 ```
-hk control keygen|state new|state set-status|route build|provision new --out <dir>      # signs, touches no data-plane database
+hk control keygen | provision new | state new | state set-status | route build | export new      # signs, touches no data-plane database
 hk tenant bootstrap --command <signed file> --state <signed file>                        # provision, module steps, first state 'active'
-hk tenant apply-state <file> | sync-roles | status
-hk hkx export --tenant <slug> --out f.hkx | hk hkx import f.hkx --check | hk hkx verify f.hkx
+hk tenant apply-state <file> | sync-roles | status | forget-routing
+hk hkx export --tenant <slug> --out f.hkx | import f.hkx [--check] | verify f.hkx | keygen | fetch --tenant <slug> --export <id> --out f.hkx
 ```
 
-**First step, the internal surface**: today only `/api/v1` routers can be mounted and linted. S08 adds `internal_routers` to `ModuleSpec` (`kernel/modules.py`), mounts them in `app.py` under
-`/internal/v1` on a separate listener with mTLS and only when `HK_SUPPORT_ACCESS_ENABLED=true`, and extends `kernel/http/surface.py` and `cli/lint_routes.py` so that these routes follow the same rules.
+**First step, the internal surface (built)**: `ModuleSpec.internal_routers` are mounted under `/internal/v1` by `hk serve --internal`, a separate listener with mTLS, and only when `HK_SUPPORT_ACCESS_ENABLED=true`;
+`kernel/http/surface.py` and `cli/lint_routes.py` check these routes by the same rules.
 **Seams of wave 1**: bind `tenant_router` with an implementation on the signed routing snapshot (it replaces `DevTenantRouter`, which exists only in dev and test) and `feature_source` (the features in `/meta/client-config`),
 and repeat INV-ARCH-14 with the real router; add the system task `platform_sync.pull_desired_state`.
 `core.job` has no `progress` column, so the first long job (`.hkx` export) adds it with its SQL test.
@@ -683,14 +689,14 @@ Without them no nightly check of the audit chain ever runs (ADR 0013 section 1).
 - The support entry tells the owners in the application today (`core.impersonation_start`). Doc 02 §5.7 also wants a text message: S08 adds the SMS template with its provider pattern to SQL 10.
 - The used text message credit is the sum over **all** rows of `core.notification` (`core/infra/notifications.py::credit`), because the granted credit is a running total. Before the retention job may delete notification rows,
   S08 keeps the parts of the deleted rows in a stored counter and adds it to the sum, with a test that the remaining credit does not grow after a purge.
-- `core.security.manage` is declared with the attachments (`core/_spec/attachments.py`). The slice that builds the security settings page takes it over.
+- `core.security.manage` was declared with the attachments. S08 took it over (`core/_spec/support.py`), and the role `admin` holds it, as the design says.
 **Seams of S04**: the installation steps create the master key (`hk keys init-master`) and `HK_HTTP__CURSOR_KEY`; the API refuses to start without them. The first owner has a mobile number and no second factor, so the bootstrap test
 goes on to the enrolment of an authenticator and one business page, not only to the login.
 
 `core.provision_tenant` leaves the tenant in `provisioning`, and only `core.apply_desired_state` can make it `active` **[verified]**. The database does not check the signature **[verified]**, so `DesiredStateApplier` is the only caller and is covered by a security test.
 
-**Endpoints**: `/core/onboarding`, `/core/setup-tasks`, `/core/companies`, `/core/branches`, `/core/support-access-grants*`, `/core/impersonation-sessions`, `/internal/v1/impersonation-sessions*` (registered only when `HK_SUPPORT_ACCESS_ENABLED=true`, see 4.2), `/core/exports*`,
-`/core/retention-overrides`, `/core/legal-holds*`, `/core/data-subject-requests*`. Restore from `.hkx` is CLI only.
+**Endpoints**: `/me/companies`, `/me/branches`, `/core/onboarding`, `/core/setup-tasks`, `/core/companies`, `/core/branches`, `/core/support-access-grants*`, `/core/impersonation-sessions`, `/internal/v1/impersonation-sessions*` (registered only when `HK_SUPPORT_ACCESS_ENABLED=true`, see 4.2), `/core/exports*`,
+`/core/retention-overrides/{class_code}`, `/core/legal-holds*`, `/core/data-subject-requests*`. Restore from `.hkx` is CLI only.
 
 **Database**: `core.provision_tenant, apply_desired_state, tenant_write_fence, tenant_executor_allowed, tenant_write_drain, impersonation_check, setting_platform_cap, retention_period, import_verify, purge_tenant` (last two `hk_migrator`).
 
@@ -710,11 +716,13 @@ the support-access switch is off by default and a test proves that the internal 
 
 **Owns**: area `master` of ledger, split in `accounts, dimensions, mapping, calendar, rates` files; `backend/tests/*/ledger/test_{accounts,dimensions,mapping,calendar,rates}*.py`; `backend/tests/support/ledger.py`; in this wave the only slice that may touch SQL 20.
 
-**Publishes**: `AccountService`, `DimensionService`, `MappingService`, `FiscalCalendarService`, `FiscalYearQuery` (bound to the port `FiscalYearLookup` through `ModuleSpec.provides`), `PeriodCloseHook`, all with the signatures of doc 03 §5-3; `FxRateService` = `set_rate` and `convert` of the documented `FxService` (`revalue` moves to S11);
-`CompanyConfigService.get/update`; hooks `on_tenant_provisioned` (`ledger.provision_tenant`) and `on_company_created` (template, first Jalali year, series `ledger.journal`).
+**Publishes** (built, reasons in ADR 0017): `AccountService`, `DimensionService`, `MappingService`, `FiscalCalendarService`, `FiscalYearQuery` (bound to the port `FiscalYearLookup` through `ModuleSpec.provides`), `PeriodCloseHook` (port `period_close_hook`), all with the
+signatures of doc 03 §5-3; `FxRateService` = `set_rate` and `convert` of the documented `FxService` (`revalue` moves to S11);
+`CompanyConfigService.get/update/levels/set_levels`; the approval handler of `ledger.fiscal_period`; hooks `on_tenant_provisioned` (`ledger.provision_tenant`) and `on_company_created` (template, industry extensions, first year = the given `first_fiscal_year` or the current Jalali year,
+series `ledger.journal`); events in `contracts/events/ledger.py`. A template, an extension and a copy send one `ledger.coa.changed`: its consumer drops the whole chart cache and all mapping keys of that company.
 
 **Endpoints** (`/ledger/...`): `coa-templates*`, `companies/{id}/coa/*`, `companies/{id}/accounts`, `accounts/{id}*`, `dimension-types*`, `dimension-values/{id}*`, `companies/{id}/fiscal-years`, `fiscal-years/{id}` (GET, PATCH), `fiscal-years/for-date`, `fiscal-periods/{id}/status`,
-`fiscal-periods/{id}/module-locks/{module}`, `rate-types`, `exchange-rates*`, `posting-keys`, `companies/{id}/posting-rules*`, `posting-rules/{id}`, `companies/{id}/mapping/*`.
+`fiscal-periods/{id}/history`, `fiscal-periods/{id}/unlock-requests`, `fiscal-periods/{id}/module-locks/{module}`, `rate-types`, `exchange-rates*`, `posting-keys`, `companies/{id}/posting-rules*`, `posting-rules/{id}`, `companies/{id}/mapping/*`.
 
 **Database**: `ledger.provision_tenant, apply_coa_template, apply_coa_extension, posting_key_coverage, mapping_gaps, resolve_account, rate_on, valid_conditions`; tables `account, account_dimension_rule, coa_level, company_config, dimension_*, posting_rule, fiscal_year, fiscal_period, period_module_lock, period_status_event, rate_type, exchange_rate`.
 
@@ -730,7 +738,7 @@ two rules with the same rank → ambiguity error, independent of insert order; e
 
 **Scope**: the posting engine for all modules, manual vouchers with drafts and approval, review, void, reverse, copy, import of drafts from Excel or CSV, golden input dataset.
 
-**Owns**: area `posting` of ledger, split in `posting, journals, drafts, journal_import`; `contracts/events/ledger.py`; `backend/tests/*/ledger/test_{posting,journal,draft}*.py`; `testdata/ledger/golden_cafe_1405.json`; `backend/tests/perf/ledger/bench_post_throughput.py`; in this wave the only slice that may touch SQL 20.
+**Owns**: area `posting` of ledger, split in `posting, journals, drafts, journal_import`; the journal events in `contracts/events/ledger.py` (the file exists since S09); `backend/tests/*/ledger/test_{posting,journal,draft}*.py`; `testdata/ledger/golden_cafe_1405.json`; `backend/tests/perf/ledger/bench_post_throughput.py`; in this wave the only slice that may touch SQL 20.
 
 **Publishes**: `PostingRequest, PostingLine, AccountRef, DimensionRef, PostingResult` exactly as doc 03 §5-2; `LedgerPostingService.post, validate, reverse, reverse_by_source, void`; `ManualJournalService`; `JournalQuery.get, list, by_source`; events `ledger.journal.posted|voided|reversed`.
 Fake source module `tests/support/fake_module.py` (doc type `fake.invoice`) as the contract test every later module copies.
@@ -738,9 +746,16 @@ Fake source module `tests/support/fake_module.py` (doc type `fake.invoice`) as t
 **Algorithm fixed for all callers**: authorise; `request_hash` = sha256(JCS(request)); `ledger.claim_source` (same hash → replay, other hash → 409); year and period; resolve account, dimension, rate and base per line; optional aggregation; rounding line at most one unit per currency line; pre-checks with
 pointers `/lines/{i}/...`; `NumberingService.allocate(doc_type="ledger.journal")`; insert header, then all lines in one statement; event and audit; checks at COMMIT.
 
-**Seams of S06 and S07**: bind the port `approval_handler` for `ledger.journal`; until then a policy for this type is refused with 422. `submit` calls `ApprovalService.request`, and posting calls `require_approved(uow, subject)` with a
+**Seams of S06 and S07**: bind the port `approval_handler` for `ledger.journal`, next to the handler of `ledger.fiscal_period`: a port in `ModuleSpec.provides` takes one reference or a tuple of them. Until then a policy for this type is refused with 422. `submit` calls `ApprovalService.request`, and posting calls `require_approved(uow, subject)` with a
 subject built from the draft as it is stored, with `content_fingerprint` over the header and all lines. A draft that is edited after the request calls `withdraw`. The module names its documents with `register_attachment_owner` and calls
 `lock_links` when a voucher is posted. Every list goes through `ScopedQuery` (the contract test finds a list that does not).
+
+**Seams of S08 and S09**
+- `MappingService.resolve(uow, company_id, key, on, attributes)` compares ids: `branch` is a branch id, `dim:<type>` is the id of a dimension value, `currency` is its code. A posting request that names a branch or a party by code resolves it first.
+- An inactive dimension value is accepted on a line only for `base_adjustment`. A control account keeps the dimension of its subledger required and takes lines only from that subledger.
+- Every tenant table needs a row in `core.export_table_registry`. The ledger tables have theirs; a new one with type `hook` needs its export and import hook in the same change, otherwise the export of that tenant stops.
+- Core deletes only files of the class `attachment`. If the files of a voucher must live as long as the books, ledger gives them its own retention class and deletes that class itself with its `RetentionHook`.
+- A long import uses `job.report(done, total)`; the page reads `progress` from `/core/jobs/{id}`.
 
 **Endpoints**: `/ledger/journals*` (list, create draft, validate, get, update, delete, submit, review, void, reverse, copy, import).
 A voucher typed by a user is one JSON body: 2 MiB and 50,000 values, about 4,000 lines. `lines` therefore has `max_length=2000`; a longer voucher comes from the file import or from a module in the same process,
@@ -767,6 +782,12 @@ p95 of a 10,000-line voucher below 2 s.
 
 **Endpoints**: `/ledger/fiscal-years/{id}/{finalize,close-checklist,close,reopen,lock,opening/complete,opening/reset}`, `/ledger/companies/{id}/opening-balances`, `/ledger/fiscal-periods/{id}/fx-revaluation`, `/ledger/companies/{id}/recurring-journals`, `/ledger/recurring-journals/{id}*`.
 
+**Seams of S08 and S09**
+- The second and later years are made with `FiscalCalendarService.create_year`; `reset_opening` exists there too, S11 adds its route and the state behind `opening/complete`. A year is never deleted or shortened (INV-LED-18).
+- `set_period_status` already covers open, soft-closed, closed and locked, and refuses `locked` while a voucher of the period is not final. The lock of the **year** is S11.
+- Unfinished work before a close comes from the port `period_close_hook`; S11 adds the ledger's own blockers (drafts, suspense accounts that are not zero; ADR 0017 §8 item 9).
+- `revalue` works only on accounts with `revalue_fx`, which the database allows for assets and liabilities only.
+
 **Database**: `ledger.finalize_through, check_year_close, fx_revaluation_preview, check_control_accounts, verify_permanent_chain, reverse_journal, void_journal`; tables `year_close_run, fx_revaluation_run, recurring_journal, recurring_journal_line`.
 
 **Proves**: INV-LED-22, 23, 28, 29, 30, 31, 41, 43, 49, 51, and the lock transition of 20.
@@ -787,6 +808,11 @@ opening line on a control account; recurring on day 31 in a 30-day month and Esf
 **Publishes**: `TrialBalanceQuery`, `AccountLedgerQuery`, `StatementService`, `BalanceQuery.party_balance`, `ELedgerExportService`, `ELedgerExporter`, `IntegrityService`, `LedgerControlTotals`, `LedgerImportHook`; golden calculator `ledger.eledger_format` for package `ir.formats`; jobs `ledger.buckets.compact`, `ledger.integrity.run`, `ledger.report.export`, `ledger.eledger.generate`.
 
 **Endpoints**: `/ledger/reports/*`, `/ledger/companies/{id}/report-account-map`, `/ledger/companies/{id}/eledger-exports`, `/ledger/eledger-exports/{id}`, `/{id}/mark-submitted`, `/ledger/companies/{id}/integrity/{run,runs}`.
+
+**Seams of S08 and S09**
+- Before the first statement of a company is shown, call `ledger.report_coverage`: an account that came from another program may still have no statement row. The page names those accounts; editing the statement tag repairs one.
+- `LedgerControlTotals` and `LedgerImportHook` follow `ControlTotals` and `ImportHook` of `core/api/export_hooks.py` and are named in `ModuleSpec`. `.hkx` files are gzip.
+- Report caches drop everything of a company on `ledger.coa.changed`.
 
 **Database**: `ledger.trial_balance, trial_balance_rollup, check_trial_balance, evaluate_statement, report_coverage, report_row_accounts, compact_balance_buckets, rebuild_balance_buckets, verify_balance_buckets, verify_permanent_chain, check_control_accounts, check_year_close, mapping_gaps`, `core.number_gaps`; tables `balance_bucket, eledger_export,
 integrity_run, report_account_map, report_template*`. Tests that need finalized data call `ledger.finalize_through` directly, so S12 does not wait for S11.
@@ -823,6 +849,18 @@ reads everything again after `resync`, and asks every 30 seconds when the stream
 - The approval inbox shows `/core/approval-requests`; who made the document or the request gets 403 `core.sod.violation` and sees no decision buttons.
 - A file is sent as the raw body of `POST /core/attachments` with its name percent-encoded in `X-HK-File-Name`, not as a form. Delete needs `If-Match`.
 
+**Seams of S08 and S09** (ADR 0017, 0018)
+- `/core/onboarding` and `/core/setup-tasks` give `title_key`s; their texts, like the permission texts, are written in S13. 409 `core.setup.required` and `ledger.mapping.setup_required` carry `setup_tasks` / `tasks` with a link: show them as a list, not as an error.
+- The form of a new company asks for the first fiscal year (`first_fiscal_year` with `start_date` and `end_date`) and proposes the current Jalali year. That year can never be deleted or shortened, so the form says so.
+- A locked period opens only after the approval of a second person. Without an active approval policy for `ledger.fiscal_period` the request answers 409 `core.approval.policy_mismatch`: the page of the periods says this **before** somebody locks a period and links to
+  the form of a policy (`POST /core/approval-policies`). A manager can add the policy later too, so no period is stuck.
+- The reason of an unlock is written in the request (at most 100 characters); the second step sends only `approval_request_id`.
+- Refused extension: `ledger.coa.template_not_applicable` with `accounts` names the accounts to repair.
+- A chart template with `confidence = 'low'` shows the label "sample, not approved yet".
+- The company picker reads `GET /me/companies` and `GET /me/branches` (every member; name and code only). `/core/companies` is the page of the manager and needs `core.company.manage`, which an accountant does not hold.
+- A support session shows a permanent bar and has no event stream. A session in place of a member gets from `/me` only the names of the member and the tenant; a session without a member has no `/me` (403).
+- The download of an export needs a recent second factor; the page follows the job in `job_id`.
+
 **Publishes**: `useCan(permission, scope?)`, `useSession()`, `useCompany()`, `useProblemToast()`, `HkDataTable` with cursor paging, `MoneyInput` and `JalaliDateField` bound to the DTO strings; page pattern for Phase 2.
 
 **Proves**: Phase 1 E2E and accessibility criteria; INV-ARCH-10 (web half), INV-SEC-05 (browser), INV-TXT-01 and Jalali and money vectors in TypeScript; the full route matrix for INV-TEN-03, INV-AUTHZ-04, INV-API-12; closes `hk lint invariants`.
@@ -845,6 +883,9 @@ The roadmap assigns all v1 rows of doc 02 §10 to Phase 1. The exit criteria do 
 | Real SMTP and real SMS account, SMS account that belongs to a customer | when the owner gives accounts; the customer's own account needs a table for its sealed key (Phase 8, with the billing of messages) | adapter interface and fakes in S07. Until SMTP exists an invitation by e-mail is refused with 409, and by text message it works |
 | Webhook management pages, data-subject request pages, retention pages, custom-field pages | Phase 6 | the API is complete in Phase 1 |
 | `.hkx` move between cells and export from a replica | Phase 8 | the drain and the round trip are proven in S08 |
+| Control documents over the network, the OpenBao signer, support assertions of the owner panel | Phase 8 | the cell reads documents from a folder (`HK_CONTROL__INBOX`) or a command. The cell accepts a support assertion for at most 60 seconds, although the CHECK of doc 09 allows 120, so the panel must issue at most 60 |
+| Closing an account completely, and deleting a person in the whole installation | Phase 8 | `core.purge_tenant` exists. When deletion of a person is built, the import of an older package must not bring that person back (ADR 0018 §5) |
+| Party dimension follows the party (create, rename, merge) | Phase 2 | the subscriber `ledger.party_dimension` is built (S09) and waits for the events of the parties module |
 | Support tickets | Phase 8 | needs the owner panel |
 | Owner panel screens, billing, licences | Phase 8 | by the roadmap |
 | Uplink sender and receiver, and with them the external audit anchor (`platform_link.audit_anchor`, `core.audit_anchor`) | Phase 8 | the receiver is part of the platform service. Checkpoints are written every night, and the event `core.audit.checkpoint_created` waits for this subscriber; until then the chain head leaves the system only inside an audit export. `UplinkDispatcher` is built and tested (S03) but runs in no process, and `uplink` deliveries stay `pending` without losing an attempt |
@@ -1157,6 +1198,8 @@ The SQL suite already proves most of these in the database. The slice below adds
 - The same review decides about four jobs and one subscriber that a `read_only` or `suspended` tenant does not run today: `core.notification.cleanup`, `core.attachment.scan`,
   `core.attachment.cleanup`, `core.webhook.deliver` and the subscriber `rules.golden_notice`. They have no row in `core.tenant_write_allowlist`, so they wait and go on when the tenant is active again; nothing is lost. A file uploaded
   a moment before the suspension stays closed until then.
+- S08 has prepared four rows for the same review; the exact text is in ADR 0018 §4 and none is active: `core.audit.append`, `core.support_access.revoke`, `core.impersonation.end` and `core.export.download`. Until then, in a `read_only` or `suspended`
+  tenant a support read answers 423, the owner cannot take a consent back, a support session ends only at its own time, and a download of an export is written only in the application log.
 - Doc 01 asks the same review for every new or changed `SECURITY DEFINER` function. The plan adds none: `core.sync_system_roles` is a plain function run by `hk_migrator`, which has BYPASSRLS **[verified]**. A slice that believes it needs a definer function stops and asks.
 
 ### 4.3 Questions only the product owner can decide
@@ -1182,6 +1225,7 @@ The SQL suite already proves most of these in the database. The slice below adds
 | Real legal values (`.hkrules`) | e-ledger format and period, retention years | test packages with `installed_via = 'test_fixture'`; the installer refuses that value unless `deployment` is `dev` or `test` |
 | Signing keys (offline root 2 of 3, desired-state key, rules key) | signed documents | `hk control keygen --dev` creates a development keyring; `saas`, `onprem` and `edge` refuse development `kid`s. OpenBao signer is an adapter of the same port. ADR 0009 did not test the offline root key or Ed25519 in OpenBao: do this before Phase 11 |
 | Two human reviewers | support login route | feature switch off (4.2) |
+| SMS pattern `hk-support-entry` registered with the provider | text message to the owners when support enters | the message in the application exists; support access stays off (runbook `tenants.md` §5) |
 | Server, Harbor and runner | `images` job, 10M-row bench on real hardware | benches run on the development machine as an indication; numbers are taken again on the target server |
 | SMTP account | email channel | fake sender; the channel is off by default |
 | ClamAV service | attachment scan | `MalwareScanner` port: fake in test; in dev the status stays `scan_failed` and download follows the tenant setting |

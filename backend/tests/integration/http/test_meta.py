@@ -72,7 +72,7 @@ async def test_the_client_configuration(app_settings: Settings, tenant_a: SeedTe
     async with serving(app_settings, http=HttpSettings(client_glitchtip_dsn=dsn)) as edge:
         path = "/api/v1/meta/client-config"
         answer = (await (await edge.client(tenant_a.owner)).get(path)).json()
-        assert (answer["glitchtip_dsn"], answer["features"]) == (dsn, None)
+        assert (answer["glitchtip_dsn"], answer["features"]) == (dsn, [])  # این مستأجر هیچ ویژگی فعالی ندارد
         assert "core" in answer["modules"]
         assert answer["amount_display_unit"] in {"IRR", "IRT"}
         assert (await (await edge.anonymous(tenant_a.ref)).get(path)).status_code == 401

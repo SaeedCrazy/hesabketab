@@ -19,7 +19,7 @@ import jsonschema_rs
 import pytest
 import requests
 import schemathesis
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, Phase, find, given, settings
 from hypothesis import strategies as st
 from schemathesis import Case, GenerationMode
 from schemathesis.checks import CheckContext, not_a_server_error
@@ -48,10 +48,6 @@ from hesabketab.kernel.settings import Settings
 pytestmark = pytest.mark.db
 
 ENDLESS = "core_event_stream"  # پاسخ جریانی بی‌پایان؛ آزمون خودش در kernel/sse است
-# قاعدهٔ «هر ref یک بار» و «به‌روزرسانی شناسه می‌خواهد» در JSON Schema نیست، پس دادهٔ تولیدشده کم‌وبیش همیشه ۴۲۲ است؛
-# ۴۰۳ این مسیر در integration/http/test_bulk است. «فقط همان تأییدکننده‌ای که approver_kind می‌گوید» و «دو مجوز متفاوت» هم
-# همین‌اند و ۴۰۳ آن دو مسیر در integration/core/test_authz_http است
-RARELY_VALID = frozenset({"core_deposit_bulk", "core_approval_policy_create", "core_sod_rule_create"})
 
 
 def _app() -> Any:
@@ -186,10 +182,16 @@ def is_really_valid(case: Case[Any]) -> bool:
     return validator.is_valid(case.body)
 
 
+def names_no_version(case: Case[Any]) -> bool:
+    """`If-Match` بدشکل، یا `If-None-Match` جز `*`: هیچ نسخه‌ای را نشان نمی‌دهد."""
+    sent = {name.lower(): str(value).strip() for name, value in (case.headers or {}).items()}
+    version, absent = sent.get("if-match", ""), sent.get("if-none-match", "")
+    return bool(version and ETAG_RE.fullmatch(version) is None) or absent not in {"", "*"}
+
+
 def bad_input_refused(ctx: CheckContext, response: Response, case: Case[Any]) -> None:
-    """سنجهٔ کتابخانه، با یک پاسخ رد بیشتر: `If-Match` بدشکل نسخه‌ای را نشان نمی‌دهد و مثل نسخهٔ کهنه ۴۱۲ است."""
-    version = next((str(v) for name, v in (case.headers or {}).items() if name.lower() == "if-match"), None)
-    if response.status_code == 412 and version is not None and ETAG_RE.fullmatch(version.strip()) is None:
+    """سنجهٔ کتابخانه، با یک پاسخ رد بیشتر: سرآیندی که نسخه‌ای را نشان نمی‌دهد مثل نسخهٔ کهنه ۴۱۲ است."""
+    if response.status_code == 412 and names_no_version(case):
         assert json.loads(response.content)["code"] == ErrorCode.CONCURRENCY_STALE
         return
     if response.status_code < 400 and is_really_valid(case):
@@ -252,5 +254,11 @@ def test_nothing_is_answered_without_a_right(world: World, name: str, allow_perm
             assert world.send(world.owner, case).status_code in {400, 403, 412, 422}
 
     run()
-    if name in PERMITTED and name not in RARELY_VALID:
-        assert 403 in world.statuses
+    if name in PERMITTED and 403 not in world.statuses:
+        # در بعضی عملیات فقط یکی از صد دادهٔ تولیدشده تا سنجش مجوز می‌رسد (cursor، If-Match، قاعده‌هایی که در JSON
+        # Schema نیست)؛ پس تا دیدن خود ۴۰۳ می‌گردیم، نه تا پایان پانزده نمونه
+        find(
+            OPERATIONS[name].as_strategy(generation_mode=GenerationMode.POSITIVE),
+            lambda case: world.send(world.owner, case).status_code == 403,
+            settings=settings(in_database, max_examples=3000, phases=[Phase.generate], database=None),
+        )

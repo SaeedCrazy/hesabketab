@@ -38,6 +38,12 @@
         "rent": "Rent expense",
         "receivable": "Accounts receivable"
       }
+    },
+    "setup": {
+      "chart": "Set up the chart of accounts.",
+      "fiscalYear": "Open the current fiscal year.",
+      "mapping": "Complete the default accounts.",
+      "mappingKey": "Choose the default account of this operation."
     }
   }
 }

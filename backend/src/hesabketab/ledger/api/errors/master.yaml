@@ -130,11 +130,11 @@ errors:
     status: 409
     category: rule
     retryable: false
-    title: {fa: "نگاشت لازم حذف نمی‌شود", en: "Mapping setup required"}
+    title: {fa: "حساب پیش‌فرض کم است", en: "Mapping setup required"}
     detail:
-      fa: "این تغییر یکی از حساب‌های لازم را بی‌نگاشت می‌گذارد. اول جایگزین تعیین کنید."
-      en: "This change leaves a required mapping empty. Set a replacement first."
-    params: {keys: list}
+      fa: "برای هر کلید لازم یک حساب پیش‌فرض تعیین کنید و دوباره امتحان کنید."
+      en: "Set a default account for each required mapping key and try again."
+    params: {keys: list, tasks: list}
     since: "2026.12.0"
     db:
       message_prefix: [HK_LEDGER_MAPPING_REQUIRED]
@@ -158,7 +158,7 @@ errors:
     detail:
       fa: "قالب با کدینگ فعلی شرکت نمی‌خواند."
       en: "The template does not fit the current chart of the company."
-    params: {reason: string}
+    params: {reason: string, accounts: list}
     since: "2026.12.0"
     db:
       message_prefix:
@@ -307,3 +307,202 @@ errors:
     since: "2026.12.0"
     db:
       message_prefix: ["HK_LEDGER_PERIOD_*", HK_LEDGER_UNLOCK_APPROVAL]
+  - code: ledger.account.duplicate_code
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "این کد حساب هست", en: "Account code exists"}
+    detail:
+      fa: "حساب دیگری در این شرکت همین کد را دارد."
+      en: "Another account of this company has this code."
+    since: "2026.12.0"
+    db:
+      constraint: [account_tenant_id_company_id_code_key]
+  - code: ledger.account.mapped
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "این حساب مقصد نگاشت است", en: "Account is a mapping target"}
+    detail:
+      fa: "کلیدهایی از این حساب استفاده می‌کنند. اول برای آن‌ها حساب دیگری تعیین کنید."
+      en: "Mapping keys use this account. Give them another account first."
+    params: {keys: list}
+    since: "2026.12.0"
+  - code: ledger.account.in_use
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "این حساب حذف نمی‌شود", en: "Account is in use"}
+    detail:
+      fa: "حسابی که سند، زیرمجموعه یا نگاشت دارد حذف نمی‌شود. می‌توانید آن را غیرفعال کنید."
+      en: "An account with postings, children or mappings cannot be deleted. Deactivate it instead."
+    since: "2026.12.0"
+  - code: ledger.coa.levels_in_use
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "سطح‌ها با کدهای موجود نمی‌خوانند", en: "Levels do not fit"}
+    detail:
+      fa: "با این سطح‌ها کد بعضی حساب‌ها نادرست می‌شود. اول کد آن‌ها را عوض کنید."
+      en: "Some account codes would no longer fit these levels. Change those codes first."
+    params: {codes: list}
+    since: "2026.12.0"
+  - code: ledger.dimension.duplicate_code
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "این کد تفصیلی هست", en: "Dimension code exists"}
+    detail:
+      fa: "کد تفصیلی یا کد نوع آن تکراری است."
+      en: "The code of the dimension or of its type is already used."
+    since: "2026.12.0"
+    db:
+      constraint: [dimension_type_tenant_id_code_key, dimension_value_tenant_id_dimension_type_id_code_key]
+  - code: ledger.dimension.managed_elsewhere
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "این تفصیلی جای دیگری اداره می‌شود", en: "Managed by another module"}
+    detail:
+      fa: "این مورد را از بخش صاحب آن تغییر دهید؛ دفتر کل خودش به‌روز می‌شود."
+      en: "Change this item in the module that owns it. The ledger follows."
+    params: {module: string}
+    since: "2026.12.0"
+  - code: ledger.dimension.type_required
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "این نوع تفصیلی لازم است", en: "Dimension type is required"}
+    detail:
+      fa: "بعضی حساب‌ها این نوع تفصیلی را اجباری کرده‌اند. اول قاعدهٔ آن حساب‌ها را عوض کنید."
+      en: "Some accounts require this dimension type. Change their rules first."
+    params: {accounts: integer}
+    since: "2026.12.0"
+  - code: ledger.mapping.duplicate_rule
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "این قاعده هست", en: "Mapping rule exists"}
+    detail:
+      fa: "قاعده‌ای با همین کلید، شرط و اولویت در این بازهٔ تاریخ فعال است."
+      en: "A rule with this key, condition and priority is active in these dates."
+    since: "2026.12.0"
+    db:
+      constraint: [posting_rule_tenant_id_company_id_posting_key_priority_md5_excl]
+  - code: ledger.fiscal_year.duplicate
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "این سال مالی هست", en: "Fiscal year exists"}
+    detail:
+      fa: "کد سال تکراری است یا سال دیگری همین روزها را دارد."
+      en: "The code is used or another year covers these days."
+    since: "2026.12.0"
+    db:
+      constraint:
+        - fiscal_year_tenant_id_company_id_code_key
+        - fiscal_year_tenant_id_company_id_daterange_excl
+        - fiscal_year_one_first
+        - fiscal_year_tenant_id_previous_year_id_key
+  - code: ledger.period.close_blocked
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "کار نیمه‌تمام در این دوره هست", en: "Period cannot be closed yet"}
+    detail:
+      fa: "بعضی بخش‌ها در این دوره کار ناتمام دارند. آن‌ها را تمام کنید یا با نوشتن دلیل، دوره را ببندید."
+      en: "Some modules have unfinished work in this period. Finish it, or close with a reason."
+    params: {blockers: list}
+    since: "2026.12.0"
+  - code: ledger.fx.duplicate_rate_type
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "این نوع نرخ هست", en: "Rate type exists"}
+    detail:
+      fa: "نوع نرخ دیگری همین کد را دارد."
+      en: "Another rate type has this code."
+    since: "2026.12.0"
+    db:
+      constraint: [rate_type_tenant_id_code_key, rate_type_one_default]
+  - code: ledger.dimension.mapped
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "این تفصیلی در نگاشت است", en: "Dimension is used by the mapping"}
+    detail:
+      fa: "قاعده‌های نگاشت به این تفصیلی وابسته‌اند. اول آن‌ها را عوض کنید."
+      en: "Mapping rules depend on this dimension. Change them first."
+    params: {keys: list}
+    since: "2026.12.0"
+  - code: ledger.fiscal_year.not_continuous
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "سال مالی پیوسته نیست", en: "Fiscal years must be continuous"}
+    detail:
+      fa: "سال تازه باید فردای پایان سال مالی قبلی شروع شود."
+      en: "A new fiscal year starts the day after the previous one ends."
+    params: {expected_start: date}
+    since: "2026.12.0"
+  - code: ledger.dimension.has_children
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "این گروه زیرمجموعهٔ فعال دارد", en: "Group has active members"}
+    detail:
+      fa: "اول {children} تفصیلی فعال زیر این گروه را جابه‌جا یا غیرفعال کنید."
+      en: "Move or deactivate the {children} active values below this group first."
+    params: {children: integer}
+    since: "2026.12.0"
+  - code: ledger.mapping.account_role_required
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "این کلید حساب ویژه می‌خواهد", en: "Key needs a dedicated account"}
+    detail:
+      fa: "این کلید فقط حسابی را می‌پذیرد که در کدینگ برای همین کار ساخته شده است."
+      en: "This key only accepts the account that the chart keeps for it."
+    params: {key: string, role: string}
+    since: "2026.12.0"
+  - code: ledger.account.statement_row
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "جای حساب در صورت مالی معلوم نیست", en: "Account has no single statement row"}
+    detail:
+      fa: "یکی از سطرهای ترازنامه یا سود و زیان را برای این حساب انتخاب کنید."
+      en: "Choose one row of the balance sheet or of the profit and loss statement."
+    params: {reason: string, rows: list}
+    since: "2026.12.0"
+  - code: ledger.account.control_dimension_required
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "تفصیلی این حساب کنترلی اجباری است", en: "Control account needs its dimension"}
+    detail:
+      fa: "ماندهٔ این حساب با زیردفترش مقایسه می‌شود، پس تفصیلی آن باید اجباری بماند."
+      en: "Its balance is compared with a subledger, so that dimension stays required."
+    params: {dimensions: list}
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_LEDGER_RULE_CONTROL_DIMENSION]
+  - code: ledger.account.has_fx_balance
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "این حساب ماندهٔ ارزی دارد", en: "Account has a foreign balance"}
+    detail:
+      fa: "اول ماندهٔ ارزی این حساب را تسویه کنید تا با نرخ کهنه در ترازنامه نماند."
+      en: "Clear its foreign currency balance first, or it would keep an old rate."
+    params: {currencies: list}
+    since: "2026.12.0"
+  - code: ledger.company.book_levels_locked
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "سطح دفترها دیگر عوض نمی‌شود", en: "Book levels are locked"}
+    detail:
+      fa: "دفتری با همین سطح‌ها قطعی، بسته یا فرستاده شده است."
+      en: "Books are already finalized, closed or sent with these levels."
+    since: "2026.12.0"

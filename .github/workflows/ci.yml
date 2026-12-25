@@ -128,7 +128,7 @@ jobs:
   backend:
     # lint-py، type-py، arch-py، migrations-lint (squawk)، test-py (PostgreSQL 18)، openapi (oasdiff)، api-contract و uplink-catalog
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 90
     services:
       postgres:
         image: docker.io/library/postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328

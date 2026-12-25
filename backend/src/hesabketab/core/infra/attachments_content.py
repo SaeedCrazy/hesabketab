@@ -1,7 +1,8 @@
 """محتوای پیوست: رمز هنگام رفتن به ذخیره‌ساز، باز شدن هنگام دانلود، و اسکن ضدویروس. هیچ فایلی یک‌جا در حافظه نمی‌آید.
 
-کلید هر فایل تصادفی است و مهرشده با کلید مستأجر در `core.attachment.encryption_key_ref` می‌ماند؛ خود شیء بی آن ردیف
-خوانده نمی‌شود و پاک شدن آن ستون یعنی محتوا برای همیشه رفته است، حتی اگر نسخه‌ای از شیء در پشتیبان باشد.
+کلید هر فایل تصادفی است و مهرشده با کلید مستأجر در `encryption_key_ref` ردیف خودش (`core.attachment` یا
+`core.tenant_export`) می‌ماند؛ خود شیء بی آن ردیف خوانده نمی‌شود و پاک شدن آن ستون یعنی محتوا برای همیشه رفته است، حتی اگر
+نسخه‌ای از شیء در پشتیبان باشد.
 """
 
 from __future__ import annotations
@@ -43,13 +44,13 @@ class MalwareScanner(Protocol):
 
 
 class ContentVault:
-    def __init__(self, store: ObjectStore, keys: KeyManager) -> None:
+    def __init__(self, store: ObjectStore, keys: KeyManager, *, table: str = "core.attachment") -> None:
         self._store = store
         self._keys = keys
+        self._table = table  # جدولی که کلید مهرشده در آن است؛ کلید ردیف جدول دیگر این‌جا باز نمی‌شود
 
-    @staticmethod
-    def _aad(tenant_id: UUID, attachment_id: UUID) -> SealAad:
-        return SealAad(tenant_id, "core.attachment", attachment_id, "encryption_key_ref")
+    def _aad(self, tenant_id: UUID, attachment_id: UUID) -> SealAad:
+        return SealAad(tenant_id, self._table, attachment_id, "encryption_key_ref")
 
     async def new_key(self, tenant_id: UUID, attachment_id: UUID) -> tuple[bytes, str]:
         """کلید تازهٔ یک فایل و شکل مهرشدهٔ آن برای ردیفش."""

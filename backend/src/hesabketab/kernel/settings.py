@@ -33,10 +33,13 @@ from hesabketab.kernel.security.local_keys import DEFAULT_MASTER_KEY_FILE
 
 __all__ = [
     "DEFAULT_CONFIG_FILE",
+    "DEFAULT_ROUTING_FILE",
+    "ControlSettings",
     "DbSettings",
     "Deployment",
     "EmailSettings",
     "InsecureDatabaseConnectionError",
+    "InternalListenerSettings",
     "KmsSettings",
     "ObjectStoreSettings",
     "PublicSettings",
@@ -51,6 +54,7 @@ __all__ = [
 
 Deployment = Literal["saas", "onprem", "edge", "dev", "test"]
 DEFAULT_CONFIG_FILE = Path("/etc/hesabketab/hesabketab.toml")
+DEFAULT_ROUTING_FILE = Path("/var/lib/hesabketab/routing.json")
 _DEV_DEPLOYMENTS: frozenset[str] = frozenset({"dev", "test"})
 _HOST_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$")
 
@@ -99,6 +103,8 @@ class SigningSettings(BaseModel):
 
     keyring_file: Path = Path("/var/lib/hesabketab/keyring.json")  # آخرین keyring پذیرفته؛ نصب‌کننده می‌نویسد
     development_roots_file: Path | None = None  # فقط dev و test؛ در deploymentهای دیگر خواندنش خطاست
+    # کلید خصوصی همین نصب با کاربرد `export`: مانیفست `.hkx` را امضا می‌کند. None: این نصب خروجی کامل نمی‌سازد (ADR 0018)
+    export_key_file: Path | None = None
 
 
 class SmsProviderSettings(BaseModel):
@@ -151,6 +157,30 @@ class EmailSettings(BaseModel):
     kind: Literal["none", "fake"] = "none"  # آداپتر SMTP با حساب واقعی می‌آید؛ `fake` فقط در dev و test
 
 
+class ControlSettings(BaseModel):
+    """کانال کنترل سلول (۰۱ §۵-۱۱؛ ADR 0018). سندها امضا دارند، پس این پوشه و پرونده نه رازند و نه مورد اعتماد."""
+
+    model_config = _MODEL_CONFIG
+
+    # پوشهٔ سندهایی که `hk control` ساخته است؛ None: هیچ سندی خودکار خوانده نمی‌شود
+    inbox: Path | None = None
+    # آخرین نمای مسیریابی پذیرفته. None: `DEFAULT_ROUTING_FILE`، و در dev و test مستأجر از خود پایگاه داده خوانده می‌شود
+    routing_file: Path | None = None
+
+
+class InternalListenerSettings(BaseModel):
+    """TLS دوطرفهٔ شنوندهٔ `/internal/v1` (`hk serve --internal`): گواهی کلاینت فقط از CA خود صفحهٔ کنترل پذیرفته است."""
+
+    model_config = _MODEL_CONFIG
+
+    certificate_file: Path | None = None
+    certificate_key_file: Path | None = None
+    client_ca_file: Path | None = None
+
+    def missing(self) -> tuple[str, ...]:
+        return tuple(name for name in type(self).model_fields if getattr(self, name) is None)
+
+
 class PublicSettings(BaseModel):
     model_config = _MODEL_CONFIG
 
@@ -190,6 +220,10 @@ class Settings(BaseSettings):
     sms: SmsSettings = SmsSettings()
     email: EmailSettings = EmailSettings()
     http: HttpSettings = HttpSettings()
+    control: ControlSettings = ControlSettings()
+    internal: InternalListenerSettings = InternalListenerSettings()
+    # ورود پشتیبانی تا پایان بازبینی دونفره خاموش است (برنامهٔ فاز ۱ §۴.۲)؛ خاموش یعنی مسیر داخلی ساخته نمی‌شود
+    support_access_enabled: bool = False
     egress_allowlist: frozenset[str] = frozenset()
     control_plane_url: AnyHttpUrl | None = None
     otel_endpoint: AnyHttpUrl | None = None
@@ -246,6 +280,8 @@ class Settings(BaseSettings):
             yield from (f"saas requires {what}" for what, ok in required.items() if not ok)
         if self.deployment in {"onprem", "edge"} and self.db is not None and self.db.via_pgbouncer:
             yield f"{self.deployment} connects directly, never via PgBouncer (01 §5-12-2)"
+        if self.deployment in {"onprem", "edge"} and self.support_access_enabled:
+            yield "support access exists only in the cloud; on-prem support works with an invited member (02 §5.5)"
         if self.deployment not in _DEV_DEPLOYMENTS:
             yield from (
                 f"{where} uses env:// which is allowed only in dev and test"
@@ -283,6 +319,12 @@ class Settings(BaseSettings):
         if db is None:  # پس از اعتبارسنجی ممکن نیست
             raise RuntimeError("database settings missing")
         return db
+
+    @property
+    def routing_file(self) -> Path | None:
+        """جای نمای امضاشدهٔ مسیریابی؛ None فقط در dev و test که `DevTenantRouter` به جای آن می‌نشیند."""
+        local = self.deployment in _DEV_DEPLOYMENTS
+        return self.control.routing_file or (None if local else DEFAULT_ROUTING_FILE)
 
     def resolve_dsn(self, ref: SecretRef) -> str:
         """راز DSN را resolve و قاعدهٔ انتقال امن پروفایل را بررسی می‌کند (INV-SEC-01)."""

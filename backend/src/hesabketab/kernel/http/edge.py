@@ -15,7 +15,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from http import HTTPStatus
 from ipaddress import IPv4Network, IPv6Network
-from typing import override
+from typing import Literal, override
 
 import structlog
 from starlette.datastructures import MutableHeaders
@@ -26,6 +26,7 @@ from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from hesabketab.kernel.context import ClientInfo, RequestContext, TenantRef, TenantStatus
+from hesabketab.kernel.db.uow import AuditEntry, record_audit_apart
 from hesabketab.kernel.http.body import JSON_LIMIT
 from hesabketab.kernel.http.credentials import CredentialKind, PresentedCredential, credential_resolver
 from hesabketab.kernel.http.errors import ErrorCode, ProblemError
@@ -73,6 +74,7 @@ _AUTH_VERIFYING = frozenset(
 )
 _VERSION_EXEMPT = frozenset({"/api/v1/pos/sync/push"})  # فروش آفلاین صندوق کهنه هم باید برسد (۰۱ §۸)
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+_AUDITED_PATH = 500  # نویسه از مسیر درخواست در ردیف ممیزی
 _UNKNOWN_CLIENT = ClientInfo(app="unknown", version="0")
 # API فقط داده می‌دهد: پاسخش هرگز صفحه نیست و در قاب باز نمی‌شود. CSP برنامه‌های وب را سرور فایل ایستا می‌گذارد (۰۱ §۵-۲۳-۴)
 API_HEADERS = {
@@ -463,7 +465,73 @@ class TenantResolutionMiddleware(_PlaneLayer):
         context = edge_of(scope).context if scope["type"] == "http" else None
         tenant_id = str(context.tenant.tenant_id) if context is not None and context.tenant is not None else None
         with structlog.contextvars.bound_contextvars(tenant_id=tenant_id):
-            await self.app(scope, receive, send)
+            if context is not None and context.impersonation is not None:
+                await _audited(self.app, context, scope, receive, send)
+            else:
+                await self.app(scope, receive, send)
+
+
+async def _audited(app: ASGIApp, context: RequestContext, scope: Scope, receive: Receive, send: Send) -> None:
+    """هر درخواست جلسهٔ پشتیبانی یک ردیف ممیزی دارد: روش، مسیر و وضعیت (INV-IMP-05). ردیف پیش از نخستین بایت پاسخ
+    نوشته می‌شود؛ اگر نوشته نشود پشتیبان پاسخ را هم نمی‌بیند. رشتهٔ پرس‌وجو نمی‌آید، چون متن جست‌وجو دادهٔ شخصی است.
+
+    درخواستی که شاید چیزی را عوض کند یک ردیف پیش از خود کار هم دارد. وقتی آن نوشته نشود کار آغاز نمی‌شود؛ ردیف نتیجه
+    پس از commit است و شکستش دیگر نمی‌تواند بگوید «ذخیره نشد»."""
+    changes = scope["method"] not in _SAFE_METHODS
+    if changes:
+        try:
+            await record_audit_apart(context, [_support_entry(context, scope, None)])
+        except Exception as exc:  # noqa: BLE001 — کاری که ردش نمی‌ماند انجام نمی‌شود
+            await _refuse(_unrecorded(exc, scope), scope, receive, send)
+            return
+    recorded = False
+    refused: ProblemError | None = None
+
+    async def record(status: int) -> None:
+        nonlocal recorded, refused
+        recorded = True
+        try:
+            await record_audit_apart(context, [_support_entry(context, scope, status)])
+        except Exception as exc:  # noqa: BLE001 — پاسخ ثبت‌نشده فرستاده نمی‌شود، مگر کار انجام شده باشد
+            problem = _unrecorded(exc, scope)
+            refused = None if changes else problem
+
+    async def guarded(message: Message) -> None:
+        if message["type"] == "http.response.start" and not recorded:
+            await record(message["status"])
+        if refused is None:
+            await send(message)
+
+    try:
+        await app(scope, receive, guarded)
+    except Exception:
+        if not recorded:
+            await record(HTTPStatus.INTERNAL_SERVER_ERROR)
+        raise
+    if refused is not None:
+        await _refuse(refused, scope, receive, send)
+
+
+def _unrecorded(exc: Exception, scope: Scope) -> ProblemError:
+    log.error("support_request_not_audited", reason=type(exc).__name__, path=scope["path"], exc_info=exc)
+    return exc if isinstance(exc, ProblemError) else ProblemError(ErrorCode.INTERNAL_INVARIANT)
+
+
+def _support_entry(context: RequestContext, scope: Scope, status: int | None) -> AuditEntry:
+    """`status=None`: ردیف پیش از کار؛ هنوز نتیجه‌ای نیست."""
+    denied = status in {HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN}
+    outcome: Literal["denied", "failed", "success"] = "denied" if denied else "success"
+    if status is not None and status >= HTTPStatus.INTERNAL_SERVER_ERROR:
+        outcome = "failed"
+    session = context.impersonation
+    details = {"method": scope["method"], "path": scope["path"][:_AUDITED_PATH]}
+    return AuditEntry(
+        action="core.impersonation.request" if status is not None else "core.impersonation.change_attempt",
+        outcome=outcome,
+        resource_type="core.impersonation_session",
+        resource_id=session.session_id if session is not None else None,
+        details=details if status is None else details | {"status": status},
+    )
 
 
 def _serving_tenant(tenant: TenantRef | None, principal_tenant: object) -> TenantRef:

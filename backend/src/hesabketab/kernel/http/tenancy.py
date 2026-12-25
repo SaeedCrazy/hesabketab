@@ -7,12 +7,20 @@
 from __future__ import annotations
 
 import re
-from typing import Protocol
+from dataclasses import dataclass
+from typing import Literal, Protocol, runtime_checkable
 
 from hesabketab.kernel.context import TenantRef
 from hesabketab.kernel.ports import Port, declare_port
 
-__all__ = ["TenantRouter", "normalize_host", "slug_of", "tenant_router"]
+__all__ = [
+    "ReportsRouting",
+    "RoutingHealth",
+    "TenantRouter",
+    "normalize_host",
+    "slug_of",
+    "tenant_router",
+]
 
 _SLUG_RE = re.compile(r"[a-z0-9][a-z0-9-]{1,62}")
 _PORT_RE = re.compile(r":\d{1,5}\Z")
@@ -22,6 +30,21 @@ class TenantRouter(Protocol):
     async def by_host(self, host: str) -> TenantRef | None:
         """`host` نرمال‌شده است (`normalize_host`). None یعنی میزبان ناشناخته: ۴۰۴ و محدودیت نرخ `unknown_host`."""
         ...
+
+
+@dataclass(frozen=True, slots=True)
+class RoutingHealth:
+    """`stale`: نما کهنه است ولی سرویس ادامه دارد (قطعی صفحهٔ کنترل نباید سلول را از مدار بیرون ببرد)."""
+
+    state: Literal["ok", "stale", "missing"]
+    version: int | None
+
+
+@runtime_checkable
+class ReportsRouting(Protocol):
+    """مسیریابی که نمای نسخه‌دار دارد؛ آمادگی فرایند آن را گزارش می‌کند."""
+
+    def routing_health(self) -> RoutingHealth: ...
 
 
 def normalize_host(value: str) -> str:

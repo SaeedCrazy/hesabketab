@@ -124,6 +124,7 @@ class FakeJobStore(JobStore):
         self.claims: list[tuple[tuple[QueueName, ...], int]] = []
         self.settled: list[Settled] = []
         self.results: list[JobResult] = []
+        self.progressed: list[tuple[int, int]] = []
         self.lost: set[UUID] = set()  # شناسهٔ کارهایی که کارگر دیگری برداشته است
         self.beats = 0
         self.held: set[UUID] = set()  # توکن‌های آخرین heartbeat
@@ -167,6 +168,12 @@ class FakeJobStore(JobStore):
     async def succeed(self, uow: UnitOfWork, job: ClaimedJob, result: JobResult) -> bool:
         self.results.append(result)
         return self.completes
+
+    @override
+    async def progress(self, uow: UnitOfWork, job: ClaimedJob, done: int, total: int) -> bool:
+        self._maybe_fail()
+        self.progressed.append((done, total))
+        return self.owned
 
     @override
     async def settle(

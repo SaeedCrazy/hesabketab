@@ -10,8 +10,11 @@ interface Operation {
   readonly 'x-hk-idempotency'?: string
 }
 
+// The whole contract is rendered and formatted again: about two seconds, and more on a loaded machine.
+const RENDER = { timeout: 60_000 }
+
 describe('generated files', () => {
-  it('are current (run `hk codegen all`)', async () => {
+  it('are current (run `hk codegen all`)', RENDER, async () => {
     expect(await readFile(TARGET, 'utf8')).toBe(await currentSchema())
   })
   it('know every operation of the contract with its idempotency policy', async () => {
@@ -29,7 +32,7 @@ describe('generated files', () => {
 })
 
 describe('branded types', () => {
-  it('replace the string types of the contract', async () => {
+  it('replace the string types of the contract', RENDER, async () => {
     const property = (schema: object) => ({ type: 'object', properties: { value: schema }, required: ['value'] })
     const schemas = {
       A: property({ type: 'string', format: 'decimal', 'x-hk-type': 'amount' }),

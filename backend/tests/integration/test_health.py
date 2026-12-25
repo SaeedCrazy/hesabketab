@@ -37,7 +37,12 @@ def test_data_plane_ready_as_hk_app(data_client: TestClient) -> None:
     for path in ("/readyz", "/api/v1/system/health/ready"):
         resp = data_client.get(path)
         assert resp.status_code == 200, resp.text
-        assert resp.json() == {"status": "ready", "plane": "data", "checks": {"database": "ok", "schema": "ok"}}
+        assert resp.json() == {
+            "status": "ready",
+            "plane": "data",
+            "checks": {"database": "ok", "schema": "ok"},
+            "routing_version": None,  # بی مسیریاب امضاشده
+        }
 
 
 def test_control_plane_ready_as_platform_app(

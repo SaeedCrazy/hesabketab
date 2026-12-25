@@ -75,6 +75,21 @@ PLANE_ROLES: Mapping[Plane, frozenset[Role]] = {
 
 HTTP_ROLES: frozenset[Role] = frozenset({Role.API, Role.EDGE, Role.ASSISTANT, Role.PLATFORM_API})  # `hk serve`
 
+# قلاب در این نقش‌ها صدا زده می‌شود؛ ماژولی که در یکی از آن‌ها نباشد بی‌صدا جا می‌ماند: مستأجر بی کدینگ، خروجی بی جدول.
+# `hk worker --with-scheduler` زمان‌بند را در نقش worker اجرا می‌کند، پس هر کار زمان‌بند به هر دو نقش نیاز دارد
+_HOOK_ROLES: Mapping[str, frozenset[Role]] = {
+    "on_tenant_provisioned": frozenset({Role.WORKER, Role.SCHEDULER, Role.MIGRATE}),
+    "on_company_created": frozenset({Role.API, Role.WORKER, Role.SCHEDULER, Role.MIGRATE}),
+    "export_hooks": frozenset({Role.WORKER, Role.MIGRATE}),
+    "control_totals": frozenset({Role.WORKER, Role.MIGRATE}),
+    "import_hook": frozenset({Role.MIGRATE}),
+    "retention": frozenset({Role.WORKER}),
+    "erasure": frozenset({Role.API}),
+    "onboarding_steps": frozenset({Role.API}),
+    "readiness_checks": frozenset({Role.API}),
+    "system_tasks": frozenset({Role.WORKER, Role.SCHEDULER}),
+}
+
 _PERMISSION_RE = re.compile(r"^[a-z]+(\.[a-z_]+){2,3}$")
 _NAME_RE = re.compile(r"^[a-z][a-z_]*$")
 _REF_RE = re.compile(r"^hesabketab(\.[a-z_][a-z0-9_]*)+:[A-Za-z_][A-Za-z0-9_]*$")
@@ -235,17 +250,28 @@ class SpecFragment:
     posting_tables: tuple[str, ...] = ()  # جدول‌های ثبت قطعی با core.attach_actor_via_guard
     gucs: tuple[GucSpec, ...] = ()
     readiness_checks: tuple[ReadinessCheckSpec, ...] = ()
-    provides: Mapping[str, Ref] = field(default_factory=dict, hash=False)  # نام درگاه (kernel.ports) ← کلاس یا کارخانه
+    # نام درگاه (kernel.ports) ← کلاس یا کارخانه. درگاه کلیددار چند پیاده‌سازی از یک ماژول می‌پذیرد: هر ناحیه چندتایی خودش
+    # را می‌نویسد و تکه‌ها به هم می‌پیوندند (approval_handler برای هر نوع سند یکی)
+    provides: Mapping[str, Ref | tuple[Ref, ...]] = field(default_factory=dict, hash=False)
+    internal_routers: tuple[Ref, ...] = ()  # زیر `/internal/v1` و فقط روی شنوندهٔ داخلی با mTLS (ADR 0018)
+    system_tasks: tuple[Ref, ...] = ()  # کارخانهٔ `(Settings) -> SystemTask` برای زمان‌بند سلول
 
     def refs(self) -> Iterator[Ref]:
         """همهٔ مسیرهای نقطه‌ای این تکه؛ `hk lint modules` هرکدام را import می‌کند."""
         yield from (*self.routers, *self.export_hooks, *self.control_totals, *self.retention, *self.erasure)
-        yield from (*self.job_kinds.values(), *self.provides.values())
+        yield from (*self.job_kinds.values(), *self.internal_routers, *self.system_tasks)
+        yield from (ref for _, ref in self.provided())
         yield from (s.handler for s in self.event_subscriptions)
         yield from (s.status for s in self.onboarding_steps)
         yield from (c.check for c in self.readiness_checks)
         yield from (m.model for m in self.print_models)
         yield from (h for h in (self.on_tenant_provisioned, self.on_company_created, self.import_hook) if h)
+
+    def provided(self) -> Iterator[tuple[str, Ref]]:
+        """(نام درگاه، مسیر) هر پیاده‌سازی."""
+        for name, given in self.provides.items():
+            for ref in (given,) if isinstance(given, str) else given:
+                yield name, ref
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -284,7 +310,7 @@ def _merge(name: str, field_name: str, values: list[Any]) -> Any:
             for key, item in value.items():
                 if key not in merged:
                     merged[key] = item
-                elif isinstance(item, tuple):  # role_template_grants: مجوزهای یک قالب از چند ناحیه
+                elif isinstance(item, tuple) and isinstance(merged[key], tuple):  # مجوزهای یک قالب، یا provides کلیددار
                     merged[key] = (*merged[key], *item)
                 else:
                     raise ModuleSpecError(f"{name}: {field_name}[{key!r}] is defined by two fragments")
@@ -371,6 +397,9 @@ def _check_own_fields(spec: ModuleSpec) -> None:
     for ref in spec.refs():
         if not _REF_RE.fullmatch(ref) or not ref.startswith(f"hesabketab.{spec.name}."):
             raise ModuleSpecError(f"{spec.name}: {ref!r} is not a dotted path inside the module")
+    for name, needed in _HOOK_ROLES.items():
+        if getattr(spec, name) and (absent := needed - spec.enabled_in_roles):
+            raise ModuleSpecError(f"{spec.name}: {name} also runs in {sorted(absent)}, where the module is not enabled")
     _check_own_names(spec)
 
 

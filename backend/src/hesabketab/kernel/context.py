@@ -56,6 +56,8 @@ class Isolation(StrEnum):
     READ_COMMITTED = "READ COMMITTED"
     REPEATABLE_READ = "REPEATABLE READ"
     SERIALIZABLE = "SERIALIZABLE"
+    # فقط در تراکنش READ ONLY: آغازش شاید کمی صبر کند، ولی دیگر نه رد می‌شود و نه نویسنده‌ای را رد می‌کند (صدور `.hkx`)
+    SNAPSHOT = "SERIALIZABLE DEFERRABLE"
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,8 +182,9 @@ class WriteScope:
 
     @classmethod
     def desired_state(cls) -> Self:
-        """اعمال حالت مطلوب امضاشده؛ مقدار GUC را خود `core.apply_desired_state` می‌گذارد."""
-        return cls(kind="desired_state", guc="")
+        """اعمال حالت مطلوب امضاشده. حصار پایگاه داده آن را فقط در تراکنشی می‌پذیرد که `core.apply_desired_state` همان‌جا
+        سند تازه‌ای نشانده باشد؛ رویداد همان اعمال هم با همین حوزه نوشته می‌شود."""
+        return cls(kind="desired_state", guc="desired_state")
 
     def allows(self, status: TenantStatus) -> bool:
         """آیا تراکنش می‌تواند READ WRITE باز شود؟ بایگانی هرگز، و مسیر HTTP در حال صدور هرگز."""

@@ -28,6 +28,7 @@ ATTACHMENT = table(
     column("av_result", Text),
     column("scanned_at", _TIME),
     column("purpose", Text),
+    column("retention_class", Text),
     column("uploaded_by", Uuid),
     column("created_at", _TIME),
     column("uploaded_at", _TIME),

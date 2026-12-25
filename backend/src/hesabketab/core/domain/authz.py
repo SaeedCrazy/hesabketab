@@ -177,6 +177,21 @@ class EffectivePermissions:
             return None
         return ScopeFilter.unrestricted() if any(not limit for limit in limits) else ScopeFilter(limits)
 
+    def reach(self, *dimensions: str) -> ScopeFilter:
+        """جاهایی که کنشگر دست‌کم یک کار شرکت‌دار در آن‌ها دارد. فقط برای انتخابگر شرکت و شعبه؛ مجوز هیچ کاری نیست."""
+        usable = [
+            p.code
+            for p in self.catalog.permissions.values()
+            if "company" in p.scope_dimensions and self.caller.admits(p)
+        ]
+        return ScopeFilter(
+            tuple(
+                {f"{d}_id": g.scopes[d] for d in dimensions if d in g.scopes}
+                for g in self.grants
+                if any(g.gives(code) for code in usable)
+            )
+        )
+
     def needs_step_up(self, permission: str, *, writing: bool) -> bool:
         """کار بحرانی عامل دوم تازه می‌خواهد (INV-AUTHZ-07): هر نوشتن، و خواندنی که خودش کار بحرانی است (دیدن حقوق، خروجی
         داده). دیدن فهرست چیزی که مجوزش «مدیریت» است نوشتن نیست."""

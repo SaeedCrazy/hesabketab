@@ -287,10 +287,17 @@ async def tell_owners_of_support(uow: UnitOfWork, event: EventEnvelope) -> None:
     session = await NotificationRepository().support_session(uow, event.aggregate_id)
     if session is None:
         return
-    await NotificationService().notify_owners(
-        uow,
-        category="core.support",
-        template_code="core.impersonation_start",
-        params={"staff": session.staff_display_name, "reason": session.reason, "until": session.expires_at},
-        dedupe_key=f"core.impersonation_start:{event.aggregate_id}",
-    )
+    said = {"staff": session.staff_display_name, "until": session.expires_at}
+    # الگوی ثبت‌شدهٔ پیامک متن آزاد نمی‌پذیرد و دلیل کارمند جای پیامک را چند برابر می‌کند؛ دلیل در خبر درون‌برنامه است
+    for params, channels in (
+        (said | {"reason": session.reason}, {Channel.IN_APP, Channel.EMAIL}),
+        (said, {Channel.SMS}),
+    ):
+        await NotificationService().notify_owners(
+            uow,
+            category="core.support",
+            template_code="core.impersonation_start",
+            params=params,
+            channels=channels,
+            dedupe_key=f"core.impersonation_start:{event.aggregate_id}",
+        )

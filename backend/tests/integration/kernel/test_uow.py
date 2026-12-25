@@ -305,7 +305,7 @@ async def test_savepoint_rolls_back_its_own_buffer_only(db: Database, tenant_a: 
             uow.run_after_commit(callback(code))  # type: ignore[arg-type]
 
         await step("outer")
-        with raises_problem(ErrorCode.CONFLICT_DUPLICATE):
+        with raises_problem(ErrorCode.COMPANY_CODE_TAKEN):
             async with uow.savepoint():
                 await step("dropped")
                 async with uow.savepoint():

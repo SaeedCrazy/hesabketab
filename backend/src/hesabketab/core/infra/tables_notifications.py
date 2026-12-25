@@ -7,7 +7,6 @@ from sqlalchemy.dialects.postgresql import JSONB
 
 __all__ = [
     "DESIRED_STATE",
-    "IMPERSONATION_SESSION",
     "NOTIFICATION",
     "NOTIFICATION_CATEGORY",
     "NOTIFICATION_PREFERENCE",
@@ -107,15 +106,5 @@ DESIRED_STATE = table(
     column("tenant_id", Uuid),
     column("version", BigInteger),
     column("document", Text),
-    schema="core",
-)
-
-IMPERSONATION_SESSION = table(
-    "impersonation_session",
-    column("tenant_id", Uuid),
-    column("id", Uuid),
-    column("staff_display_name", Text),
-    column("reason", Text),
-    column("expires_at", _TIME),
     schema="core",
 )

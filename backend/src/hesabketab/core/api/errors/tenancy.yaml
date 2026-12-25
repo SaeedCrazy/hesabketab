@@ -78,3 +78,54 @@ errors:
     since: "2026.12.0"
     db:
       message_prefix: [HK_CORE_SYSTEM_ONLY, HK_CORE_PRIVILEGED_ONLY, HK_CORE_CLOCK_ROLLBACK, HK_CORE_FREEZE_ARGS]
+  - code: core.company.code_taken
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "این کد شرکت تکراری است", en: "Company code taken"}
+    detail:
+      fa: "شرکت دیگری همین کد را دارد. کد دیگری بنویسید."
+      en: "Another company has this code. Choose a different one."
+    since: "2026.12.0"
+    db:
+      constraint: [company_tenant_id_code_key]
+  - code: core.company.last_active
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "تنها شرکت فعال بسته نمی‌شود", en: "Last active company"}
+    detail:
+      fa: "کسب‌وکار دست‌کم یک شرکت فعال لازم دارد. اول شرکت دیگری را فعال کنید."
+      en: "A workspace needs at least one active company. Activate another one first."
+    since: "2026.12.0"
+  - code: core.branch.code_taken
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "این کد شعبه تکراری است", en: "Branch code taken"}
+    detail:
+      fa: "شعبهٔ دیگری از همین شرکت این کد را دارد. کد دیگری بنویسید."
+      en: "Another branch of this company has this code. Choose a different one."
+    since: "2026.12.0"
+    db:
+      constraint: [branch_tenant_id_company_id_code_key]
+  - code: core.branch.last_active
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "تنها شعبهٔ فعال بسته نمی‌شود", en: "Last active branch"}
+    detail:
+      fa: "هر شرکت دست‌کم یک شعبهٔ فعال لازم دارد. اول شعبهٔ دیگری را فعال کنید."
+      en: "A company needs at least one active branch. Activate another one first."
+    since: "2026.12.0"
+  - code: core.tenant.slug_taken
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "این نشانی برای کسب‌وکار دیگری است", en: "Workspace address taken"}
+    detail:
+      fa: "کسب‌وکار دیگری همین نشانی را دارد. نشانی دیگری انتخاب کنید."
+      en: "Another workspace has this address. Choose a different one."
+    since: "2026.12.0"
+    db:
+      constraint: [tenant_slug_key]

@@ -14,7 +14,7 @@ import pytest
 from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 from tests.support.database import Database
-from tests.support.rules import Publisher, add_workshop, content, give_tables_to_migrator, irr, migrator_on, rule
+from tests.support.rules import Publisher, add_workshop, content, irr, migrator_on, rule
 from tests.support.tenants import SeedTenant, add_member, ctx_for
 
 from hesabketab.kernel.context import RequestContext, TxMode
@@ -159,7 +159,6 @@ def office(
             for document in (payroll, general):
                 assert (await publisher.apply(engine, document)).active
 
-    give_tables_to_migrator(db)
     now = SystemClock().now()
     router = DbRouter(app_settings)
     previous = configure_db_router(router)

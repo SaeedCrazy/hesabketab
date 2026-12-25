@@ -119,6 +119,19 @@ def test_wire_refuses_ambiguous_or_unknown_providers(provider: str) -> None:
         wire([spec("probe", provides={"clock": f"{provider}:gate"})])
 
 
+async def test_a_module_binds_several_implementations_of_a_keyed_port(
+    provider: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module: Any = sys.modules[provider]
+    monkeypatch.setattr(module, "journals", lambda: Labels("probe.journal"), raising=False)
+    wire([spec("probe", provides={"dimension_label_provider": (f"{provider}:labels", f"{provider}:journals")})])
+    for key in ("probe", "probe.journal"):
+        assert (await ports.dimension_label_provider.get(key).label(fake_uow(), A)) is not None
+    twice = (f"{provider}:gate", f"{provider}:gate")
+    with pytest.raises(RuntimeError, match="entitlement_gate is already bound"):
+        wire([spec("probe", provides={"entitlement_gate": twice})])
+
+
 def test_real_modules_can_be_wired(provider: str) -> None:
     wire(load_specs())
     assert resolve_ref(f"{provider}:gate") is Gate

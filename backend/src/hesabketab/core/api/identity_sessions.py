@@ -13,8 +13,17 @@ from uuid import UUID
 
 from sqlalchemy import func, or_, select, update
 
-from hesabketab.core.domain.identity_secrets import DEVICE, SESSION, sha256, split_api_key, token_matches
+from hesabketab.core.domain.identity_secrets import (
+    DEVICE,
+    SESSION,
+    SUPPORT,
+    sha256,
+    split_api_key,
+    token_matches,
+)
+from hesabketab.core.domain.support import SessionState
 from hesabketab.core.infra.identity_cache import CREDENTIALS, CredentialCache
+from hesabketab.core.infra.identity_runtime import identity_runtime
 from hesabketab.core.infra.identity_store import (
     RESOLVE_API_KEY,
     needs_second_factor,
@@ -22,8 +31,9 @@ from hesabketab.core.infra.identity_store import (
     resolve_token,
     update_session,
 )
+from hesabketab.core.infra.support import SupportRepository
 from hesabketab.core.infra.tables_identity import API_KEY, APP_USER, MEMBERSHIP
-from hesabketab.kernel.context import ClientInfo, Principal, RequestContext, TenantRef, TxMode
+from hesabketab.kernel.context import ClientInfo, Impersonation, Principal, RequestContext, TenantRef, TxMode
 from hesabketab.kernel.db.fn import call_many
 from hesabketab.kernel.db.uow import UnitOfWork, unit_of_work
 from hesabketab.kernel.http.credentials import PresentedCredential, RequestContextSeed
@@ -85,7 +95,7 @@ async def require_live_actor(uow: UnitOfWork, *, beside: UUID | None = None) -> 
 
 
 class SessionResolver:
-    """کوکی، توکن Bearer اپ بومی، توکن دستگاه و کلید API.
+    """کوکی، توکن Bearer اپ بومی، توکن دستگاه، توکن پشتیبانی و کلید API.
 
     توکن تحویل، دعوت و بلیت‌ها پیشوند دیگری دارند و این‌جا هرگز پذیرفته نمی‌شوند.
     """
@@ -104,6 +114,8 @@ class SessionResolver:
             return await self._session(presented, key)
         if presented.kind == "bearer" and token_matches(DEVICE, secret):
             return await self._device(presented, key)
+        if presented.kind == "bearer" and token_matches(SUPPORT, secret):
+            return await self._support(presented, key)
         return None
 
     async def _session(self, presented: PresentedCredential, key: bytes) -> RequestContextSeed | None:
@@ -149,6 +161,26 @@ class SessionResolver:
         seed = RequestContextSeed(principal=principal, tenant_id=found.tenant_id)
         self._cache.put(key, seed, valid_for_s=(found.expires_at - now).total_seconds(), generation=generation)
         return seed
+
+    @staticmethod
+    async def _support(presented: PresentedCredential, key: bytes) -> RequestContextSeed | None:
+        """جلسهٔ پشتیبانی فقط روی میزبان همان کسب‌وکار و هر بار از پایگاه داده: لغو رضایت منتظر کش نمی‌ماند. توکنی که درست
+        بوده و جلسه‌اش تمام شده همین را می‌شنود؛ توکن ناشناخته ۴۰۱ معمول است. عامل دوم کارمند عامل دوم مستأجر نیست، پس کار
+        بحرانی با این جلسه ممکن نیست."""
+        if presented.tenant is None or not identity_runtime().support_access:
+            return None
+        async with unit_of_work(_context(presented, ANONYMOUS, presented.tenant), TxMode.READ) as uow:
+            row = await SupportRepository().session_of(uow, key)
+        if row is None:
+            return None
+        if row["state"] != SessionState.ACTIVE:
+            raise ProblemError(ErrorCode.IMPERSONATION_ENDED)
+        target = row["target_user_id"]
+        return RequestContextSeed(
+            principal=ANONYMOUS if target is None else Principal("user", target),
+            tenant_id=presented.tenant.tenant_id,
+            impersonation=Impersonation(row["id"], row["staff_id"], row["grantee_kind"], row["mode"]),
+        )
 
     async def _api_key(self, presented: PresentedCredential, key: bytes) -> RequestContextSeed | None:
         """راز پس از یافتن ردیف با پیشوند و در زمان ثابت سنجیده می‌شود. کلید فقط روی میزبان مستأجر خودش کار می‌کند."""

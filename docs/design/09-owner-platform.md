@@ -1086,7 +1086,8 @@ TenantService.create(signup: TenantSignup) -> TenantOut            # از ثبت
   3. INSERT billing_account، subscription (trialing؛ trial_claim با HMAC موبایل/کد ملی)، subscription_term(trial)
      (jobهای ساخت حالت مطلوب این تریگرها برای مستأجر provisioning بی‌سند تمام می‌شوند: hkstate/1 هرگز provisioning ندارد)
   4. id ← uuidv7()؛ INSERT cell_command(id, 'tenant.provision', payload={command_id: id, slug, display_name, owner_mobile,
-                                       owner_name, company_code, company_name, locale, timezone, deployment, industry_packs},
+                                       owner_name, company_code, company_name, locale, timezone, deployment, industry_packs,
+                                       first_fiscal_year?},
                                        expires_at=now+1h)          -- قرارداد 02 §۵.۲۱ (RV-X2-11)؛ نگهبان شکل و slug/deployment را می‌سنجد
   -- همه در یک تراکنش؛ سلول فرمان را می‌کشد و core.provision_tenant(command_id, …) و قلاب‌های ماژول‌ها را اجرا می‌کند
   5. ack = رویداد uplink core.tenant.provisioned {command_id, tenant_id, owner_user_id, company_id} ← فرمان succeeded،
@@ -1212,7 +1213,7 @@ build(tenant_id, cause):
 
 | نوع | payload | پیش‌شرط DB | ack |
 |---|---|---|---|
-| `tenant.provision` | `command_id` (= `cell_command.id`؛ کلید idempotency)، `slug`، `display_name`، `owner_mobile`، `owner_name`، `company_code`، `company_name`، `locale`، `timezone`، `deployment` (همان آرگومان‌های `core.provision_tenant`)، و اختیاری `industry_packs` | وضعیت `provisioning`؛ `slug` و `deployment` همان رجیستری؛ `command_id` = شناسهٔ فرمان (`HK_PLT_DOCUMENT_MISMATCH`) | رویداد uplink `core.tenant.provisioned` `{command_id, tenant_id, owner_user_id, company_id}` |
+| `tenant.provision` | `command_id` (= `cell_command.id`؛ کلید idempotency)، `slug`، `display_name`، `owner_mobile`، `owner_name`، `company_code`، `company_name`، `locale`، `timezone`، `deployment` (همان آرگومان‌های `core.provision_tenant`)، و اختیاری `industry_packs` و `first_fiscal_year` (`{start_date, end_date}`؛ این سال بعداً برداشته نمی‌شود، پس ثبت‌نام آن را می‌پرسد) | وضعیت `provisioning`؛ `slug` و `deployment` همان رجیستری؛ `command_id` = شناسهٔ فرمان (`HK_PLT_DOCUMENT_MISMATCH`) | رویداد uplink `core.tenant.provisioned` `{command_id, tenant_id, owner_user_id, company_id}` |
 | `tenant.export` | `purpose` از واژگان `core.tenant_export.purpose`: `move_placement`، `move_to_onprem`، `offboarding`، `archive`، `backup` (درخواست صدور داده)؛ برای جابه‌جایی `drain: true`؛ کلید عمومی گیرنده برای رازها | جابه‌جایی: `moving` با همان نوع، و نسخهٔ اعمال‌شدهٔ سلول سند `exporting` (`HK_PLT_EXPORT_NOT_FENCED`) | `{export_id, sha256, size, control_totals, object_ref}` |
 | `tenant.import` | `export_id`، `sha256`، `object_ref`، `expected_control_totals` | سلول = مقصد جابه‌جایی | `{control_totals, match}` |
 | `tenant.purge` | `archive_sha256` | وضعیت `purging` روی سلول زنده؛ یا نسخهٔ بازنشستهٔ پاک‌نشده در همان سلول پس از `purge_after` (یا در `purging`)، بی توقیف قانونی | `{deleted_rows, objects_deleted}`؛ ack موفق نسخهٔ بازنشسته را «پاک‌شده» علامت می‌زند |

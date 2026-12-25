@@ -370,7 +370,7 @@ erDiagram
 | `core.tenant_export` | درخواست/نتیجهٔ صدور: هدف، وضعیت، درخواست‌دهنده (عضو یا کارمند)، رازها و اثرانگشت کلید گیرنده، نسخه‌ها، کلید شیء (`t/<tenant>/exports/...`)، sha256، مانیفست، امضا، `encryption_key_ref` (بستهٔ ذخیره‌شده با DEK مستأجر رمز می‌شود؛ RV-CORE-28). `completed` بدون امضا یا بدون کلید رمز ممنوع (CHECK). درج تازه با مانع صدور فعال رد می‌شود (`HK_EXPORT_BLOCKED`). |
 | `core.export_blocker` | مانع صدور (سازوکار عمومی 08:CR-MG05): هر ماژول (مثلاً migration در `committing`/`rolling_back`) مانع ثبت و پس از پایان آزاد می‌کند؛ core محتوای مانع را نمی‌داند (جهت DAG). آزادسازی یک‌بار و پایانی. |
 | `core.tenant_import` | گزارش درون‌ریزی در مقصد (فقط‌افزودنی): منبع، حالت، مانیفست و hash آن، امضای تأییدشده، نتیجهٔ مقایسه‌ها. |
-| `core.retention_class` (کاتالوگ) | کلاس نگهداری: مبنا، دورهٔ پیش‌فرض یا کلید پارامتر قانونی، حداقل، سقف (`max_period`؛ CHECK: حداقل ≤ پیش‌فرض ≤ سقف؛ RV-AST-22)، کنش. |
+| `core.retention_class` (کاتالوگ) | کلاس نگهداری: مبنا، دورهٔ پیش‌فرض یا کلید پارامتر قانونی، حداقل، سقف (`max_period`؛ CHECK: حداقل ≤ پیش‌فرض ≤ سقف؛ RV-AST-22)، کنش. دوره همیشه به روز است؛ CHECK ماه و سال را رد می‌کند، چون PostgreSQL سال را ۳۶۰ روز می‌سنجد. |
 | `core.retention_override` | دورهٔ مستأجر (فقط کلاس غیرقانونی، ≥ حداقل و ≤ سقف؛ تریگر `retention_override_guard`: `HK_RET_TOO_SHORT`/`HK_RET_TOO_LONG`). `core.retention_period` هم دورهٔ مؤثر را به سقف کلاس محدود می‌کند (لایهٔ دوم). |
 | `core.legal_hold` | توقیف قانونی در سطح مستأجر/شرکت/منبع/شخص؛ ثبت «اکنون» (بدون پس‌تاریخ)؛ دامنه، دلیل و ثبت‌کننده تغییرناپذیر؛ آزادسازی با ثبت، یک‌طرفه و پایانی (تریگر `legal_hold_guard`؛ RV-CORE-27). توقیف سطح مستأجر/شرکت هر پاک‌سازی دوره‌ای همان مستأجر را متوقف می‌کند. |
 | `core.data_subject_request` | درخواست دسترسی/صدور/حذف/اصلاح دادهٔ شخصی با برنامهٔ اجرای هر ماژول و نتیجه؛ تأییدکننده ≠ درخواست‌دهنده (CHECK). ماشین حالت در پایگاه داده: `received → in_review → approved\|rejected`، `approved → completed`، `received → rejected`؛ `rejected`/`completed` پایانی؛ زمان‌های تصمیم و پایان را تریگر `data_subject_request_guard` می‌گذارد. |
@@ -694,7 +694,7 @@ class ApprovalService:
     async def withdraw(self, uow, subject_type: str, subject_id: UUID, reason: str) -> UUID | None: ...   # خود سند عوض شد
     async def require_approved(self, uow, subject: ApprovalSubject) -> UUID: ...   # سند، همان‌طور که هنگام قطعی‌کردن هست
 
-class ApprovalHandler(Protocol):      # درگاه approval_handler؛ هر ماژول صاحب سند یکی می‌دهد
+class ApprovalHandler(Protocol):      # درگاه approval_handler؛ برای هر نوع سند یکی، پس یک ماژول چند تا هم می‌دهد
     subject_type: str
     async def on_decided(self, uow, request: ApprovalRequestOut) -> None: ...   # در همان تراکنش بسته شدن
 ```
@@ -724,22 +724,24 @@ class ApprovalHandler(Protocol):      # درگاه approval_handler؛ هر ما�
 ادعای پنل مالک (JWS، EdDSA، کلید عمومی پنل در «بستهٔ اعتماد» قلمرو):
 
 ```json
-{"iss": "hk-platform", "aud": "<realm_id>", "jti": "<uuid>", "iat": 1763370000, "exp": 1763370060,
+{"iss": "hk-platform", "aud": "<cell_id>", "jti": "<uuid>", "iat": 1763370000, "exp": 1763370060,
  "tenant_id": "<uuid>", "grant_id": "<uuid>", "grantee_kind": "platform_support",
  "staff_id": "<uuid>", "staff_name": "...", "staff_mfa_at": 1763369900,
  "reason": "...", "ticket_ref": "T-1234", "mode": "read_only",
  "target_user_id": null, "write_approver_staff_id": null, "max_minutes": 60}
 ```
 
+گیرندهٔ ادعا (`aud`) شناسهٔ همان سلول است، نه قلمرو. سلول عمری بلندتر از **۶۰ ثانیه** را نمی‌پذیرد، هرچند CHECK سند ۰۹ تا ۱۲۰ ثانیه را مجاز می‌داند؛ پس پنل مالک (فاز ۸) حداکثر ۶۰ ثانیه می‌دهد. عامل دوم کارمند باید کمتر از ۱۵ دقیقه پیش باشد (ADR 0018 §۴).
+
 ```python
 class SupportAccessService:
-    async def grant(self, uow, ctx, req: GrantRequest) -> UUID: ...                 # core.support_access.grant (critical → MFA تازه)
-    async def revoke(self, uow, ctx, grant_id: UUID) -> None: ...
-    async def start_session(self, uow, assertion: str) -> ImpersonationTokens: ...  # API داخلی، mTLS
-    async def end_session(self, uow, session_id: UUID, reason: str) -> None: ...
+    async def grant(self, uow, cmd: SupportGrantIn) -> SupportGrantOut: ...               # core.support_access.grant (critical → MFA تازه)
+    async def revoke(self, uow, grant_id: UUID) -> SupportGrantOut: ...
+    async def start_session(self, uow, assertion: str) -> SupportSessionStarted: ...      # API داخلی، mTLS
+    async def end_session(self, uow, session_id: UUID, reason: EndReason) -> None: ...
 ```
 
-ماشین حالت رضایت: `active → revoked` (یا انقضای زمانی)؛ ماشین حالت نشست: `active → ended(staff_ended | expired | grant_revoked | tenant_ended)`. اثرها: آغاز نشست ← در **همان تراکنش** و با تریگر پایگاه داده (`impersonation_effects`؛ D4-2) ردیف ممیزی `core.impersonation.started` و اعلان درون‌برنامهٔ اجباری `core.impersonation_start` (`core.support`) برای هر مالک فعال، با `dedupe_key = core.impersonation_start:<session>:<user>`؛ سپس رویداد `core.impersonation.started` ← مشترک `core.notification.impersonation_notice` پیامک مالکان را با همان کلید idempotent می‌سازد (در مستأجر `read_only`/`suspended` این مشترک مکث می‌کند و پیامک پس از بازگشت می‌رود، ولی اعلان درون‌برنامه و ممیزی همان لحظه دیده می‌شوند)؛ پایان نشست ← ممیزی `core.impersonation.ended`؛ هیچ `core.tenant_export` و کار صف خروجی در نشست ساخته نمی‌شود (`HK_IMP_EXPORT_FORBIDDEN`)؛ مستأجر `read_only`/`suspended` فقط نشست فقط‌خواندنی و مستأجر `exporting`/`archived` هیچ نشستی (`HK_IMP_TENANT_STATUS`)؛ هر درخواست ← یک ردیف ممیزی `core.impersonation.request` (روش، مسیر، وضعیت) در تراکنش جدا (چون تراکنش اصلی ممکن است READ ONLY باشد)؛ نوشتن‌ها ممیزی عادی با `act_staff_id` دارند. رابط کاربری نوار متمایز «در حال مشاهده توسط پشتیبانی» نشان می‌دهد. در On-prem v1 ورود به‌جای کاربر نداریم؛ پشتیبان با دعوت عادی و انتساب نقش زمان‌دار (`valid_to`) کار می‌کند.
+ماشین حالت رضایت: `active → revoked` (یا انقضای زمانی)؛ ماشین حالت نشست: `active → ended(staff_ended | expired | grant_revoked | tenant_ended)`. اثرها: آغاز نشست ← در **همان تراکنش** و با تریگر پایگاه داده (`impersonation_effects`؛ D4-2) ردیف ممیزی `core.impersonation.started` و اعلان درون‌برنامهٔ اجباری `core.impersonation_start` (`core.support`) برای هر مالک فعال، با `dedupe_key = core.impersonation_start:<session>:<user>`؛ سپس رویداد `core.impersonation.started` ← مشترک `core.notification.impersonation_notice` پیامک مالکان را با همان کلید idempotent می‌سازد (در مستأجر `read_only`/`suspended` این مشترک مکث می‌کند و پیامک پس از بازگشت می‌رود، ولی اعلان درون‌برنامه و ممیزی همان لحظه دیده می‌شوند)؛ پایان نشست ← ممیزی `core.impersonation.ended`؛ هیچ `core.tenant_export` و کار صف خروجی در نشست ساخته نمی‌شود (`HK_IMP_EXPORT_FORBIDDEN`)؛ مستأجر `read_only`/`suspended` فقط نشست فقط‌خواندنی و مستأجر `exporting`/`archived` هیچ نشستی (`HK_IMP_TENANT_STATUS`)؛ هر درخواست ← یک ردیف ممیزی `core.impersonation.request` (روش، مسیر، وضعیت) در تراکنش جدا (چون تراکنش اصلی ممکن است READ ONLY باشد)، و درخواستی که شاید چیزی را عوض کند یک ردیف `core.impersonation.change_attempt` هم **پیش از کار** دارد (بی آن کار آغاز نمی‌شود)؛ نوشتن‌ها ممیزی عادی با `act_staff_id` دارند. رابط کاربری نوار متمایز «در حال مشاهده توسط پشتیبانی» نشان می‌دهد. در On-prem v1 ورود به‌جای کاربر نداریم؛ پشتیبان با دعوت عادی و انتساب نقش زمان‌دار (`valid_to`) کار می‌کند.
 
 ### ۵.۶ ممیزی: نوشتن
 
@@ -1110,15 +1112,15 @@ def fa_search_key(s: str | None) -> str | None:
 
 ### ۵.۱۵ بستهٔ صادراتی `.hkx`
 
-ساختار (zip بدون فشرده‌سازی؛ فایل‌های داده خودشان zstd):
+ساختار (zip بدون فشرده‌سازی؛ فایل‌های داده خودشان gzip، چون در کتابخانهٔ استاندارد است و وابستگی تازه نمی‌خواهد؛ ADR 0018 §۵):
 
 ```
 tenant-<tenant_id>-<yyyymmddThhmmssZ>.hkx
 ├── manifest.json
 ├── manifest.sig                 # Ed25519 روی بایت‌های دقیق manifest.json
-├── data/<schema>.<table>.jsonl.zst   # هر خط = to_jsonb(row)؛ مرتب بر id
-├── hooks/<hook>.jsonl.zst            # خروجی قلاب‌ها (مثلاً core.identity)
-├── files/index.jsonl                 # {attachment_id, path, sha256, size}
+├── data/<schema>.<table>.jsonl.gz    # هر خط = to_jsonb(row)؛ مرتب بر id
+├── hooks/<hook>.jsonl.gz             # خروجی قلاب‌ها (مثلاً core.identity)
+├── files/index.jsonl                 # {attachment_id, path, sha256, size}؛ hash خود این فایل در manifest است (file_index)، پس امضا همهٔ پیوست‌ها را می‌پوشاند
 ├── files/<attachment_id>             # بایت‌های رمزگشایی‌شدهٔ پیوست درون بسته‌ای که خودش رمز است (پایین)؛ در مقصد با DEK مقصد رمز می‌شوند
 └── secrets.enc                       # اختیاری: X25519 + HKDF-SHA256 + AES-256-GCM برای کلید عمومی مقصد
 ```
@@ -1133,9 +1135,9 @@ tenant-<tenant_id>-<yyyymmddThhmmssZ>.hkx
   "tenant": {"id": "<uuid>", "slug": "cafe-x", "display_name": "...", "locale": "fa-IR", "timezone": "Asia/Tehran"},
   "snapshot": {"isolation": "serializable_read_only_deferrable", "pg_version": "18.x", "txid_snapshot": "..."},
   "tables": [{"schema": "core", "table": "company", "module": "core", "order": 100,
-              "file": "data/core.company.jsonl.zst", "rows": 2, "sha256": "<hex>",
+              "file": "data/core.company.jsonl.gz", "rows": 2, "sha256": "<hex>",
               "columns": [{"name": "tenant_id", "type": "uuid"}, {"name": "id", "type": "uuid"}]}],
-  "hooks": [{"name": "core.identity", "file": "hooks/core.identity.jsonl.zst", "rows": 7, "sha256": "<hex>"},
+  "hooks": [{"name": "core.identity", "file": "hooks/core.identity.jsonl.gz", "rows": 7, "sha256": "<hex>"},
             {"name": "core.attachment", "files": 120, "bytes": 53422100, "index_sha256": "<hex>"}],
   "control_totals": {
     "core.audit_heads": [{"chain_no": 0, "last_seq": 5012, "last_hash": "<hex>"}],
@@ -1177,7 +1179,7 @@ class ImportContext(NamedTuple):
     import_id: UUID; tenant_id: UUID; source_manifest: Mapping[str, Any]; purpose: str
 ```
 
-**ردیف `mode = 'hook'` (08:CR-MG24، RV-MG-19):** صادرکننده جدولی را که در رجیستری `hook` است با `to_jsonb` بیرون **نمی‌برد**؛ قلاب `ExportHook` ماژول مالک آن جدول (`ModuleSpec.export_hooks`، هر قلاب جدول‌هایش را در `tables` اعلام می‌کند؛ CI: هر ردیف hook دقیقاً یک قلاب) را صدا می‌زند و خروجی قلاب در `hooks/<name>.jsonl.zst` می‌آید. نمونه‌ها: `core.tenant_membership` ← قلاب `core.identity`؛ `migration.posting` ← قلاب صدور migration که `staged_record_id` را `NULL` می‌نویسد، چون `migration.staged_record` در رجیستری `skip` است (ستون‌های تبار در خود ردیف می‌مانند)؛ پس `core.import_verify` در مقصد `dangling_fk` نمی‌دهد. جدولی که `hook` است و قلابی ندارد صدور را با `core.export.hook_missing` متوقف می‌کند (هرگز بی‌صدا رد نمی‌شود).
+**ردیف `mode = 'hook'` (08:CR-MG24، RV-MG-19):** صادرکننده جدولی را که در رجیستری `hook` است با `to_jsonb` بیرون **نمی‌برد**؛ قلاب `ExportHook` ماژول مالک آن جدول (`ModuleSpec.export_hooks`، هر قلاب جدول‌هایش را در `tables` اعلام می‌کند؛ CI: هر ردیف hook دقیقاً یک قلاب) را صدا می‌زند و خروجی قلاب در `hooks/<name>.jsonl.gz` می‌آید. نمونه‌ها: `core.tenant_membership` ← قلاب `core.identity`؛ `migration.posting` ← قلاب صدور migration که `staged_record_id` را `NULL` می‌نویسد، چون `migration.staged_record` در رجیستری `skip` است (ستون‌های تبار در خود ردیف می‌مانند)؛ پس `core.import_verify` در مقصد `dangling_fk` نمی‌دهد. جدولی که `hook` است و قلابی ندارد صدور را با `core.export.hook_missing` متوقف می‌کند (هرگز بی‌صدا رد نمی‌شود).
 
 صدور (job `core.export.build`، صف `heavy`): اگر هدف جابه‌جایی یا بستن حساب است، پنل مالک پیش از آن مستأجر را با حالت مطلوب **`exporting`** می‌کند (نه `read_only`؛ ۰۱ §۴-۵-ج، RV-ARCH-07). کار صدور فقط پس از دیدن `exporting` شروع می‌شود: در تراکنش تازه `p_since := clock_timestamp()` را ثبت و `core.tenant_write_drain(p_since, '5 min')` را (با `SET LOCAL statement_timeout` بالاتر از مهلت) صدا می‌زند تا هر تراکنشی که پیش از `exporting` آغاز شده و ممکن است حصار را با وضعیت `active` گذرانده باشد تمام شود؛ هر تراکنش تازه وضعیت `exporting` را می‌بیند و حصار جلویش را می‌گیرد. فقط پس از `true` snapshot `SERIALIZABLE READ ONLY DEFERRABLE` گرفته می‌شود؛ `false` ← شکست قابل‌تکرار `core.export.drain_timeout` و هشدار، و مستأجر در `exporting` می‌ماند (INV-OPS-13). در `exporting` فقط `core.export.%` و مشترک `uplink` (فقط ردیف‌های core که صادر نمی‌شوند) می‌نویسند. صدور پشتیبانی یا درخواست کاربر روی مستأجر `active` به تخلیه نیاز ندارد (snapshot سازگار است و هدفش جایگزینی نیست). صدور مانع فعال (`core.export_blocker`، مثلاً مهاجرت در حال commit) را رد می‌کند. **جای اجرا (RV-X4-08):** خواندن صدور روی replica جریانی با `hot_standby_feedback=off` یا روی کلون موقت PITR (همان سازوکار بازیابی تک‌مستأجر) انجام می‌شود، نه روی primary سلول. **سطح جداسازی به جای اجرا بسته است:** PostgreSQL روی hot standby `SERIALIZABLE` نمی‌پذیرد، پس روی replica تراکنش `REPEATABLE READ READ ONLY` است و پیش از آن، پس از `true` شدن `tenant_write_drain` روی primary، کار `pg_current_wal_lsn()` primary را می‌خواند و صبر می‌کند تا `pg_last_wal_replay_lsn()` replica به آن برسد یا از آن بگذرد (۰۱ §۵-۱۸-۴)؛ چون حصار هر نوشتن تازه را رد می‌کند، snapshot پس از آن LSN همهٔ نوشتن‌های تخلیه‌شده را دارد و سازگار است. `SERIALIZABLE READ ONLY DEFERRABLE` فقط روی کلون PITR ارتقایافته (promoted) یا primary (صدور پشتیبانی بی‌جابه‌جایی) به کار می‌رود؛ تا snapshot چنددقیقه‌ای افق xmin جدول‌های پرتغییر صف را نگه ندارد؛ چون مستأجر در جابه‌جایی `exporting` است و حصار هر نوشتن را رد می‌کند، در نبود replica صدور جدول‌به‌جدول با snapshot جدا و بررسی پایانی مقادیر کنترلی هم پذیرفته است؛ هشدار `age(backend_xmin) > 5 دقیقه` برای `hk_app` و `hk_reports` و تنظیم autovacuum اختصاصی جدول‌های صف در بخش استقرار. `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY` روی replica (یا `SERIALIZABLE READ ONLY DEFERRABLE` روی کلون PITR ارتقایافته یا primary) با `app.tenant_id`؛ هر ردیف رجیستری `rows` به ترتیب `export_order` با `SELECT to_jsonb(t) FROM s.t t ORDER BY id`؛ قلاب‌ها؛ مانده‌های کنترلی همهٔ ماژول‌ها؛ `COMMIT`؛ امضای مانیفست با کلید قلمرو (OpenBao یا فایل کلید On-prem)؛ بارگذاری در `t/<tenant>/exports/<export_id>.hkx`؛ `tenant_export = completed`.
 
@@ -1281,7 +1283,7 @@ class ModuleSpec:
 | `core.member.joined/suspended/removed` | `membership_id, user_id` (در `removed` دعوتِ پذیرفته‌نشده `user_id` تهی است) | اعلان؛ بی‌اعتبارسازی authz |
 | `core.authz.changed` | `scope: role/assignment/membership, ids` | کش authz |
 | `core.approval.requested/approved/rejected/cancelled/expired` | `request_id, subject_type, subject_id, company_id` | ماژول صاحب موضوع (`core.approval.*` با فیلتر `subject_type`)؛ اعلان (`core.approval.notify`؛ فقط `requested` و `rejected`) |
-| `core.support_access.granted/revoked/shortened` | `grant_id, grantee_kind, access_mode, starts_at, expires_at, max_session_minutes, revoked_at` | اعلان؛ **uplink** ← آینهٔ `platform.support_consent` (RV-X1-05) |
+| `core.support_access.granted/revoked` | `grant_id, grantee_kind, access_mode, starts_at, expires_at, max_session_minutes, revoked_at` | اعلان؛ **uplink** ← آینهٔ `platform.support_consent` (RV-X1-05). نسخهٔ یک رضایت را کوتاه نمی‌کند (مالک پس می‌گیرد و دوباره می‌دهد)؛ پس `core.support_access.shortened`، که صفحهٔ کنترل هم می‌شناسد، فرستاده نمی‌شود |
 | `core.impersonation.started/ended` | `session_id, grant_id, staff_id, mode, reason` | اعلان اجباری؛ **uplink** (ack نشست) |
 | `core.support_ticket.opened` | `ticket_ref, category, created_by` | **uplink** (09:CR-PLT-05) |
 | `core.tenant.desired_state_applied` | `version, status, kid` | ممیزی؛ پنل مالک (از راه uplink) |
@@ -1333,7 +1335,7 @@ class TenantProvisioningService:
     #      عضویت مالک، نقش‌های سیستمی از قالب‌ها و انتساب مالک؛ ردیف core.tenant_provisioning (یکتا روی command_id)
     # ۲) برای هر ماژول به ترتیب DAG (core.module_registry): یک UoW سیستمی جدا با کلید idempotency = f"{cmd.id}:{module}"
     #    ModuleSpec.on_tenant_provisioned(...) و on_company_created(...) — ledger.provision_tenant + apply_coa_template از بسته
-    #    + FiscalCalendarService.create_year، پیش‌فرض‌های catalog/parties، PackService بسته‌های صنفی، صندوق پیش‌فرض treasury،
+    #    + FiscalCalendarService.create_year (سال نخست از first_fiscal_year فرمان، وگرنه سال جاری شمسی)، پیش‌فرض‌های catalog/parties، PackService بسته‌های صنفی، صندوق پیش‌فرض treasury،
     #    پوستهٔ پروفایل مالیاتی، سری‌های شماره (اسناد، POS، مالیات)؛ نتیجهٔ هر گام در tenant_provisioning.steps
     # ۳) همهٔ گام‌ها done ← status='completed'، رویداد core.tenant.provisioned (ack با core_tenant_id)
     #    شکست هر گام ← status='failed' با error؛ تحویل دوبارهٔ همان فرمان گام‌های done را رد می‌کند و از گام شکست‌خورده ادامه می‌دهد
@@ -1342,7 +1344,7 @@ class TenantProvisioningService:
 
 ضمانت‌های پایگاه داده‌ای: `provision_tenant` فقط در UoW سیستمی (بدون `app.user_id`) اجرا می‌شود، تحویل دوبارهٔ همان `command_id` همان نتیجه را بی‌ساخت دوباره برمی‌گرداند، و برای مستأجر موجود با فرمان دیگر `HK_CORE_TENANT_EXISTS` می‌دهد؛ گذارهای `tenant_provisioning` ماشین حالت دارند. آزمون: `T27 provisioning creates the tenant (hk_app, system UoW)` و `T27 redelivered provisioning command is idempotent`.
 
-**حالت مطلوب (RV-X2-10، RV-X4-03؛ ۰۱ §۵-۱۱، ۰۹ D-P07/D-P09).** `PlatformSync` هر ۳۰ ثانیه سند `hkstate/1` را می‌کشد، امضای Ed25519 آن را با بستهٔ اعتماد می‌سنجد (پایگاه داده Ed25519 را نمی‌سنجد و `sha256`، امضا و `kid` را برای ممیزی نگه می‌دارد) و در UoW سیستمی همان مستأجر `core.apply_desired_state(document, signature, kid)` را صدا می‌زند. تابع (definer، تنها مسیر زمان اجرا برای `core.tenant.status`؛ R-GRANT بی‌تغییر می‌ماند): نسخهٔ ≤ نسخهٔ اعمال‌شده ← `'ignored'` (ضد بازپخش و عقب‌گرد، پایدار در `core.tenant_desired_state`)؛ وضعیت با گذار مجاز (`archived` پایانی؛ `provisioning` فقط وضعیت آغاز)؛ حق استفاده‌ها جایگزین کامل در `core.tenant_entitlement`؛ ردیف ممیزی `core.tenant.desired_state_applied` با `entitlement_changes` (هر کلیدِ تغییرکرده با قبلی و تازه؛ مثلاً سقف پلتفرم `pos.offline.max_hours`، D4-4). `UnitOfWork` با `status = read_only|suspended|exporting|archived` تراکنش نوشتنی باز نمی‌کند (۰۱ D-05) جز برای مجری فهرست مجاز با `write_scope`؛ لایهٔ مرجع حصار نوشتن پایگاه داده است (D-27)، و ردیف ممیزی خود حالت مطلوب در هر وضعیتی با حوزهٔ `desired_state` می‌گذرد که پایگاه داده با «ردیف حالت مطلوب همین مستأجر در همین تراکنش نوشته شده» (`applied_at = now()`) می‌سنجد. `core.tenant.status_since` با هر تغییر وضعیت `now()` می‌شود (تریگر پایه `trg_status_since`؛ جعل‌ناپذیر) و مرز «فرمان آفلاینی که پیش از خروج مستأجر از active رخ داده» برای `pos.command.process` است (RV-X2-09). سقف سخت (`hard`) هر کلید شمارشی در خود پایگاه داده با تریگر deferred و قفل ردیف مستأجر اجبار می‌شود، پس دو فعال‌سازی هم‌زمان در ۵/۵ هر دو نمی‌گذرند؛ سقف نرم (`soft`) فقط هشدار `EntitlementGate` است.
+**حالت مطلوب (RV-X2-10، RV-X4-03؛ ۰۱ §۵-۱۱، ۰۹ D-P07/D-P09).** `PlatformSync` هر ۳۰ ثانیه سند `hkstate/1` را می‌کشد، امضای Ed25519 آن را با بستهٔ اعتماد می‌سنجد (پایگاه داده Ed25519 را نمی‌سنجد و `sha256`، امضا و `kid` را برای ممیزی نگه می‌دارد) و در UoW سیستمی همان مستأجر `core.apply_desired_state(document, signature, kid)` را صدا می‌زند. تابع (definer، تنها مسیر زمان اجرا برای `core.tenant.status`؛ R-GRANT بی‌تغییر می‌ماند): نسخهٔ ≤ نسخهٔ اعمال‌شده ← `'ignored'` (ضد بازپخش و عقب‌گرد، پایدار در `core.tenant_desired_state`)؛ وضعیت با گذار مجاز (`archived` پایانی؛ `provisioning` فقط وضعیت آغاز)؛ حق استفاده‌ها جایگزین کامل در `core.tenant_entitlement`؛ ردیف ممیزی `core.tenant.desired_state_applied` با `entitlement_changes` (هر کلیدِ تغییرکرده با قبلی و تازه؛ مثلاً سقف پلتفرم `pos.offline.max_hours`، D4-4). `UnitOfWork` با `status = read_only|suspended|exporting|archived` تراکنش نوشتنی باز نمی‌کند (۰۱ D-05) جز برای مجری فهرست مجاز با `write_scope`؛ لایهٔ مرجع حصار نوشتن پایگاه داده است (D-27)، و ردیف ممیزی خود حالت مطلوب در هر وضعیتی با حوزهٔ `desired_state` می‌گذرد که پایگاه داده با «ردیف حالت مطلوب همین مستأجر در همین تراکنش نوشته شده» (`applied_at = now()`) می‌سنجد. `core.tenant.status_since` با هر تغییر وضعیت `now()` می‌شود (تریگر پایه `trg_status_since`؛ جعل‌ناپذیر) و مرز «فرمان آفلاینی که پیش از خروج مستأجر از active رخ داده» برای `pos.command.process` است (RV-X2-09). سقف سخت (`hard`) هر کلید شمارشی در خود پایگاه داده با تریگر deferred و قفل ردیف مستأجر اجبار می‌شود، پس دو فعال‌سازی هم‌زمان در ۵/۵ هر دو نمی‌گذرند؛ شعبهٔ شرکت بسته‌شده شمرده نمی‌شود؛ سقف نرم (`soft`) فقط هشدار `EntitlementGate` است.
 
 **شرکت آزمایشی تمرین انتقال داده (تصمیم مالک D3-3؛ 08:CR-MG14، 10:C-AS-24).** نشانهٔ پایدار در پایه: `core.company.kind = 'rehearsal'` (پیش‌فرض `live`؛ پس از ساخت تغییرناپذیر، `trg_company_kind`؛ این همان نشانه‌ای است که 10:C-AS-24 با نام پیشنهادی `purpose = 'migration_trial'` خواسته بود). هسته: (۱) شرکت آزمایشی و شعبه و دستگاه آن در سقف‌های سخت `core.companies`، `core.branches` و `core.devices.active` شمرده نمی‌شوند (`entitlement_limit_check`؛ رایگان و بیرون از سقف پلن)؛ (۲) شمارش صورتحساب و uplink مصرف آن را ماژول‌های مالک کنار می‌گذارند (۰۹)، و ارسال به مؤدیان و دفاتر الکترونیکی را انطباق (۰۷) برای آن رد می‌کند؛ (۳) دستیار در شرکت آزمایشی در دسترس نیست و دروازهٔ آن همین ستون را می‌خواند (۱۰)؛ (۴) پاک‌سازی خودکار پس از دورهٔ نگهداری (تنظیم پلتفرم `migration.rehearsal.retention_days`) کار migration است (`migration.purge_rehearsal_company`) و همهٔ ردیف‌های آن شرکت را در یک تراکنش با قلاب‌های `ErasureHook` هر ماژول (از جمله parties و catalog، 04 D-M27) پاک می‌کند؛ دستیار در شرکت آزمایشی هیچ رشته یا اجرایی ندارد (10 INV-AI-37؛ `thread_guard` و `run_guard` با `HK_AST_REHEARSAL_COMPANY`)، پس پاک‌سازی هیچ ردیف دستیاری نمی‌یابد و به بی‌نام‌سازی ردیف متر نیاز ندارد؛ (۵) دستهٔ سلامت uplink (`health`) شمار `companies`، `branches` و `pos_devices` را **همان‌طور که `entitlement_limit_check` می‌شمارد** (بی شرکت آزمایشی و شعبه و دستگاه آن) می‌فرستد و شمار شرکت‌های آزمایشی را در خط جدای `rehearsal_companies` (فقط نمایش در `platform.tenant_runtime`؛ 09:CR-PLT-22)؛ مصرف پیامک خط پلتفرم در دستهٔ `usage` با دو سنجهٔ جدا می‌رود: `meter.sms_security_parts` برای پیام دستهٔ `is_security` (هزینهٔ پلتفرم، هرگز از اعتبار مستأجر کم نمی‌شود) و `meter.sms_parts` برای بقیه (D3-5، §۵.۱۳).
 
@@ -1372,6 +1374,7 @@ class TenantProvisioningService:
 | POST | `/auth/switch-tenant` | تغییر مستأجر فعال نشست | عضویت فعال | — |
 | GET/PATCH | `/me` | نمایه، زبان | خود کاربر | — |
 | GET | `/me/tenants` | مستأجرهای کاربر (انتخابگر) | خود کاربر | — |
+| GET | `/me/companies` · `/me/branches` | نام و کد شرکت‌ها و شعبه‌هایی که کاربر در آن‌ها کاری دارد (انتخابگر) | خود کاربر، کلید API یا پشتیبان | — |
 | GET/DELETE | `/me/sessions` · `/me/sessions/{id}` | نشست‌های فعال | خود کاربر | — |
 | GET | `/me/security-events` | رخدادهای امنیتی | خود کاربر | — |
 | GET/PUT/DELETE | `/me/settings/{key}` | تنظیم سطح کاربر | `core.setting.self` | — |
@@ -1448,10 +1451,10 @@ class TenantProvisioningService:
 | GET/POST | `/core/devices` | ثبت دستگاه (کد ثبت + QR) | `core.device.manage` | پشتیبانی |
 | POST | `/core/devices/{id}/enroll` | فعال‌سازی با کلید عمومی و کد | عمومی (کد یک‌بارمصرف) | — |
 | POST | `/core/devices/{id}/revoke` | ابطال/گم‌شده | `core.device.manage` | — |
-| GET/POST/PATCH | `/core/companies` · `/core/branches` | شرکت و شعبه | `core.company.manage` / `core.branch.manage` | — |
+| GET/POST/PATCH | `/core/companies` · `/core/branches` | شرکت و شعبه؛ ساخت شرکت `first_fiscal_year` اختیاری (آغاز و پایان) دارد | `core.company.manage` / `core.branch.manage` | — |
 | POST | `/core/exports` | ساخت `.hkx` | `core.export.create` (critical) | پشتیبانی |
 | GET | `/core/exports/{id}` · `/core/exports/{id}/download` | وضعیت / دانلود | `core.export.download` (critical) | — |
-| GET/PUT | `/core/retention-overrides` | دورهٔ نگهداری غیرقانونی | `core.retention.manage` | — |
+| GET · PUT | `/core/retention-overrides` · `/core/retention-overrides/{class_code}` | دورهٔ نگهداری غیرقانونی، به روز (`P30D`) | `core.retention.manage` | — |
 | GET/POST | `/core/legal-holds` · POST `/core/legal-holds/{id}/release` | توقیف قانونی | `core.legal_hold.manage` | — |
 | GET/POST | `/core/data-subject-requests` | درخواست دادهٔ شخصی | `core.data_request.manage` | پشتیبانی |
 | POST | `/core/data-subject-requests/{id}/approve` · `/reject` · `/execute` | تصمیم (≠ درخواست‌دهنده) و اجرا | `core.data_request.manage` | **اجباری** (execute) |
@@ -1502,7 +1505,7 @@ class TenantProvisioningService:
 | INV-IMP-02 | حالت نوشتن نیازمند رضایت نوشتن، تأییدکنندهٔ دوم متفاوت و کاربر هدف است | تریگر + CHECK | `T10 write without write consent`، `T10 second approver must differ` |
 | INV-IMP-03 | دلیل ≥۱۰ نویسه و ارجاع تیکت اجباری است؛ ادعای پنل یک‌بارمصرف است؛ نشست پس‌تاریخ ندارد | CHECK، UNIQUE، تریگر | `T10 reason is mandatory and meaningful`، `T10 assertion replay`، `T10 no backdating` |
 | INV-IMP-04 | لغو/کوتاه‌کردن رضایت فوراً نشست‌های باز را پایان می‌دهد/کوتاه می‌کند؛ نشست و رضایت تمدید نمی‌شوند | `support_grant_cascade`، تریگرها، CHECK | `T10 revoke ends session`، `T10 session cannot be extended`، `T10 grant cannot be extended`، `T10 grant window <= 7 days` |
-| INV-IMP-05 | تراکنش ورود به‌جای کاربرِ فقط‌خواندنی در پایگاه داده `READ ONLY` است؛ هر درخواست با `act_staff_id` در ممیزی مستأجر ثبت می‌شود؛ آغاز و پایان نشست در همان تراکنش ممیزی و آغاز به هر مالک فعال اعلان درون‌برنامه می‌شود؛ مستأجر `read_only`/`suspended` فقط نشست فقط‌خواندنی و `exporting`/`archived` هیچ نشستی؛ در نشست هیچ خروجی داده (صدور یا کار صف خروجی) ساخته نمی‌شود (تصمیم مالک D4-2) | `UnitOfWork`، `impersonation_check`، `impersonation_guard` (`HK_IMP_TENANT_STATUS`)، `impersonation_effects`، `tenant_export_guard` و `job_guard` (`HK_IMP_EXPORT_FORBIDDEN`)، `AuthzService.allows` | `T10 ended session is not active`؛ `T31 D4-2 …` (۱۴ ادعا: ممیزی و اعلان هم‌تراکنش، بی صدور و کار خروجی در نشست، کمک غیرخروجی آزاد، صدور خود مستأجر آزاد، ممیزی پایان، read_only فقط فقط‌خواندنی با ممیزی و اعلان فوری، exporting هرگز حتی پشت حصار)؛ `test_impersonation_read_only_tx`، `test_impersonation_audit_visible_to_tenant`، `test_impersonation_denies_export_permissions` |
+| INV-IMP-05 | تراکنش ورود به‌جای کاربرِ فقط‌خواندنی در پایگاه داده `READ ONLY` است؛ هر درخواست با `act_staff_id` در ممیزی مستأجر ثبت می‌شود و درخواستِ تغییر یک ردیف هم پیش از کار دارد؛ آغاز و پایان نشست در همان تراکنش ممیزی و آغاز به هر مالک فعال اعلان درون‌برنامه می‌شود؛ مستأجر `read_only`/`suspended` فقط نشست فقط‌خواندنی و `exporting`/`archived` هیچ نشستی؛ در نشست هیچ خروجی داده (صدور یا کار صف خروجی) ساخته نمی‌شود (تصمیم مالک D4-2) | `UnitOfWork`، `impersonation_check`، `impersonation_guard` (`HK_IMP_TENANT_STATUS`)، `impersonation_effects`، `tenant_export_guard` و `job_guard` (`HK_IMP_EXPORT_FORBIDDEN`)، `AuthzService.allows` | `T10 ended session is not active`؛ `T31 D4-2 …` (۱۴ ادعا: ممیزی و اعلان هم‌تراکنش، بی صدور و کار خروجی در نشست، کمک غیرخروجی آزاد، صدور خود مستأجر آزاد، ممیزی پایان، read_only فقط فقط‌خواندنی با ممیزی و اعلان فوری، exporting هرگز حتی پشت حصار)؛ `test_impersonation_read_only_tx`، `test_impersonation_audit_visible_to_tenant`، `test_impersonation_denies_export_permissions` |
 | INV-AUD-01 | `audit_log` فقط‌افزودنی است (بدون grant و با تریگر منع) | grant، `trg_immutable` | `T05 update audit`، `T05 delete audit` |
 | INV-AUD-02 | برای هر (مستأجر، زنجیره): `seq` از ۱ بی‌فاصله؛ `prev_hash` ردیف ۱ = genesis و بقیه = `row_hash` قبلی؛ `row_hash = sha256(prev_hash ‖ canonical)`؛ تحت نویسندگان هم‌زمان هم برقرار | `audit_seal`، `audit_head_guard` | `T05 seq is 1..3`، `T05 chained`، `T05 row hash recomputes`؛ `test_audit_chain_concurrent_writers` |
 | INV-AUD-03 | برنامه نمی‌تواند `seq`، hashها یا `recorded_at` را تعیین کند و سر زنجیره را نمی‌نویسد | تریگر بازنویسی، grant | `T05 seq is 1..3` (با مقادیر جعلی)، `T05 update chain head` |
@@ -1557,7 +1560,7 @@ class TenantProvisioningService:
 | INV-IAM-15 | عضویت تازه با `hk_app` فقط `invited` است (جز حساب سرویس خانه)؛ پذیرش فقط توسط خود کاربر؛ مالکیت فقط با تصمیم مالک فعال؛ عضویت `invited`/`removed` هویت را افشا نمی‌کند | `membership_transition_guard`، RLS `user_select`/`uli_select` | `T22 tenant A cannot enrol a user of tenant B…`، `T22 invited user profile is hidden` |
 | INV-IAM-16 | نشست فقط با کاربر `active` و epoch برابر، و (دستگاه‌دار) با دستگاه و عضویت `active` حل می‌شود؛ گم شدن دستگاه نشست‌هایش را باطل می‌کند؛ ابطال پایانی و عمر فقط کوتاه‌شدنی؛ `kind`/`home_tenant_id`/epoch کاربر فقط طبق قاعده | `auth_resolve_token`، `user_session_guard`، `device_revoke_sessions`، `app_user_guard` | `T28 epoch bump kills old sessions`، `T28 lost device kills its PIN sessions`، `T28 disabled account sessions die` |
 | INV-TEN-09 | در زمینهٔ مستأجر X هیچ ردیف `tenant_membership`/`tenant` مستأجر دیگری دیده نمی‌شود، حتی با `app.user_id` کاربر چندمستأجری | سیاست‌های `member_self_select`/`tenant_member_read` فقط بی‌زمینه | `T22 shared accountant sees no foreign membership inside tenant A`، T18 با `app.user_id` |
-| INV-TEN-10 | `core.tenant.status` در زمان اجرا فقط با سند حالت مطلوب نسخهٔ بالاتر عوض می‌شود؛ سقف سخت حق استفاده در خود پایگاه داده | `apply_desired_state`، `tenant_desired_state_guard`، `entitlement_limit_check` | `T27 desired state sets read_only (dunning)`، `T27 rollback to an older version ignored`، `T27 hard member limit enforced in the database` |
+| INV-TEN-10 | `core.tenant.status` در زمان اجرا فقط با سند حالت مطلوب نسخهٔ بالاتر عوض می‌شود؛ سقف سخت حق استفاده در خود پایگاه داده (شعبه فقط در شرکت فعال شمرده می‌شود) | `apply_desired_state`، `tenant_desired_state_guard`، `entitlement_limit_check` | `T27 desired state sets read_only (dunning)`، `T27 rollback to an older version ignored`، `T27 hard member limit enforced in the database` |
 | INV-NUM-07 | `hk_app` هیچ نوشتن مستقیمی در شمارنده/رزرو/دفتر شماره ندارد؛ شمارهٔ دستگاه بی‌دستگاه یا بیرون از پنجره پذیرفته نمی‌شود؛ عدد درون رزرو فعال ابطال نمی‌شود؛ رزرو بسته پایانی است | GRANTها، توابع definer، `number_reservation_guard` | `T06 app cannot advance a counter (gap)`، `T23 device series needs the issuing device (NULL device)`، `T23 closed reservation accepts no number` |
 | INV-APR-05 | snapshot/نسخه/پرچم‌ها/مهلت درخواست تأیید را پایگاه داده از سیاست می‌سازد؛ هر سه نوع گام صلاحیت پایگاه داده‌ای دارند؛ مصرف‌کننده فقط تازه‌ترین درخواست `approved` همان سند با همان محتوا را می‌پذیرد | `approval_request_guard`، `approval_decision_guard`، `approval_assert_approved`، `approval_request_subject_key`، `ApprovalService.require_approved` | `T09 app-supplied snapshot/version/flags are replaced`، `T24 *`، `test_inv_apr_05_*` |
 | INV-AUD-06 | checkpoint فقط با hash ردیف واقعی و از تابع definer؛ بازنویسی زنجیره در راستی‌آزمایی روزانه و دست‌کاری محتوای پوشیده در راستی‌آزمایی هفتگی آشکار است؛ `chain_no = 0` در v1 | `audit_checkpoint_guard`، `audit_checkpoint_create`، `audit_verify` | `T25 *`، `T20 daily incremental verify detects a rewritten chain through the checkpoint` |

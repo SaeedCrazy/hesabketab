@@ -290,6 +290,7 @@ def _notices(hooks: Hooks) -> list[dict[str, Any]]:
     return rows(hooks.db, sql, hooks.tenant.id)
 
 
+@pytest.mark.fresh_db  # claim همهٔ صف را برمی‌دارد
 async def test_a_worker_that_dies_sends_the_same_message_again(hooks: Hooks) -> None:
     await hooks.endpoint()
     await hooks.happen()

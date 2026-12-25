@@ -14,6 +14,7 @@ from contextlib import redirect_stdout
 import psycopg
 import pytest
 from alembic import command
+from tests.support.database import Database
 from typer.testing import CliRunner
 
 from hesabketab import __version__
@@ -88,6 +89,49 @@ def test_data_plane_version_table_and_deployment_info(data_plane_db: tuple[str, 
         assert conn.execute("SELECT has_table_privilege('hk_app', 'core.deployment_info', 'SELECT')").fetchone() == (
             True,
         )
+
+
+# همهٔ اشیای اسکیماهای محصول، با مالک هر کدام. افزونه‌ها (public) مال نقش bootstrap می‌مانند
+OWNERS = """
+SELECT c.relkind::text || ' ' || c.oid::regclass::text, pg_get_userbyid(c.relowner), false
+  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+ WHERE n.nspname !~ '^(pg_|information_schema$|public$)' AND c.relkind IN ('r','p','v','m','S','f')
+UNION ALL
+SELECT 'function ' || p.oid::regprocedure::text, pg_get_userbyid(p.proowner), p.prosecdef
+  FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+ WHERE n.nspname !~ '^(pg_|information_schema$|public$)'
+UNION ALL
+SELECT 'type ' || format_type(t.oid, NULL), pg_get_userbyid(t.typowner), false
+  FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+ WHERE n.nspname !~ '^(pg_|information_schema$|public$)' AND t.typtype IN ('d','e','r')
+UNION ALL
+SELECT 'schema ' || n.nspname, pg_get_userbyid(n.nspowner), false
+  FROM pg_namespace n WHERE n.nspname !~ '^(pg_|information_schema$|public$)'
+"""
+DEFINER_OWNERS = {"hk_audit_writer", "hk_core_definer", "hk_ledger_definer", "hk_inventory_definer", "hk_stats_reader"}
+
+
+def test_the_migrate_role_owns_every_object(data_plane_db: tuple[str, str]) -> None:
+    """baseline را ابرکاربر اجرا می‌کند؛ ارتقای بعدی، پاک‌سازی و درون‌ریزی `.hkx` با `hk_migrator` فقط روی شیء خودش کار
+    می‌کنند (۰۱ D-06). تابع definer مالک جدای خودش را دارد (۰۱ D-32)."""
+    _, dsn = data_plane_db
+    with psycopg.connect(dsn) as conn:
+        found = conn.execute(OWNERS).fetchall()
+    assert len(found) > 1000
+    assert [row for row in found if not row[2] and row[1] != "hk_migrator"] == []
+    assert {row[1] for row in found if row[2]} == DEFINER_OWNERS
+
+
+def test_later_upgrades_run_with_the_migrate_role(make_database: Callable[[str], tuple[str, str]]) -> None:
+    name, dsn = make_database("role")
+    upgrade(Plane.DATA, dsn, deployment="test")
+    migrator = Database(name).dsn("hk_migrator")
+    upgrade(Plane.DATA, migrator, deployment="test")
+    with psycopg.connect(migrator) as conn:  # کارهای یک revision واقعی روی جدول‌های بخش‌های گوناگون
+        conn.execute("ALTER TABLE ledger.account ADD COLUMN upgrade_probe integer")
+        conn.execute("CREATE INDEX upgrade_probe ON sales.invoice (tenant_id)")
+        conn.execute("ALTER TABLE pos.ticket DISABLE TRIGGER USER")
+        conn.rollback()
 
 
 @pytest.mark.parametrize(

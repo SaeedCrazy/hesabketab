@@ -93,8 +93,8 @@ def test_registered_constraint_has_its_own_code(monkeypatch: pytest.MonkeyPatch)
 
 def test_unregistered_constraint_is_reported_by_name() -> None:
     with capture_logs() as logs:
-        problem = map_db_error(db_error("23505", "duplicate key", constraint="company_tenant_id_code_key"))
-    assert problem.params == {"constraint": "company_tenant_id_code_key"}
+        problem = map_db_error(db_error("23505", "duplicate key", constraint="role_tenant_id_new_key"))
+    assert problem.params == {"constraint": "role_tenant_id_new_key"}
     assert logs[0]["event"] == "db_constraint_unmapped"
     assert map_db_error(db_error("23505", "duplicate key")).params == {}
 

@@ -38,6 +38,13 @@ NOTHING_OF_A_COMPANY = {
     "core_audit_checkpoint_list": "نشان‌های زنجیرهٔ ممیزی: شمارهٔ ردیف و هش، بی هیچ دادهٔ کسب‌وکار",
     "core_setting_definition_list": "کاتالوگ تنظیمات محصول؛ همان برای همهٔ کسب‌وکارها",
     "core_setting_list": "مقدار مؤثر یک جا که درخواست نامش را می‌برد؛ مجوز روی همان شرکت سنجیده می‌شود",
+    "core_setup_task_list": "کمبودهای تنظیم یک شرکت که درخواست نامش را می‌برد؛ مجوز روی همان شرکت سنجیده می‌شود",
+    "ledger_coa_template_list": "کاتالوگ کدینگ آماده؛ همان برای همهٔ کسب‌وکارها",
+    "ledger_dimension_type_list": "نوع تفصیلی مشترک همهٔ شرکت‌های کسب‌وکار است و ستون شرکت ندارد",
+    "ledger_exchange_rate_list": "نرخ روز ارز مشترک همهٔ شرکت‌های کسب‌وکار است و ستون شرکت ندارد",
+    "ledger_fiscal_period_history": "تاریخچهٔ یک دوره که درخواست نامش را می‌برد؛ مجوز روی شرکت همان دوره سنجیده می‌شود",
+    "ledger_posting_key_list": "کاتالوگ کلیدهای نگاشت محصول؛ همان برای همهٔ کسب‌وکارها",
+    "ledger_rate_type_list": "نوع نرخ ارز مشترک همهٔ شرکت‌های کسب‌وکار است و ستون شرکت ندارد",
     "rules_package_list": "بسته‌های قانونی نصب‌شده؛ همان برای همهٔ کسب‌وکارها",
     "rules_param_list": "کاتالوگ پارامترهای قانونی محصول؛ همان برای همهٔ کسب‌وکارها",
     "rules_param_value_list": "مقدار رسمی بستهٔ قانونی؛ جانشین‌های شرکت‌ها فهرست خودشان را دارند",
@@ -45,9 +52,11 @@ NOTHING_OF_A_COMPANY = {
 # مجوز ندارند: هر کس فقط چیز خودش را می‌بیند
 OWN_DATA = {
     "core_me_tenant_list", "core_me_session_list", "core_me_security_event_list", "core_me_identifier_list",
+    "core_me_company_list", "core_me_branch_list",
     "meta_error_list",
 }  # fmt: skip
-SAMPLE = {"key": "core.locale", "id": "00000000-0000-7000-8000-000000000001"}
+_NOBODY = "00000000-0000-7000-8000-000000000001"
+SAMPLE = {"key": "core.locale", "id": _NOBODY, "type_id": _NOBODY, "code": "ir.general", "version": "1"}
 
 
 def lists(app: FastAPI) -> dict[str, tuple[APIRoute, RoutePolicy]]:
@@ -108,7 +117,7 @@ async def test_inv_authz_05_every_list_uses_scoped_query(
     assert set(without) == set(NOTHING_OF_A_COMPANY), without
     assert {
         "core_audit_log_list", "core_approval_policy_list", "core_approval_request_list", "core_device_list",
-        "core_number_series_list", "core_setting_history_list", "rules_override_list",
+        "core_number_series_list", "core_setting_history_list", "ledger_dimension_value_list", "rules_override_list",
     } <= seen  # fmt: skip
 
 

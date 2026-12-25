@@ -340,6 +340,10 @@ def test_inv_authz_04_a_restriction_never_adds_access(
             scope = scope_ref(target)
             for after in tighter:
                 assert not after.allows(permission, scope) or before.allows(permission, scope), permission
+    for target in targets:
+        for after in tighter:
+            places = ("company", "branch")
+            assert not after.reach(*places).allows(scope_ref(target)) or before.reach(*places).allows(scope_ref(target))
 
 
 @given(limits=st.lists(scopes, max_size=4), rows=st.lists(objects, max_size=12))

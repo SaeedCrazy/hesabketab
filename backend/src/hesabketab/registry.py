@@ -17,6 +17,7 @@ from typing import Any
 import hesabketab
 from hesabketab.kernel.db.guc import configure_gucs
 from hesabketab.kernel.http.authorizer import DenyAll, configure_authorizer
+from hesabketab.kernel.installed import InstalledModules, configure_modules
 from hesabketab.kernel.modules import ModuleSpec, ModuleSpecError, Plane, validate_specs
 from hesabketab.kernel.ports import PORTS
 
@@ -59,12 +60,13 @@ def wire(specs: Iterable[ModuleSpec]) -> None:
     بی فراهم‌کنندهٔ `authorizer` همه‌چیز منع می‌ماند (`DenyAll`).
     """
     chosen = tuple(specs)
+    configure_modules(InstalledModules.of(chosen, resolve_ref))
     configure_gucs(guc for spec in chosen for guc in spec.gucs)
     for port in PORTS.values():
         port.clear()
     authorizers = []
     for spec in chosen:
-        for name, ref in spec.provides.items():
+        for name, ref in spec.provided():
             if name == AUTHORIZER_PORT:
                 authorizers.append(resolve_ref(ref)())
             elif name in PORTS:

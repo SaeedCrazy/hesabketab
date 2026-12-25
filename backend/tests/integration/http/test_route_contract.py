@@ -321,7 +321,7 @@ async def test_only_a_listed_route_writes_in_a_read_only_tenant(
 ) -> None:
     frozen = Member(tenants.set_status(db, tenant_a, TenantStatus.READ_ONLY), tenant_a.owner.user_id)
     api = await edge.client(frozen)
-    assert (await api.post("/api/v1/core/exports", headers=headers)).status_code == 200
+    assert (await api.post(f"{PROBE}/listed", headers=headers)).status_code == 200
     # سیاست مسیر بس نیست: پایگاه داده نام مسیر را خودش می‌سنجد
     for name in ("unlisted", "status"):
         response = await api.post(f"{PROBE}/{name}", headers=headers and {"Idempotency-Key": f"{name}-0123456789"})

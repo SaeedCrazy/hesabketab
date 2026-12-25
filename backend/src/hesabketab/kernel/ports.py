@@ -87,6 +87,10 @@ class Port[P]:
     def clear(self) -> None:
         self._bound.clear()
 
+    def bound(self, key: str = "") -> P | None:
+        """پیاده‌سازی، یا None اگر این فرایند ندارد؛ برای گزارشی که نباید خطا شود."""
+        return self._bound.get(key)
+
     def get(self, key: str = "") -> P:
         try:
             return self._bound[key]

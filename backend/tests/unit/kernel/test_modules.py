@@ -176,6 +176,12 @@ def test_fragments_merge_by_field_kind(package: Package) -> None:
     [
         ("SpecFragment(import_hook='a')", "SpecFragment(import_hook='b')", "import_hook is defined by two fragments"),
         ("SpecFragment(job_kinds={'k': 'a'})", "SpecFragment(job_kinds={'k': 'b'})", r"job_kinds\['k'\] is defined"),
+        (
+            "SpecFragment(provides={'p': 'a'})",
+            "SpecFragment(provides={'p': 'b'})",
+            r"provides\['p'\] is defined by two",
+        ),
+        ("SpecFragment(provides={'p': 'a'})", "SpecFragment(provides={'p': ('b',)})", r"provides\['p'\] is defined by"),
         ("SpecFragment()", "None", "probe._spec.second has no FRAGMENT"),
     ],
 )
@@ -183,6 +189,22 @@ def test_fragments_never_override_each_other(package: Package, first: str, secon
     name = package({"first": f"FRAGMENT = {first}", "second": f"FRAGMENT = {second}"})
     with pytest.raises(ModuleSpecError, match=message):
         _compose(name)
+
+
+def test_areas_share_a_keyed_port(package: Package) -> None:
+    """هر ناحیه گیرندهٔ تأیید سند خودش را می‌آورد؛ هیچ‌کدام دیگری را پاک نمی‌کند."""
+    spec = _compose(
+        package(
+            {
+                "master": "FRAGMENT = SpecFragment(provides={'approval_handler': ('m',), 'clock': 'c'})",
+                "posting": "FRAGMENT = SpecFragment(provides={'approval_handler': ('p', 'q')})",
+            }
+        )
+    )
+    assert sorted(spec.provided()) == [
+        ("approval_handler", "m"), ("approval_handler", "p"), ("approval_handler", "q"), ("clock", "c"),
+    ]  # fmt: skip
+    assert set(spec.refs()) == {"m", "p", "q", "c"}
 
 
 def test_a_module_without_fragments_is_valid(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -235,6 +257,7 @@ def _print_model(code: str = "ledger.voucher", model: str = "hesabketab.ledger.a
         ({"onboarding_steps": (OnboardingStepSpec("a", "k", "x:y", LINK),)}, "not a dotted path"),
         ({"readiness_checks": (ReadinessCheckSpec("a", "k", "x:y", LINK),)}, "not a dotted path"),
         ({"provides": {"authorizer": "hesabketab.core.infra.authz:A"}}, "not a dotted path"),
+        ({"provides": {"labels": ("hesabketab.ledger.api.x:A", "nowhere:B")}}, "'nowhere:B' is not a dotted path"),
     ],
 )
 def test_wrong_declarations_are_rejected(fields: dict[str, Any], message: str) -> None:

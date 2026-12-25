@@ -161,7 +161,11 @@ curl -s localhost:8000/readyz        # پایگاه داده و head اسکیم�
 | `hk scheduler` | زمان‌بندی‌ها و کارهای سیستمی؛ چند نسخهٔ هم‌زمان بی‌خطر است |
 | `hk keys init-master\|verify\|rotate-tenant\|destroy-tenant` | کلید اصلی نصب On-prem و کلید مستأجرها؛ هیچ کلیدی چاپ نمی‌شود |
 | `hk verify audit --all-tenants\|--tenant T\|--file F` | راستی‌آزمایی مستقل زنجیرهٔ ممیزی، یا یک فایل خروجی بی پایگاه داده |
-| `hk backfill`، `tenant` | هنوز ساخته نشده؛ کد خروج ۶۹ |
+| `hk control keygen\|provision new\|state new\|state set-status\|route build` | ساخت و امضای سندهای کنترل؛ هیچ پایگاه داده‌ای نمی‌خواهد ([راهنمای کسب‌وکارها](tenants.md)) |
+| `hk tenant bootstrap\|apply-state\|status\|sync-roles` | ساخت کسب‌وکار از فرمان امضاشده، اعمال وضعیت و نمای مسیریابی |
+| `hk hkx export\|verify\|import\|keygen` | خروجی کامل یک کسب‌وکار و درون‌ریزی آن در نصب دیگر |
+| `hk serve --internal` | شنوندهٔ داخلی با TLS دوطرفه؛ فقط با `HK_SUPPORT_ACCESS_ENABLED=true` |
+| `hk backfill` | هنوز ساخته نشده؛ کد خروج ۶۹ |
 
 ## ۵. PgBouncer محلی (آزمون‌های R-07)
 

@@ -81,6 +81,7 @@ class IdentityRuntime:
     # تنبل: نصبی که هنوز کلید اصلی ندارد بالا می‌آید و فقط ثبت TOTP در آن خطا می‌دهد
     keys: Callable[[], KeyManager] = field(repr=False)
     clock: Clock = field(default_factory=SystemClock)
+    support_access: bool = False  # `HK_SUPPORT_ACCESS_ENABLED`؛ خاموش شدنش جلسه‌های باز را هم می‌بندد
 
     async def limit(
         self, rate_class: RateClass, subject: str, *, tenant_id: UUID | None = None, policy: RatePolicy | None = None
@@ -164,6 +165,7 @@ async def identity_lifespan(app: FastAPI) -> AsyncIterator[None]:
         hasher=hasher,
         sms=sms,
         keys=lambda: key_manager_for(settings),
+        support_access=settings.support_access_enabled,
     )
     previous = configure_identity(runtime)
     try:

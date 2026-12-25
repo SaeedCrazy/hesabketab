@@ -79,7 +79,13 @@ _SETTLE = text("""
          status = :status, attempts = attempts - :refund, last_error = CAST(:error AS jsonb),
          run_after = CASE WHEN :status = 'queued' THEN now() + CAST(:delay AS interval) ELSE run_after END,
          finished_at = CASE WHEN :status <> 'queued' THEN now() END,
+         progress = CASE WHEN :status = 'queued' THEN NULL ELSE progress END,
          lock_token = NULL, lease_owner = NULL, lease_expires_at = NULL
+   WHERE tenant_id = core.current_tenant_id() AND id = :id AND status = 'running' AND lock_token = :token
+  RETURNING 1""")
+# بی قفل: کاری که همین لحظه پایان می‌گیرد مهم‌تر از یک خبر است
+_PROGRESS = text("""
+  UPDATE core.job SET progress = jsonb_build_object('done', CAST(:done AS bigint), 'total', CAST(:total AS bigint))
    WHERE tenant_id = core.current_tenant_id() AND id = :id AND status = 'running' AND lock_token = :token
   RETURNING 1""")
 _LAG = text("""
@@ -155,6 +161,10 @@ class JobStore:
         body = None if result is None else canonical_json(dict(result))
         done = await uow.session.scalar(_SUCCEED, {"id": job.id, "token": job.lock_token, "result": body})
         return done is not None
+
+    async def progress(self, uow: UnitOfWork, job: ClaimedJob, done: int, total: int) -> bool:
+        params = {"id": job.id, "token": job.lock_token, "done": done, "total": total}
+        return await uow.session.scalar(_PROGRESS, params) is not None
 
     async def settle(
         self,

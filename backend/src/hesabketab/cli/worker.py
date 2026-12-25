@@ -22,6 +22,7 @@ from hesabketab.kernel.modules import ModuleSpec, Plane, Role
 if TYPE_CHECKING:
     from hesabketab.kernel.db.engine import DbRouter
     from hesabketab.kernel.jobs.store import JobStore
+    from hesabketab.kernel.jobs.system_tasks import SystemTask
     from hesabketab.kernel.jobs.wake import Wake
     from hesabketab.kernel.settings import Settings
     from hesabketab.kernel.sse import SseHub
@@ -56,7 +57,6 @@ async def run_process(settings: Settings, role: Role, *, worker: WorkerOptions |
     from hesabketab.kernel.db.uow import configure_db_router
     from hesabketab.kernel.jobs.scheduler import Scheduler
     from hesabketab.kernel.jobs.store import JobStore
-    from hesabketab.kernel.jobs.system_tasks import kernel_tasks
     from hesabketab.kernel.jobs.wake import Wake, listen
     from hesabketab.kernel.sse import configure_sse_hub, sse_hub_of
     from hesabketab.registry import wire
@@ -66,8 +66,9 @@ async def run_process(settings: Settings, role: Role, *, worker: WorkerOptions |
         settings = _with_pool(settings, worker.concurrency + _RELAY_CONNECTIONS)
     modules = modules_for(Plane.DATA, role)
     wire(modules)
-    # کار پیامک، ایمیل، پیوست و webhook؛ نصب واقعیِ بی سرویس‌دهندهٔ پیامک همین‌جا بالا نمی‌آید
-    outer = configure_services(open_services(settings) if worker is not None else None)
+    # کار پیامک، ایمیل، پیوست و webhook؛ workerِ نصب واقعی بی سرویس‌دهندهٔ پیامک همین‌جا بالا نمی‌آید. زمان‌بند پیامک
+    # نمی‌فرستد (ماژول `integrations` را ندارد) ولی اعتبار تازهٔ حالت مطلوب را می‌سنجد و پیام‌های مانده را آزاد می‌کند
+    outer = configure_services(open_services(settings))
     router = DbRouter(settings)
     previous = configure_db_router(router)
     stop, wake, worker_id = asyncio.Event(), Wake(), _worker_id()
@@ -99,9 +100,7 @@ async def run_process(settings: Settings, role: Role, *, worker: WorkerOptions |
             listening = listen(settings.resolve_dsn(direct), wake, cell_id=router.cell_id, stop=stop)
             background.append(asyncio.create_task(listening, name="wake"))
     if scheduler:
-        delivered = {s.subscriber for module in modules for s in module.event_subscriptions}
-        tasks = kernel_tasks(settings.deployment, delivered=delivered)
-        parts.append(Scheduler(store, tasks, worker_id=worker_id).run(stop))
+        parts.append(Scheduler(store, _system_tasks(modules, settings), worker_id=worker_id).run(stop))
     try:
         await _run_all(parts, shut_down)
     finally:
@@ -111,6 +110,15 @@ async def run_process(settings: Settings, role: Role, *, worker: WorkerOptions |
         configure_sse_hub(quiet)
         await hub.aclose()
         await router.dispose()
+
+
+def _system_tasks(modules: Sequence[ModuleSpec], settings: Settings) -> list[SystemTask]:
+    from hesabketab.kernel.jobs.system_tasks import kernel_tasks
+    from hesabketab.registry import resolve_ref
+
+    delivered = {s.subscriber for module in modules for s in module.event_subscriptions}
+    own = [resolve_ref(ref)(settings) for module in modules for ref in module.system_tasks]
+    return [*kernel_tasks(settings.deployment, delivered=delivered), *own]
 
 
 async def _settle(loop: asyncio.AbstractEventLoop, background: list[asyncio.Task[None]]) -> None:

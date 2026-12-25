@@ -31,6 +31,9 @@ SQL_SETTERS: Mapping[str, frozenset[str]] = {
 _PYTHON_SETTERS: Mapping[str, frozenset[str]] = {
     "kernel/db/uow.py": UOW_ONLY_GUCS,
     "kernel/db/migrate.py": frozenset({"lock_timeout", "statement_timeout"}),
+    "kernel/db/maintenance.py": frozenset(
+        {"app.tenant_id", "app.request_id", "lock_timeout", "session_replication_role"}
+    ),
 }
 
 _NAME = r"[A-Za-z_]\w*"

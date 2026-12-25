@@ -2,7 +2,7 @@
 
 - **وضعیت:** پذیرفته (فاز ۰)
 - **تاریخ:** ۶ آذر ۱۴۰۵ (2026-11-27)
-- **آخرین ویرایش:** ۲ دی ۱۴۰۵ (2026-12-23)
+- **آخرین ویرایش:** ۴ دی ۱۴۰۵ (2026-12-25)
 - **مرجع‌ها:** [۰۱ معماری](../design/01-architecture.md): D-06، D-14، §۵-۵-ب (نقش `migrate`)، §۵-۱۴-۱، §۵-۱۴-۳؛
   R-ORDER، R-DB و R-ROLE در [`change-requests.md`](../design/change-requests.md)؛ `docs/design/sql/run_all.sh`
 
@@ -41,6 +41,9 @@
 7. **نقش اجرا:** نخستین اجرای baseline صفحهٔ داده به نقش bootstrap (ابرکاربر) نیاز دارد، چون `00_foundation.sql` نقش‌ها،
    افزونه‌ها و `BYPASSRLS` را می‌سازد (همان‌طور که سرآیند خود فایل می‌گوید)؛ revisionهای بعدی با `hk_migrator`. `hkctl` در
    On-prem و Job migrate در SaaS همین تفکیک را دارند. اتصال migrate همیشه مستقیم است (ADR 0001).
+   برای همین `99_cross_fk.sql` در پایان baseline **مالکیت همهٔ جدول‌ها، نماها، دنباله‌ها، نوع‌ها و تابع‌ها را به
+   `hk_migrator` می‌دهد**، جز تابع‌های `SECURITY DEFINER` که نقش بی‌ورود خودشان را دارند (۰۱ D-32). هر تابع definer که هنوز مال
+   ابرکاربر باشد خطای `HK_XFK_DEFINER_OWNER` می‌دهد. بی این گام، revision بعدی و `hk hkx import` با خطای ۴۲۵۰۱ می‌ایستادند.
 8. **downgrade:** وجود ندارد. `downgrade()` هر revision `IrreversibleMigrationError` می‌دهد؛ راه برگشت بازیابی پشتیبانِ
    گرفته‌شده درست پیش از ارتقاست (D-14، ۰۱ §۵-۱۴-۳) و آزمون `test_downgrade_is_refused` آن را برای هر دو زنجیره
    می‌سنجد.
@@ -55,6 +58,7 @@
 - upgrade head ⇒ `core.security_lint()` **و** lint تکمیلی `run_all.sh` (RLS اجباری روی همهٔ اسکیماها، `security_invoker`،
   نقش‌های زمان اجرای بی‌امتیاز و بی‌مالکیت) هیچ ردیفی ندارند؛ `platform.security_lint()` هم خالی است؛
 - جدول‌های نسخه، مالکیت و دسترسی آن‌ها، و ردیف `core.deployment_info`؛
+- مالک همهٔ چیزها `hk_migrator` است و اجرای بعدی `hk migrate` با همین نقش کار می‌کند؛
 - اجرای دوباره بی‌اثر است؛ تغییر بی‌صدای profile رد می‌شود؛ downgrade رد می‌شود؛ هر صفحه پایگاه صفحهٔ دیگر را رد می‌کند؛
 - **برابری شما** (`tests/migration/test_design_suite.py`): `pg_dump --schema-only` پایگاه ساختهٔ `hk migrate` با پایگاه
   ساختهٔ psql، برای هر دو صفحه، جز جدول نسخهٔ Alembic سطر به سطر یکی است؛

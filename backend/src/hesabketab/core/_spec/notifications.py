@@ -81,6 +81,7 @@ FRAGMENT = SpecFragment(
         NotificationTemplateSpec("core.otp", "core.security", "sms", frozenset({"code", "otp_challenge_id"})),
         _in_app("new_login", "security", "client", "time"),
         _in_app("impersonation_start", "support", "staff", "reason", "until"),
+        NotificationTemplateSpec("core.impersonation_start", "core.support", "sms", frozenset({"staff", "until"})),
         _in_app("approval_needed", "approval", "subject"),
         _in_app("job_dead", "system", "kind", "attempts"),
         _in_app("webhook_disabled", "system", "host", "failures"),

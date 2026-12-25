@@ -143,6 +143,7 @@ def test_data_plane_requires_db() -> None:
         Settings(deployment="dev", role=Role.API)
 
 
+@pytest.mark.inv("INV-ARCH-11")
 def test_platform_has_no_dataplane_credentials() -> None:
     """INV-ARCH-11: صفحهٔ کنترل هیچ DSN یا اعتبار صفحهٔ داده ندارد."""
     with pytest.raises(ValidationError, match="INV-ARCH-11"):

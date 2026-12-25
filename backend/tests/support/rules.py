@@ -134,33 +134,6 @@ def find_in(calculators: Iterable[GoldenCalculator]) -> Callable[[str], GoldenCa
     return find
 
 
-# پایگاه الگوی آزمون را ابرکاربر می‌سازد و جدول‌ها به نام او می‌مانند؛ در نصب واقعی مالک همهٔ اشیا `hk_migrator` است
-# (۰۱ D-06). تابع‌های definer مالک جدای خودشان را دارند و دست نمی‌خورند.
-OWNED_BY_MIGRATOR = """
-DO $$
-DECLARE o record;
-BEGIN
-  FOR o IN SELECT format('ALTER TABLE %s OWNER TO hk_migrator', c.oid::regclass) AS stmt
-             FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-            WHERE n.nspname IN ('core','ref','rules','ledger') AND c.relkind IN ('r','p') AND NOT c.relispartition
-              AND c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
-           UNION ALL
-           SELECT format('ALTER FUNCTION %s OWNER TO hk_migrator', p.oid::regprocedure)
-             FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-            WHERE n.nspname IN ('core','ref','rules','ledger') AND NOT p.prosecdef
-              AND p.proowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
-              AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e') LOOP
-    EXECUTE o.stmt;
-  END LOOP;
-END $$
-"""
-
-
-def give_tables_to_migrator(db: Database) -> None:
-    with db.admin() as conn:
-        conn.execute(OWNED_BY_MIGRATOR)
-
-
 def add_workshop(db: Database, tenant: SeedTenant) -> UUID:
     """کارگاهی از شرکت نخست، برای جایگزین سطح کارگاه؛ سرویسش در فاز ۵ می‌آید."""
     with scoped(db, tenant.id) as conn:
@@ -183,7 +156,6 @@ def publisher(tmp_path: Path) -> Publisher:
 @pytest.fixture
 async def migrator(db: Database) -> AsyncIterator[AsyncEngine]:
     """موتور نقش `hk_migrator`؛ بسته سراسری است، پس آزمونش `@pytest.mark.fresh_db` می‌خواهد."""
-    give_tables_to_migrator(db)
     async with migrator_on(db.dsn("hk_migrator")) as engine:
         yield engine
 

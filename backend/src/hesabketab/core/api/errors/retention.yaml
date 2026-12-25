@@ -46,3 +46,41 @@ errors:
     since: "2026.12.0"
     db:
       message_prefix: [HK_RET_DSR_STATE]
+  - code: core.retention.purge_refused
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "این داده اکنون پاک نمی‌شود", en: "This data cannot be deleted now"}
+    detail:
+      fa: "مدت نگهداری آن نگذشته، کارش پایان نیافته یا توقیف قانونی آن را نگه داشته است."
+      en: "Its retention period has not passed, it is unfinished or a legal hold keeps it."
+    since: "2026.12.0"
+    db:
+      message_prefix: [HK_RET_PURGE]
+  - code: core.legal_hold.active
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "توقیف قانونی جلوی حذف را می‌گیرد", en: "A legal hold blocks the deletion"}
+    detail:
+      fa: "تا وقتی توقیف قانونی آزاد نشده، دادهٔ شخصی این فرد حذف نمی‌شود."
+      en: "Personal data of this subject cannot be erased until the legal hold is released."
+    since: "2026.12.0"
+  - code: core.data_request.subject_unsupported
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "این نوع شخص هنوز پشتیبانی نمی‌شود", en: "Subject type not supported"}
+    detail:
+      fa: "بخشی که دادهٔ این نوع شخص را نگه می‌دارد در این نسخه نیست."
+      en: "The module that keeps data of this kind of subject is not part of this version."
+    since: "2026.12.0"
+  - code: core.data_request.own_decision
+    status: 403
+    category: forbidden
+    retryable: false
+    title: {fa: "تأیید باید با شخص دیگری باشد", en: "Another person must decide"}
+    detail:
+      fa: "کسی که درخواست را ثبت کرده نمی‌تواند آن را تأیید کند."
+      en: "The person who entered the request cannot approve it."
+    since: "2026.12.0"

@@ -253,7 +253,8 @@
                 "missing",
                 "mismatch",
                 "unknown",
-                "not_configured"
+                "not_configured",
+                "stale"
               ],
               "type": "string"
             },
@@ -262,6 +263,17 @@
           },
           "plane": {
             "$ref": "#/components/schemas/Plane"
+          },
+          "routing_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Routing Version"
           },
           "status": {
             "const": "ready",

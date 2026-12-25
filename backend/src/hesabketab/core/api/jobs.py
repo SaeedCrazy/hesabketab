@@ -8,7 +8,7 @@ from enum import StrEnum
 from typing import Any, Self
 from uuid import UUID
 
-from pydantic import AwareDatetime, Field, JsonValue, StrictBool, ValidationError
+from pydantic import AwareDatetime, Field, JsonValue, StrictBool, StrictInt, ValidationError
 from sqlalchemy import RowMapping, Select
 
 from hesabketab.contracts.dto import Dto
@@ -27,6 +27,7 @@ from hesabketab.kernel.time.clock import TEHRAN
 __all__ = [
     "JobError",
     "JobOut",
+    "JobProgress",
     "JobService",
     "JobStatus",
     "ScheduleAdminService",
@@ -72,6 +73,13 @@ class JobError(Dto):
         return cls(code=code, params=params)
 
 
+class JobProgress(Dto):
+    """پیشرفت کار طولانی؛ واحدش را خود کار می‌داند (جدول، پرونده). کاری که خبر نمی‌دهد `null` است."""
+
+    done: StrictInt
+    total: StrictInt
+
+
 class JobOut(Dto):
     id: UUID
     kind: str
@@ -89,6 +97,7 @@ class JobOut(Dto):
     schedule_id: UUID | None
     error: JobError | None
     result: dict[str, JsonValue] | None
+    progress: JobProgress | None
 
     @classmethod
     def from_row(cls, row: Mapping[Any, Any] | RowMapping) -> Self:

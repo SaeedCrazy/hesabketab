@@ -1,4 +1,21 @@
-"""DTOهای کانال کنترل (`contracts.control.v1`): حالت مطلوب امضاشده (`hkstate/1`) و نمای مسیریابی (۰۱ D-09، §۵-۱۱).
+"""سندهای کانال کنترل: حالت مطلوب مستأجر (`hkstate/1`)، نمای مسیریابی (`hkroute/1`) و فرمان‌های سلول (`v1.py`)."""
 
-ساخت: فاز ۱ (حداقلی، CLI) و فاز ۸ (پنل مالک).
-"""
+from hesabketab.contracts.control.v1 import (
+    DRAINED,
+    ExportPurpose,
+    RoutingSnapshot,
+    SignedDoc,
+    TenantDesiredState,
+    TenantExportCommand,
+    TenantProvisionCommand,
+)
+
+__all__ = [
+    "DRAINED",
+    "ExportPurpose",
+    "RoutingSnapshot",
+    "SignedDoc",
+    "TenantDesiredState",
+    "TenantExportCommand",
+    "TenantProvisionCommand",
+]

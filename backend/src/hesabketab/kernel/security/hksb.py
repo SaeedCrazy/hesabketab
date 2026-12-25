@@ -5,6 +5,10 @@ zip با `manifest.json`، `manifest.sig` (۶۴ بایت Ed25519 روی بایت
 پرونده‌های بار. manifest نام، اندازه و sha256 هر پروندهٔ بار را دارد؛ پس امضای آن همهٔ بسته را می‌پوشاند. پرونده‌ای که
 در فهرست نیست، نیست، یا محتوایش فرق دارد یعنی رد کل بسته.
 
+بستهٔ پرپرونده (`.hkx` با صدها هزار پیوست) فهرست پرونده‌های زیر `files/` را در `file_index` دارد: یک پروندهٔ JSONL که
+خودش در manifest امضاشده آمده است. پس manifest کوچک می‌ماند و امضا باز هم همهٔ بسته را می‌پوشاند. `HksbWriter` بسته را
+جریانی می‌سازد؛ manifest آخر نوشته می‌شود، چون hash هر پرونده پس از نوشتن آن معلوم است.
+
 ترتیب بررسی: امنیت zip ← keyring (دو ریشه، بی برگشت) ← امضای manifest ← نوع بسته ← فهرست پرونده‌ها ← hash هر پرونده.
 هیچ بایتی از بار پیش از امضا به فراخوان نمی‌رسد. همهٔ این کار همگام است: از coroutine در `asyncio.to_thread` یا در یک job
 باز می‌شود.
@@ -22,12 +26,12 @@ import stat
 import struct
 import zipfile
 import zlib
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from types import MappingProxyType
-from typing import IO, Any, Literal, Self
+from typing import IO, Any, Literal, Self, override
 
 from hesabketab.kernel.canonical import jcs
 from hesabketab.kernel.security.signing import (
@@ -48,6 +52,7 @@ __all__ = [
     "HksbKind",
     "HksbLimits",
     "HksbSigner",
+    "HksbWriter",
     "TrustAnchor",
     "open_hksb",
     "write_hksb",
@@ -62,6 +67,8 @@ _CHUNK = 1 << 20
 _PARSED_UNSIGNED = 64 << 10  # manifest بزرگ‌تر از این، پیش از تجزیه باید امضای یک کلید شناخته را داشته باشد
 _RATIO_FLOOR = 1 << 20  # پروندهٔ کوچک پرتکرار (JSON) نسبت بالایی دارد و خطری ندارد
 _MAX_NAME_BYTES = 512
+_INDEXED_ROOT = "files/"
+_MAX_INDEX_LINE = 4 << 10
 # کتابخانهٔ zip برای پروندهٔ خراب هرکدام از این‌ها را می‌دهد (NotImplementedError زیرنوع RuntimeError است)
 _ZIP_ERRORS = (zipfile.BadZipFile, zlib.error, struct.error, EOFError, OSError, ValueError, RuntimeError)
 # زمان ثابت: همان ورودی همان بایت‌ها را می‌دهد
@@ -151,6 +158,7 @@ class HksbArchive:
 
     kind: HksbKind
     manifest: Mapping[str, Any]
+    manifest_sha256: bytes
     signer: HksbSigner
     trusted: bool
     keyring: Keyring
@@ -176,7 +184,9 @@ class HksbArchive:
         wanted = HksbKind(kind)
         cap = self._limits.manifest_cap(wanted)
         self.keyring = self._embedded_keyring(keyring, cap)
-        self.manifest, self.kind, self.signer = self._verified_manifest(self._read_entry(MANIFEST, cap), wanted, anchor)
+        raw = self._read_entry(MANIFEST, cap)
+        self.manifest, self.kind, self.signer = self._verified_manifest(raw, wanted, anchor)
+        self.manifest_sha256 = hashlib.sha256(raw).digest()
         self.trusted = self.signer.kind == "online"
         self.files = self._check_listing()
 
@@ -285,19 +295,48 @@ class HksbArchive:
             raise UntrustedDocumentError(Refusal.MALFORMED, "manifest.files must be a list of objects")
         roots = _PAYLOAD_ROOTS.get(self.kind, ("payload/",))
         files: dict[str, HksbFile] = {}
-        for entry in listed:
-            file = _listed_file(entry)
-            if file.path in files or not file.path.startswith(roots):
-                raise UntrustedDocumentError(Refusal.MALFORMED, f"manifest.files has a wrong entry {file.path!r}")
-            files[file.path] = file
+        self._add_listed(files, listed, roots)
+        index = self.manifest.get("file_index")
+        if index is not None:
+            if self.kind is not HksbKind.EXPORT or not isinstance(index, str) or index not in files:
+                raise UntrustedDocumentError(Refusal.MALFORMED, "manifest.file_index does not name a listed file")
+            self.files = MappingProxyType({index: files[index]})  # خود فهرست با همان راه هر پرونده سنجیده می‌شود
+            self._check_size(files[index])
+            self._add_listed(files, self._index_lines(index), (_INDEXED_ROOT,))
         stored = self._entries.keys() - _CONTROL_ENTRIES
         if stored != files.keys():
             odd = sorted(stored ^ files.keys())[0]
             raise UntrustedDocumentError(Refusal.CONTENT_MISMATCH, f"{odd!r} is not both listed and stored")
-        for path, file in files.items():
-            if self._entries[path].file_size != file.size:
-                raise UntrustedDocumentError(Refusal.CONTENT_MISMATCH, f"{path!r} differs from the signed manifest")
+        for file in files.values():
+            self._check_size(file)
         return MappingProxyType(files)
+
+    def _check_size(self, file: HksbFile) -> None:
+        stored = self._entries.get(file.path)
+        if stored is None or stored.file_size != file.size:
+            raise UntrustedDocumentError(Refusal.CONTENT_MISMATCH, f"{file.path!r} differs from the signed manifest")
+
+    @staticmethod
+    def _add_listed(files: dict[str, HksbFile], listed: Iterable[Mapping[str, Any]], roots: tuple[str, ...]) -> None:
+        for entry in listed:
+            file = _listed_file(entry)
+            if file.path in files or not file.path.startswith(roots):
+                raise UntrustedDocumentError(Refusal.MALFORMED, f"the file list has a wrong entry {file.path!r}")
+            files[file.path] = file
+
+    def _index_lines(self, index: str) -> Iterator[Mapping[str, Any]]:
+        pending = b""
+        for chunk in self.stream(index):
+            *lines, pending = (pending + chunk).split(b"\n")
+            if any(len(line) > _MAX_INDEX_LINE for line in (*lines, pending)):
+                raise UntrustedDocumentError(Refusal.MALFORMED, "the file index has an overlong line")
+            for line in lines:
+                entry = strict_json(line)
+                if not isinstance(entry, dict):
+                    raise UntrustedDocumentError(Refusal.MALFORMED, "the file index has a wrong line")
+                yield entry
+        if pending:
+            raise UntrustedDocumentError(Refusal.MALFORMED, "the file index is cut short")
 
     def _read_entry(self, name: str, cap: int) -> bytes:
         if name not in self._entries:
@@ -374,6 +413,96 @@ def write_hksb(
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = (stat.S_IFREG | 0o644) << 16
             archive.writestr(info, content)
+
+
+class _Sink(io.RawIOBase):
+    """خروجی zip که جابه‌جا نمی‌شود: هرچه نوشته شد همان لحظه برداشته می‌شود و در حافظه نمی‌ماند."""
+
+    def __init__(self) -> None:
+        self._parts: list[bytes] = []
+
+    @override
+    def writable(self) -> bool:
+        return True
+
+    @override
+    def write(self, data: Any) -> int:
+        part = bytes(data)
+        self._parts.append(part)
+        return len(part)
+
+    def take(self) -> bytes:
+        taken = b"".join(self._parts)
+        self._parts.clear()
+        return taken
+
+
+class HksbWriter:
+    """ساخت جریانی بسته: `open`، چند `write` و `close` برای هر پرونده، و در پایان `finish`. پس از هر گام `take()`
+    بایت‌های آمادهٔ همان لحظه را می‌دهد. در حافظه فقط نام، اندازه و hash پرونده‌ها می‌ماند.
+    """
+
+    def __init__(self) -> None:
+        self._sink = _Sink()
+        self._zip = zipfile.ZipFile(self._sink, "w", zipfile.ZIP_STORED, allowZip64=True)
+        self._out: IO[bytes] | None = None
+        self._path = ""
+        self._digest = hashlib.sha256()
+        self._size = 0
+        self._listed: list[HksbFile] = []
+
+    def take(self) -> bytes:
+        return self._sink.take()
+
+    def open(self, path: str) -> None:
+        if self._out is not None or path in _CONTROL_ENTRIES or _name_problem(path) is not None:
+            raise ValueError(f"cannot start {path!r} in this archive")
+        self._path, self._digest, self._size = path, hashlib.sha256(), 0
+        self._out = self._zip.open(_entry(path), "w", force_zip64=True)
+
+    def write(self, data: bytes) -> None:
+        if self._out is None:
+            raise ValueError("no file is open in this archive")
+        self._digest.update(data)
+        self._size += len(data)
+        self._out.write(data)
+
+    def close(self, *, listed: bool = True) -> HksbFile:
+        """پایان پروندهٔ جاری. `listed=False`: پرونده در `file_index` آمده است، نه در خود manifest."""
+        if self._out is None:
+            raise ValueError("no file is open in this archive")
+        self._out.close()
+        self._out = None
+        file = HksbFile(self._path, self._size, self._digest.hexdigest())
+        if listed:
+            self._listed.append(file)
+        return file
+
+    def discard(self) -> None:
+        """بستهٔ نیمه‌کاره رها می‌شود؛ آنچه مانده است بیرون نمی‌آید."""
+        if self._out is not None:
+            self._out.close()
+            self._out = None
+        self._zip.close()
+        self._sink.take()
+
+    def finish(self, manifest: Mapping[str, Any], sign: Callable[[bytes], bytes]) -> tuple[bytes, bytes]:
+        """manifest با فهرست پرونده‌ها، امضا و پایان zip. بایت‌های manifest و امضایش را برمی‌گرداند."""
+        raw = jcs(
+            dict(manifest) | {"files": [{"path": f.path, "bytes": f.size, "sha256": f.sha256} for f in self._listed]}
+        )
+        signature = sign(raw)
+        self._zip.writestr(_entry(MANIFEST), raw)
+        self._zip.writestr(_entry(MANIFEST_SIG), signature)
+        self._zip.close()
+        return raw, signature
+
+
+def _entry(name: str) -> zipfile.ZipInfo:
+    info = zipfile.ZipInfo(name, date_time=_ZIP_EPOCH)
+    info.compress_type = zipfile.ZIP_STORED
+    info.external_attr = (stat.S_IFREG | 0o644) << 16
+    return info
 
 
 def _signer(manifest: Mapping[str, Any], kind: HksbKind) -> HksbSigner:

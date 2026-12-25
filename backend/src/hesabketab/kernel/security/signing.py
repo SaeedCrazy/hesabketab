@@ -73,6 +73,7 @@ class Refusal(StrEnum):
     NOT_YET_VALID = "not_yet_valid"
     EXPIRED = "expired"
     WRONG_KIND = "wrong_kind"
+    WRONG_TARGET = "wrong_target"  # سند درستِ سلول یا کسب‌وکار دیگر
     UNSAFE_ARCHIVE = "unsafe_archive"
     CONTENT_MISMATCH = "content_mismatch"
 

@@ -18,7 +18,6 @@ from tests.support.authz import assign, role_id
 from tests.support.database import Database
 from tests.support.identity import person
 from tests.support.problems import raises_problem
-from tests.support.rules import give_tables_to_migrator
 from tests.support.runtime import rows
 from tests.support.tenants import Member, SeedTenant, ctx_for, set_status
 from typer.testing import CliRunner
@@ -86,7 +85,6 @@ async def test_inv_authz_02_the_sync_reaches_a_running_program_and_leaves_its_tr
     db: Database, tenant_a: SeedTenant, tenant_b: SeedTenant, status: TenantStatus
 ) -> None:
     """کش گرم است و کسی خبرش نمی‌کند؛ درخواست بعدی باز هم مجوز تازه را می‌بیند. مستأجر فقط‌خواندنی هم همین‌طور."""
-    give_tables_to_migrator(db)
     role = drift(db, tenant_a)
     clerk = person(db, tenant_a)
     assign(db, tenant_a, clerk.membership_id, role)
@@ -114,7 +112,6 @@ async def test_inv_authz_02_the_sync_reaches_a_running_program_and_leaves_its_tr
 async def test_the_command_line_does_the_same_for_one_tenant_or_all(
     db: Database, tenant_a: SeedTenant, tenant_b: SeedTenant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    give_tables_to_migrator(db)
     drift(db, tenant_a)
     drift(db, tenant_b)
     connect_as(monkeypatch, db.dsn("hk_migrator"))
@@ -159,7 +156,6 @@ async def test_each_tenant_has_its_own_short_transaction(
     db: Database, tenant_a: SeedTenant, tenant_b: SeedTenant
 ) -> None:
     """کار یک مستأجر گیر کرده است؛ مستأجر پیش از آن نه منتظر می‌ماند و نه با آن برمی‌گردد."""
-    give_tables_to_migrator(db)
     first, second = sorted((tenant_a, tenant_b), key=lambda t: t.id)
     drift(db, first)
     stuck = drift(db, second)
@@ -189,7 +185,6 @@ async def test_each_tenant_has_its_own_short_transaction(
 @pytest.mark.fresh_db
 async def test_two_upgrades_at_once_report_a_change_once(db: Database, tenant_a: SeedTenant) -> None:
     """دو `hk migrate` هم‌زمان: دومی منتظر می‌ماند و تفاوت را از نو می‌سنجد، پس یک تغییر دو بار ممیزی و خبر نمی‌شود."""
-    give_tables_to_migrator(db)
     drift(db, tenant_a)
     with db.connect("hk_migrator") as conn:
         assert conn.execute("SELECT core.sync_system_roles(%s)", (tenant_a.id,)).fetchone() == (2,)

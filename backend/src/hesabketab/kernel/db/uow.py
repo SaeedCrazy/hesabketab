@@ -73,6 +73,7 @@ _SET_CONTEXT = """
          set_config('lock_timeout', :lock_timeout, true),
          set_config('app.system_role_sync', '', true)"""
 _SET_ONE = text("SELECT set_config(:name, :value, true)").execution_options(**_UOW_STATEMENT)
+_AUDIT_APART = WriteScope.route("core.audit.append")
 _IMPERSONATION_CHECK = text("SELECT core.impersonation_check(CAST(:session_id AS uuid))")
 _NOTIFY = text("SELECT pg_notify(:channel, :cell)")
 
@@ -410,6 +411,9 @@ async def _write_apart(ctx: RequestContext, entries: Sequence[AuditEntry]) -> bo
 async def record_audit_apart(ctx: RequestContext, entries: Sequence[AuditEntry]) -> None:
     """ممیزی در تراکنش کوتاه خودش: رد مجوز، شکست فرمان و ردیف هر درخواست پشتیبانی.
 
+    در کسب‌وکار `read_only` یا `suspended` حصار نوشتن تصمیم می‌گیرد: تا بازبینی دونفره ردیف `route core.audit.append` را
+    به `core.tenant_write_allowlist` نیفزاید، پایگاه داده آن را رد می‌کند (برنامهٔ فاز ۱ §۴.۲، ADR 0018).
+
     شکست آن خطاست. فراخوانی که ردیف درخواست پشتیبانی را می‌نویسد نباید آن را بگیرد: درخواستی که ممیزی نشود پاسخ نمی‌گیرد.
     """
     writable = RequestContext(
@@ -425,6 +429,6 @@ async def record_audit_apart(ctx: RequestContext, entries: Sequence[AuditEntry])
         TxMode.WRITE,
         isolation=Isolation.READ_COMMITTED,
         limit=_DEFAULT_TIMEOUT[TxMode.WRITE],
-        scope=None,
+        scope=_AUDIT_APART,
     ) as uow:
         await insert_audit(uow.session, ctx, entries)

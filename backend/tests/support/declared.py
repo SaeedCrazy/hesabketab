@@ -200,7 +200,8 @@ def table_problems(conn: psycopg.Connection[Any], path: str, table: TableClause)
 
 
 def permission_problems(conn: psycopg.Connection[Any], specs: Iterable[ModuleSpec]) -> list[str]:
-    """هر مجوز و هر سهم قالب نقش در `ModuleSpec`، همان ردیف `core.permission` و `core.role_template_permission` است."""
+    """هر مجوز و هر سهم قالب نقش در `ModuleSpec`، همان ردیف `core.permission` و `core.role_template_permission` است.
+    مجوز حساس از هر دو سو سنجیده می‌شود: نقشی که آن را در پایگاه داده دارد باید در کد هم آمده باشد تا بی‌خبر داده نشود."""
     query = "SELECT code, risk, scope_dimensions, allow_service_account, allow_impersonation_write, description_key"
     catalog = {row[0]: tuple(row[1:]) for row in conn.execute(f"{query} FROM core.permission")}
     granted = set(conn.execute("SELECT template_code, permission_code FROM core.role_template_permission").fetchall())
@@ -221,4 +222,11 @@ def permission_problems(conn: psycopg.Connection[Any], specs: Iterable[ModuleSpe
                 for code in codes
                 if (template, code) not in granted
             ]
+        problems += [
+            f"{spec.name}: role template {template} has {p.code}, which is not declared"
+            for p in spec.permissions
+            if p.risk == "critical"
+            for template, code in sorted(granted)
+            if code == p.code and code not in spec.role_template_grants.get(template, ())
+        ]
     return problems

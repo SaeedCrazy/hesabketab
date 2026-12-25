@@ -25,6 +25,7 @@ __all__ = [
     "JobHandler",
     "JobResult",
     "JobSpec",
+    "ProgressReport",
     "QueueName",
     "Retryable",
     "TenantClass",
@@ -54,6 +55,13 @@ class QueueName(StrEnum):
     MAINTENANCE = "maintenance"
 
 
+type ProgressReport = Callable[[int, int], Awaitable[None]]
+
+
+async def _unreported(done: int, total: int) -> None:
+    """handler بیرون از کارگر (آزمون، CLI) جایی برای نشان دادن پیشرفت ندارد."""
+
+
 class JobContext(NamedTuple):
     job_id: UUID
     tenant_id: UUID
@@ -61,6 +69,9 @@ class JobContext(NamedTuple):
     max_attempts: int
     dedupe_key: str | None
     scheduled_for: datetime | None  # نوبت زمان‌بندی‌ای که این کار را ساخت
+    # پیشرفت کار طولانی: `await job.report(done, total)`. فقط در `call` کار دومرحله‌ای، چون تراکنش کوتاه خودش را
+    # باز می‌کند
+    report: ProgressReport = _unreported
 
 
 class JobFailed(Exception):  # noqa: N818 — نام منتشرشده در برنامهٔ فاز ۱
@@ -73,12 +84,17 @@ class JobFailed(Exception):  # noqa: N818 — نام منتشرشده در بر�
 
 
 class Retryable(Exception):  # noqa: N818 — نام قرارداد ۰۲ §۵.۱۲
-    """شکست موقتی که handler می‌شناسد. `after` فاصلهٔ خواستهٔ سرویس بیرونی است (`Retry-After`) و جای backoff می‌نشیند."""
+    """شکست موقتی که handler می‌شناسد. `after` فاصلهٔ خواستهٔ سرویس بیرونی است (`Retry-After`) و جای backoff می‌نشیند.
 
-    def __init__(self, code: str, *, after: timedelta | None = None) -> None:
+    `counted=False` فقط برای کار پس‌زمینه است: کار شکست نخورده و منتظر چیزی بیرون از خودش است (مثلاً وضعیت مستأجر). تلاش
+    شمرده نمی‌شود، پس سقف تلاش آن را نمی‌بندد و پایان انتظار با خود handler است.
+    """
+
+    def __init__(self, code: str, *, after: timedelta | None = None, counted: bool = True) -> None:
         super().__init__(code)
         self.code = code
         self.after = after
+        self.counted = counted
 
 
 @runtime_checkable

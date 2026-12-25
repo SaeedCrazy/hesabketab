@@ -190,7 +190,9 @@ service = CompanyService(FrozenClock())
 router = APIRouter()
 
 
-@router.patch("/core/companies/{company_id}", operation_id="core_company_update", response_model=RenameOut)
+@router.patch(
+    "/core/contract-companies/{company_id}", operation_id="core_contract_company_update", response_model=RenameOut
+)
 @hk_route(permission="core.company.manage", tx=TxMode.WRITE, idempotency=Idem.REQUIRED)
 async def rename_company(
     company_id: UUID,
@@ -226,7 +228,7 @@ class Api:
         headers = {"Idempotency-Key": key, "If-Match": f'"{version}"', "Content-Type": "application/json"}
         content = json.dumps(payload)  # با گریز ASCII، تا جانشین تنها هم فرستادنی باشد
         client = await self.edge.client(self.member)
-        return await client.patch(f"/api/v1/core/companies/{company}", content=content, headers=headers)
+        return await client.patch(f"/api/v1/core/contract-companies/{company}", content=content, headers=headers)
 
 
 @pytest.fixture

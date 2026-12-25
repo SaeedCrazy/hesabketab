@@ -15,13 +15,14 @@ from hesabketab.core.domain.notifications import CREDIT_KEY, PARTS_KEY, Channel,
 from hesabketab.core.infra.tables_identity import LOGIN_IDENTIFIER, MEMBERSHIP
 from hesabketab.core.infra.tables_notifications import (
     DESIRED_STATE,
-    IMPERSONATION_SESSION,
     NOTIFICATION,
     NOTIFICATION_CATEGORY,
     NOTIFICATION_PREFERENCE,
     NOTIFICATION_TEMPLATE,
     NOTIFICATION_TEMPLATE_DEF,
 )
+from hesabketab.core.infra.tables_retention import SMS_USAGE
+from hesabketab.core.infra.tables_support import IMPERSONATION_SESSION
 from hesabketab.kernel.db.uow import UnitOfWork
 
 __all__ = ["CategoryRow", "NotificationRepository", "SendRow", "TemplateDef", "TemplateKey"]
@@ -255,7 +256,8 @@ class NotificationRepository:
         await uow.session.execute(_CREDIT_LOCK, {"tenant": str(uow.tenant_id)})
 
     async def credit(self, uow: UnitOfWork, *, prepaid: bool) -> SmsCredit:
-        """مصرف از خود ردیف‌های اعلان شمرده می‌شود: هر پیامک غیرامنیتی که راهی شده بخش‌هایش را در `params` دارد.
+        """مصرف از خود ردیف‌های اعلان شمرده می‌شود: هر پیامک غیرامنیتی که راهی شده بخش‌هایش را در `params` دارد. بخش‌های
+        ردیف‌هایی که پس از دورهٔ نگهداری پاک شده‌اند در `core.sms_usage` مانده است؛ پس پاک‌سازی اعتبار نمی‌سازد.
 
         کسب‌وکاری که اعتبارش در حالت مطلوب نیامده و پیامک پیش‌خرید می‌خواهد سقف صفر دارد: پیامک عادی‌اش می‌ماند، نه این‌که
         بی پول فرستاده شود.
@@ -274,7 +276,12 @@ class NotificationRepository:
             stmt = select(func.coalesce(func.sum(parts), 0)).where(
                 _N.tenant_id == uow.tenant_id, _N.channel == "sms", not_(_N.category.in_(secure))
             )
-            used = int(await uow.session.scalar(stmt) or 0)
+            purged = select(func.coalesce(func.sum(SMS_USAGE.c.purged_parts), 0)).where(
+                SMS_USAGE.c.tenant_id == uow.tenant_id
+            )
+            # یک دستور، یک snapshot: پاک‌سازی هم‌زمان نمی‌گذارد بخشی دو بار یا هیچ بار شمرده شود
+            both = select(stmt.scalar_subquery() + purged.scalar_subquery())
+            used = int(await uow.session.scalar(both) or 0)
         return SmsCredit(cap=cap, used=used, document=row.version if row is not None else 0)
 
     async def held(self, uow: UnitOfWork, limit: int) -> Sequence[Mapping[Any, Any]]:

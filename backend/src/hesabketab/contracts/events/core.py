@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import ClassVar, Literal
 from uuid import UUID
 
-from hesabketab.contracts.dto import Dto
+from hesabketab.contracts.dto import Dto, IsoTimestamp
 from hesabketab.contracts.events import DomainEvent
 
 __all__ = [
@@ -18,8 +18,13 @@ __all__ = [
     "AuditChainBroken",
     "AuditCheckpointCreated",
     "AuthzChanged",
+    "DataRequestCompleted",
     "DeviceActivated",
     "DeviceRevoked",
+    "ExportCompleted",
+    "ExportFailed",
+    "ImpersonationEnded",
+    "ImpersonationStarted",
     "JobDeadLettered",
     "MemberInvited",
     "MemberJoined",
@@ -28,6 +33,10 @@ __all__ = [
     "NumberReservationClosed",
     "SettingChanged",
     "SmsSent",
+    "SupportAccessGranted",
+    "SupportAccessRevoked",
+    "TenantDesiredStateApplied",
+    "TenantProvisioned",
     "WebhookEndpointDisabled",
     "WebhookEndpointTested",
 ]
@@ -228,3 +237,98 @@ class WebhookEndpointTested(DomainEvent):
     SUBSCRIBABLE: ClassVar[bool] = False
 
     endpoint_id: UUID
+
+
+class TenantProvisioned(DomainEvent):
+    """همهٔ ماژول‌ها کسب‌وکار تازه را راه انداختند؛ پاسخ فرمان `tenant.provision` به صفحهٔ کنترل همین است. aggregate خود
+    مستأجر است."""
+
+    EVENT_TYPE: ClassVar[str] = "core.tenant.provisioned"
+
+    command_id: UUID
+    tenant_id: UUID
+    owner_user_id: UUID
+    company_id: UUID
+
+
+class TenantDesiredStateApplied(DomainEvent):
+    """نسخهٔ تازهٔ سند `hkstate/1` اعمال شد. aggregate خود مستأجر است؛ جزئیات تغییر حق استفاده در ممیزی است."""
+
+    EVENT_TYPE: ClassVar[str] = "core.tenant.desired_state_applied"
+
+    version: int
+    status: str
+    kid: str
+
+
+class SupportAccessGranted(DomainEvent):
+    """مدیر کسب‌وکار اجازهٔ ورود پشتیبانی داد. صفحهٔ کنترل رضایت را از همین آینه می‌کند (۰۹ §۵-۱۳)؛ متن دلیل فقط در خود
+    کسب‌وکار می‌ماند. aggregate همان رضایت است."""
+
+    EVENT_TYPE: ClassVar[str] = "core.support_access.granted"
+
+    grant_id: UUID
+    grantee_kind: Literal["platform_support", "reseller"]
+    access_mode: Literal["read_only", "read_write"]
+    max_session_minutes: int
+    starts_at: IsoTimestamp
+    expires_at: IsoTimestamp
+    revoked_at: IsoTimestamp | None
+
+
+class SupportAccessRevoked(SupportAccessGranted):
+    """همان رضایت پس از پس گرفتن؛ payload یکی است تا ترتیب رسیدن دو رویداد مهم نباشد."""
+
+    EVENT_TYPE: ClassVar[str] = "core.support_access.revoked"
+
+
+class ImpersonationStarted(DomainEvent):
+    """پشتیبانی با رضایت وارد شد. خبر مالکان و پاسخ به صفحهٔ کنترل از همین است. aggregate خود جلسه است."""
+
+    EVENT_TYPE: ClassVar[str] = "core.impersonation.started"
+
+    session_id: UUID
+    grant_id: UUID
+    staff_id: UUID
+    mode: Literal["read_only", "read_write"]
+    reason: str
+
+
+class ImpersonationEnded(DomainEvent):
+    """جلسهٔ پشتیبانی تمام شد؛ `reason` می‌گوید چرا: پایان کار، تمام شدن مهلت یا پس گرفتن رضایت."""
+
+    EVENT_TYPE: ClassVar[str] = "core.impersonation.ended"
+
+    session_id: UUID
+    grant_id: UUID
+    staff_id: UUID
+    mode: Literal["read_only", "read_write"]
+    reason: str
+
+
+class ExportCompleted(DomainEvent):
+    """بستهٔ `.hkx` ساخته، امضا و نگه داشته شد. محتوا، اندازه و کلید در ردیف خود صدور است، نه در رویداد."""
+
+    EVENT_TYPE: ClassVar[str] = "core.export.completed"
+
+    export_id: UUID
+    purpose: str
+
+
+class ExportFailed(DomainEvent):
+    """ساخت بسته پس از همهٔ تلاش‌ها شکست خورد؛ `code` از کاتالوگ خطاست."""
+
+    EVENT_TYPE: ClassVar[str] = "core.export.failed"
+
+    export_id: UUID
+    purpose: str
+    code: str
+
+
+class DataRequestCompleted(DomainEvent):
+    """درخواست دادهٔ شخصی اجرا شد. شخص موضوع درخواست در رویداد نیست؛ فقط شناسهٔ درخواست."""
+
+    EVENT_TYPE: ClassVar[str] = "core.data_request.completed"
+
+    request_id: UUID
+    request_type: Literal["access", "export", "erase", "rectify"]

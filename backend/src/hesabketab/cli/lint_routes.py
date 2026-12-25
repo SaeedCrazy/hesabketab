@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 
 __all__ = ["catalog_rows", "event_problems", "register", "renderer_problems", "route_problems"]
 
-_PATH_RE = re.compile(r"/api/v1(?:/(?:[a-z0-9]+(?:-[a-z0-9]+)*|\{[a-z][a-z0-9_]*\}))+(?:\.json)?")
+_PATH_RE = re.compile(r"/(?:api|internal)/v1(?:/(?:[a-z0-9]+(?:-[a-z0-9]+)*|\{[a-z][a-z0-9_]*\}))+(?:\.json)?")
 _OPERATION_RE = re.compile(r"[a-z]+(?:_[a-z0-9]+){2,}")
 _KERNEL_AREAS = frozenset({"meta", "system"})
 _SAFE = frozenset({"GET", "HEAD"})
@@ -62,7 +62,12 @@ def catalog_rows(relation: str) -> list[tuple[str, str]]:
 
 
 def route_problems(
-    app: FastAPI, permissions: Collection[str], modules: Collection[str], plane: Plane = Plane.DATA
+    app: FastAPI,
+    permissions: Collection[str],
+    modules: Collection[str],
+    plane: Plane = Plane.DATA,
+    *,
+    internal: bool = False,
 ) -> list[str]:
     """نقض‌های قرارداد مسیر در یک برنامهٔ ساخته‌شده؛ مسیر پنهان از OpenAPI هم سنجیده می‌شود."""
     from fastapi.routing import APIRoute
@@ -70,7 +75,7 @@ def route_problems(
     from hesabketab.kernel.http.route import policy_of
     from hesabketab.kernel.http.surface import OPEN_PATHS, surface_problems
 
-    problems = list(surface_problems(app, plane))
+    problems = list(surface_problems(app, plane, internal=internal))
     routes = [r for r in app.routes if isinstance(r, APIRoute) and (r.include_in_schema or r.path not in OPEN_PATHS)]
     versioned = {_shape(r) for r in routes if _has_version(r)}
     seen: Counter[str] = Counter()
@@ -101,7 +106,7 @@ def _shape(route: APIRoute) -> str:
 
 def _shape_problems(route: APIRoute, modules: Collection[str]) -> Iterator[str]:
     if not _PATH_RE.fullmatch(route.path):
-        yield f"path {route.path} is not /api/v1/<kebab-case>"
+        yield f"path {route.path} is not /api/v1/<kebab-case> or /internal/v1/<kebab-case>"
     if not _OPERATION_RE.fullmatch(route.operation_id or ""):
         yield "operation_id must be <module>_<resource>_<action>"
     elif (area := (route.operation_id or "").split("_", 1)[0]) not in {*modules, *_KERNEL_AREAS} and not any(
@@ -178,10 +183,11 @@ def lint_routes() -> None:
     count = 0
     for plane, roles in PLANE_ROLES.items():
         for role in roles:
-            app = create_app(plane, role)
-            problems.update(route_problems(app, permissions, modules, plane))
-            operations.update(route.operation_id or "" for route, _ in api_routes(app))
-            count = max(count, len(app.routes))
+            for internal in (False, True):
+                app = create_app(plane, role, internal=internal)
+                problems.update(route_problems(app, permissions, modules, plane, internal=internal))
+                operations.update(route.operation_id or "" for route, _ in api_routes(app))
+                count = max(count, len(app.routes))
     problems.update(renderer_problems(rendered_resources(), operations))
     if problems:
         fail("\n".join(sorted(problems)))

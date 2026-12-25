@@ -33,6 +33,7 @@ __all__ = [
     "INVITATION",
     "RECOVERY_CODES",
     "SESSION",
+    "SUPPORT",
     "TOTP_PERIOD_S",
     "PasswordHashes",
     "ServerSecrets",
@@ -53,7 +54,8 @@ SESSION = "hks"
 DEVICE = "hkd"
 HANDOFF = "hkh"
 INVITATION = "hki"
-_TOKEN_RE = re.compile(r"(hk[sdhi])\.[A-Za-z0-9_-]{43}")
+SUPPORT = "hkp"
+_TOKEN_RE = re.compile(r"(hk[sdhip])\.[A-Za-z0-9_-]{43}")
 
 RECOVERY_CODES = 10
 ENROLLMENT_CODE = 80  # بیت

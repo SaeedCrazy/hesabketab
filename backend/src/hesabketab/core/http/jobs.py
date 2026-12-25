@@ -128,7 +128,8 @@ async def stream_events(
         raise ProblemError(ErrorCode.VALIDATION_FAILED, errors=[error])
     granted = [name for name in sorted(names) if await _may_read(uow, TOPICS[name].permission)]
     user_id = uow.ctx.principal.user_id
-    if not granted or user_id is None:
+    # جریان تا چند دقیقه باز می‌ماند؛ جلسهٔ پشتیبانی با پس گرفتن رضایت همان لحظه تمام می‌شود
+    if not granted or user_id is None or uow.ctx.impersonation is not None:
         raise ProblemError(ErrorCode.AUTH_FORBIDDEN)
     return SseResponse(
         current_sse_hub(), tenant_id=uow.tenant_id, user_id=user_id, topics=granted, last_event_id=last_event_id

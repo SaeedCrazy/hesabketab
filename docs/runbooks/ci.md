@@ -29,7 +29,8 @@ bash tools/ci/run-local.sh            # همهٔ jobها جز جهش؛ SQL رو�
 | `HK_CI_TOOLS_DIR` | `~/.cache/hk-ci-tools` | ابزار باینری (`bin/` به PATH افزوده می‌شود) |
 | `HK_UV_MIRROR` | — | `1` روی شبکهٔ میرور (devpi): نصب Python از خروجی قفل با `--require-hashes` |
 | `HK_OSV_DB_DIR` | — | پایگاه آفلاین OSV؛ بی آن osv-scanner آنلاین است (فقط ماشین توسعه) |
-| `HK_CI_PYTEST_DB_WORKERS` | `3` | شمار کارگرهای آزمون‌های پایگاه‌دار؛ `0` یعنی یکی‌یکی. آزمون‌های `serial` همیشه تنها اجرا می‌شوند (ADR 0008 §۱) |
+| `HK_CI_PYTEST_DB_WORKERS` | `3` | شمار کارگرهای آزمون‌های پایگاه‌دار در `test-py` و `api-contract`؛ `0` یعنی یکی‌یکی. آزمون‌های `serial` همیشه تنها اجرا می‌شوند (ADR 0008 §۱) |
+| `HK_CI_PGBOUNCER_PORT` | درگاه آزاد | درگاه ثابت PgBouncer آزمون؛ بی آن هر اجرا خودش درگاه آزادی میان ۲۰۰۰۰ تا ۲۹۹۹۹ برمی‌دارد |
 | `MUTATION_JOBS`، `HK_MUTATION_SECTIONS` | `4`، `mutation` | موازی‌سازی و بخش‌های جهش (مثلاً `mutation:commerce`) |
 
 ## ۲. آماده‌سازی ماشین
@@ -118,7 +119,7 @@ uv 0.11.x، Node ≥ 22.12 و pnpm 10 لازم‌اند (نسخه‌ها: `deplo
 | `out of shared memory` یا `tuple concurrently updated` در test-py | اجرای دیگری (SQL طراحی، جهش یا برش دیگر) هم‌زمان روی همان خوشه است؛ یا آزمون تازه‌ای نقش خوشه را بیرون از `cluster_lock()` عوض می‌کند یا نشانهٔ `serial` ندارد. برای سنجش: `HK_CI_PYTEST_DB_WORKERS=0` |
 | `uv.lock is stale` | `uv lock` در همان پوشه و هم‌گام‌سازی `deploy/versions.lock.toml` |
 | `coverage report` با کد ۲ در test-py | پوشش `kernel` زیر ۸۵٪ است؛ آزمون بی‌پایگاه بیافزایید، نه استثنا |
-| `pgbouncer does not answer` در test-py | لاگ PgBouncer همان‌جا چاپ می‌شود؛ پورت ۶۴۳۹ (`HK_CI_PGBOUNCER_PORT`) یا رمز `hk_app` خوشه |
+| `pgbouncer does not answer` در test-py | لاگ PgBouncer همان‌جا چاپ می‌شود؛ رمز `hk_app` خوشه، یا درگاه ثابت `HK_CI_PGBOUNCER_PORT` که در دست دیگری است. بی این متغیر هر اجرا خودش درگاه آزادی میان ۲۰۰۰۰ تا ۲۹۹۹۹ برمی‌دارد |
 | jobی محلی سبز است ولی در GitHub شکست می‌خورد | همان job را روی خوشهٔ تازه با تنظیم پیش‌فرض (`initdb` در پوشهٔ موقت، `max_connections` ۱۰۰) و با `GITHUB_ACTIONS=true` اجرا کنید: خوشهٔ توسعه نقش‌ها و سقف‌های بزرگ‌تر دارد و `squawk` با این متغیر خروجی دیگری می‌نویسد |
 | `MISSING: valkey-server` | `apt-get install valkey-server` یا نشانی سرور در `HK_TEST_VALKEY_URL`؛ در `--ci` شکست است |
 | `Timeout (0:10:00)!` و stack همهٔ رشته‌ها در test-py | یک آزمون ۱۰ دقیقه بی‌حرکت مانده است (`faulthandler_timeout`)؛ آخرین قاب هر رشته جای گیر کردن را نشان می‌دهد |

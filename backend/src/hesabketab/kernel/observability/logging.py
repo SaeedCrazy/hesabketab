@@ -210,3 +210,5 @@ def configure_logging(level: str = "INFO", fmt: str = "json") -> None:
     handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(RedactingFormatter("%(levelname)s [%(name)s] %(message)s"))
     logging.basicConfig(level=numeric, handlers=[handler])
+    # alembic هنگام import شش خط دربارهٔ افزونه‌های خودش می‌نویسد؛ در خروجی هر فرمان اپراتور فقط شلوغی است
+    logging.getLogger("alembic.runtime.plugins").setLevel(max(numeric, logging.WARNING))
