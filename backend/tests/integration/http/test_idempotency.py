@@ -212,15 +212,15 @@ async def test_a_body_that_cannot_be_hashed_is_a_client_error(
 
 
 @pytest.fixture
-def turned_away(monkeypatch: pytest.MonkeyPatch) -> set[asyncio.Task[Any] | None]:
-    """درخواست‌هایی که دست‌کم یک بار کلید را در دست دیگری دیده‌اند: نشان رقابت واقعی، نه پشت سر هم."""
-    seen: set[asyncio.Task[Any] | None] = set()
+def turned_away(monkeypatch: pytest.MonkeyPatch) -> Counter[asyncio.Task[Any] | None]:
+    """درخواست‌هایی که کلید را در دست دیگری دیده‌اند و شمار دفعه‌های هرکدام: نشان رقابت واقعی، نه پشت سر هم."""
+    seen: Counter[asyncio.Task[Any] | None] = Counter()
 
     async def watched(uow: UnitOfWork, req: IdempotentRequest, handler: Callable[[], Any]) -> Any:
         try:
             return await run_idempotent(uow, req, handler)
         except BusyIdempotencyKeyError:
-            seen.add(asyncio.current_task())
+            seen[asyncio.current_task()] += 1
             raise
 
     monkeypatch.setattr(route, "run_idempotent", watched)
@@ -238,7 +238,7 @@ def _summary(answers: list[httpx.Response | Exception]) -> Counter[tuple[int, st
 @pytest.mark.serial  # تا ۸۰ اتصال هم‌زمان؛ سقف پیش‌فرض خوشه ۱۰۰ است
 @pytest.mark.inv("INV-IDEM-02", "INV-API-02")
 async def test_forty_identical_requests_have_one_effect(
-    app_settings: Settings, db: Database, tenant_a: SeedTenant, sample: Sample, turned_away: set[Any]
+    app_settings: Settings, db: Database, tenant_a: SeedTenant, sample: Sample, turned_away: Counter[Any]
 ) -> None:
     await _race_one_key(app_settings, db, tenant_a, sample, turned_away)
 
@@ -252,7 +252,7 @@ async def test_forty_identical_requests_through_pgbouncer(
     db: Database,
     tenant_a: SeedTenant,
     sample: Sample,
-    turned_away: set[Any],
+    turned_away: Counter[Any],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("HK_T_BOUNCER_DSN", make_conninfo(PGBOUNCER_DSN, dbname=db.name))
@@ -263,7 +263,7 @@ async def test_forty_identical_requests_through_pgbouncer(
 
 
 async def _race_one_key(
-    settings: Settings, db: Database, tenant: SeedTenant, sample: Sample, turned_away: set[Any]
+    settings: Settings, db: Database, tenant: SeedTenant, sample: Sample, turned_away: Counter[Any]
 ) -> None:
     """۴۰ درخواست هم‌زمان با ۴۰ اتصال: یکی کار را می‌کند، بقیه کلید را در دست او می‌بینند و پاسخ همان را می‌گیرند."""
 
@@ -287,9 +287,13 @@ async def _race_one_key(
 
 @pytest.mark.inv("INV-IDEM-02", "INV-API-02")
 async def test_duplicates_of_a_slow_request_take_nobody_elses_connection(
-    app_settings: Settings, tenant_a: SeedTenant, tenant_b: SeedTenant, sample: Sample, turned_away: set[Any]
+    app_settings: Settings, tenant_a: SeedTenant, tenant_b: SeedTenant, sample: Sample, turned_away: Counter[Any]
 ) -> None:
-    """۶۰ تکرار یک درخواست کند با استخر سه‌تایی: مستأجر دیگر بی انتظار پاسخ می‌گیرد و فرایند آماده می‌ماند."""
+    """۶۰ تکرار یک درخواست کند با استخر سه‌تایی: مستأجر دیگر پاسخ می‌گیرد و فرایند آماده می‌ماند.
+
+    سنجه شمار پرسش‌های منتظران از پایگاه داده است، نه ساعت: ۵۹ منتظر روی هم به اندازهٔ یک نفر می‌پرسند. زمان پاسخ همسایه به
+    سرعت ماشین بند است و روی ماشین کند همین آزمون را گاهی می‌شکست؛ همسایه‌ای که اتصال نگیرد پس از ۵ ثانیه ۵۰۳ می‌گیرد.
+    """
     release, entered = asyncio.Event(), asyncio.Event()
 
     async def hold(uow: UnitOfWork) -> None:
@@ -306,11 +310,13 @@ async def test_duplicates_of_a_slow_request_take_nobody_elses_connection(
         await entered.wait()
         while len(turned_away) < 59:  # noqa: ASYNC110 — شمارندهٔ آزمون رویداد ندارد
             await asyncio.sleep(0.02)
+        started, before = time.monotonic(), turned_away.total()
         for number in range(10):
-            started = time.monotonic()
             assert (await deposit(neighbour, f"neighbour-key-{number:04}")).status_code == 201
-            assert time.monotonic() - started < 2
         assert (await neighbour.get("/readyz")).status_code == 200
+        await asyncio.sleep(max(0.0, started + 1 - time.monotonic()))
+        # یک نفر با مکث ۲۵ تا ۵۰۰ میلی‌ثانیه: هفت پرسش در آغاز و سپس حداکثر چهار پرسش در ثانیه
+        assert 1 <= turned_away.total() - before <= 8 + 4 * (time.monotonic() - started)
         release.set()
         assert _summary(await asyncio.gather(*crowd)) == {(201, None, False): 1, (201, None, True): 59}
 
@@ -366,7 +372,7 @@ async def test_a_busy_key_is_refused_and_replayed_later(
 
 @pytest.mark.inv("INV-API-03")
 async def test_the_waiting_request_does_the_work_when_the_first_fails(
-    api: httpx.AsyncClient, db: Database, tenant_a: SeedTenant, sample: Sample, turned_away: set[Any]
+    api: httpx.AsyncClient, db: Database, tenant_a: SeedTenant, sample: Sample, turned_away: Counter[Any]
 ) -> None:
     entered = asyncio.Event()
 

@@ -26,6 +26,7 @@ from enum import StrEnum
 from functools import lru_cache, partial, wraps
 from http import HTTPStatus
 from typing import Annotated, Any, Final, cast
+from weakref import WeakValueDictionary
 
 from fastapi import Depends, Request
 from fastapi.dependencies.utils import get_flat_dependant
@@ -407,7 +408,9 @@ async def _serve(policy: RoutePolicy, handler: Handler, request: Request, argume
                     return await respond(uow, body)
                 return await run_idempotent(uow, keyed, lambda: respond(uow, body))
 
-        return await _run(attempt, retry_safe=policy.retry_safe)
+        tenant_id = context.tenant.tenant_id if context.tenant is not None else None
+        turn = None if keyed is None else (tenant_id, principal_key(context), keyed.key)
+        return await _run(attempt, retry_safe=policy.retry_safe, turn=turn)
 
 
 @asynccontextmanager
@@ -468,21 +471,56 @@ def _keyed(
     )
 
 
-async def _run[T](attempt: Callable[[], Awaitable[T]], *, retry_safe: bool) -> T:
+class _Turn:
+    """نوبت پرسیدن دربارهٔ یک کلید مشغول، میان منتظران همین فرایند. مکث مشترک است و با آزاد شدن کلید صفر می‌شود."""
+
+    def __init__(self) -> None:
+        self.lock = asyncio.Lock()
+        self.pause = _BUSY_KEY_PAUSE_S[0]
+
+    async def rest(self) -> None:
+        pause, (shortest, longest) = self.pause, _BUSY_KEY_PAUSE_S
+        self.pause = min(max(pause, shortest) * 1.5, longest)
+        if pause:
+            await asyncio.sleep(pause * (1 + secrets.randbelow(100) / 100) / 2)
+
+
+_turns: WeakValueDictionary[Hashable, _Turn] = WeakValueDictionary()  # نوبتی که هیچ منتظری ندارد خودش از فهرست می‌رود
+
+
+async def _run[T](attempt: Callable[[], Awaitable[T]], *, retry_safe: bool, turn: Hashable = None) -> T:
     """اجرا با تکرار برخورد سریالی، و صبر برای کلیدی که درخواست هم‌زمان دیگری در دست دارد.
 
-    هر تلاش تراکنش تازه است و میان دو تلاش هیچ اتصالی در دست نیست؛ پس تکرارهای یک درخواست کند به دیگران آسیبی نمی‌زند.
+    هر تلاش تراکنش تازه است و میان دو تلاش هیچ اتصالی در دست نیست. منتظران یک کلید (`turn`) در هر فرایند نوبت می‌گیرند
+    و هر لحظه فقط یکی از پایگاه داده می‌پرسد: ۵۹ تکرار یک درخواست کند، هرکدام با تلاش خودش، صدها تراکنش در ثانیه
+    می‌ساختند و مستأجر دیگر پشت آن‌ها در صف استخر می‌ماند.
     """
     deadline = time.monotonic() + _BUSY_KEY_WAIT_S
-    pause, longest = _BUSY_KEY_PAUSE_S
-    while True:
-        try:
-            return await run_with_retry(attempt, retry_safe=retry_safe)
-        except BusyIdempotencyKeyError:  # handler هنوز اجرا نشده است، پس `retry_safe` نقشی ندارد
-            if time.monotonic() + pause > deadline:
+    try:
+        return await run_with_retry(attempt, retry_safe=retry_safe)
+    except BusyIdempotencyKeyError:  # handler هنوز اجرا نشده است، پس `retry_safe` نقشی ندارد
+        pass
+    mine = _turns.setdefault(turn, _Turn())
+    try:
+        async with asyncio.timeout(deadline - time.monotonic()):
+            await mine.lock.acquire()
+    except TimeoutError:
+        raise BusyIdempotencyKeyError from None
+    try:
+        while time.monotonic() + mine.pause <= deadline:
+            await mine.rest()
+            try:
+                answer = await run_with_retry(attempt, retry_safe=retry_safe)
+            except BusyIdempotencyKeyError:
+                continue
+            except Exception:
+                mine.pause = 0.0  # کار این یکی نشد، ولی کلید آزاد است
                 raise
-        await asyncio.sleep(pause * (1 + secrets.randbelow(100) / 100) / 2)
-        pause = min(pause * 1.5, longest)
+            mine.pause = 0.0  # درخواست اول تمام شده است: نفر بعد هم بی مکث جواب می‌گیرد
+            return answer
+        raise BusyIdempotencyKeyError
+    finally:
+        mine.lock.release()
 
 
 def _undecided() -> Response:
