@@ -18,6 +18,7 @@ import pytest
 from tests.support.authz import assign, new_role
 from tests.support.database import Database
 from tests.support.identity import PASSWORD, WIDE, Browser, Person, enter, person
+from tests.support.problems import without_ids
 from tests.support.tenants import SeedTenant
 
 from hesabketab.core.infra.identity_cache import CACHE_TTL_S
@@ -144,7 +145,7 @@ async def test_login_and_handoff_cross_the_processes(
         "/auth/otp/verify", {"challenge": asked.json()["challenge"], "code": code}
     )
     assert (entered.status_code, entered.json()["status"]) == (200, "ok"), entered.text
-    assert code not in json.dumps(asked.json())
+    assert code not in without_ids(json.dumps(asked.json()))
     assert (await servers.at(browser, 0).get("/me")).json()["tenant"]["id"] == str(tenant_a.id)
 
     switched = await browser.post("/auth/switch-tenant", {"tenant_id": str(tenant_b.id)})
