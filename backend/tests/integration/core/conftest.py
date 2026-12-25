@@ -49,33 +49,14 @@ def worker(db: Database, tenant_a: SeedTenant) -> Member:
     return add_member(db, tenant_a, "کارمند")
 
 
-_HAND_OVER = """
-DO $$
-DECLARE o record;
-BEGIN
-  FOR o IN SELECT c.oid::regclass AS name, c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-            WHERE n.nspowner = 'hk_migrator'::regrole AND c.relowner = current_user::regrole
-              AND c.relkind IN ('r','p','v') LOOP
-    EXECUTE format('ALTER %s %s OWNER TO hk_migrator', CASE o.relkind WHEN 'v' THEN 'VIEW' ELSE 'TABLE' END, o.name);
-  END LOOP;
-  FOR o IN SELECT p.oid::regprocedure AS name FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-            WHERE n.nspowner = 'hk_migrator'::regrole AND p.proowner = current_user::regrole LOOP
-    EXECUTE format('ALTER FUNCTION %s OWNER TO hk_migrator', o.name);
-  END LOOP;
-END $$"""
-
-
 @pytest.fixture
 def target_db(template_database: str) -> Iterator[Database]:
-    """پایگاه دادهٔ نصب دوم: همان ساختار، بی هیچ مستأجری، و مالک همهٔ اشیاء `hk_migrator` است (۰۱ D-06). الگو را ابرکاربر
-    ساخته و هنوز مالک بیشتر جدول‌هاست؛ درون‌ریزی باید با نقش نگهداری و بی ابرکاربر کار کند."""
+    """پایگاه دادهٔ نصب دوم: همان ساختار، بی هیچ مستأجری. درون‌ریزی با `hk_migrator` و بی ابرکاربر کار می‌کند، چون خود
+    مهاجرت مالکیت همهٔ اشیاء را به او داده است (۰۱ D-06؛ 99_cross_fk §۷-ب)."""
     name = unique_name("dst")
     clone_database(template_database, name)
     try:
-        found = Database(name)
-        with found.admin() as conn:
-            conn.execute(_HAND_OVER)
-        yield found
+        yield Database(name)
     finally:
         drop_database(name)
 
