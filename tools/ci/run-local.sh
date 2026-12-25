@@ -562,7 +562,11 @@ for job in "${JOBS[@]}"; do
     *) status=FAIL; any_fail=1 ;;
   esac
   printf '    %s in %ss (log: %s)\n' "$status" "$secs" "$logf"
-  if [[ $status == FAIL ]]; then tail -n 25 "$logf" | sed 's/^/    | /'; fi
+  if [[ $status == FAIL ]]; then
+    # نام آزمون شکست‌خورده شاید بالاتر از ۲۵ خط پایانی باشد: test-py پس از دور موازی، آزمون‌های serial را هم می‌زند
+    grep -E '^(FAILED|ERROR) ' "$logf" | head -n 40 | cut -c1-300 | sed 's/^/    ! /' || true
+    tail -n 25 "$logf" | sed 's/^/    | /'
+  fi
   if [[ $status == SKIP ]]; then grep '^MISSING:' "$logf" | sed 's/^/    | /'; fi
   R_JOB+=("$job"); R_STATUS+=("$status"); R_SECS+=("$secs"); R_LOG+=("$logf")
   [[ $any_fail -eq 1 && $FAIL_FAST -eq 1 ]] && break

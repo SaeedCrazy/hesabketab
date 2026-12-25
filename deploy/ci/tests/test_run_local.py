@@ -320,6 +320,19 @@ def test_ci_fails_when_squawk_is_missing(tmp_path: Path) -> None:
     assert "MISSING: squawk" in out
 
 
+# ---------------------------------------------------------------- گزارش شکست
+def test_a_failed_test_is_named_even_when_more_output_follows(tmp_path: Path) -> None:
+    """دور serial پس از دور موازی می‌آید و دم لاگ را پر می‌کند؛ نام آزمون شکست‌خورده باز هم در خروجی CI هست."""
+    uv = """
+[[ "$*" == *pytest* ]] || exit 0
+echo "FAILED tests/integration/test_x.py::test_slow - AssertionError"
+for i in $(seq 40); do echo "tests/later/test_$i.py ."; done
+exit 1"""
+    code, out, _ = run_local(tmp_path, "--ci", "test-py", stubs={**TEST_PY, "uv": uv})
+    assert code == 1, out
+    assert "    ! FAILED tests/integration/test_x.py::test_slow - AssertionError" in out
+
+
 # ---------------------------------------------------------------- build ناموفق (set -e درون شرط خاموش است)
 @pytest.fixture
 def bare_repo(tmp_path: Path) -> Path:
