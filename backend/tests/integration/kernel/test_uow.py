@@ -411,6 +411,11 @@ async def test_a_request_cancelled_while_connecting_leaves_no_backend(app_settin
             await asyncio.sleep(delay * 0.0005)
             task.cancel()
             await asyncio.wait({task})
+        # لغوی که وسط پس دادن اتصال برسد کار را زودتر از خود پس دادن تمام می‌کند (`shield` در SQLAlchemy) و `dispose` به
+        # اتصالی که هنوز پس داده نشده دست نمی‌زند
+        async with asyncio.timeout(5):
+            while engine.pool.checkedout():  # type: ignore[attr-defined]  # noqa: ASYNC110 — استخر رویداد ندارد
+                await asyncio.sleep(0.001)
         await engine.dispose()
         for _ in range(50):
             if (left := backends()) == 0:
