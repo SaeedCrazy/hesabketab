@@ -1,16 +1,15 @@
 import { applyDocumentLocale, createHkI18n } from '@hk/i18n'
 import { applyFxMode, detectFxMode } from '@hk/ui'
-import { createPinia } from 'pinia'
 import { createApp } from 'vue'
 import App from './App.vue'
-import { createAppRouter } from './router/index.ts'
+import { followSession, installWebApp } from './app/web.ts'
 import './styles/main.css'
 
 applyDocumentLocale('fa')
 applyFxMode(detectFxMode())
 
-const app = createApp(App)
-app.use(createPinia())
-app.use(createAppRouter())
-app.use(createHkI18n({ warnMissing: import.meta.env.DEV }))
+const i18n = createHkI18n({ warnMissing: import.meta.env.DEV })
+const app = createApp(App, { i18n })
+const { gate } = installWebApp(app, { i18n })
+followSession(app, gate)
 app.mount('#app')

@@ -1,0 +1,107 @@
+{
+  "profile": {
+    "tabs": "Sections of my account",
+    "me": {
+      "title": "My account",
+      "card": "Name and language",
+      "cardText": "Your colleagues see this name.",
+      "name": "Name",
+      "language": "Language",
+      "phone": "Mobile number",
+      "email": "E-mail"
+    },
+    "display": {
+      "title": "Amounts on this device",
+      "text": "Amounts are always kept in rials; this only changes how they are written.",
+      "unit": "Unit of amounts"
+    },
+    "business": {
+      "title": "Other businesses",
+      "text": "If you belong to several businesses, switch between them here.",
+      "open": "See your businesses"
+    },
+    "security": {
+      "title": "Account security",
+      "change": "Change the password",
+      "set": "Set a password",
+      "passwordText": "Other devices are signed out after the password changes.",
+      "passwordSaved": "The password is saved.",
+      "totp": "Authenticator app",
+      "totpText": "We ask for a code from your phone when you sign in and before important actions.",
+      "totpOn": "The authenticator app is on.",
+      "totpOff": "The authenticator app is off.",
+      "enable": "Turn on",
+      "disable": "Turn the authenticator off",
+      "disableText": "From now on you sign in with only a password or a text message, and the recovery codes stop working.",
+      "newCodes": "New recovery codes",
+      "newCodesText": "We create ten new codes and the old ones stop working.",
+      "newCodesAction": "Create new codes",
+      "noCodes": "You have no recovery codes left. Without them you cannot sign in if you lose your phone."
+    },
+    "sessions": {
+      "title": "Devices",
+      "card": "Devices signed in to your account",
+      "text": "Sign out a device you do not know, and change your password.",
+      "current": "This device",
+      "seen": "Last active: {time}",
+      "close": "Sign the device out",
+      "closeText": "That device is signed out of your account right away.",
+      "all": "Sign out everywhere",
+      "unknown": "Unknown device",
+      "device": "{browser} on {system}",
+      "allText": "All devices, this one too, are signed out and you sign in again. Unsaved forms are lost."
+    },
+    "events": {
+      "title": "Security events of your account",
+      "text": "Sign-ins and important changes of your account.",
+      "event": "Event",
+      "time": "Time",
+      "device": "Device",
+      "ip": "IP address",
+      "kind": {
+        "login_succeeded": "Signed in",
+        "login_failed": "Failed sign-in",
+        "mfa_succeeded": "Second step passed",
+        "mfa_failed": "Second step failed",
+        "pin_succeeded": "Signed in with a PIN",
+        "pin_failed": "Wrong PIN",
+        "password_changed": "Password changed",
+        "password_reset": "Password reset by text message",
+        "totp_enabled": "Authenticator turned on",
+        "totp_disabled": "Authenticator turned off",
+        "recovery_used": "Recovery code used",
+        "recovery_codes_replaced": "New recovery codes",
+        "session_revoked": "Device signed out",
+        "all_sessions_revoked": "Signed out everywhere",
+        "refresh_reuse_detected": "Old session used again",
+        "account_locked": "Account locked after several mistakes",
+        "tenant_selected": "Business opened",
+        "otp_sent": "Code sent by text message"
+      }
+    },
+    "preferences": {
+      "title": "Notification settings",
+      "card": "How should each notification reach you?",
+      "text": "This choice is only for you.",
+      "category": "Notification",
+      "channel": {
+        "in_app": "In the app",
+        "sms": "Text message",
+        "email": "E-mail"
+      },
+      "mandatory": "Grey boxes are set for security reasons and cannot be changed."
+    },
+    "inbox": {
+      "title": "Notifications",
+      "show": "Which notifications",
+      "all": "All",
+      "unread": "Unread",
+      "new": "New",
+      "read": "Mark as read",
+      "readAll": "Mark all as read",
+      "preferences": "Notification settings",
+      "empty": "No notifications",
+      "emptyText": "New notifications appear here."
+    }
+  }
+}

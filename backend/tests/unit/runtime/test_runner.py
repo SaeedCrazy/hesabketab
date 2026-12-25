@@ -259,7 +259,8 @@ async def test_a_slow_listener_holds_nothing_up(monkeypatch: pytest.MonkeyPatch)
     b.runner = JobRunner(
         JobRegistry([spec(ok)]), b.store, b.tenants, worker_id="w", cell_id="local", uow=b.uows, report=never
     )
-    async with asyncio.timeout(2):
+    # شنونده هرگز تمام نمی‌شود، پس هر مهلتی که سرعت ماشین را نسنجد همان را ثابت می‌کند
+    async with asyncio.timeout(60):
         assert await b.runner.run(claimed()) is Outcome.SUCCEEDED
 
 

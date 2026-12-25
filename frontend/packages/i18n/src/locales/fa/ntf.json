@@ -1,0 +1,38 @@
+{
+  "ntf": {
+    "core": {
+      "security": "امنیت حساب",
+      "approval": "درخواست تأیید",
+      "support": "پشتیبانی",
+      "system": "خبرهای برنامه",
+      "billing": "اشتراک و پرداخت"
+    },
+    "treasury": {
+      "cheque": "سررسید چک",
+      "bank": "بانک",
+      "gateway": "پرداخت آنلاین"
+    },
+    "pos": {
+      "sync": "همگام‌سازی صندوق",
+      "tax_deadline": "مهلت فرستادن فروش‌های صندوق"
+    },
+    "tax": {
+      "moadian_deadline": "مهلت سامانهٔ مؤدیان",
+      "moadian_rejected": "صورتحساب ردشده در مؤدیان",
+      "threshold": "نزدیک شدن به سقف فروش",
+      "key_expiry": "پایان اعتبار کلید مؤدیان"
+    },
+    "rules": {
+      "package_activated": "تغییر نرخ‌های قانونی",
+      "compliance_due": "سررسیدهای قانونی",
+      "package_expiring": "پایان اعتبار نرخ‌های قانونی",
+      "golden_failed": "خطای بررسی نرخ‌های قانونی"
+    },
+    "payroll": {
+      "run_approval": "تأیید حقوق ماه"
+    },
+    "assistant": {
+      "system": "دستیار"
+    }
+  }
+}

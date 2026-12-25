@@ -148,9 +148,8 @@ async def test_statements_and_commit_order(sessions: Sessions) -> None:
         "BEGIN",
         "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE",
         "SELECT",
-        "INSERT INTO core.outbox_event",
+        "WITH written AS",  # رویداد و بیدارباش worker با هم
         "INSERT INTO core.audit_log",
-        "SELECT pg_notify",
         "COMMIT",
         "CLOSE",
     ]
@@ -160,7 +159,9 @@ async def test_statements_and_commit_order(sessions: Sessions) -> None:
     assert (context_values["statement_timeout"], context_values["lock_timeout"]) == ("15000ms", "5000ms")
     (audit,) = session.find("INSERT INTO core.audit_log")
     assert audit.params["rows"].index("company.create") < audit.params["rows"].index("company.delete")
-    assert session.find("pg_notify")[0].params == {"channel": "hk_wake", "cell": "local"}
+    (event,) = session.find("INSERT INTO core.outbox_event")
+    assert session.find("pg_notify") == [event]
+    assert (event.params["channel"], event.params["cell"]) == ("hk_wake", "local")
 
 
 async def test_nothing_recorded_means_nothing_written(sessions: Sessions) -> None:

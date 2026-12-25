@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import timedelta
 from typing import Any, Final, Self
 from uuid import UUID
@@ -14,11 +14,12 @@ from hesabketab.contracts.dto import Dto
 from hesabketab.core.api.approvals import MANAGE, SubjectType, approval_handler
 from hesabketab.core.api.authz import ScopeColumns, ScopedQuery, begin_access_change
 from hesabketab.core.api.authz_sod import PermissionCode
-from hesabketab.core.domain.approvals import ApproverKind
+from hesabketab.core.domain.approvals import DECIDE, ApproverKind, Step
+from hesabketab.core.domain.authz import EffectivePermissions
 from hesabketab.core.domain.identity_names import ShortName
 from hesabketab.core.infra.approvals import insert_policy, lowest_workspace_priority, policy_listing, replace_steps
 from hesabketab.core.infra.authz import load_catalog
-from hesabketab.core.infra.authz_roles import find_roles, known_companies
+from hesabketab.core.infra.authz_roles import find_roles, known_companies, member_grants
 from hesabketab.core.infra.identity_members import active_users
 from hesabketab.core.infra.tables_approvals import APPROVAL_POLICY
 from hesabketab.kernel.db.uow import AuditEntry, UnitOfWork
@@ -138,7 +139,7 @@ class ApprovalPolicyService:
     async def create(self, uow: UnitOfWork, body: ApprovalPolicyIn) -> ApprovalPolicyOut:
         await begin_access_change(uow, None)
         await current_authorizer().require(uow, MANAGE, ScopeRef(company_id=body.company_id))
-        errors = await _step_problems(uow, body.steps)
+        errors = await _step_problems(uow, body.steps, body.company_id)
         if not _has_owner(body.subject_type):
             errors.append(FieldError(pointer="/subject_type", code=ErrorCode.REFERENCE_NOT_FOUND))
         if body.company_id is not None and not await known_companies(uow, [body.company_id]):
@@ -167,7 +168,7 @@ class ApprovalPolicyService:
         except ValueError:
             error = FieldError(pointer="/max_amount", code=ErrorCode.VALIDATION_INVALID)
             raise ProblemError(ErrorCode.VALIDATION_FAILED, errors=[error]) from None
-        if body.steps is not None and (errors := await _step_problems(uow, body.steps)):
+        if body.steps is not None and (errors := await _step_problems(uow, body.steps, before.company_id)):
             raise ProblemError(ErrorCode.VALIDATION_FAILED, errors=errors)
         if body.steps is not None or changes.keys() - {"name"}:
             await self._require_below_workspace(uow, before.model_dump() | changes)
@@ -212,19 +213,46 @@ def _has_owner(subject_type: str) -> bool:
     return True
 
 
-async def _step_problems(uow: UnitOfWork, steps: Sequence[PolicyStep]) -> list[FieldError]:
-    roles = {r.id for r in await find_roles(uow, {s.role_id for s in steps if s.role_id is not None}) if r.is_active}
+async def _step_problems(uow: UnitOfWork, steps: Sequence[PolicyStep], company_id: UUID | None) -> list[FieldError]:
+    """تأییدکننده‌ای که نیست، یا هست ولی هیچ راهی به تصمیم ندارد. چنین سیاستی برای هر سندی بن‌بست بود و این تازه هنگام
+    فرستادن سند گفته می‌شد."""
+    roles = {r.id: r for r in await find_roles(uow, {s.role_id for s in steps if s.role_id is not None}) if r.is_active}
     users = await active_users(uow, {s.user_id for s in steps if s.user_id is not None})
-    known = (await load_catalog(uow, fresh=True)).permissions
+    catalog = await load_catalog(uow, fresh=True)
+    # نقشی که خودش مجوز تصمیم می‌دهد شاید هنوز دارنده‌ای ندارد. نقش دیگر فقط وقتی به کار می‌آید که کسی هر دو را داشته باشد
+    ready = {r.id for r in roles.values() if r.grants_all or DECIDE in r.permissions}
+    people = [
+        EffectivePermissions(uow.tenant_id, m.user_id, m.grants, catalog)
+        for m in (await member_grants(uow) if users or roles.keys() - ready else ())
+        if not m.is_service
+    ]
     errors = []
+
+    def judge(name: str, chosen: UUID, known: Collection[UUID], step: PolicyStep) -> None:
+        if chosen not in known:
+            errors.append(FieldError(pointer=f"/steps/{index}/{name}", code=ErrorCode.REFERENCE_NOT_FOUND))
+        elif chosen not in ready and not any(_decides(person, step, company_id) for person in people):
+            errors.append(FieldError(pointer=f"/steps/{index}/{name}", code=ErrorCode.APPROVAL_CANNOT_DECIDE))
+
     for index, step in enumerate(steps):
-        if step.role_id is not None and step.role_id not in roles:
-            errors.append(FieldError(pointer=f"/steps/{index}/role_id", code=ErrorCode.REFERENCE_NOT_FOUND))
-        if step.user_id is not None and step.user_id not in users:
-            errors.append(FieldError(pointer=f"/steps/{index}/user_id", code=ErrorCode.REFERENCE_NOT_FOUND))
-        if step.permission is not None and step.permission not in known:
+        if step.role_id is not None:
+            judge("role_id", step.role_id, roles, step)
+        if step.user_id is not None:
+            judge("user_id", step.user_id, users, step)
+        if step.permission is not None and step.permission not in catalog.permissions:
             errors.append(FieldError(pointer=f"/steps/{index}/permission", code=ErrorCode.ROLE_UNKNOWN_PERMISSION))
     return errors
+
+
+def _decides(person: EffectivePermissions, step: PolicyStep, company_id: UUID | None) -> bool:
+    """آیا این شخص این گام را تأیید می‌کند؛ در شرکت سیاست، یا برای سیاست همهٔ کسب‌وکار دست‌کم در یک جا؟"""
+    if company_id is not None:
+        return Step(1, step.approver_kind, role_id=step.role_id, user_id=step.user_id).accepts(person, company_id)
+    if step.approver_kind == "user":
+        named = person.user_id == step.user_id
+    else:
+        named = any(g.role_id == step.role_id for g in person.grants)
+    return named and person.holds(DECIDE)
 
 
 def _step_rows(steps: Sequence[PolicyStep]) -> list[dict[str, Any]]:

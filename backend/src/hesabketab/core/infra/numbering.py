@@ -15,13 +15,16 @@ from sqlalchemy import (
     RowMapping,
     Select,
     Text,
+    TextClause,
     Uuid,
     and_,
+    bindparam,
     cast,
     func,
     literal,
     or_,
     select,
+    text,
     update,
 )
 from sqlalchemy.dialects.postgresql import insert
@@ -45,6 +48,7 @@ from hesabketab.kernel.http.errors import ErrorCode
 __all__ = [
     "GapRow",
     "IssuedRow",
+    "NumberedWrite",
     "NumberingRepository",
     "ReservationRow",
     "SeriesRow",
@@ -144,6 +148,38 @@ NUMBER_CLOSE_RESERVATION = DbFn(
 )
 NUMBER_GAPS = DbFn("core.number_gaps", _SERIES_PERIOD, returns=int, many=True)
 NUMBER_GAP_RANGES = DbFn("core.number_gap_ranges", _SERIES_PERIOD, returns=GapRow, many=True)
+
+# پارامترهایی از تابع سند که از شمارهٔ همان لحظه پر می‌شوند ← ستون `core.number_next`
+_ISSUED = {"p_reference_no": "value", "p_reference_text": "formatted", "p_number_issued_id": "number_id"}
+
+
+@dataclass(frozen=True, slots=True)
+class NumberedWrite:
+    """تابع SQL ماژول که سند شماره‌دار را می‌نویسد، با همهٔ مقدارهایش جز خود شماره.
+
+    تابع باید `p_reference_no`، `p_reference_text` و `p_number_issued_id` داشته باشد.
+    """
+
+    fn: DbFn[Any]
+    params: Mapping[str, object]
+
+    def __post_init__(self) -> None:
+        if set(self.params) | set(_ISSUED) != set(self.fn.params) or set(self.params) & set(_ISSUED):
+            raise TypeError(f"{self.fn.name} takes the number and exactly {sorted(set(self.fn.params) - set(_ISSUED))}")
+
+    @property
+    def statement(self) -> TextClause:
+        """شماره و سند در یک دستور؛ نام تابع و پارامترها را `DbFn` سنجیده است و مقدارها bind هستند."""
+        issued = ", ".join(f"{p} => n.{column}" for p, column in _ISSUED.items())
+        given = "".join(f", {p} => :{p}" for p in self.params)
+        number = ", ".join(f"{p} => :n_{p}" for p in NUMBER_NEXT.params)
+        sql = (
+            f"SELECT n.number_id, n.value, n.formatted, {self.fn.name}({issued}{given})"  # noqa: S608
+            f" FROM {NUMBER_NEXT.name}({number}) AS n"
+        )
+        own = [bindparam(p, type_=self.fn.params[p]) for p in self.params]
+        return text(sql).bindparams(*own, *(bindparam(f"n_{p}", type_=t) for p, t in NUMBER_NEXT.params.items()))
+
 
 SEQ_PADDING = r"\{seq:[0-9]+\}"
 _S = NUMBER_SERIES.c
@@ -332,17 +368,28 @@ class NumberingRepository:
     # ------------------------------------------------------------ توابع core.number_*
 
     async def next(
-        self, uow: UnitOfWork, series_id: UUID, period_key: str, template: str, doc_type: str, doc_id: UUID
+        self,
+        uow: UnitOfWork,
+        series_id: UUID,
+        period_key: str,
+        template: str,
+        doc_type: str,
+        doc_id: UUID,
+        write: NumberedWrite | None = None,
     ) -> IssuedRow:
-        return await call_one(
-            uow,
-            NUMBER_NEXT,
-            p_series_id=series_id,
-            p_period_key=period_key,
-            p_template=template,
-            p_doc_type=doc_type,
-            p_doc_id=doc_id,
-        )
+        """شمارهٔ بعدی و، اگر `write` داده شود، خود سند با همان شماره در همان دستور."""
+        number = {
+            "p_series_id": series_id,
+            "p_period_key": period_key,
+            "p_template": template,
+            "p_doc_type": doc_type,
+            "p_doc_id": doc_id,
+        }
+        if write is None:
+            return await call_one(uow, NUMBER_NEXT, **number)
+        values = {f"n_{p}": value for p, value in number.items()} | dict(write.params)
+        row = (await uow.session.execute(write.statement, values)).one()
+        return IssuedRow(row.number_id, row.value, row.formatted)
 
     async def reserve(
         self, uow: UnitOfWork, series_id: UUID, period_key: str, device_id: UUID, size: int

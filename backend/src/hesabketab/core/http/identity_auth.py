@@ -121,7 +121,7 @@ async def pin_login(body: PinLogin, call: Call) -> SessionIssued:
 
 
 @router.post("/auth/logout", operation_id="core_auth_logout", status_code=status.HTTP_204_NO_CONTENT)
-@hk_route(permission=None, tx=TxMode.READ)
+@hk_route(permission=None, tx=TxMode.READ, personal=True)
 async def logout(call: Call, response: Response) -> None:
     """End this session."""
     await _auth.logout(call)
@@ -129,7 +129,7 @@ async def logout(call: Call, response: Response) -> None:
 
 
 @router.post("/auth/logout-all", operation_id="core_auth_logout_all", status_code=status.HTTP_204_NO_CONTENT)
-@hk_route(permission=None, tx=TxMode.READ)
+@hk_route(permission=None, tx=TxMode.READ, personal=True)
 async def logout_all(call: Call, response: Response) -> None:
     """End every session of this person on every workspace and device."""
     await _auth.logout_all(call)
@@ -137,7 +137,7 @@ async def logout_all(call: Call, response: Response) -> None:
 
 
 @router.post("/auth/switch-tenant", operation_id="core_auth_switch_tenant")
-@hk_route(permission=None, tx=TxMode.READ)
+@hk_route(permission=None, tx=TxMode.READ, personal=True)
 async def switch_tenant(body: TenantSwitch, call: Call, response: Response) -> TenantSwitched:
     """Go to another workspace of yours. A workspace on another host name answers `handoff`: open that host and post
     the token to `/auth/session-handoff` within 60 seconds. The current workspace answers `ok` with a rotated token."""
@@ -156,7 +156,7 @@ async def session_handoff(body: HandoffClaim, call: Call, response: Response) ->
 
 
 @router.post("/auth/password/change", operation_id="core_auth_password_change")
-@hk_route(permission=None, tx=TxMode.READ)
+@hk_route(permission=None, tx=TxMode.READ, personal=True)
 async def change_password(body: PasswordChange, call: Call, response: Response) -> SessionIssued:
     """Set a new password. Every other session ends and this one gets a new token."""
     return deliver(await _auth.change_password(body, call), response)
@@ -171,14 +171,14 @@ async def reset_password(body: PasswordReset, call: Call) -> None:
 
 
 @router.post("/auth/totp", operation_id="core_auth_totp_enroll")
-@hk_route(permission=None, tx=TxMode.READ)
+@hk_route(permission=None, tx=TxMode.READ, personal=True)
 async def enroll_totp(body: TotpEnroll, call: Call) -> TotpEnrollment:
     """Start with an authenticator app. It counts as a second factor after `/auth/totp/confirm`."""
     return await _auth.enroll_totp(body, call)
 
 
 @router.post("/auth/totp/confirm", operation_id="core_auth_totp_confirm")
-@hk_route(permission=None, tx=TxMode.READ)
+@hk_route(permission=None, tx=TxMode.READ, personal=True)
 async def confirm_totp(body: TotpConfirm, call: Call, response: Response) -> TotpConfirmed:
     """Prove the app shows the right code. The answer holds the recovery codes, once."""
     result = await _auth.confirm_totp(body, call)
@@ -186,14 +186,14 @@ async def confirm_totp(body: TotpConfirm, call: Call, response: Response) -> Tot
 
 
 @router.delete("/auth/totp", operation_id="core_auth_totp_disable", status_code=status.HTTP_204_NO_CONTENT)
-@hk_route(permission=None, tx=TxMode.READ)
+@hk_route(permission=None, tx=TxMode.READ, personal=True)
 async def disable_totp(call: Call) -> None:
     """Turn the authenticator app off. Needs its code, or a recovery code, within the last 15 minutes."""
     await _auth.disable_totp(call)
 
 
 @router.post("/auth/recovery-codes", operation_id="core_auth_recovery_codes")
-@hk_route(permission=None, tx=TxMode.READ)
+@hk_route(permission=None, tx=TxMode.READ, personal=True)
 async def new_recovery_codes(call: Call) -> RecoveryCodes:
     """Ten new recovery codes. The old ones stop working. Needs an authenticator code within the last 15 minutes."""
     return await _auth.new_recovery_codes(call)

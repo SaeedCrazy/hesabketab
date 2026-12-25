@@ -64,7 +64,7 @@ def test_the_default_accountant_posts_and_reads_but_does_not_close_the_year(db: 
     accountant = granted(db, "accountant")
     assert accountant >= {
         "ledger.journal.create", "ledger.journal.read", "ledger.journal.post", "ledger.report.read",
-        "ledger.report.export",
+        "ledger.report.export", "core.attachment.upload", "core.job.read",
     }  # fmt: skip
     kept_back = {
         "ledger.year.close", "ledger.year.reopen", "ledger.year.lock", "ledger.journal.finalize", "ledger.coa.setup",

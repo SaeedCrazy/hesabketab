@@ -1,8 +1,11 @@
 import { applyTheme, isTheme, preferredTheme, type Theme } from '@hk/ui'
 import { defineStore } from 'pinia'
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 
-/** ترجیحات کاربر (تم، واحد نمایش مبلغ و نوع رقم؛ ۰۱ §۵-۲۳-۳). فقط ترجیح نمایشی در localStorage می‌ماند. */
+/**
+ * ترجیحات نمایشی کاربر (تم و واحد مبلغ؛ ۰۱ §۵-۲۳-۳) که در localStorage می‌ماند. تا کاربر چیزی انتخاب نکرده است واحد مبلغ همان
+ * تنظیم کسب‌وکار است (`businessUnit`).
+ */
 const KEY = 'hk.prefs.v1'
 
 interface StoredPrefs {
@@ -28,15 +31,19 @@ function load(): StoredPrefs {
 export const usePrefsStore = defineStore('prefs', () => {
   const stored = load()
   const theme = ref<Theme>(stored.theme ?? preferredTheme())
-  const displayUnit = ref<'IRR' | 'IRT'>(stored.displayUnit ?? 'IRR')
-  const digits = ref<'fa' | 'latin'>('fa')
+  const chosenUnit = ref<'IRR' | 'IRT' | undefined>(stored.displayUnit)
+  const businessUnit = ref<'IRR' | 'IRT'>('IRR')
+  const displayUnit = computed({
+    get: () => chosenUnit.value ?? businessUnit.value,
+    set: (unit) => (chosenUnit.value = unit),
+  })
 
   watch(
-    [theme, displayUnit],
+    [theme, chosenUnit],
     () => {
       applyTheme(theme.value)
       try {
-        localStorage.setItem(KEY, JSON.stringify({ theme: theme.value, displayUnit: displayUnit.value }))
+        localStorage.setItem(KEY, JSON.stringify({ theme: theme.value, displayUnit: chosenUnit.value }))
       } catch {
         // حالت خصوصی مرورگر: ترجیح فقط تا پایان نشست می‌ماند
       }
@@ -48,5 +55,5 @@ export const usePrefsStore = defineStore('prefs', () => {
     theme.value = theme.value === 'light' ? 'dark' : 'light'
   }
 
-  return { theme, displayUnit, digits, toggleTheme }
+  return { theme, displayUnit, businessUnit, toggleTheme }
 })

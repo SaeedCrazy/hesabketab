@@ -83,7 +83,8 @@ class AttachmentOwner(Protocol):
     async def allows(self, uow: UnitOfWork, owner_id: UUID, action: Literal["read", "edit"]) -> bool:
         """آیا کنشگر این سند را می‌بیند یا ویرایش می‌کند؟ سند ناپیدا یا قطعی‌شده برای ویرایش `False` است.
 
-        فقط می‌خواند و ردیف سند را قفل نمی‌کند: هنگام پیوند قفل پیوندهای سند در دست است و قطعی کردن هم همان را می‌خواهد."""
+        برای ردیف سند منتظر نمی‌ماند: هنگام پیوند قفل پیوندهای سند و هنگام حذف قفل خود پیوست در دست است و قطعی کردن
+        سند هم همان‌ها را می‌خواهد. قفل ردیف سند فقط با `NOWAIT` درست است."""
         ...
 
 
@@ -404,7 +405,9 @@ class AttachmentService:
     # ------------------------------------------------------------ حذف
 
     async def delete(self, uow: UnitOfWork, attachment_id: UUID, expected_version: int) -> None:
-        """پیوست سند قطعی حذف نمی‌شود (`core.attachment.locked`). کلید فایل همین‌جا نابود و شیء پس از COMMIT پاک می‌شود."""
+        """پیوست سند قطعی حذف نمی‌شود (`core.attachment.locked`). پیوست سند دیگر را هم فقط کسی حذف می‌کند که بتواند آن را
+        از همان سند جدا کند؛ وگرنه حذف، راه دور زدن سندی بود که منتظر تأیید است. کلید فایل همین‌جا نابود و شیء پس از
+        COMMIT پاک می‌شود."""
         await self._visible(uow, attachment_id)
         row = await self._rows.get(uow, attachment_id, lock=True)
         if row is None or row.status == "deleted":  # حذف هم‌زمان جلو زده است
@@ -412,8 +415,13 @@ class AttachmentService:
         await current_authorizer().require(uow, DELETE, ScopeRef(company_id=row.company_id))
         if row.row_version != expected_version:
             raise ProblemError(ErrorCode.CONCURRENCY_STALE)
-        if any(link.is_locked for link in await self._rows.links(uow, attachment_id)):
+        links = await self._rows.links(uow, attachment_id)  # پشت قفل ردیف پیوست، پیوند تازه‌ای نمی‌آید
+        if any(link.is_locked for link in links):
             raise ProblemError(ErrorCode.ATTACHMENT_LOCKED)
+        for link in links:
+            owner = _OWNERS.get(link.owner_type)
+            if owner is None or not await owner.allows(uow, link.owner_id, "edit"):
+                raise ProblemError(ErrorCode.AUTH_FORBIDDEN)
         if row.status == "scanning":
             raise ProblemError(ErrorCode.ATTACHMENT_NOT_READY)
         await self._erase(uow, row, "core.attachment.deleted")

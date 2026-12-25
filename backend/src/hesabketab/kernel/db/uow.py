@@ -33,7 +33,7 @@ from hesabketab.kernel.context import Isolation, RequestContext, TxMode, WriteSc
 from hesabketab.kernel.db.audit import AuditEntry, insert_audit
 from hesabketab.kernel.db.engine import DbRouter
 from hesabketab.kernel.db.guc import GUC_OPTION, UOW_TOKEN, check_guc, module_gucs
-from hesabketab.kernel.db.outbox import PendingEvent, insert_events, pending_event
+from hesabketab.kernel.db.outbox import WAKE_CHANNEL, PendingEvent, insert_events, pending_event
 from hesabketab.kernel.db.retry import will_be_retried
 from hesabketab.kernel.http.db_errors import map_db_error
 from hesabketab.kernel.http.errors import ErrorCode, ProblemError
@@ -48,7 +48,6 @@ __all__ = [
     "unit_of_work",
 ]
 
-WAKE_CHANNEL = "hk_wake"
 _DEFAULT_TIMEOUT = {
     TxMode.READ: timedelta(seconds=15),
     TxMode.WRITE: timedelta(seconds=15),
@@ -259,7 +258,7 @@ class UnitOfWork:
             await insert_audit(self.session, self.ctx, audit)
         if self._completion is not None and completes_executor:
             await self._completion()
-        if frame.events or frame.wake:
+        if frame.wake and not frame.events:  # رویداد خودش worker را بیدار می‌کند
             await self.session.execute(_NOTIFY, {"channel": WAKE_CHANNEL, "cell": cell_id})
 
     async def _run_callbacks(self) -> None:

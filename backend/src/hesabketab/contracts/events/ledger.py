@@ -5,8 +5,11 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import ClassVar, Literal
 from uuid import UUID
+
+from pydantic import Field
 
 from hesabketab.contracts.events import DomainEvent
 
@@ -14,6 +17,9 @@ __all__ = [
     "AccountChanged",
     "ChartChanged",
     "DimensionValueMerged",
+    "JournalPosted",
+    "JournalReversed",
+    "JournalVoided",
     "MappingChanged",
     "PeriodModuleLocked",
     "PeriodModuleUnlocked",
@@ -89,3 +95,43 @@ class PeriodModuleUnlocked(DomainEvent):
 
     period_id: UUID
     module: str
+
+
+class JournalPosted(DomainEvent):
+    """سندی در دفتر نشست. aggregate خود سند است. سند ابطال و برگشت این رویداد را ندارند."""
+
+    EVENT_TYPE: ClassVar[str] = "ledger.journal.posted"
+
+    journal_id: UUID
+    company_id: UUID
+    fiscal_year_id: UUID
+    journal_date: date
+    journal_type: str
+    source_module: str
+    source_doc_type: str | None
+    source_doc_id: UUID | None
+    source_doc_no: str | None
+    source_event: str
+    reference_no: int
+    total_debit_base: str = Field(pattern=r"^[0-9]{1,20}(\.[0-9]{1,4})?$")  # مبلغ دهدهی به ارز پایه، نه عدد JSON
+    line_count: int
+
+
+class JournalVoided(DomainEvent):
+    """سند موقت باطل شد و سند آینه‌اش کنارش نشست. aggregate سند اصلی است؛ دلیل در ممیزی است."""
+
+    EVENT_TYPE: ClassVar[str] = "ledger.journal.voided"
+
+    journal_id: UUID
+    void_journal_id: UUID
+
+
+class JournalReversed(DomainEvent):
+    """برای سند، سند معکوس ثبت شد. aggregate سند اصلی است و خودش عوض نشده است."""
+
+    EVENT_TYPE: ClassVar[str] = "ledger.journal.reversed"
+
+    journal_id: UUID
+    reversal_journal_id: UUID
+    reversal_date: date
+    source_event: str

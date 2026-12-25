@@ -14,17 +14,59 @@ function values(tree: Tree): string[] {
   return Object.values(tree).flatMap((v) => (typeof v === 'string' ? [v] : values(v)))
 }
 
+/** پیام‌هایی که سرور فقط کدشان را می‌فرستد (`perm.<code>`، حالت دوره، ...): بخش آخر همان کد سرور است، پس زیرخط دارد. */
+const SERVER_CODES = [
+  'perm.',
+  'ntf.',
+  'role.',
+  'onboarding.',
+  'setting.',
+  'auth.factor.',
+  'auth.businesses.status.',
+  'profile.events.kind.',
+  'profile.preferences.channel.',
+  'home.steps.state.',
+  'settings.policy.subject.',
+  'accounting.period.state.',
+  'accounting.period.refused.',
+  'accounting.years.scheme.',
+  'accounting.account.currency.',
+  'accounting.account.policy.',
+  'accounting.setup.refused.',
+]
+const isServerCode = (key: string): boolean => SERVER_CODES.some((prefix) => key.startsWith(prefix))
+const OWN_KEY = /^[a-z][a-zA-Z0-9]*(?:\.[a-zA-Z][a-zA-Z0-9]*)+$/u
+const params = (message: string): string[] =>
+  Array.from(message.matchAll(/\{(\w+)\}/gu), (found) => found[1] ?? '').sort()
+const at = (tree: Tree, key: string): string => {
+  let node: string | Tree | undefined = tree
+  for (const part of key.split('.')) node = typeof node === 'object' ? node[part] : undefined
+  return typeof node === 'string' ? node : ''
+}
+
 describe('message catalogs', () => {
-  it('fa and en have exactly the same keys', () => {
+  it('INV-FE-01: fa and en have exactly the same keys', () => {
     expect(keys(en).sort()).toEqual(keys(fa).sort())
   })
   it('keys follow <module>.<screen>.<element> (at least two segments, camelCase)', () => {
     const { errors, ...own } = fa
-    expect(keys(own).filter((k) => !/^[a-z][a-zA-Z0-9]*(?:\.[a-zA-Z][a-zA-Z0-9]*)+$/u.test(k))).toEqual([])
+    const found = keys(own)
+    expect(found.filter((k) => !isServerCode(k) && !OWN_KEY.test(k))).toEqual([])
+    expect(found.filter((k) => isServerCode(k) && !/^[a-z]+(?:\.[a-zA-Z][a-zA-Z0-9_-]*)+$/u.test(k))).toEqual([])
+    // استثنایی که دیگر لازم نیست در فهرست نمی‌ماند
+    for (const prefix of SERVER_CODES) {
+      expect(
+        found.some((k) => k.startsWith(prefix) && !OWN_KEY.test(k)),
+        prefix,
+      ).toBe(true)
+    }
     // متن خطا با خود کد کاتالوگ (<module>.<area>.<reason>) نشانی‌دهی می‌شود
     expect(keys(errors).filter((k) => !/^[a-z][a-z_]*(?:\.[a-z][a-z0-9_]*){2,}\.(?:title|detail)$/u.test(k))).toEqual(
       [],
     )
+  })
+  it('a message takes the same values in both languages', () => {
+    expect(keys(fa).filter((k) => params(at(fa, k)).join() !== params(at(en, k)).join())).toEqual([])
   })
   it('has no empty, HTML or untrimmed messages', () => {
     for (const v of [...values(fa), ...values(en)]) {

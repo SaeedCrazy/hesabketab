@@ -216,15 +216,42 @@ export function formatJalali(iso: string, pattern = 'YYYY/MM/DD', options: Forma
   return options.digits === 'latin' ? toLatinDigits(text) : toPersianDigits(text)
 }
 
+/** سال‌هایی که کسی در فرم می‌نویسد. بیرون از آن تقریباً همیشه سال میلادی است: ۲۰۲۷ جلالی یعنی ۶۲۲ سال بعد. */
+const INPUT_YEARS = { first: 1300, last: 1499 } as const
+const GREGORIAN_YEARS = { first: 1900, last: 2100 } as const
+
+function inputParts(value: string): [number, number, number] | null {
+  const m = /^(\d{4})(?:([/\-.])(\d{1,2})[/\-.](\d{1,2})|(\d{2})(\d{2}))$/u.exec(toLatinDigits(value).trim())
+  return m ? [Number(m[1]), Number(m[3] ?? m[5]), Number(m[4] ?? m[6])] : null
+}
+
 /**
- * ورودی آزاد کاربر (`۱۴۰۵/۸/۲۶`، `1405-08-26`، `١٤٠٥.٠٨.٢٦`) به ISO میلادی؛ نامعتبر ⇒ null.
- * هر سه نوع رقم و جداکنندهٔ `/`، `-` و `.` پذیرفته می‌شوند (۰۱ §۵-۲۳-۲). روز بیرون از طول ماه رد می‌شود (گرد نمی‌شود).
+ * ورودی آزاد کاربر (`۱۴۰۵/۸/۲۶`، `1405-08-26`، `١٤٠٥.٠٨.٢٦`، هشت رقم پیوستهٔ `14050826`) به ISO میلادی؛ نامعتبر ⇒ null.
+ * هر سه نوع رقم و جداکنندهٔ `/`، `-` و `.` پذیرفته می‌شوند (۰۱ §۵-۲۳-۲). روز بیرون از طول ماه و سال بیرون از ۱۳۰۰ تا ۱۴۹۹ رد
+ * می‌شود (گرد نمی‌شود).
  */
 export function parseJalaliInput(value: string): IsoDate | null {
-  const m = /^(\d{4})[/\-.](\d{1,2})[/\-.](\d{1,2})$/u.exec(toLatinDigits(value).trim())
-  if (!m) return null
-  const d = { jy: Number(m[1]), jm: Number(m[2]), jd: Number(m[3]) }
+  const parts = inputParts(value)
+  if (!parts) return null
+  const [jy, jm, jd] = parts
+  if (jy < INPUT_YEARS.first || jy > INPUT_YEARS.last) return null
+  const d = { jy, jm, jd }
   return isValidJalali(d) ? fromJalali(d) : null
+}
+
+export type JalaliInputProblem =
+  | { readonly reason: 'date' }
+  /** تاریخ کامل با سالی که شمسی نیست؛ `gregorian` همان روز است اگر میلادی خوانده شود */
+  | { readonly reason: 'year'; readonly gregorian: IsoDate | null }
+
+/** چرا `parseJalaliInput` این متن را نپذیرفت. تاریخ میلادی بی‌صدا تبدیل نمی‌شود، فقط به کاربر گفته می‌شود. */
+export function jalaliInputProblem(value: string): JalaliInputProblem {
+  const parts = inputParts(value)
+  if (!parts || (parts[0] >= INPUT_YEARS.first && parts[0] <= INPUT_YEARS.last)) return { reason: 'date' }
+  const [y, m, d] = parts
+  const iso = `${pad(y, 4)}-${pad(m, 2)}-${pad(d, 2)}`
+  const gregorian = y >= GREGORIAN_YEARS.first && y <= GREGORIAN_YEARS.last && isIsoDate(iso)
+  return { reason: 'year', gregorian: gregorian ? iso : null }
 }
 
 /** نمایش ورودی استاندارد `YYYY/MM/DD` با ارقام خواسته‌شده */

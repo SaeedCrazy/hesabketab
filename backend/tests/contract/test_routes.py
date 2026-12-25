@@ -143,6 +143,8 @@ def test_lists_sort_by_columns_that_are_never_null(db: Database) -> None:
     for name, query in lists.items():
         for column in [*query.sort.keys.values(), query.sort.id]:
             assert isinstance(column, ColumnClause), f"{name}: sort by a stored column, not by an expression"
-            table = column.table
-            assert isinstance(table, TableClause)
-            assert (table.schema, table.name, column.name) in required, f"{name}: {table}.{column.name} may be NULL"
+            for stored in column.base_columns:  # ستون اجتماع چند جدول، در هر کدام از آن‌ها سنجیده می‌شود
+                assert isinstance(stored, ColumnClause), f"{name}: sort by a stored column, not by an expression"
+                table = stored.table
+                assert isinstance(table, TableClause)
+                assert (table.schema, table.name, stored.name) in required, f"{name}: {table}.{stored.name} may be NULL"

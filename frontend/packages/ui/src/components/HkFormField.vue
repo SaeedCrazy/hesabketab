@@ -24,7 +24,7 @@ provide(FORM_FIELD_KEY, { id, describedBy, invalid, required: computed(() => pro
 </script>
 
 <template>
-  <div class="flex flex-col gap-1.5">
+  <div class="relative flex flex-col gap-1.5">
     <label :for="id" class="text-sm font-medium text-secondary" :class="labelHidden ? 'sr-only' : ''">
       {{ label }}<span v-if="required" class="text-danger" aria-hidden="true"> *</span>
     </label>

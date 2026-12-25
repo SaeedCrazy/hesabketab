@@ -85,7 +85,7 @@ describe('design-mandated fixes (D-23 / ۰۱ §۵-۲۳-۱۱)', () => {
   })
 })
 
-describe.each(Object.keys(THEMES) as ThemeName[])('theme %s', (theme) => {
+describe.each(Object.keys(THEMES) as ThemeName[])('theme %s (INV-FE-07)', (theme) => {
   it('defines every semantic token (no inheritance from another theme)', () => {
     expect([...THEMES[theme].keys()].sort()).toEqual([...THEMES.dark.keys()].sort())
   })

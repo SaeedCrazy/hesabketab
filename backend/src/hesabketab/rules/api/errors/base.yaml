@@ -110,6 +110,17 @@ errors:
     since: "2026.12.0"
     db:
       message_prefix: [HK_RULES_OVERRIDE_NOT_ALLOWED, HK_RULES_OVERRIDE_IMMUTABLE, HK_RULES_OVERRIDE_NO_STATUTORY]
+  - code: rules.override.overlaps
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "این مقدار در همین بازه جایگزین دارد", en: "Override already in force"}
+    detail:
+      fa: "برای همین مقدار جایگزین دیگری در این تاریخ‌ها فعال است. آن را لغو کنید یا بازهٔ دیگری بنویسید."
+      en: "Another override of this value is active on these dates. Revoke it or choose other dates."
+    since: "2026.12.0"
+    db:
+      constraint: [param_override_tenant_id_scope_level_coalesce_coalesce1_ke_excl]
   - code: rules.value.invalid
     status: 422
     category: validation

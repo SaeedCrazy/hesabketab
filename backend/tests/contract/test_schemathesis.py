@@ -238,6 +238,13 @@ def test_the_application_keeps_its_contract(world: World, name: str) -> None:
     run()
 
 
+def no_version(case: Case[Any]) -> set[int]:
+    """عملیاتی که If-Match یا If-None-Match می‌خواهد: OpenAPI «یکی از دو» را نمی‌گوید و نبود هر دو ۴۲۸ است."""
+    either = {"If-Match", "If-None-Match"}
+    accepted = {parameter["name"] for parameter in case.operation.definition.raw.get("parameters", [])}
+    return {428} if either <= accepted and not either & set(case.headers or {}) else set()
+
+
 @pytest.mark.inv("INV-API-12")
 @pytest.mark.parametrize("name", GUARDED)
 def test_nothing_is_answered_without_a_right(world: World, name: str, allow_permissions: Callable[..., Any]) -> None:
@@ -251,7 +258,7 @@ def test_nothing_is_answered_without_a_right(world: World, name: str, allow_perm
         assert (stranger.status_code, stranger.json()["code"]) == (404, "core.tenant.not_found")
         if name in PERMITTED:
             # مقدارهایی که سند توصیف نمی‌کند (cursor، یکتایی ref) پیش از سنجش مجوز رد می‌شوند
-            assert world.send(world.owner, case).status_code in {400, 403, 412, 422}
+            assert world.send(world.owner, case).status_code in {400, 403, 412, 422} | no_version(case)
 
     run()
     if name in PERMITTED and 403 not in world.statuses:

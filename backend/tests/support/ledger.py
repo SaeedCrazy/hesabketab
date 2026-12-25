@@ -211,7 +211,7 @@ class Books:
             "journal_date": on, "journal_type": "manual" if manual else "module", "status": "temporary",
             "reference_no": issued["value"], "reference_text": issued["formatted"],
             "number_issued_id": issued["number_id"], "source_module": module,
-            "source_doc_type": None if manual else "test", "source_doc_id": None if manual else journal_id,
+            "source_doc_type": None if manual else f"{module}.test", "source_doc_id": None if manual else journal_id,
             "base_currency": year["base_currency"], "line_count": len(lines), "total_debit_base": total,
             "total_credit_base": total, "memo_debit_base": 0, "memo_credit_base": 0, "description": "سند آزمون",
         }  # fmt: skip

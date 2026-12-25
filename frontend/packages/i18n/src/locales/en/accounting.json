@@ -1,0 +1,299 @@
+{
+  "accounting": {
+    "chart": {
+      "title": "Chart of accounts",
+      "text": "The list of all accounts your money is recorded in. Most businesses do not need to change it.",
+      "addTop": "New group",
+      "addUnder": "Add an account under this",
+      "extensions": "Accounts for your trade",
+      "search": "Search account name or code",
+      "showInactive": "Show inactive accounts too",
+      "children": "Accounts under {name}",
+      "nothing": "No account with this name or code."
+    },
+    "setup": {
+      "text": "You have no accounts yet. Take a ready-made chart; you can add accounts or change names later.",
+      "noPermission": "Setting up the chart is a job for the manager or the accountant. Ask them to do it.",
+      "sample": "Sample, not approved yet",
+      "sampleText": "No certified accountant has approved this chart yet. Let your accountant look at it before serious use.",
+      "templateText": "Creates the groups, the accounts and the default accounts of every part at once.",
+      "apply": "Create the chart",
+      "copy": "Copy from another company",
+      "copyText": "If another company of yours has a good chart, use the same one.",
+      "chooseCompany": "Choose a company",
+      "from": "Copy from",
+      "copyAction": "Copy",
+      "refusedTitle": "The chart was not applied",
+      "refused": {
+        "template_not_found": "This chart is no longer available. Reload the page.",
+        "template_is_extension": "These are accounts for one trade and need the general chart first.",
+        "template_is_base": "This is a general chart and cannot be added to another chart.",
+        "other_base_template": "These accounts were made for another chart.",
+        "other_version_applied": "Another version of these accounts was already added.",
+        "conflicting_accounts": "These accounts are already in your chart and do not fit the new ones. Correct their name or place and try again.",
+        "same_company": "Choose another company.",
+        "source_has_no_chart": "That company has no chart yet.",
+        "chart_not_empty": "This company already has accounts. Reload the page.",
+        "extension_applied": "Accounts for a trade were added, so the chart can no longer be replaced.",
+        "chart_in_use": "Vouchers were recorded with this chart, so it can no longer be replaced."
+      }
+    },
+    "extensions": {
+      "text": "Accounts only some trades need. Your current accounts are not touched.",
+      "applied": "Added",
+      "apply": "Add",
+      "none": "We have no extra accounts for your chart."
+    },
+    "account": {
+      "create": "New account",
+      "edit": "Edit account",
+      "under": "Under \"{name}\"",
+      "name": "Account name",
+      "code": "Code",
+      "codeHint": "We suggest the next code; it is usually fine.",
+      "parent": "Under account",
+      "typeLabel": "What is this account?",
+      "type": {
+        "asset": "Asset (what you own)",
+        "liability": "Liability (what you owe)",
+        "equity": "Equity (the owner's share)",
+        "income": "Income",
+        "expense": "Expense",
+        "memo": "Memo (only a reminder)"
+      },
+      "kindLabel": "Use of this account",
+      "kind": {
+        "posting": "Vouchers are recorded on it",
+        "group": "Only adds up the accounts under it"
+      },
+      "kindHint": {
+        "posting": "For an account with its own balance, like \"Bank Mellat\".",
+        "group": "For grouping, like \"Banks\". You create accounts under it."
+      },
+      "row": "Place of this account in the reports",
+      "rowHint": "Under which line of the balance sheet or profit report does it count?",
+      "chooseRow": "Choose a line",
+      "more": "More settings",
+      "natureLabel": "Normal balance",
+      "natureHint": "If you are not sure, keep the suggestion.",
+      "nature": {
+        "auto": "Automatic, from the account type",
+        "debit": "Debit",
+        "credit": "Credit",
+        "none": "Either"
+      },
+      "currencyLabel": "Currency",
+      "currency": {
+        "base_only": "Only the company currency",
+        "any": "Any currency"
+      },
+      "description": "Description",
+      "policy": {
+        "subledger_only": "Other parts of the program record on this account; vouchers written by hand cannot use it.",
+        "system_only": "Only the program itself records on this account."
+      },
+      "on": {
+        "action": "Activate account",
+        "text": "This account can be chosen in vouchers again."
+      },
+      "off": {
+        "action": "Deactivate account",
+        "text": "This account can no longer be chosen in new vouchers. Old vouchers and reports stay."
+      },
+      "delete": {
+        "action": "Delete account",
+        "text": "Only an account without any voucher can be deleted. If it has vouchers, deactivate it."
+      }
+    },
+    "move": {
+      "title": "Move",
+      "text": "The account and everything under it goes to another group. Vouchers stay the same; only its place in the reports changes.",
+      "target": "New group",
+      "code": "New code",
+      "codeHint": "If you leave it empty, the code is made for you.",
+      "action": "Move",
+      "nowhere": "There is no other group one level above this account. Create the target group first."
+    },
+    "rules": {
+      "title": "What is asked when recording",
+      "text": "When recording on this account, which of these must be filled in?",
+      "required": "Required",
+      "optional": "Optional",
+      "forbidden": "Not asked",
+      "locked": "Another part of the program needs this, so it cannot be changed."
+    },
+    "dimensions": {
+      "title": "Cost centres and other labels",
+      "text": "Labels next to each account that say which person, part of the shop or project the money was for.",
+      "addType": "New kind",
+      "editType": "Edit this kind",
+      "type": "Kind",
+      "typeHint": "For example \"Cost centre\" or \"Driver\".",
+      "noType": "No kind yet",
+      "off": "{name} (inactive)",
+      "nested": "Has groups",
+      "nestedHint": "You can put items under a group. This cannot be changed later.",
+      "inUse": "Show in forms",
+      "add": "Add {type}",
+      "editValue": "Edit",
+      "elsewhere": "\"{type}\" is not created here. What you enter in \"{module}\" comes to this list by itself.",
+      "search": "Search name or code",
+      "code": "Code",
+      "codeHint": "A short code, like 01.",
+      "name": "Name",
+      "where": "Where it is shown",
+      "everywhere": "All companies",
+      "actions": "Actions",
+      "group": "Group",
+      "merged": "Merged into another",
+      "parent": "Under group",
+      "isGroup": "This is a group itself",
+      "isGroupHint": "Nothing is recorded on a group; it only adds up what is under it.",
+      "empty": "Nothing here yet",
+      "nothing": "Nothing with this name or code"
+    },
+    "merge": {
+      "short": "Merge",
+      "title": "Merge two duplicates",
+      "text": "\"{name}\" is put aside and the other one is used from now on.",
+      "winner": "Which one stays?",
+      "forever": "This cannot be undone.",
+      "action": "Merge"
+    },
+    "years": {
+      "title": "Fiscal years and periods",
+      "text": "Every voucher belongs to a fiscal year. When the books of a month are done, close that month so nothing changes by accident.",
+      "create": "Create a fiscal year",
+      "name": "Year",
+      "dates": "Dates",
+      "range": "{from} to {to}",
+      "status": "Status",
+      "state": {
+        "open": "Open",
+        "closing": "Being closed",
+        "closed": "Closed",
+        "locked": "Locked"
+      },
+      "empty": "No fiscal year yet",
+      "emptyText": "Without a fiscal year nothing can be recorded.",
+      "code": "Short name of the year",
+      "codeHint": "Usually the Persian year, like 1405.",
+      "schemeLabel": "How long is each period?",
+      "schemeHint": "With monthly periods you close each month on its own.",
+      "scheme": {
+        "jalali_month": "One month",
+        "jalali_quarter": "Three months"
+      }
+    },
+    "year": {
+      "title": "Fiscal year",
+      "otherCompany": "This fiscal year belongs to another company. Choose that company at the top of the page or go back to this list.",
+      "finalized": "Vouchers up to {date} are final and no longer change.",
+      "periods": "Periods of {year}",
+      "period": "Period",
+      "howTitle": "What does closing a period mean?",
+      "howSoft": "Closed for now: only people with a special permission can record.",
+      "howClosed": "Closed: nobody can record, but it can be opened again with a reason.",
+      "howLocked": "Locked: it only opens with the approval of a second person."
+    },
+    "policy": {
+      "title": "Read this before you lock",
+      "missing": "A locked period only opens with the approval of a second person, and you have not said who approves. If you lock now, it cannot be opened until this rule exists.",
+      "unknown": "A locked period only opens with the approval of a second person. Before you lock, ask the manager whether the approval rule exists.",
+      "ready": "The approval rule is ready: a locked period opens with the approval of a second person.",
+      "create": "Create the approval rule",
+      "stuck": "The approval rule exists, but with the roles of today nobody else could approve. If you lock now, the period cannot be opened until another person may approve.",
+      "created": "The approval rule exists: a locked period opens after the people named in it approve.",
+      "see": "See the approval rules"
+    },
+    "period": {
+      "state": {
+        "open": "Open",
+        "soft_closed": "Closed for now",
+        "closed": "Closed",
+        "locked": "Locked"
+      },
+      "moduleLock": "{module} is closed",
+      "soft": {
+        "action": "Close for now",
+        "title": "Close {period} for now",
+        "text": "Only people with a special permission can record in this period. You can open it again any time."
+      },
+      "close": {
+        "action": "Close",
+        "title": "Close {period}",
+        "text": "Nobody can record in this period any more. If needed, it can be opened again with a reason."
+      },
+      "reopen": {
+        "action": "Open again",
+        "title": "Open {period} again",
+        "text": "Vouchers can be recorded in this period again. Your reason stays in the history."
+      },
+      "lock": {
+        "action": "Lock",
+        "title": "Lock {period}",
+        "text": "Once locked, it only opens with the approval of a second person. Do this when the books of this period are finished."
+      },
+      "unlock": {
+        "action": "Unlock",
+        "title": "Unlock {period}",
+        "text": "Your request goes to another person for approval. Write the reason so they understand what happened."
+      },
+      "reason": "Reason",
+      "reasonHint": "The reason stays in the history of the period.",
+      "reasonShort": "Write at least five letters.",
+      "blocked": "Some work is not finished",
+      "blockedText": "It is better to finish these first. If you still want to close, write the reason.",
+      "blocker": "{module}: {count}",
+      "see": "See",
+      "anyway": "Close anyway",
+      "refused": {
+        "already": "This period is already in this state. Reload the page.",
+        "not_in_order": "This change is not possible from the current state. Reload the page.",
+        "earlier_period_open": "Close the periods before this one first.",
+        "not_finalized": "First all vouchers of this period must be made final.",
+        "year_locked": "The fiscal year is locked.",
+        "year_not_open": "The fiscal year is not open.",
+        "finalized": "The vouchers of this period are final, so it cannot be opened again.",
+        "not_locked": "This period is not locked. Reload the page."
+      }
+    },
+    "unlock": {
+      "ask": "Send the request",
+      "asked": "The request was sent. When it is approved, unlock it here.",
+      "ready": "The request was approved. The period opens with this reason:",
+      "reasonHint": "The approver reads this.",
+      "state": {
+        "pending": "Waiting for approval to unlock",
+        "approved": "Unlocking was approved"
+      }
+    },
+    "history": {
+      "short": "History",
+      "title": "History of {period}",
+      "change": "Change",
+      "step": "From \"{from}\" to \"{to}\"",
+      "empty": "The state of this period has not changed yet."
+    },
+    "mapping": {
+      "title": "Default accounts",
+      "text": "When a sale, a purchase or a payment is entered, the program records it on these accounts by itself.",
+      "tasks": "These still need a correct account",
+      "choose": "Choose an account",
+      "search": "Search work or account",
+      "nothing": "Nothing with this name.",
+      "none": "No account",
+      "notUsed": "The accounts of this part are not set up yet. Turn it on if you want to use this part.",
+      "enable": "Turn on",
+      "change": "Change",
+      "coming": "From {date}: {account}",
+      "special": "In a special case: {account}",
+      "dialogText": "Old vouchers do not change.",
+      "account": "Account",
+      "from": "From which day?",
+      "fromHint": "If you leave it empty, it changes now.",
+      "fromPast": "Write a day after today.",
+      "firstTime": "This work has no account yet; until it has one, it is not recorded automatically."
+    }
+  }
+}

@@ -187,7 +187,7 @@ def sample_router(sample: Sample) -> APIRouter:
         return {"year": year}
 
     @router.get("/core/profile", operation_id="core_profile_get")
-    @hk_route(permission=None, tx=TxMode.READ)
+    @hk_route(permission=None, tx=TxMode.READ, personal=True)
     async def profile(request: Request) -> dict[str, str | None]:
         context = request.scope["state"]["hk_edge"].context
         sample.seen.append(context)

@@ -825,7 +825,8 @@ class AllocatedNumber:
 class NumberingService:
     async def allocate(self, uow, *, company_id: UUID, doc_type: str, doc_id: UUID, doc_date: date,
                        branch_id: UUID | None = None, device_id: UUID | None = None,
-                       series_id: UUID | None = None) -> AllocatedNumber: ...
+                       series_id: UUID | None = None, write: NumberedWrite | None = None) -> AllocatedNumber: ...
+    #   write: تابع SQL خود سند؛ شماره و سند با یک رفت‌وبرگشت نوشته می‌شوند تا قفل شمارنده کوتاه بماند (ADR 0020 §۸)
     async def reserve_range(self, uow, *, series_id: UUID, device_id: UUID, period_key: str, size: int) -> Reservation: ...
     async def record_device_number(self, uow, *, series_id: UUID, period_key: str, value: int, formatted: str,
                                    doc_type: str, doc_id: UUID, device_id: UUID,

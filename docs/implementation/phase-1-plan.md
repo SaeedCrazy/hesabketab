@@ -203,6 +203,8 @@ async def void_journal(journal_id: UUID, body: VoidIn, uow: Uow, svc: Annotated[
   async def scope_filter(self, uow, permission: str) -> ScopeFilter`. **Until S06 the wired implementation denies everything**; tests of S04 and
   S05 use `AllowPermissions({...})` from the test kit. No open route can reach `main`.
 - A signed-in user whose second factor is still missing gets 403 `core.auth.mfa_required` on every business route; only `/me` and the enrolment routes are open (ADR 0014 §3).
+- A route that must work without a chosen tenant or before the second factor says `personal=True` (login steps, `/me`, accepting an invitation, `/meta/*`). Every other route of the data plane answers 401 or 403 before
+  its handler when the session has no tenant, so a new business route is closed without extra code (since the wave-5 gate, ADR 0012 §2).
 - Another tenant's object → 404. An object of the same tenant outside the user's scope → 404 for reads, 403 for commands on an object the user can read.
 - `money_moving=True` implies `Idempotency-Key` required (428 if missing). Request hash = HMAC-SHA256 (key derived from `HK_HTTP__CURSOR_KEY`) over method, route
   template, and the JCS (RFC 8785) form of path, query and raw body, taken before Pydantic; a plain sha256 of a short body such as a PIN could be guessed from the
@@ -510,7 +512,8 @@ The setting `core.idempotency.retention_s` (default 24 hours) can only make the 
 ```python
 class AuditService:     list_entries, verify(uow, *, chain_no=0, from_seq=1, to_seq=None) -> AuditVerifyReport, create_checkpoint
 def verify_chain(rows: Iterable[AuditRow], tenant_id: UUID, chain_no: int = 0) -> list[ChainProblem]: ...      # pure Python, no SQL function
-class NumberingService: async def allocate(self, uow, *, company_id, doc_type, doc_id, doc_date, branch_id=None, device_id=None, series_id=None) -> AllocatedNumber
+class NumberingService: async def allocate(self, uow, *, company_id, doc_type, doc_id, doc_date, branch_id=None, device_id=None, series_id=None, write: NumberedWrite | None = None) -> AllocatedNumber
+                        # write = the SQL function of the document (p_reference_no, p_reference_text, p_number_issued_id): number and document in one round trip
                         reserve_range, record_device_number, close_reservation -> int (numbers voided), void, void_range, gaps, gap_ranges, preview, ensure_series(uow, spec: SeriesSpec) -> UUID
                         # a range has at most 10,000 numbers; a module calls allocate late in its transaction, because the counter stays locked until COMMIT
 class SettingsService:  async def get(self, uow, key: SettingKey[T], *, company_id=None, branch_id=None, user_id=None) -> T;  set(..., level, expected_version) -> Version;  reset
@@ -572,8 +575,9 @@ def sync_system_roles(engine, tenant: UUID | None = None) -> int                
 ```
 
 A module calls `require_approved` with the subject built from the document as it is now, never from the request: the fingerprint, amount and company are compared with the approved request, and a change of the document makes the approval void.
-A policy for a subject type without a handler is refused with 422, so nobody waits for an approval that no module reads.
-`ModuleSpec.provides` takes one implementation per port and module. A module with several approvable document types binds one handler that dispatches on `request.subject_type`.
+A policy for a subject type without a handler is refused with 422, so nobody waits for an approval that no module reads. Since the wave-5 gate a step that nobody can ever decide is refused too
+(422 `core.approval.cannot_decide`: a person or a role without `core.approval.request.decide`).
+`ModuleSpec.provides` takes one reference or a tuple of them per port. Each area of a module binds the handler of its own document type (`ledger.fiscal_period` in `calendar`, `ledger.journal` in `journal_approval`).
 The database triggers of SQL 30 and 40 check only that an approved request exists. That it covers the current content is checked by the service (`require_approved`), so every write path of those modules must call it (Phases 3 and 4).
 
 **Endpoints**: `/core/permissions`, `/core/roles*`, `/core/members/{id}/{effective-permissions,role-assignments}`, `/core/role-assignments/{id}`, `/core/sod-rules*`, `/core/sod-conflicts`, `/core/approval-policies*`, `/core/approval-requests*`.
@@ -609,7 +613,8 @@ class GoldenCalculator(Protocol): code: str; def run(self, values: RuleTable, as
 class NotificationService: async def notify(self, uow, *, category, template_code, params, recipients, resource=None, dedupe_key=None, channels=None, company_id=None, branch_id=None,
                                             expires_in=None) -> list[UUID]; notify_owners(uow, **the same without recipients); inbox; mark_read; release_held(uow) -> int
 class AttachmentService: upload; get; open; attach; detach; delete;  require_linkable(uow, id, *, pointer); link; lock_links(uow, owner); release_links(uow, owner); of_owners
-def register_attachment_owner(owner_type: str, owner: AttachmentOwner) -> None                 # every module with attachments names who may read and edit its documents
+def register_attachment_owner(owner_type: str, owner: AttachmentOwner) -> None                 # every module with attachments names who may read and edit its documents;
+                                                                                                # delete of a file asks `edit` of every document that holds it. `allows` never waits for a lock (NOWAIT)
 class MalwareScanner(Protocol)
 class WebhookService: create_endpoint; update; remove; rotate_secret; test; replay             # DomainEvent.SUBSCRIBABLE = False hides an event from webhooks
 async def ensure_notification_schedules(uow) -> None; async def ensure_attachment_schedules(uow) -> None      # S08 calls both for every new tenant
@@ -740,13 +745,27 @@ two rules with the same rank → ambiguity error, independent of insert order; e
 
 **Owns**: area `posting` of ledger, split in `posting, journals, drafts, journal_import`; the journal events in `contracts/events/ledger.py` (the file exists since S09); `backend/tests/*/ledger/test_{posting,journal,draft}*.py`; `testdata/ledger/golden_cafe_1405.json`; `backend/tests/perf/ledger/bench_post_throughput.py`; in this wave the only slice that may touch SQL 20.
 
-**Publishes**: `PostingRequest, PostingLine, AccountRef, DimensionRef, PostingResult` exactly as doc 03 §5-2; `LedgerPostingService.post, validate, reverse, reverse_by_source, void`; `ManualJournalService`; `JournalQuery.get, list, by_source`; events `ledger.journal.posted|voided|reversed`.
-Fake source module `tests/support/fake_module.py` (doc type `fake.invoice`) as the contract test every later module copies.
+**Publishes** (built, reasons in ADR 0020)
 
-**Algorithm fixed for all callers**: authorise; `request_hash` = sha256(JCS(request)); `ledger.claim_source` (same hash → replay, other hash → 409); year and period; resolve account, dimension, rate and base per line; optional aggregation; rounding line at most one unit per currency line; pre-checks with
-pointers `/lines/{i}/...`; `NumberingService.allocate(doc_type="ledger.journal")`; insert header, then all lines in one statement; event and audit; checks at COMMIT.
+```python
+# ledger/domain/posting.py: PostingRequest, PostingLine, AccountRef, DimensionRef, PostingResult, ProblemItem (doc 03 §5-2). A request has 2 to 20,000 lines.
+# PostingResult.status and reversed_by_journal_id tell a caller on a replay that its voucher was voided or reversed in the meantime.
+class LedgerPostingService: post(uow, req) -> PostingResult; validate(uow, req) -> list[ProblemItem]
+                            reverse(uow, journal_id, *, on, caller_module, source_event=None, description=None, soft_close_override=False) -> PostingResult
+                            reverse_by_source(uow, *, company_id, source_module, source_doc_type, source_doc_id, original_event="post", on, cancel_event=None) -> PostingResult
+                            void(uow, journal_id, *, reason, caller_module) -> PostingResult
+                            prepare(uow, req, own=None) -> PreparedVoucher; commit(uow, voucher) -> PostingResult      # the two halves of post: everything that can be computed before the number is taken
+class ManualJournalService: validate, create_draft, update_draft, discard_draft, copy_to_draft, submit -> SubmitOut (posted | pending_approval), mark_reviewed, void, reverse
+class JournalQuery:         list, get, lines, by_source
+async def import_drafts(uow, cmd: ImportDraftsIn) -> UUID        # job id; ledger/jobs/journal_import.py, job ledger.journal.import_drafts; the file is parsed in a child process
+```
 
-**Seams of S06 and S07**: bind the port `approval_handler` for `ledger.journal`, next to the handler of `ledger.fiscal_period`: a port in `ModuleSpec.provides` takes one reference or a tuple of them. Until then a policy for this type is refused with 422. `submit` calls `ApprovalService.request`, and posting calls `require_approved(uow, subject)` with a
+Events `ledger.journal.posted|voided|reversed`. `tests/support/fake_module.py` (doc type `fake.invoice`) is the contract test every later module copies, `tests/support/vouchers.py` and `golden_cafe.py` load data for S11 and S12.
+
+**Algorithm fixed for all callers**: authorise; `request_hash` = sha256(JCS(request)); `ledger.claim_source` (same hash → replay, other hash → 409); year and period; resolve account, dimension, rate and base per line; rounding line at most one unit per currency line; optional aggregation, only where the merged
+amount equals the sum of its lines; pre-checks with pointers `/lines/{i}/...`; `NumberingService.allocate(doc_type="ledger.journal", write=...)` takes the number and calls `ledger.insert_voucher` (header and lines) in one statement; event and audit; checks at COMMIT.
+
+**Seams of S06 and S07**: bind the port `approval_handler` for `ledger.journal`, next to the handler of `ledger.fiscal_period`: a port in `ModuleSpec.provides` takes one reference or a tuple of them. `submit` calls `ApprovalService.request`, and posting calls `require_approved(uow, subject)` with a
 subject built from the draft as it is stored, with `content_fingerprint` over the header and all lines. A draft that is edited after the request calls `withdraw`. The module names its documents with `register_attachment_owner` and calls
 `lock_links` when a voucher is posted. Every list goes through `ScopedQuery` (the contract test finds a list that does not).
 
@@ -757,11 +776,14 @@ subject built from the draft as it is stored, with `content_fingerprint` over th
 - Core deletes only files of the class `attachment`. If the files of a voucher must live as long as the books, ledger gives them its own retention class and deletes that class itself with its `RetentionHook`.
 - A long import uses `job.report(done, total)`; the page reads `progress` from `/core/jobs/{id}`.
 
-**Endpoints**: `/ledger/journals*` (list, create draft, validate, get, update, delete, submit, review, void, reverse, copy, import).
+**Endpoints**: `/ledger/journals*` (list, create draft, validate, get, `/{id}/lines` for a long voucher, update, delete, submit, review, void, reverse, copy, import).
 A voucher typed by a user is one JSON body: 2 MiB and 50,000 values, about 4,000 lines. `lines` therefore has `max_length=2000`; a longer voucher comes from the file import or from a module in the same process,
 and the 10,000-line target below is measured on `LedgerPostingService.post`.
 
 **Database**: `ledger.claim_source, resolve_account, rate_on, void_journal, reverse_journal, round_amount`, `core.number_next`, `core.approval_assert_approved`; tables `journal, journal_line, journal_draft, journal_draft_line`.
+
+Role grants: SQL 20 also gives the ready-made role `accountant` the core permissions `core.attachment.upload` and `core.job.read`; without them it could make a voucher but not attach the invoice, send the import file or read the result of the import job.
+S11 and S12 need no further grant for their jobs and exports of an accountant.
 
 **Proves**: INV-LED-01..13, 19, 21, 24, 25, 26, 27, 38, 40, 44, 45, and the draft half of 41.
 
@@ -788,6 +810,18 @@ p95 of a 10,000-line voucher below 2 s.
 - Unfinished work before a close comes from the port `period_close_hook`; S11 adds the ledger's own blockers (drafts, suspense accounts that are not zero; ADR 0017 §8 item 9).
 - `revalue` works only on accounts with `revalue_fx`, which the database allows for assets and liabilities only.
 
+**Seams of S10** (ADR 0020)
+- Lock order inside one transaction: claim of the source (`claim_source`, also for the mirror event), year and period, the original or adjusted voucher, dimensions, accounts by id, attachments, and the number counter last. Finalize and close take the same order;
+  another order deadlocks with a posting.
+- A request has at most 20,000 lines, because the counter of the year stays locked while the voucher is written. `OpeningBalanceService` and the history import split a longer file into several vouchers, each balanced by a line on `OPENING_BALANCE_CLEARING` (doc 08).
+  Year close writes its closing vouchers in SQL and is measured with 100,000 lines.
+- A reversal cannot be reversed (`is_reversal`). The automatic reversal of a revaluation that turns out wrong is voided while it is temporary; a permanent one is corrected with a new voucher.
+- On a replay `PostingResult.status` and `reversed_by_journal_id` say whether the voucher still counts. The second revaluation of a period, and close after a reopen, need a new `source_event`.
+- `reverse_by_source` has no `soft_close_override`. A job that must reverse into a soft-closed period finds the voucher with `JournalQuery.by_source` and calls `reverse(..., soft_close_override=True)`.
+- `opening_import` accepts lines on income and expense accounts. Whether an opening in the middle of a year needs them, or the first day of a year must refuse them, is decided in `OpeningBalanceService`, not in the engine.
+- An adjusting voucher may name a voided voucher in `adjusts_journal_id`; the link is information only. The close checklist does not count on it.
+- `ledger.period.post_soft_closed` exists only for a whole company, because a period belongs to the company. Who holds it for the company may post into the soft-closed period for every branch he posts in.
+
 **Database**: `ledger.finalize_through, check_year_close, fx_revaluation_preview, check_control_accounts, verify_permanent_chain, reverse_journal, void_journal`; tables `year_close_run, fx_revaluation_run, recurring_journal, recurring_journal_line`.
 
 **Proves**: INV-LED-22, 23, 28, 29, 30, 31, 41, 43, 49, 51, and the lock transition of 20.
@@ -813,6 +847,12 @@ opening line on a control account; recurring on day 31 in a 30-day month and Esf
 - Before the first statement of a company is shown, call `ledger.report_coverage`: an account that came from another program may still have no statement row. The page names those accounts; editing the statement tag repairs one.
 - `LedgerControlTotals` and `LedgerImportHook` follow `ControlTotals` and `ImportHook` of `core/api/export_hooks.py` and are named in `ModuleSpec`. `.hkx` files are gzip.
 - Report caches drop everything of a company on `ledger.coa.changed`.
+
+**Seams of S10** (ADR 0020)
+- Load data with `tests/support/golden_cafe.py` (784 vouchers of one year, with expected balances that do not come from the voucher lines) and `tests/support/vouchers.py`.
+- `JournalQuery` keeps a list fast by reading ids first. The drill-down of the account ledger opens a voucher with `/ledger/journals/{id}` and its lines with `/ledger/journals/{id}/lines` (cursor).
+- A voucher with even one line outside the branches of the user is hidden completely, because a part of its lines would look out of balance. The account ledger and the balances of such a user count single lines of his branches, so a line can lead to
+  a voucher that he may not open: the drill-down says so instead of showing an error.
 
 **Database**: `ledger.trial_balance, trial_balance_rollup, check_trial_balance, evaluate_statement, report_coverage, report_row_accounts, compact_balance_buckets, rebuild_balance_buckets, verify_balance_buckets, verify_permanent_chain, check_control_accounts, check_year_close, mapping_gaps`, `core.number_gaps`; tables `balance_bucket, eledger_export,
 integrity_run, report_account_map, report_template*`. Tests that need finalized data call `ledger.finalize_through` directly, so S12 does not wait for S11.
@@ -861,6 +901,21 @@ reads everything again after `resync`, and asks every 30 seconds when the stream
 - A support session shows a permanent bar and has no event stream. A session in place of a member gets from `/me` only the names of the member and the tenant; a session without a member has no `/me` (403).
 - The download of an export needs a recent second factor; the page follows the job in `job_id`.
 
+**Part A is built** (ADR 0019). Part B reuses `useSubmit` (one key per action until success), `useNavigation`, `useDraft`, `usePages`, `etag`, `QueryState`, `ActionButton`, `HkCombobox`, `useReadiness` and `canFinish` in `apps/web`, the browser fixture `stack`
+(`frontend/e2e/fixtures/web.ts`: a live API, worker and scheduler on a fresh database) and the route matrix `backend/tests/support/route_matrix.py`. A new list route or filter must give its owner at least one row there, otherwise
+`test_every_list_and_filter_shows_rows_to_its_owner` fails.
+
+**Left for part B**
+- Pages that have only an API today: exchange rates, module locks, level editing of the chart, custom period schemes, numbering, the maximum amount of an approval rule. The approval inbox opens from the notification.
+- Read routes that part A worked around, all without a new table; part B adds the ones its pages need, with tests, because no backend slice runs beside it: `GET /core/members/{id}`, `GET /core/exports` (list), the approvable document types with their names
+  (the web keeps them in `modules/settings/policies.ts`), the roles that the signed-in person may give in an invitation, and who can decide for a type (`canFinish` works it out from three lists).
+- `GET /meta/client-config` answers for the business, not for one company. If a page needs a value of one company, it reads `/core/settings` with the company.
+- Reference images of the RTL pages in both themes, made once in one fixed CI image (ADR 0019 §7).
+- The hints of the error catalogue are read once more by a person with the pages open: a hint says what the reader can do on that page.
+- 409 `*.code_taken` and `*.duplicate_code` carry no `pointer` (rule R-ERR: only 422 does). `composables/submit.ts` puts them under the field of the code.
+- Locking a period needs finalized vouchers (S11); the page of the periods explains it until then.
+- `hk lint invariants` lists INV-LED-22, 23, 28 to 33, 42, 43, 48, 49 and 51, which S11 and S12 prove, and INV-RUL-14 to 16, whose services come in Phases 3 and 5. The strict run of the phase gate must read that owner column, not a list of exceptions.
+
 **Publishes**: `useCan(permission, scope?)`, `useSession()`, `useCompany()`, `useProblemToast()`, `HkDataTable` with cursor paging, `MoneyInput` and `JalaliDateField` bound to the DTO strings; page pattern for Phase 2.
 
 **Proves**: Phase 1 E2E and accessibility criteria; INV-ARCH-10 (web half), INV-SEC-05 (browser), INV-TXT-01 and Jalali and money vectors in TypeScript; the full route matrix for INV-TEN-03, INV-AUTHZ-04, INV-API-12; closes `hk lint invariants`.
@@ -886,6 +941,10 @@ The roadmap assigns all v1 rows of doc 02 §10 to Phase 1. The exit criteria do 
 | Control documents over the network, the OpenBao signer, support assertions of the owner panel | Phase 8 | the cell reads documents from a folder (`HK_CONTROL__INBOX`) or a command. The cell accepts a support assertion for at most 60 seconds, although the CHECK of doc 09 allows 120, so the panel must issue at most 60 |
 | Closing an account completely, and deleting a person in the whole installation | Phase 8 | `core.purge_tenant` exists. When deletion of a person is built, the import of an older package must not bring that person back (ADR 0018 §5) |
 | Party dimension follows the party (create, rename, merge) | Phase 2 | the subscriber `ledger.party_dimension` is built (S09) and waits for the events of the parties module |
+| Batch version of the port `DimensionLabelProvider` | Phase 2 | the port gives one label at a time. A long voucher with many parties needs `labels(uow, ids)` from the parties module |
+| Page of the support access (consent, list of sessions) | after the review of 4.2 | the API is behind the same switch, and a page for something that is off would only confuse |
+| Server texts in English (names of accounts, keys, periods and templates, bodies of notifications) | Phase 2 for the names of the catalogues, with the names of items; Phase 6 for the notifications | the catalogue has one name, in Persian. The pages are in both languages and show these names as they are |
+| Lighthouse for the point of sale and the budget of a warm start | Phase 4 | the point of sale has no real page yet and the web application has no service worker |
 | Support tickets | Phase 8 | needs the owner panel |
 | Owner panel screens, billing, licences | Phase 8 | by the roadmap |
 | Uplink sender and receiver, and with them the external audit anchor (`platform_link.audit_anchor`, `core.audit_anchor`) | Phase 8 | the receiver is part of the platform service. Checkpoints are written every night, and the event `core.audit.checkpoint_created` waits for this subscriber; until then the chain head leaves the system only inside an audit export. `UplinkDispatcher` is built and tested (S03) but runs in no process, and `uplink` deliveries stay `pending` without losing an attempt |
@@ -899,6 +958,7 @@ The roadmap assigns all v1 rows of doc 02 §10 to Phase 1. The exit criteria do 
 | System tasks `ops.backup_freshness` and `ops.cert_expiry` | Phase 11 | they watch the backup and the certificate of the installation package, which do not exist yet |
 | Metric `hk_webhook_deliveries_total` (doc 02 §9) | with the metrics listener above | the state of every delivery is in `core.webhook_delivery` and in its list |
 | Settings page of a webhook endpoint: read it again after 412 | Phase 6 | every failed delivery changes the row, so its `ETag` gets old without an edit by a person |
+| `core.attachment.upload` and `core.job.read` for the other ready-made roles (cashier, sales clerk, purchaser, warehouse keeper, payroll officer) | with the first page of each role (Phases 3 to 5) | these roles have no document in Phase 1. Until then only `accountant`, `admin` and the owner send files; a business can make its own role with the permission today |
 | Role sync of an upgrade in groups of tenants | Phase 11, with the upgrade of big installations | `hk migrate` compares the roles of each tenant, about 6 ms each also when nothing changes: 9 s for 1,500 tenants **[measured]** and about one minute for 10,000 |
 | Deliveries of `rules.retro_scan` and `rules.calendar_sync` | Phase 5 | the subscribers belong to tax and payroll; the deliveries wait without losing an attempt |
 | Warning of the platform after a failed golden re-run | Phase 8 | needs the uplink sender; the owners of each tenant are told in the application now |
@@ -914,7 +974,7 @@ The roadmap assigns all v1 rows of doc 02 §10 to Phase 1. The exit criteria do 
 | INV-LED-* proven | S09 to S12 | rows of 3.2 |
 | Hypothesis for voucher balance and gapless numbers under concurrency | S10 (balance, reference no.), S05 (numbering), S11 (permanent no.) | tests named in the slices |
 | SQL `audit_verify` = Python verifier | S05 | property/core/test_audit_verifier |
-| At least 100 vouchers per second per company | S10 | perf/ledger/bench_post_throughput |
+| At least 100 vouchers per second per company | S10 | perf/ledger/bench_post_throughput (106 to 112 per second in four runs at the wave-5 gate; numbers in ADR 0020 §8) |
 | Yearly trial balance on 10M lines below 1 s | S12 | perf/ledger/bench_trial_balance_10m |
 | Finalize a 30k-voucher month below 12 s, time(8k)/time(2k) at most 5 | S11 | perf/ledger/bench_finalize_month_30k |
 | Golden dataset `golden_cafe_1405` | S10 input, S11 year close, S12 trial balance, statements, both e-ledgers | testdata/ledger/* |

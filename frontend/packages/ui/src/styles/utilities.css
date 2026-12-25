@@ -37,7 +37,7 @@
   background-color: var(--color-brand-solid);
   color: var(--color-text-on-brand);
   box-shadow: 0 8px 30px -8px rgb(214 58 12 / 0.6);
-  &:not(:disabled):hover {
+  &:not(:disabled, [aria-disabled='true']):hover {
     background-color: var(--color-brand-solid-hover);
   }
 }
@@ -47,7 +47,7 @@
   border-color: var(--color-border-subtle);
   background-color: var(--color-surface-raised);
   color: var(--color-text-default);
-  &:not(:disabled):hover {
+  &:not(:disabled, [aria-disabled='true']):hover {
     background-color: var(--color-surface-hover);
   }
 }
@@ -96,6 +96,11 @@
     outline: 2px solid var(--color-focus-ring);
     outline-offset: 1px;
   }
+  &:disabled {
+    border-color: var(--color-border-subtle);
+    color: var(--color-text-muted);
+    cursor: not-allowed;
+  }
 }
 
 @utility field-invalid {
@@ -114,7 +119,7 @@
 
 @utility stagger {
   & > * {
-    animation: rise 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+    animation: rise 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
   }
   & > :nth-child(2) {
     animation-delay: 60ms;
@@ -152,12 +157,12 @@
 
 /* جلوه‌های تزئینی فقط در حالت کامل و بی reduced-motion */
 @media (prefers-reduced-motion: no-preference) {
-  :root[data-fx='full'] .btn-primary:not(:disabled):hover,
-  :root[data-fx='full'] .btn-ghost:not(:disabled):hover {
+  :root[data-fx='full'] .btn-primary:not(:disabled, [aria-disabled='true']):hover,
+  :root[data-fx='full'] .btn-ghost:not(:disabled, [aria-disabled='true']):hover {
     transform: translateY(-1px);
   }
-  :root[data-fx='full'] .btn-primary:not(:disabled):active,
-  :root[data-fx='full'] .btn-ghost:not(:disabled):active {
+  :root[data-fx='full'] .btn-primary:not(:disabled, [aria-disabled='true']):active,
+  :root[data-fx='full'] .btn-ghost:not(:disabled, [aria-disabled='true']):active {
     transform: scale(0.97);
   }
   :root[data-fx='full'] .btn-primary::after {
@@ -169,7 +174,7 @@
     background: linear-gradient(105deg, transparent 35%, rgb(255 255 255 / 0.3) 50%, transparent 65%);
     transform: translateX(-120%);
   }
-  :root[data-fx='full'] .btn-primary:not(:disabled):hover::after {
+  :root[data-fx='full'] .btn-primary:not(:disabled, [aria-disabled='true']):hover::after {
     animation: sheen 0.9s ease;
   }
 }

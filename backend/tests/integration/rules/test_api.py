@@ -197,7 +197,7 @@ async def test_an_override_nobody_must_approve(db: Database, sign: Sign, tenant_
     again = await api.post(f"{RULES}/overrides", json=proposal(tenant_a), headers=same)
     assert (again.status_code, again.json()["id"]) == (201, made.json()["id"])
     clash = await api.post(f"{RULES}/overrides", json=proposal(tenant_a, value={"v": "9"}), headers=key())
-    assert clash.status_code == 409, clash.text
+    assert code(clash) == (409, "rules.override.overlaps")
     assert len(rows(db, "SELECT 1 FROM rules.param_override")) == 1
 
 

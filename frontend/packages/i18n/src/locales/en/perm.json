@@ -1,0 +1,643 @@
+{
+  "perm": {
+    "assets": {
+      "asset": {
+        "manage": "Add and edit assets",
+        "read": "See assets"
+      },
+      "book": {
+        "manage": "Set up asset books and depreciation methods"
+      },
+      "depreciation": {
+        "post": "Post depreciation",
+        "run": "Calculate depreciation"
+      },
+      "disposal": {
+        "post": "Sell or retire assets"
+      }
+    },
+    "assistant": {
+      "chat": {
+        "use": "Use the assistant"
+      },
+      "consent": {
+        "manage": "Decide what data the assistant may use"
+      },
+      "provider": {
+        "manage": "Set up the assistant provider"
+      },
+      "settings": {
+        "manage": "Assistant settings"
+      },
+      "usage": {
+        "read": "See assistant usage"
+      }
+    },
+    "catalog": {
+      "bom": {
+        "activate": "Activate recipes",
+        "manage": "Write recipes and ingredients",
+        "read": "See recipes"
+      },
+      "item": {
+        "delete": "Delete items",
+        "manage": "Add and edit items and services",
+        "read": "See items and services"
+      },
+      "price": {
+        "backdate": "Change prices in the past",
+        "manage": "Set selling prices",
+        "purchase": {
+          "read": "See purchase prices"
+        },
+        "read": "See selling prices"
+      },
+      "setup": {
+        "manage": "Set up item groups and units"
+      }
+    },
+    "core": {
+      "api_key": {
+        "manage": "Create and revoke API keys"
+      },
+      "approval": {
+        "policy": {
+          "manage": "Decide what needs approval"
+        },
+        "request": {
+          "decide": "Approve or reject requests",
+          "read": "See approval requests"
+        }
+      },
+      "attachment": {
+        "delete": "Delete attachments",
+        "read": "See attachments",
+        "upload": "Add attachments"
+      },
+      "audit": {
+        "export": "Export the activity history",
+        "read": "See the activity history",
+        "verify": "Check that the history is intact"
+      },
+      "backup": {
+        "read": "See backups",
+        "run": "Run a backup"
+      },
+      "billing": {
+        "manage": "Subscription and payments"
+      },
+      "branch": {
+        "manage": "Add and edit branches"
+      },
+      "company": {
+        "manage": "Add and edit companies"
+      },
+      "custom_field": {
+        "manage": "Create custom fields",
+        "read": "See custom fields"
+      },
+      "data_request": {
+        "manage": "Handle personal data requests"
+      },
+      "device": {
+        "manage": "Manage devices"
+      },
+      "diagnostics": {
+        "create": "Create a technical report for support"
+      },
+      "export": {
+        "create": "Create a full data export",
+        "download": "Download a full data export"
+      },
+      "file": {
+        "upload": "Upload files"
+      },
+      "impersonation": {
+        "read": "See support sign-ins"
+      },
+      "job": {
+        "cancel": "Cancel background jobs",
+        "manage": "Retry failed background jobs",
+        "read": "See your background jobs",
+        "read_all": "See everyone's background jobs"
+      },
+      "legal_hold": {
+        "manage": "Keep data for a legal case"
+      },
+      "member": {
+        "contact": {
+          "read": "See members' phone and e-mail"
+        },
+        "invite": "Invite members",
+        "manage": "Suspend and remove members",
+        "read": "See members"
+      },
+      "notification": {
+        "self": "Receive notifications",
+        "template": {
+          "manage": "Write message texts"
+        }
+      },
+      "numbering": {
+        "manage": "Set up document numbering",
+        "read": "See document numbering",
+        "reserve": "Reserve document numbers",
+        "void": "Void document numbers"
+      },
+      "print": {
+        "template": {
+          "manage": "Design print templates",
+          "read": "See print templates"
+        }
+      },
+      "retention": {
+        "manage": "Set how long data is kept"
+      },
+      "role": {
+        "assign": "Give roles to members",
+        "manage": "Create and edit roles",
+        "read": "See roles"
+      },
+      "schedule": {
+        "manage": "Schedule automatic jobs"
+      },
+      "security": {
+        "manage": "Security settings"
+      },
+      "setting": {
+        "manage": "Change business settings",
+        "read": "See business settings",
+        "self": "Your own settings"
+      },
+      "sod": {
+        "manage": "Decide which duties one person must not combine"
+      },
+      "support": {
+        "ticket": {
+          "create": "Send support requests"
+        }
+      },
+      "support_access": {
+        "grant": "Let support sign in"
+      },
+      "update": {
+        "apply": "Install updates",
+        "manage": "Set up updates",
+        "read": "See updates"
+      },
+      "webhook": {
+        "manage": "Set up webhooks",
+        "read": "See webhooks"
+      }
+    },
+    "inventory": {
+      "consignment": {
+        "cancel": "Cancel consignment receipts",
+        "manage": "Consignment agreements",
+        "post": "Post consignment movements",
+        "read": "See consignment stock"
+      },
+      "cost": {
+        "adjust": "Adjust item costs",
+        "read": "See item costs"
+      },
+      "count": {
+        "manage": "Stock counts",
+        "post": "Post stock count results"
+      },
+      "doc": {
+        "cancel": "Cancel stock documents",
+        "create": "Write stock receipts and issues",
+        "post": "Post stock documents"
+      },
+      "exception": {
+        "resolve": "Resolve stock exceptions"
+      },
+      "opening": {
+        "import": "Import opening stock"
+      },
+      "periodic": {
+        "close": "Close stock periods"
+      },
+      "policy": {
+        "manage": "Set stock valuation policy"
+      },
+      "serial": {
+        "manage": "Manage serials and batches"
+      },
+      "stock": {
+        "read": "See stock"
+      },
+      "valuation": {
+        "repost": "Recalculate item costs"
+      },
+      "warehouse": {
+        "manage": "Add and edit warehouses",
+        "read": "See warehouses"
+      }
+    },
+    "ledger": {
+      "account": {
+        "manage": "Add and edit accounts",
+        "read": "See the chart of accounts"
+      },
+      "coa": {
+        "setup": "Set up the chart of accounts"
+      },
+      "dimension": {
+        "manage": "Add dimensions and cost centres",
+        "read": "See dimensions"
+      },
+      "eledger": {
+        "export": "Export electronic books"
+      },
+      "fiscal": {
+        "manage": "Create fiscal years",
+        "read": "See fiscal years and periods"
+      },
+      "fx": {
+        "manage": "Set exchange rates",
+        "revalue": "Revalue foreign currency"
+      },
+      "integrity": {
+        "verify": "Check that the books are consistent"
+      },
+      "journal": {
+        "create": "Write draft vouchers",
+        "finalize": "Finalize vouchers",
+        "post": "Post vouchers",
+        "read": "See vouchers",
+        "reverse": "Reverse vouchers",
+        "review": "Review vouchers",
+        "void": "Void vouchers"
+      },
+      "mapping": {
+        "manage": "Choose default accounts",
+        "read": "See default accounts"
+      },
+      "opening": {
+        "import": "Import opening balances"
+      },
+      "period": {
+        "close": "Close periods",
+        "lock": "Lock periods",
+        "post_soft_closed": "Post in soft-closed periods",
+        "reopen": "Reopen closed periods",
+        "unlock": "Ask to unlock periods"
+      },
+      "recurring": {
+        "manage": "Recurring vouchers"
+      },
+      "report": {
+        "export": "Export financial reports",
+        "read": "See financial reports"
+      },
+      "year": {
+        "close": "Close fiscal years",
+        "lock": "Lock fiscal years",
+        "reopen": "Reopen fiscal years"
+      }
+    },
+    "migration": {
+      "agent": {
+        "pair": "Pair the migration tool"
+      },
+      "archive": {
+        "read": "See data of the previous software"
+      },
+      "consent": {
+        "sign": "Sign the migration consent"
+      },
+      "credential": {
+        "manage": "Keep credentials of the previous software"
+      },
+      "explanation": {
+        "approve": "Accept explanations of differences"
+      },
+      "issue": {
+        "override": "Override migration warnings"
+      },
+      "job": {
+        "commit": "Commit a migration",
+        "create": "Start a migration",
+        "edit": "Edit migration mappings",
+        "golive": "Go live after a migration",
+        "read": "See migrations",
+        "rollback": "Roll a migration back"
+      },
+      "memory": {
+        "manage": "Manage learned mappings"
+      }
+    },
+    "packs": {
+      "pack": {
+        "manage": "Activate industry packs",
+        "read": "See industry packs"
+      }
+    },
+    "parties": {
+      "bank_account": {
+        "manage": "Add bank accounts of contacts",
+        "read": "See bank accounts of contacts",
+        "verify": "Verify bank account owners"
+      },
+      "hold": {
+        "manage": "Put a contact on hold"
+      },
+      "party": {
+        "create": "Add customers and suppliers",
+        "identity": {
+          "read": "See national identity numbers"
+        },
+        "merge": "Merge duplicate contacts",
+        "override_id": "Accept an invalid national identity number",
+        "read": "See customers and suppliers",
+        "update": "Edit customers and suppliers"
+      },
+      "setup": {
+        "manage": "Set up contact groups"
+      }
+    },
+    "payroll": {
+      "attendance": {
+        "confirm": "Confirm monthly attendance",
+        "manage": "Record attendance"
+      },
+      "decree": {
+        "approve": "Approve salary decrees",
+        "manage": "Write salary decrees"
+      },
+      "employee": {
+        "manage": "Add and edit employees",
+        "read": "See employees"
+      },
+      "file": {
+        "generate": "Create insurance and payroll tax files"
+      },
+      "loan": {
+        "manage": "Loans and advances"
+      },
+      "payslip": {
+        "read": "See everyone's payslips"
+      },
+      "report": {
+        "read": "See payroll reports"
+      },
+      "run": {
+        "approve": "Approve the monthly payroll",
+        "calculate": "Calculate the monthly payroll",
+        "cancel": "Cancel the monthly payroll",
+        "post": "Post the payroll voucher"
+      },
+      "salary": {
+        "read": "See salary amounts"
+      },
+      "workshop": {
+        "manage": "Set up workshops"
+      }
+    },
+    "pos": {
+      "cash": {
+        "movement": "Move cash in and out of the till"
+      },
+      "edge": {
+        "manage": "Manage branch servers",
+        "read": "See branch servers"
+      },
+      "menu": {
+        "manage": "Arrange the sales menu"
+      },
+      "order": {
+        "void_sent": "Void items already sent to the kitchen"
+      },
+      "report": {
+        "read": "See point-of-sale reports"
+      },
+      "return": {
+        "create": "Take returns at the till",
+        "without_receipt": "Take returns without a receipt"
+      },
+      "sale": {
+        "create": "Sell at the till",
+        "discount": "Give discounts at the till",
+        "on_account": "Sell on credit at the till",
+        "price_override": "Change prices at the till"
+      },
+      "session": {
+        "open": "Sign in at the till"
+      },
+      "shift": {
+        "close": "Close shifts",
+        "force_close": "Close other people's shifts",
+        "open": "Open shifts"
+      },
+      "sync": {
+        "recover": "Recover offline sales",
+        "review": "Review offline sales"
+      },
+      "terminal": {
+        "manage": "Set up terminals",
+        "read": "See terminals"
+      }
+    },
+    "purchase": {
+      "consignment": {
+        "cancel": "Cancel consignment settlements",
+        "settle": "Settle with consignors"
+      },
+      "inbox": {
+        "import": "Import purchase invoices from the tax system",
+        "match": "Match purchase invoices"
+      },
+      "invoice": {
+        "cancel": "Cancel purchase invoices",
+        "create": "Write purchase invoices",
+        "post": "Post purchase invoices",
+        "read": "See purchase invoices"
+      },
+      "landed_cost": {
+        "post": "Post freight and clearance costs"
+      },
+      "order": {
+        "approve": "Approve purchase orders",
+        "cancel": "Cancel purchase orders",
+        "create": "Write purchase orders"
+      },
+      "receipt": {
+        "cancel": "Cancel purchase receipts",
+        "post": "Post purchase receipts"
+      },
+      "return": {
+        "post": "Post purchase returns"
+      }
+    },
+    "rules": {
+      "calendar": {
+        "manage": "Set up the calendar of legal deadlines",
+        "read": "See legal deadlines"
+      },
+      "override": {
+        "manage": "Override legal figures for the business"
+      },
+      "pack": {
+        "manage": "Manage packages of legal figures"
+      },
+      "package": {
+        "read": "See legal rates and figures"
+      },
+      "proposal": {
+        "decide": "Decide on proposed legal changes",
+        "read": "See proposed legal changes"
+      }
+    },
+    "sales": {
+      "commission": {
+        "manage": "Set up commissions",
+        "read": "See commissions"
+      },
+      "consignee_report": {
+        "post": "Post consignee sales reports"
+      },
+      "correction": {
+        "post": "Correct sales invoices"
+      },
+      "credit": {
+        "override": "Override a customer's credit limit"
+      },
+      "delivery": {
+        "cancel": "Cancel deliveries",
+        "post": "Post deliveries"
+      },
+      "discount": {
+        "manual": "Give manual discounts"
+      },
+      "history": {
+        "import": "Import past sales"
+      },
+      "invoice": {
+        "cancel": "Cancel sales invoices",
+        "create": "Write sales invoices",
+        "post": "Post sales invoices",
+        "read": "See sales invoices"
+      },
+      "order": {
+        "cancel": "Cancel sales orders",
+        "confirm": "Confirm sales orders",
+        "create": "Write sales orders"
+      },
+      "price": {
+        "override": "Change prices on invoices"
+      },
+      "pricing": {
+        "manage": "Pricing and discount rules",
+        "read": "See pricing and discount rules"
+      },
+      "report": {
+        "read": "See sales reports"
+      },
+      "return": {
+        "post": "Post sales returns"
+      }
+    },
+    "tax": {
+      "invoice": {
+        "read": "See tax invoices",
+        "reissue": "Reissue tax invoices",
+        "send": "Send tax invoices",
+        "withdraw": "Withdraw tax invoices"
+      },
+      "key": {
+        "manage": "Tax signing keys"
+      },
+      "memory": {
+        "manage": "Tax memories",
+        "read": "See tax memories"
+      },
+      "profile": {
+        "manage": "Tax profile"
+      },
+      "purchase": {
+        "manage": "Review purchases in the tax system",
+        "read": "See purchases in the tax system"
+      },
+      "report": {
+        "generate": "Create transaction reports"
+      },
+      "threshold": {
+        "read": "See the sales threshold"
+      },
+      "vat_return": {
+        "file": "File VAT returns",
+        "prepare": "Prepare VAT returns",
+        "read": "See VAT returns"
+      }
+    },
+    "treasury": {
+      "allocation": {
+        "manage": "Match payments to invoices",
+        "offset": "Offset accounts"
+      },
+      "card": {
+        "read": "See card terminals",
+        "settle": "Settle card terminals"
+      },
+      "cash_count": {
+        "post": "Post cash counts"
+      },
+      "cheque": {
+        "cancel": "Cancel cheques",
+        "manage": "Record and follow cheques",
+        "override_sayad": "Override the Sayad cheque check",
+        "print": "Print cheques",
+        "read": "See cheques"
+      },
+      "chequebook": {
+        "manage": "Chequebooks"
+      },
+      "document": {
+        "cancel": "Cancel receipts and payments",
+        "create": "Write receipts and payments",
+        "post": "Post receipts and payments",
+        "read": "See receipts and payments"
+      },
+      "fund": {
+        "manage": "Add cash boxes and bank accounts",
+        "read": "See cash boxes and bank accounts"
+      },
+      "gateway": {
+        "link": {
+          "create": "Create payment links"
+        },
+        "manage": "Set up payment gateways",
+        "read": "See payment gateways"
+      },
+      "inquiry": {
+        "sheba": "Look up IBANs"
+      },
+      "petty_cash": {
+        "approve": "Approve petty cash claims",
+        "claim": "Claim petty cash"
+      },
+      "recon": {
+        "finalize": "Finalize bank reconciliation",
+        "match": "Match bank statements",
+        "rule": {
+          "manage": "Automatic matching rules"
+        }
+      },
+      "reminder": {
+        "send": "Send payment reminders"
+      },
+      "statement": {
+        "import": "Import bank statements",
+        "override": "Accept incomplete bank statements"
+      },
+      "transfer": {
+        "create": "Transfer between cash and bank"
+      },
+      "write_off": {
+        "post": "Write off small balances"
+      }
+    }
+  }
+}

@@ -150,7 +150,8 @@ async def test_a_session_waiting_for_its_second_factor_sets_no_pin(
         execute(db, "UPDATE core.app_user SET mfa_required = true WHERE id = %s", who.user_id)
         app.uncached()
         refused = await set_pin(browser, who)
-        assert (refused.status_code, refused.json()["code"]) == (404, "core.tenant.not_found")
+        assert (refused.status_code, refused.json()["code"]) == (403, "core.auth.mfa_required")
+    assert value(db, "SELECT count(*) FROM core.member_pin WHERE membership_id = %s", who.membership_id) == 0
 
 
 @pytest.mark.inv("INV-IAM-08")

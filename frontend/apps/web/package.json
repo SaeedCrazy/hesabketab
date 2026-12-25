@@ -13,6 +13,8 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@hk/api-client": "workspace:*",
+    "@hk/auth": "workspace:*",
     "@hk/i18n": "workspace:*",
     "@hk/jalali": "workspace:*",
     "@hk/money": "workspace:*",
@@ -26,6 +28,7 @@
     "vue-router": "catalog:"
   },
   "devDependencies": {
+    "@hk/test-utils": "workspace:*",
     "@tailwindcss/vite": "catalog:",
     "@types/node": "catalog:",
     "@vitejs/plugin-vue": "catalog:",

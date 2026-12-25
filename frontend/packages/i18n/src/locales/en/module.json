@@ -1,0 +1,20 @@
+{
+  "module": {
+    "assets": "Fixed assets",
+    "assistant": "Assistant",
+    "catalog": "Items and services",
+    "core": "Members, security and settings",
+    "inventory": "Inventory",
+    "ledger": "Accounting",
+    "migration": "Moving from other software",
+    "packs": "Industry packs",
+    "parties": "Customers and suppliers",
+    "payroll": "Payroll",
+    "pos": "Point of sale",
+    "purchase": "Purchases",
+    "rules": "Legal rates and rules",
+    "sales": "Sales",
+    "tax": "Tax",
+    "treasury": "Bank, cash and cheques"
+  }
+}

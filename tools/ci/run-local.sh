@@ -32,7 +32,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
 ALL_JOBS=(lock-check offline-build secrets ci-self sql-harness sql-mutation lint-py type-py arch-py migrations-lint
-          test-py openapi api-contract uplink-catalog lint-fe type-fe unit-fe build-fe e2e license vuln-scan)
+          test-py openapi api-contract uplink-catalog lint-fe type-fe unit-fe build-fe e2e lighthouse license vuln-scan)
 declare -A JOB_GROUPS=(
   [backend]="lint-py type-py arch-py migrations-lint test-py openapi api-contract uplink-catalog"
   [frontend]="lint-fe type-fe unit-fe build-fe e2e"
@@ -58,7 +58,8 @@ declare -A DESC=(
   [type-fe]="pnpm -r typecheck (vue-tsc / tsc)"
   [unit-fe]="pnpm -r test (vitest + coverage; SQL parity on PostgreSQL)"
   [build-fe]="pnpm -r build (incl. Chromium 88 scan) + size-limit budgets"
-  [e2e]="Playwright + axe (fa-IR, RTL, CSP, offline POS)"
+  [e2e]="Playwright + axe (fa-IR, RTL, CSP, offline POS); the web app on a live installation (PostgreSQL 18, API, worker)"
+  [lighthouse]="Lighthouse CI + INP of the web app on a live installation (LCP, CLS and INP budgets)"
   [license]="SBOM (CycloneDX 1.6) + license gate (license-policy.toml)"
   [vuln-scan]="osv-scanner on lockfiles + vuln-waivers.toml"
 )
@@ -461,11 +462,22 @@ job_build-fe() {
   run pnpm --dir frontend -r build && run pnpm --dir frontend size
 }
 
+# آزمون مرورگر روی نصب زنده: frontend/e2e/stack خودش پایگاه دادهٔ خالی می‌سازد، `hk migrate` می‌زند، نقش‌های خوشهٔ تازه را
+# باز می‌کند، API و worker و scheduler همین درخت را بالا می‌آورد و در پایان همه را جمع می‌کند.
+prepare_browser_tests() {
+  need_pg || return 1
+  ensure_py backend --package || return 1
+  [[ -f frontend/apps/web/dist/index.html && -f frontend/apps/pos/dist/index.html ]] || job_build-fe
+}
+
 job_e2e() {
-  if [[ ! -f frontend/apps/web/dist/index.html || ! -f frontend/apps/pos/dist/index.html ]]; then
-    job_build-fe || return 1
-  fi
-  run pnpm --dir frontend e2e
+  prepare_browser_tests || return 1
+  run env HK_E2E_DB_PREFIX="${DB_PREFIX}e2e_" pnpm --dir frontend e2e
+}
+
+job_lighthouse() {
+  prepare_browser_tests || return 1
+  run env HK_E2E_DB_PREFIX="${DB_PREFIX}lh_" pnpm --dir frontend lighthouse
 }
 
 job_license() {
@@ -566,6 +578,8 @@ if [[ $KEEP_DBS -eq 0 ]] && have psql && pg_ready; then
       api-contract) drop_prefixed_dbs "${DB_PREFIX}api_"; drop_prefixed_dbs "${DB_PREFIX}roles" ;;
       uplink-catalog) drop_prefixed_dbs "${DB_PREFIX}upl_"; drop_prefixed_dbs "${DB_PREFIX}roles" ;;
       unit-fe) drop_prefixed_dbs "${DB_PREFIX}fe_" ;;
+      e2e) drop_prefixed_dbs "${DB_PREFIX}e2e_" ;;
+      lighthouse) drop_prefixed_dbs "${DB_PREFIX}lh_" ;;
     esac
   done
 fi

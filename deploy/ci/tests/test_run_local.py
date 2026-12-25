@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
+import yaml
 
 REPO = Path(__file__).resolve().parents[3]
 OK = "exit 0"
@@ -322,22 +323,66 @@ def test_ci_fails_when_squawk_is_missing(tmp_path: Path) -> None:
 # ---------------------------------------------------------------- build ناموفق (set -e درون شرط خاموش است)
 @pytest.fixture
 def bare_repo(tmp_path: Path) -> Path:
-    """درختی بی dist: job «e2e» باید اول build کند."""
+    """درختی بی dist: jobهای مرورگر باید اول build کنند."""
     repo = tmp_path / "repo"
     (repo / "tools/ci").mkdir(parents=True)
     shutil.copy2(REPO / "tools/ci/run-local.sh", repo / "tools/ci/run-local.sh")
     return repo
 
 
-@pytest.mark.parametrize("job", ["e2e", "build-fe"])
+BROWSER = {"psql": OK, "uv": OK, "pnpm": OK}
+
+
+@pytest.mark.parametrize("job", ["e2e", "lighthouse", "build-fe"])
 def test_failing_build_is_not_hidden(tmp_path: Path, bare_repo: Path, job: str) -> None:
     pnpm = 'case "$*" in *build*) exit 1 ;; esac'
-    code, out, calls = run_local(tmp_path, job, stubs={"psql": OK, "pnpm": pnpm}, repo=bare_repo)
+    code, out, calls = run_local(tmp_path, job, stubs={**BROWSER, "pnpm": pnpm}, repo=bare_repo)
     assert code == 1, out
-    assert calls[-1].endswith("build") or not [c for c in calls if c.endswith((" size", " e2e"))]
+    assert [c.split()[-1] for c in calls if c.startswith("pnpm ")] == ["build"]
 
 
-def test_e2e_builds_first_when_dist_is_missing(tmp_path: Path, bare_repo: Path) -> None:
-    code, out, calls = run_local(tmp_path, "e2e", stubs={"psql": OK, "pnpm": OK}, repo=bare_repo)
+@pytest.mark.parametrize("job", ["e2e", "lighthouse"])
+def test_a_browser_job_builds_first_when_dist_is_missing(tmp_path: Path, bare_repo: Path, job: str) -> None:
+    code, out, calls = run_local(tmp_path, job, stubs=BROWSER, repo=bare_repo)
     assert code == 0, out
-    assert [c.split()[-1] for c in calls if c.startswith("pnpm ")] == ["build", "size", "e2e"]
+    assert [c.split()[-1] for c in calls if c.startswith("pnpm ")] == ["build", "size", job]
+
+
+@pytest.mark.parametrize("job", ["e2e", "lighthouse"])
+@pytest.mark.parametrize("broken", ["psql", "uv"])
+def test_a_browser_job_needs_a_database_and_the_backend(tmp_path: Path, bare_repo: Path, job: str, broken: str) -> None:
+    """بی نصب زنده چیزی برای سنجیدن نیست: هم محلی و هم در CI شکست است، نه SKIP."""
+    code, out, calls = run_local(tmp_path, job, stubs={**BROWSER, broken: "exit 1"}, repo=bare_repo)
+    assert code == 1, out
+    assert not [c for c in calls if c.startswith("pnpm ")]
+
+
+@pytest.mark.parametrize(("job", "own"), [("e2e", "x_e2e_"), ("lighthouse", "x_lh_")])
+def test_a_browser_job_keeps_to_its_own_databases(tmp_path: Path, bare_repo: Path, job: str, own: str) -> None:
+    pnpm = 'echo "prefix=$HK_E2E_DB_PREFIX" >> "$STUB_LOG"'
+    code, out, calls = run_local(tmp_path, "--db-prefix", "x_", job, stubs={**BROWSER, "pnpm": pnpm}, repo=bare_repo)
+    assert code == 0, out
+    assert f"prefix={own}" in calls
+    dropped = [c for c in calls if "DROP DATABASE" in c]
+    assert dropped
+    assert all(own.replace("_", "\\_") + "%" in c for c in dropped)
+
+
+# ---------------------------------------------------------------- هیچ job از CI جا نمی‌ماند
+@pytest.mark.parametrize("workflow", [".github/workflows/ci.yml", ".forgejo/workflows/ci.yml"])
+def test_every_job_runs_once_in_each_ci_workflow(workflow: str) -> None:
+    """jobی که تازه می‌آید یا گروهی که عوض می‌شود، نباید بی‌صدا از یکی از دو CI بیفتد یا دو بار اجرا شود."""
+    listed = subprocess.run(
+        [str(REPO / "tools/ci/run-local.sh"), "--list"], capture_output=True, text=True, check=True
+    ).stdout.splitlines()
+    groups = {name.strip(): jobs.split() for name, jobs in (row.split(" = ") for row in listed if " = " in row)}
+    jobs = {row.split()[0] for row in listed if " = " not in row}
+    assert {j for members in groups.values() for j in members} <= jobs
+    steps = [
+        step["run"]
+        for job in yaml.safe_load((REPO / workflow).read_text(encoding="utf-8"))["jobs"].values()
+        for step in job["steps"]
+        if "run-local.sh" in step.get("run", "")
+    ]
+    asked = [name for step in steps for name in step.split("--ci", 1)[1].split()]
+    assert sorted(j for name in asked for j in groups.get(name, [name])) == sorted(jobs)

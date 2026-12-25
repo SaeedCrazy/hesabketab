@@ -6,7 +6,9 @@
   "type": "module",
   "scripts": {
     "e2e": "playwright test",
-    "lint": "eslint . && prettier --check --ignore-path ../.prettierignore --ignore-path ../.gitignore .",
+    "lighthouse": "node lighthouse/main.ts",
+    "dev": "node stack/main.ts --dev",
+    "lint": "eslint . && prettier --check --ignore-path ../.prettierignore --ignore-path ../.gitignore --ignore-path .gitignore .",
     "typecheck": "tsc -p tsconfig.json"
   },
   "devDependencies": {

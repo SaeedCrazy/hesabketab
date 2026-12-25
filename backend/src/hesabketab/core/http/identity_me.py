@@ -64,7 +64,7 @@ async def _page[T](
 
 
 @router.get("/me", operation_id="core_me_get")
-@hk_route(permission=None, tx=TxMode.READ)
+@hk_route(permission=None, tx=TxMode.READ, personal=True)
 async def get_me(call: Call) -> MeOut:
     """You, this workspace and the state of your session. It also answers while a second factor is pending. A
     point-of-sale PIN session and an API key get only the name, the workspace and the session."""
@@ -72,21 +72,21 @@ async def get_me(call: Call) -> MeOut:
 
 
 @router.patch("/me", operation_id="core_me_update")
-@hk_route(permission=None, tx=TxMode.READ)
+@hk_route(permission=None, tx=TxMode.READ, personal=True)
 async def update_me(call: Call, body: MePatch, expected_version: IfMatch) -> MeOut:
     """Change your display name or language. It holds in every workspace you belong to."""
     return await _me.update(call, body, expected_version=expected_version)
 
 
 @router.get("/me/tenants", operation_id="core_me_tenant_list")
-@hk_route(permission=None, tx=TxMode.READ)
+@hk_route(permission=None, tx=TxMode.READ, personal=True)
 async def list_my_tenants(call: Call, req: Annotated[ListRequest, Depends(TENANTS.request)]) -> Page[MyTenant]:
     """Workspaces you are an active member of; `/auth/switch-tenant` takes you to one."""
     return await _page(call, TENANTS, _me.tenants, req, MyTenant.from_row)
 
 
 @router.get("/me/sessions", operation_id="core_me_session_list")
-@hk_route(permission=None, tx=TxMode.READ)
+@hk_route(permission=None, tx=TxMode.READ, personal=True)
 async def list_my_sessions(call: Call, req: Annotated[ListRequest, Depends(SESSIONS.request)]) -> Page[MySession]:
     """Your open sessions in every workspace."""
     current = call.ctx.session_id
@@ -94,14 +94,14 @@ async def list_my_sessions(call: Call, req: Annotated[ListRequest, Depends(SESSI
 
 
 @router.delete("/me/sessions/{id}", operation_id="core_me_session_delete", status_code=status.HTTP_204_NO_CONTENT)
-@hk_route(permission=None, tx=TxMode.READ)
+@hk_route(permission=None, tx=TxMode.READ, personal=True)
 async def end_my_session(call: Call, id: UUID) -> None:
     """End one of your sessions, for example on a phone you no longer have."""
     await _me.end_other(call, id)
 
 
 @router.get("/me/security-events", operation_id="core_me_security_event_list")
-@hk_route(permission=None, tx=TxMode.READ)
+@hk_route(permission=None, tx=TxMode.READ, personal=True)
 async def list_my_security_events(
     call: Call, req: Annotated[ListRequest, Depends(EVENTS.request)]
 ) -> Page[SecurityEventOut]:

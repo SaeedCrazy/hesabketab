@@ -526,6 +526,33 @@ async def test_deleting_needs_its_own_permission(desk: Desk, worker: Member, mem
 
 
 @pytest.mark.inv("INV-ATT-03")
+async def test_a_file_leaves_only_documents_that_the_deleter_may_edit(
+    desk: Desk, worker: Member, members_can: StandingRole
+) -> None:
+    """حذف فایل، جدا کردنش از همهٔ سندهای آن است. سندی که کاربر ویرایش نمی‌کند (منتظر تأیید، یا مال دیگری) فایلش را نگه
+    می‌دارد."""
+    members_can({READ, UPLOAD, DELETE})
+    owner, api = desk.tenant.owner, await desk.api()
+    waiting, theirs, open_one = PAPERS.new(owner), PAPERS.new(owner), PAPERS.new(owner)
+    file = await desk.stored()
+    for paper in (waiting, open_one):
+        assert (await api.post(f"{FILES}/{file}/links", json=body_for(paper))).status_code == 201
+    PAPERS.final.add(waiting.id)  # هنوز قفل نشده است
+    kept = await api.delete(f"{FILES}/{file}", headers=desk.seen(file))
+    assert (kept.status_code, kept.json()["code"]) == (403, "core.auth.forbidden")
+    PAPERS.final.discard(waiting.id)
+    assert (await api.delete(f"{FILES}/{file}", headers=desk.seen(file))).status_code == 204
+
+    other = await desk.stored()
+    assert (await api.post(f"{FILES}/{other}/links", json=body_for(theirs))).status_code == 201
+    colleague = await desk.api(worker)
+    kept = await colleague.delete(f"{FILES}/{other}", headers=desk.seen(other))
+    assert (kept.status_code, kept.json()["code"]) == (403, "core.auth.forbidden")
+    assert desk.object_of(other).exists()
+    assert desk.count("attachment_link") == 1
+
+
+@pytest.mark.inv("INV-ATT-03")
 async def test_a_lock_and_a_delete_at_the_same_time(desk: Desk) -> None:
     """یکی برنده است: یا فایل رفته و سند پیوندی ندارد، یا پیوند قفل است و فایل مانده؛ هرگز سند قطعی بی فایل."""
     owner = desk.tenant.owner

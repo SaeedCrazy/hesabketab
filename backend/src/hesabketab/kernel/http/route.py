@@ -93,6 +93,7 @@ class RoutePolicy:
     allow_in_read_only_tenant: bool
     returns_secret: bool
     public: bool
+    personal: bool
     retry_safe: bool
     replay_fields: frozenset[str]
     raw_body: int | None
@@ -135,6 +136,7 @@ def hk_route[F: Handler](
     allow_in_read_only_tenant: bool = False,
     returns_secret: bool = False,
     public: bool = False,
+    personal: bool = False,
     retry_safe: bool = True,
     replay_fields: Collection[str] = (),
     raw_body: int | None = None,
@@ -148,11 +150,15 @@ def hk_route[F: Handler](
     - `returns_secret=True`: پاسخ راز یک‌بارنمایش دارد. برای بازپخش فقط `id`، `row_version` و فیلدهای `replay_fields`
       ذخیره می‌شود (INV-SEC-07)؛ فیلدی که نامش نیامده در پاسخ تکراری هم نیست.
     - `public=True`: بی احراز هویت.
+    - `personal=True`: دربارهٔ خود شخص و نشست اوست و پیش از عامل دوم یا بیرون از کسب‌وکار هم پاسخ می‌دهد (ورود، `/me`).
+      هر مسیر دیگر صفحهٔ داده بی مستأجر رد می‌شود، پس handler آن همیشه `uow.tenant_id` دارد.
     - `raw_body=<بایت>`: مسیر بدنهٔ خام (فایل) با همین سقف می‌گیرد و handler آن را از `request.stream()` می‌خواند. بدنه پیش
       از تراکنش و پس از سنجش مجوز خوانده می‌شود و در هر تلاش از اول می‌آید. مسیر بی بدنه و بی `raw_body` بدنه نمی‌پذیرد.
     """
     if public and (permission is not None or money_moving or idempotency is Idem.REQUIRED):
         raise ValueError("a public route has no permission, no principal and no idempotency key")
+    if personal and (public or permission is not None or tx is TxMode.WRITE):
+        raise ValueError("a personal route is for a signed-in person: no permission, not public, no WRITE transaction")
     if money_moving and idempotency is Idem.NONE:
         raise ValueError("a money moving route always takes an idempotency key")
     if replay_fields and not returns_secret:
@@ -175,6 +181,7 @@ def hk_route[F: Handler](
         allow_in_read_only_tenant=allow_in_read_only_tenant,
         returns_secret=returns_secret,
         public=public,
+        personal=personal,
         retry_safe=retry_safe,
         replay_fields=frozenset(replay_fields),
         raw_body=raw_body,
@@ -232,7 +239,7 @@ async def _admit(policy: RoutePolicy, request: Request) -> None:
     anonymous = is_anonymous(context)
     if anonymous and not policy.public:
         raise ProblemError(ErrorCode.AUTH_UNAUTHENTICATED, headers={"WWW-Authenticate": "Bearer"})
-    if policy.permission is not None and context.tenant is None and runtime.plane is Plane.DATA:
+    if context.tenant is None and not (policy.public or policy.personal) and runtime.plane is Plane.DATA:
         raise _no_tenant(context)
     await _limit(policy, request, context)
     _check_query(request)
@@ -333,13 +340,10 @@ def _expects_form(route: APIRoute) -> bool:
 
 def _idempotency_key(policy: RoutePolicy, request: Request, context: RequestContext) -> str | None:
     """کلید درخواست. کلیدی که جایی برای ثبتش نیست رد می‌شود، نه نادیده: فرستنده آن را ضامن یک بار انجام شدن می‌داند."""
-    required = policy.idempotency is Idem.REQUIRED
     storable = context.tenant is not None and principal_key(context) is not None
-    if required and not storable and http_runtime(request.scope).plane is Plane.DATA:
-        raise _no_tenant(context)  # ردیف کلید در مستأجر است و این نشست مستأجری ندارد
     key = request.headers.get("idempotency-key")
     if key is None:
-        if required:
+        if policy.idempotency is Idem.REQUIRED:
             raise ProblemError(ErrorCode.IDEMPOTENCY_KEY_REQUIRED)
         return None
     if not storable or not IDEMPOTENCY_KEY_RE.fullmatch(key):

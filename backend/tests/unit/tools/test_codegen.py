@@ -195,6 +195,7 @@ def test_scan_compares_design_plan_and_tests(tmp_path: Path) -> None:
         "backend/tests/unit/test_a.py": f"@pytest.{mark}\ndef test_x(): ...\n# INV-AB-02 فقط در توضیح\n",
         "deploy/ci/tests/test_b.py": f"def {name}(): ...\n",
         "frontend/packages/money/test/a.spec.ts": "it('INV-AB-77 parity', () => {})\n",
+        "frontend/apps/web/test/b.spec.ts": "it('INV-AB-78 page', () => {})\n",
     }
     for name, content in files.items():
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
@@ -202,5 +203,5 @@ def test_scan_compares_design_plan_and_tests(tmp_path: Path) -> None:
     report = invariants.scan(tmp_path)
     assert report.defined == {"INV-AB-01", "INV-AB-02", "INV-AB-03"}
     assert report.due == {"INV-AB-01", "INV-AB-02"}
-    assert report.tested == {"INV-AB-01", "INV-AB-03", "INV-AB-77"}
+    assert report.tested == {"INV-AB-01", "INV-AB-03", "INV-AB-77", "INV-AB-78"}
     assert report.missing == {"INV-AB-02"}

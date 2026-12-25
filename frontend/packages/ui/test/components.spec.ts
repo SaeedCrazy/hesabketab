@@ -1,7 +1,7 @@
 import type { IsoDate } from '@hk/jalali'
 import { toAmount, type Amount } from '@hk/money'
 import { flushPromises, mount } from '@vue/test-utils'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, nextTick, ref, type Component } from 'vue'
 import {
   HkAmountInput,
@@ -39,17 +39,58 @@ afterEach(() => {
 })
 
 describe('HkButton', () => {
+  it('a text button can say which row it belongs to', () => {
+    const w = mount(HkButton, { props: { label: 'ویرایش «انبار»' }, slots: { default: 'ویرایش' } })
+    expect(w.attributes('aria-label')).toBe('ویرایش «انبار»')
+    expect(w.text()).toBe('ویرایش')
+    expect(mount(HkButton, { slots: { default: 'ویرایش' } }).attributes('aria-label')).toBeUndefined()
+  })
+
   it('icon-only buttons expose their i18n label as accessible name', () => {
     const w = mount(HkButton, { props: { iconOnly: true, label: 'بستن', variant: 'ghost' }, slots: { default: '×' } })
     expect(w.attributes('aria-label')).toBe('بستن')
     expect(w.classes()).toContain('btn-ghost')
     expect(w.attributes('type')).toBe('button')
   })
-  it('loading disables the button and sets aria-busy; lg is the POS touch size', () => {
+  it('loading sets aria-busy and aria-disabled; lg is the POS touch size', () => {
     const w = mount(HkButton, { props: { loading: true, size: 'lg', variant: 'danger' } })
-    expect(w.attributes('disabled')).toBeDefined()
+    expect(w.attributes('aria-disabled')).toBe('true')
     expect(w.attributes('aria-busy')).toBe('true')
     expect(w.classes()).toEqual(expect.arrayContaining(['btn-danger', 'btn-lg']))
+  })
+  it('keeps the focus while it works, but does nothing', async () => {
+    const onClick = vi.fn()
+    const onSubmit = vi.fn((event: Event) => event.preventDefault())
+    const state = ref({ loading: false, disabled: false })
+    const Host = defineComponent({
+      setup: () => () =>
+        h('form', { onSubmit }, [h(HkButton, { type: 'submit', ...state.value, onClick }, () => 'ذخیره')]),
+    })
+    const w = mount(Host, { attachTo: document.body })
+    const button = w.get('button')
+    button.element.focus()
+    button.element.click()
+    expect([onClick.mock.calls.length, onSubmit.mock.calls.length]).toEqual([1, 1])
+    state.value = { loading: true, disabled: false }
+    await nextTick()
+    button.element.click()
+    expect(button.element.disabled).toBe(false)
+    expect(document.activeElement).toBe(button.element)
+    // ذخیره شد و چیزی برای ذخیره نماند
+    state.value = { loading: false, disabled: true }
+    await nextTick()
+    button.element.click()
+    expect(document.activeElement).toBe(button.element)
+    expect(button.attributes('aria-disabled')).toBe('true')
+    expect([onClick.mock.calls.length, onSubmit.mock.calls.length]).toEqual([1, 1])
+    button.element.blur()
+    await nextTick()
+    expect(button.element.disabled).toBe(true)
+    state.value = { loading: false, disabled: false }
+    await nextTick()
+    button.element.click()
+    expect([onClick.mock.calls.length, onSubmit.mock.calls.length]).toEqual([2, 2])
+    w.unmount()
   })
 })
 
@@ -181,6 +222,35 @@ describe('HkJalaliDateInput', () => {
     expect(w.find('table[role="grid"]').exists()).toBe(false)
     w.unmount()
   })
+  it('the calendar stands under its field, whatever date it opens at and wherever its window is', async () => {
+    const box = (x: number, y: number, width: number, height: number) => new DOMRect(x, y, width, height)
+    const origin = { x: 300, y: 80 } // مبدأ position: fixed درون پنجره‌ای که هنوز در حال باز شدن است
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.getAttribute('role') !== 'dialog') return box(400, 100, 300, 44)
+      return box(origin.x + parseFloat(this.style.left), origin.y + parseFloat(this.style.top), 288, 270)
+    })
+    const at = () => {
+      const { x, y } = document.querySelector('[role="dialog"]')?.getBoundingClientRect() ?? {}
+      return { x, y }
+    }
+    // ماهی جز ماه امروز: با باز شدن، هم ماه عوض می‌شود و هم جای تقویم حساب می‌شود
+    const w = mount(HkJalaliDateInput, { attachTo: document.body, props: { modelValue: '2020-03-21' as IsoDate } })
+    await w.get('button[aria-expanded]').trigger('click')
+    await flushPromises()
+    expect(at()).toEqual({ x: 412, y: 152 })
+    await w.get('button[aria-label="ماه بعد"]').trigger('click')
+    await flushPromises()
+    expect(at()).toEqual({ x: 412, y: 152 })
+
+    Object.assign(origin, { x: 0, y: 0 }) // پویانمایی تمام شد و مبدأ خود صفحه است
+    document.dispatchEvent(new Event('animationend'))
+    await flushPromises()
+    expect(at()).toEqual({ x: 412, y: 152 })
+    w.unmount()
+    rect.mockRestore()
+  })
 })
 
 describe('HkModal', () => {
@@ -210,6 +280,86 @@ describe('HkModal', () => {
     await flushPromises()
     expect(open.value).toBe(false)
     expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.activeElement).toBe(opener)
+    w.unmount()
+  })
+
+  const dialogs = () => Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]'))
+  const button = (text: string) => {
+    const found = Array.from(document.querySelectorAll('button')).find((b) => b.textContent.trim() === text)
+    if (found === undefined) throw new Error(`no button ${text}`)
+    return found
+  }
+  const escape = async () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await flushPromises()
+  }
+  /** پنجره‌ای که خود صفحه با v-if می‌سازد و برمی‌دارد */
+  const vIfHost = async () => {
+    const open = ref(false)
+    const Host = defineComponent({
+      setup: () => () => [
+        h('button', { id: 'opener', onClick: () => (open.value = true) }, 'باز'),
+        open.value
+          ? h(
+              HkModal,
+              { open: true, 'onUpdate:open': () => (open.value = false), title: 'شرکت تازه' },
+              { default: () => h(HkFormField, { label: 'نام' }, () => h(HkInput as Component, { modelValue: '' })) },
+            )
+          : null,
+      ],
+    })
+    const w = mount(Host, { attachTo: document.body })
+    const opener = button('باز')
+    opener.focus()
+    opener.click()
+    await flushPromises()
+    return { w, open, opener, input: document.querySelector('input') as HTMLInputElement }
+  }
+
+  it('gives the focus back when the page removes the whole component, and has no page banner', async () => {
+    const { w, open, opener } = await vIfHost()
+    expect(document.activeElement).not.toBe(opener)
+    expect(dialogs()[0]?.querySelector('header, footer')).toBeNull() // «header» درون body یعنی سربرگ صفحه
+    await escape()
+    expect(open.value).toBe(false)
+    expect(document.activeElement).toBe(opener)
+    expect(document.body.classList.contains('overflow-hidden')).toBe(false)
+    w.unmount()
+  })
+
+  it('asks before what the user typed is thrown away, by Esc, by the cross and by a click outside', async () => {
+    const { w, open, opener, input } = await vIfHost()
+    input.value = 'آفتاب'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    for (const leave of [
+      escape,
+      async () => {
+        dialogs()[0]?.querySelector<HTMLElement>('button[aria-label="بستن پنجره"]')?.click()
+        await flushPromises()
+      },
+      async () => {
+        dialogs()[0]?.parentElement?.click()
+        await flushPromises()
+      },
+    ]) {
+      input.focus()
+      await leave()
+      expect(open.value).toBe(true)
+      expect(dialogs().at(-1)?.textContent).toContain('آنچه نوشته‌اید پاک شود؟')
+      button('ادامه می‌دهم').click()
+      await flushPromises()
+      expect(dialogs()).toHaveLength(1)
+      expect(dialogs()[0]?.contains(document.activeElement)).toBe(true)
+    }
+    await escape()
+    await escape() // Esc دوم یعنی «ادامه می‌دهم»، نه «پاک شود»
+    expect(open.value).toBe(true)
+    await escape()
+    button('پاک شود').click()
+    await flushPromises()
+    expect(open.value).toBe(false)
+    expect(dialogs()).toHaveLength(0)
     expect(document.activeElement).toBe(opener)
     w.unmount()
   })
@@ -332,6 +482,42 @@ describe('HkAppShell', () => {
     expect(w.emitted('toggleTheme')).toHaveLength(1)
     await w.get('button[aria-expanded]').trigger('click')
     expect(w.get('aside').classes()).toContain('flex')
+  })
+
+  it('on a phone the menu is a modal window: named, trapped, closed by Esc and by every link', async () => {
+    await router.push('/')
+    const w = mount(HkAppShell, {
+      attachTo: document.body,
+      props: {
+        title: 'پیشخوان',
+        sections: [{ key: 'home', label: 'خانه', items: [{ to: '/', label: 'پیشخوان' }] }],
+      },
+    })
+    const menu = w.get('aside')
+    const opener = w.get('button[aria-expanded]')
+    const content = w.get('main').element.parentElement as HTMLElement
+    const open = async () => {
+      ;(opener.element as HTMLElement).focus()
+      await opener.trigger('click')
+      await flushPromises()
+    }
+    expect(menu.attributes('role')).toBeUndefined()
+    await open()
+    expect(menu.attributes()).toMatchObject({ role: 'dialog', 'aria-modal': 'true', 'aria-label': 'منوی اصلی' })
+    expect(document.activeElement).toBe(w.get('button[aria-label="بستن منو"]').element)
+    expect(content.hasAttribute('inert')).toBe(true)
+    expect(document.body.classList.contains('overflow-hidden')).toBe(true)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) // فوکوس هر جا باشد
+    await flushPromises()
+    expect(menu.attributes('role')).toBeUndefined()
+    expect(content.hasAttribute('inert')).toBe(false)
+    expect(document.activeElement).toBe(opener.element)
+    await open()
+    await menu.get('a').trigger('click') // همین صفحه: نشانی عوض نمی‌شود
+    await flushPromises()
+    expect(menu.attributes('role')).toBeUndefined()
+    expect(document.body.classList.contains('overflow-hidden')).toBe(false)
+    w.unmount()
   })
 })
 

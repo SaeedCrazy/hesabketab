@@ -90,9 +90,12 @@ def _describe_operation(operation: dict[str, Any], route: APIRoute, policy: Rout
     operation["security"] = [] if policy.public else [{name: []} for name in _SECURITY_SCHEMES]
     success = next(value for status, value in responses.items() if status.startswith("2"))
     headers: dict[str, Any] = success.setdefault("headers", {}) if keyed or policy.tx is TxMode.REPORT else {}
-    for parameter in operation.get("parameters", []):
+    parameters = operation.get("parameters", [])
+    first_value = any(parameter["name"] == "If-None-Match" for parameter in parameters)  # یکی از دو سرآیند لازم است
+    for parameter in parameters:
         if parameter["name"] == "If-Match":  # امضای Python نبودش را می‌پذیرد تا پاسخ ۴۲۸ باشد، نه ۴۲۲
-            parameter.update(required=True, schema={"type": "string", "pattern": f"^{ETAG_RE.pattern}$"})
+            pattern = {"type": "string", "pattern": f"^{ETAG_RE.pattern}$"}
+            parameter.update(required=not first_value, schema=pattern)
     if keyed:
         operation.setdefault("parameters", []).append(
             {

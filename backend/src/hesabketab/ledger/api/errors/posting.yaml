@@ -76,12 +76,13 @@ errors:
     retryable: false
     title: {fa: "برگشت این سند مجاز نیست", en: "Reversal not allowed"}
     detail:
-      fa: "سند برگشت باید آینهٔ کامل سند اصلی و با همان تاریخ یا بعد از آن باشد."
-      en: "A reversal mirrors its original exactly, on the same date or later."
+      fa: "هر سند یک بار، در همان تاریخ یا بعد از آن، برگشت می‌خورد. سند برگشت را اگر موقت است باطل کنید، وگرنه از سند اصلی رونوشت بگیرید."
+      en: "A voucher is reversed once, on its own date or later. Void a reversal while it is temporary, or copy the original voucher."
     params: {reason: string}
     since: "2026.12.0"
     db:
       message_prefix: ["HK_LEDGER_REVERSAL_*", HK_LEDGER_MIRROR]
+      constraint: [journal_one_reversal_uq]
   - code: ledger.journal.assistant_cannot_post
     alias_of: assistant.principal.write_forbidden
     since: "2026.12.0"
@@ -160,6 +161,144 @@ errors:
     since: "2026.12.0"
     db:
       message_prefix: [HK_LEDGER_INPUT_UNIT]
+  - code: ledger.journal.txn_unbalanced
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "سند به ارز خودش تراز نیست", en: "Voucher not balanced in its own currency"}
+    detail:
+      fa: "همهٔ سطرها به یک ارزند، ولی جمع بدهکار و بستانکار آن ارز برابر نیست."
+      en: "All lines share one currency, but its debit and credit totals differ."
+    params: {currency: string, debit: amount, credit: amount}
+    since: "2026.12.0"
+  - code: ledger.journal.reverse_via_source
+    status: 409
+    category: rule
+    retryable: false
+    title: {fa: "این سند از بخش دیگری آمده است", en: "Voucher belongs to another module"}
+    detail:
+      fa: "سند خودکار را در همان بخشی که ساخته است باطل کنید یا برگشت بزنید."
+      en: "Void or reverse an automatic voucher in the module that made it."
+    params: {module: string}
+    since: "2026.12.0"
+  - code: ledger.journal.already_posted
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "این پیش‌نویس ثبت شده است", en: "Draft already posted"}
+    detail:
+      fa: "شخص دیگری همین پیش‌نویس را ثبت کرد. سند ثبت‌شده را باز کنید."
+      en: "Someone else posted this draft. Open the posted voucher."
+    params: {reference: string}
+    since: "2026.12.0"
+  - code: ledger.journal.already_reviewed
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "سند بررسی شده است", en: "Voucher already reviewed"}
+    detail:
+      fa: "بررسی سند فقط یک بار ثبت می‌شود."
+      en: "The review of a voucher is recorded only once."
+    since: "2026.12.0"
+  - code: ledger.journal.too_many_lines
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "سطرهای سند زیاد است", en: "Too many lines"}
+    detail:
+      fa: "سند با بیش از {max} سطر در صفحه ویرایش یا رونوشت نمی‌شود. آن را با فایل وارد کنید."
+      en: "A voucher with more than {max} lines cannot be edited or copied here. Import it from a file."
+    params: {max: integer}
+    since: "2026.12.0"
+  - code: ledger.posting.source_conflict
+    status: 409
+    category: conflict
+    retryable: false
+    title: {fa: "این سند با محتوای دیگری ثبت شده است", en: "Source already posted with other content"}
+    detail:
+      fa: "برای همین سند مبدأ، سند حسابداری دیگری هست. آن را باطل کنید، یا اصلاحیه را با رویداد تازه ثبت کنید."
+      en: "The same source document already has a voucher with other content. Void it, or post the correction under a new source event."
+    params: {reference: string}
+    since: "2026.12.0"
+    db:
+      constraint: [journal_source_uq]
+  - code: ledger.import.file_unreadable
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "فایل خوانده نمی‌شود", en: "File cannot be read"}
+    detail:
+      fa: "فایل باید اکسل یا متن جداشده باشد و رمز نداشته باشد."
+      en: "The file must be an Excel workbook or a CSV text without a password."
+    params: {reason: string}
+    since: "2026.12.0"
+  - code: ledger.import.file_too_large
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "فایل از سقف گذشته است", en: "File over the limit"}
+    detail:
+      fa: "فایل را به چند فایل کوچک‌تر تقسیم کنید."
+      en: "Split the file into smaller files."
+    params: {limit: string}
+    since: "2026.12.0"
+  - code: ledger.import.column_missing
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "ستون لازم در فایل نیست", en: "Column missing"}
+    detail:
+      fa: "ستون «{column}» در سطر عنوان فایل پیدا نشد."
+      en: "The header row of the file has no column {column}."
+    params: {column: string}
+    since: "2026.12.0"
+  - code: ledger.import.column_invalid
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "عنوان ستون درست نیست", en: "Invalid column header"}
+    detail:
+      fa: "ستون «{column}» تکراری است یا شناخته نشد."
+      en: "The column {column} is repeated or unknown."
+    params: {column: string, reason: string}
+    since: "2026.12.0"
+  - code: ledger.import.no_rows
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "فایل سطری ندارد", en: "No rows"}
+    detail:
+      fa: "زیر سطر عنوان هیچ سطری نیست."
+      en: "There is no row below the header."
+    since: "2026.12.0"
+  - code: ledger.import.formula_cell
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "خانه فرمول دارد", en: "Cell holds a formula"}
+    detail:
+      fa: "به جای فرمول، مقدار آن را بنویسید."
+      en: "Write the value of the cell instead of a formula."
+    since: "2026.12.0"
+  - code: ledger.import.voucher_mixed
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "سطرهای یک سند با هم نمی‌خوانند", en: "Rows of one voucher differ"}
+    detail:
+      fa: "تاریخ، شعبه و شرح سند در همهٔ سطرهای یک شمارهٔ سند باید یکی باشد."
+      en: "All rows of one voucher number need the same date, branch and voucher description."
+    since: "2026.12.0"
+  - code: ledger.import.unit_not_available
+    status: 422
+    category: rule
+    retryable: false
+    title: {fa: "این واحد مبلغ به کار نمی‌آید", en: "Amount unit not available"}
+    detail:
+      fa: "این واحد با ارز پایهٔ شرکت جور نیست یا ضریب ریال جدید هنوز معین نشده است."
+      en: "The unit does not fit the base currency of the company, or the factor of the new rial is not set yet."
+    params: {unit: string}
+    since: "2026.12.0"
   - code: ledger.internal.invariant
     status: 500
     category: internal

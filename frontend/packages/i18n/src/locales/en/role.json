@@ -1,0 +1,52 @@
+{
+  "role": {
+    "owner": {
+      "name": "Owner",
+      "text": "Everything, including naming another owner."
+    },
+    "admin": {
+      "name": "Manager",
+      "text": "Daily work and settings, except a few things only an owner may do."
+    },
+    "accountant": {
+      "name": "Accountant",
+      "text": "Vouchers, reports, sales, purchases, bank and tax."
+    },
+    "cashier": {
+      "name": "Cashier",
+      "text": "Selling at the till and opening and closing shifts."
+    },
+    "sales_clerk": {
+      "name": "Sales clerk",
+      "text": "Sales orders, invoices and customers."
+    },
+    "purchaser": {
+      "name": "Purchaser",
+      "text": "Purchase orders, invoices and suppliers."
+    },
+    "warehouse_keeper": {
+      "name": "Warehouse keeper",
+      "text": "Stock receipts, issues and counts."
+    },
+    "payroll_officer": {
+      "name": "Payroll officer",
+      "text": "Employees, attendance and payroll."
+    },
+    "auditor": {
+      "name": "Auditor",
+      "text": "Sees everything and changes nothing."
+    },
+    "member": {
+      "name": "Basic member",
+      "text": "Signing in, notifications and personal settings."
+    },
+    "support_readonly": {
+      "name": "Support",
+      "text": "What support sees while helping, without changing anything."
+    },
+    "integration": {
+      "name": "Integration",
+      "text": "For a program that connects instead of a person."
+    }
+  }
+}

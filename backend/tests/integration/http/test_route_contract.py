@@ -169,13 +169,13 @@ async def test_an_invalid_answer_does_not_log_its_values(api: httpx.AsyncClient)
 async def test_a_key_without_a_tenant_is_never_dropped_in_silence(
     edge: EdgeUnderTest, tenant_a: SeedTenant, probe: Probe
 ) -> None:
-    """کاربری که عضو این مستأجر نیست جایی برای ردیف کلید ندارد؛ نادیده گرفتن کلید یعنی دو بار انجام شدن بی‌خبر."""
+    """کاربری که عضو این مستأجر نیست جایی برای ردیف کلید ندارد؛ نادیده گرفتن کلید یعنی دو بار انجام شدن بی‌خبر. مسیر بی
+    مجوز ثابت هم او را راه نمی‌دهد، چه کلید بفرستد و چه نه."""
     former = await edge.client(tenant_a.owner, tenant_id=None)
-    assert code(await former.post(f"{PROBE}/own-keyed", headers=KEY)) == (404, "core.tenant.not_found")
-    assert code(await former.post(f"{PROBE}/own-keyed")) == (404, "core.tenant.not_found")
-    assert code(await former.post(f"{PROBE}/own", headers=KEY)) == (400, "core.idempotency.key_invalid")
+    for route in ("own", "own-keyed"):
+        for sent in (KEY, {}):
+            assert code(await former.post(f"{PROBE}/{route}", headers=sent)) == (404, "core.tenant.not_found")
     assert probe.calls == 0
-    assert (await former.post(f"{PROBE}/own")).status_code == 200
 
 
 async def test_a_route_that_takes_no_key_stores_nothing(

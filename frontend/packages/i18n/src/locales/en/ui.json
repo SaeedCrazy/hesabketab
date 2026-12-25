@@ -1,7 +1,10 @@
 {
   "ui": {
     "modal": {
-      "close": "Close dialog"
+      "close": "Close dialog",
+      "discardTitle": "Discard what you have written?",
+      "discard": "Discard",
+      "keep": "Keep writing"
     },
     "toast": {
       "region": "Notifications",
@@ -18,6 +21,8 @@
     "date": {
       "placeholder": "1405/08/26",
       "invalid": "Invalid date; for example 1405/08/26.",
+      "year": "Write the year in the Jalali calendar; for example 1406.",
+      "gregorian": "This date is Gregorian; write the year in the Jalali calendar. The same day is {date}.",
       "openCalendar": "Open calendar",
       "calendar": "Calendar",
       "prevMonth": "Previous month",
@@ -34,6 +39,15 @@
     },
     "segmented": {
       "label": "Options"
+    },
+    "table": {
+      "more": "Show more",
+      "loading": "Loading the list…"
+    },
+    "combobox": {
+      "options": "Options",
+      "nothing": "Nothing found.",
+      "more": "There are more options; type a few letters."
     }
   }
 }

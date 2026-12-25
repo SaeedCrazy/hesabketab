@@ -32,7 +32,7 @@ from tests.support.approvals import (
     subject,
     submit,
 )
-from tests.support.authz import assign, new_role
+from tests.support.authz import assign, new_role, take_back
 from tests.support.concurrency import failures, race
 from tests.support.database import Database
 from tests.support.http import serving
@@ -490,6 +490,7 @@ async def test_inv_apr_05_the_database_writes_the_snapshot_and_the_open_request_
     assert (row["expires_at"] - row["created_at"]).total_seconds() == 5 * 3600
 
     # سیاست عوض می‌شود: درخواست باز همان گام‌های خودش را می‌خواهد و درخواست بعدی گام‌های تازه را
+    given = assign(db, tenant_a, stranger.membership_id, role)
     async with unit_of_work(ctx_for(tenant_a.owner), TxMode.WRITE) as uow:
         patch = ApprovalPolicyPatch.model_validate({"steps": [step(stranger)], "enforce_sod": False})
         changed = await POLICIES.update(uow, policy.id, patch, expected_version=policy.row_version)
@@ -497,7 +498,8 @@ async def test_inv_apr_05_the_database_writes_the_snapshot_and_the_open_request_
     still = await read_request(tenant_a.owner, request_id)
     assert (still.policy_version, still.enforce_sod, still.steps[0].role_id) == (policy.version, True, role)
     assert (await decide(judge.member, request_id)).status == "approved"
-    # `stranger` گام تازه است ولی نقشی برای تصمیم ندارد، پس تا نگیرد درخواستی هم ساخته نمی‌شود
+    # `stranger` گام تازه است ولی نقشش را گرفته‌اند، پس تا دوباره نگیرد درخواستی هم ساخته نمی‌شود
+    take_back(db, given)
     with raises_problem(ErrorCode.APPROVAL_NO_APPROVER):
         await submit(tenant_a.owner, subject(tenant_a))
     assign(db, tenant_a, stranger.membership_id, role)
@@ -728,6 +730,45 @@ async def test_a_policy_names_only_what_exists(db: Database, tenant_a: SeedTenan
         await make_policy(tenant_a, step(dead), subject_type="sales.order", company_id=str(uuid4()))
     pointers = [error.pointer for error in caught.value.errors or ()]
     assert sorted(pointers) == ["/company_id", "/steps/0/role_id", "/subject_type"]
+
+
+async def test_a_policy_names_only_those_who_can_decide(
+    db: Database, tenant_a: SeedTenant, documents: Documents
+) -> None:
+    """گامی که هیچ‌کس نمی‌تواند تأییدش کند همان وقت ساختن سیاست گفته می‌شود، نه هنگام فرستادن نخستین سند."""
+    second = add_company(db, tenant_a)
+    title, bystander = new_role(db, tenant_a, "ledger.journal.read", name="مدیر مالی"), person(db, tenant_a)
+    here = holder(db, tenant_a, approver_role(db, tenant_a), company=[tenant_a.company_id])
+
+    async def refused(who: UUID | Person, company: UUID | None = None) -> list[tuple[str, str]]:
+        try:
+            made = await make_policy(tenant_a, step(who), company_id=company)
+        except ProblemError as problem:
+            return [(error.pointer, error.code) for error in problem.errors or ()]
+        patch = ApprovalPolicyPatch.model_validate({"steps": [step(who)], "name": "دوباره"})
+        async with unit_of_work(ctx_for(tenant_a.owner), TxMode.WRITE) as uow:
+            await POLICIES.update(uow, made.id, patch, expected_version=made.row_version)
+        return []
+
+    stuck = ErrorCode.APPROVAL_CANNOT_DECIDE
+    assert await refused(bystander) == [("/steps/0/user_id", stuck)]
+    assert await refused(title) == [("/steps/0/role_id", stuck)]
+    assert await refused(here) == []
+    assert await refused(here, tenant_a.company_id) == []
+    assert await refused(here, second) == [("/steps/0/user_id", stuck)]
+    # نقشی که مجوز تصمیم ندارد هم به کار می‌آید، اگر دارنده‌اش آن مجوز را از نقش دیگری دارد
+    assign(db, tenant_a, here.membership_id, title)
+    assert await refused(title) == []
+    assert await refused(title, second) == [("/steps/0/role_id", stuck)]
+    # نقش تأییدکننده‌ای که هنوز به کسی داده نشده پذیرفته است
+    assert await refused(approver_role(db, tenant_a), second) == []
+
+    made = await make_policy(tenant_a, step(here))
+    async with unit_of_work(ctx_for(tenant_a.owner), TxMode.WRITE) as uow:
+        with raises_problem(ErrorCode.VALIDATION_FAILED) as caught:
+            patch = ApprovalPolicyPatch.model_validate({"steps": [step(here), step(bystander)]})
+            await POLICIES.update(uow, made.id, patch, expected_version=made.row_version)
+    assert [(e.pointer, e.code) for e in caught.value.errors or ()] == [("/steps/1/user_id", stuck)]
 
 
 async def test_a_policy_and_the_end_of_its_role_at_once(

@@ -20,6 +20,10 @@
           "title": "Already waiting for approval",
           "detail": "This document already has an open approval request. Cancel it first or wait for the decision."
         },
+        "cannot_decide": {
+          "title": "Cannot approve",
+          "detail": "It lacks the permission to approve or reject requests. Grant that on the roles page first, or choose another approver."
+        },
         "closed": {
           "title": "Approval is closed",
           "detail": "This request has already been decided."
@@ -1151,6 +1155,38 @@
         "amount_unit_required": {
           "title": "Amount unit required",
           "detail": "State whether the amounts are in rial, toman or new rial."
+        },
+        "column_invalid": {
+          "title": "Invalid column header",
+          "detail": "The column {column} is repeated or unknown."
+        },
+        "column_missing": {
+          "title": "Column missing",
+          "detail": "The header row of the file has no column {column}."
+        },
+        "file_too_large": {
+          "title": "File over the limit",
+          "detail": "Split the file into smaller files."
+        },
+        "file_unreadable": {
+          "title": "File cannot be read",
+          "detail": "The file must be an Excel workbook or a CSV text without a password."
+        },
+        "formula_cell": {
+          "title": "Cell holds a formula",
+          "detail": "Write the value of the cell instead of a formula."
+        },
+        "no_rows": {
+          "title": "No rows",
+          "detail": "There is no row below the header."
+        },
+        "unit_not_available": {
+          "title": "Amount unit not available",
+          "detail": "The unit does not fit the base currency of the company, or the factor of the new rial is not set yet."
+        },
+        "voucher_mixed": {
+          "title": "Rows of one voucher differ",
+          "detail": "All rows of one voucher number need the same date, branch and voucher description."
         }
       },
       "internal": {
@@ -1160,6 +1196,14 @@
         }
       },
       "journal": {
+        "already_posted": {
+          "title": "Draft already posted",
+          "detail": "Someone else posted this draft. Open the posted voucher."
+        },
+        "already_reviewed": {
+          "title": "Voucher already reviewed",
+          "detail": "The review of a voucher is recorded only once."
+        },
         "immutable": {
           "title": "Voucher is immutable",
           "detail": "Void or reverse the voucher and post a new one."
@@ -1178,7 +1222,19 @@
         },
         "reversal_not_allowed": {
           "title": "Reversal not allowed",
-          "detail": "A reversal mirrors its original exactly, on the same date or later."
+          "detail": "A voucher is reversed once, on its own date or later. Void a reversal while it is temporary, or copy the original voucher."
+        },
+        "reverse_via_source": {
+          "title": "Voucher belongs to another module",
+          "detail": "Void or reverse an automatic voucher in the module that made it."
+        },
+        "too_many_lines": {
+          "title": "Too many lines",
+          "detail": "A voucher with more than {max} lines cannot be edited or copied here. Import it from a file."
+        },
+        "txn_unbalanced": {
+          "title": "Voucher not balanced in its own currency",
+          "detail": "All lines share one currency, but its debit and credit totals differ."
         },
         "unbalanced": {
           "title": "Journal entry is not balanced",
@@ -1253,6 +1309,12 @@
           "detail": "The conditions for closing, reopening or locking the period are not met."
         }
       },
+      "posting": {
+        "source_conflict": {
+          "title": "Source already posted with other content",
+          "detail": "The same source document already has a voucher with other content. Void it, or post the correction under a new source event."
+        }
+      },
       "report": {
         "invalid_range": {
           "title": "Invalid report range",
@@ -1301,6 +1363,10 @@
         "not_allowed": {
           "title": "Override not allowed",
           "detail": "This value cannot be overridden at this level, or the override is closed."
+        },
+        "overlaps": {
+          "title": "Override already in force",
+          "detail": "Another override of this value is active on these dates. Revoke it or choose other dates."
         },
         "second_approver_required": {
           "title": "Second approver required",

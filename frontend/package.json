@@ -15,6 +15,7 @@
     "build": "pnpm -r build",
     "size": "size-limit",
     "e2e": "pnpm --filter @hk/e2e e2e",
+    "lighthouse": "pnpm --filter @hk/e2e lighthouse",
     "format": "prettier --write ."
   },
   "devDependencies": {

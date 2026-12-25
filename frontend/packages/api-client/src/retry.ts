@@ -1,4 +1,5 @@
 import { retryAfter } from './problem.ts'
+import { isTimeout } from './timeout.ts'
 
 /** `openapi-fetch` همیشه یک `Request` آماده می‌دهد؛ گزینهٔ دوم فقط برای زیر Node است. */
 export type HkFetch = (request: Request) => Promise<Response>
@@ -57,7 +58,8 @@ export function withRetry(send: HkFetch, policy: RetryPolicy): HkFetch {
         delay = delayOf(response, keyed)
       } catch (error) {
         failure = error
-        delay = 2 ** (attempt - 1) // پاسخی نرسید: ۱، ۲، … ثانیه
+        // پاسخی نرسید: ۱، ۲، … ثانیه. کسی که همهٔ مهلت را منتظر مانده خودش می‌گوید دوباره برود یا نه
+        delay = isTimeout(error) ? undefined : 2 ** (attempt - 1)
       }
       if (last || request.signal.aborted || delay === undefined || delay > policy.maxDelay) {
         if (response === undefined) throw failure

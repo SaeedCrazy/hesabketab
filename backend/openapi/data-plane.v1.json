@@ -5792,6 +5792,299 @@
         "title": "DimensionValuePatch",
         "type": "object"
       },
+      "DraftCopy": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null: the same text.",
+            "title": "Description"
+          },
+          "journal_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null: today in Tehran.",
+            "title": "Journal Date"
+          },
+          "reversed_sides": {
+            "default": false,
+            "description": "Debit becomes credit, with the original rates.",
+            "title": "Reversed Sides",
+            "type": "boolean"
+          }
+        },
+        "title": "DraftCopy",
+        "type": "object"
+      },
+      "DraftCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "branch_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null: the voucher belongs to the whole company.",
+            "title": "Branch Id"
+          },
+          "company_id": {
+            "format": "uuid",
+            "title": "Company Id",
+            "type": "string"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 1000,
+            "title": "Description",
+            "type": "string"
+          },
+          "journal_date": {
+            "format": "date",
+            "title": "Journal Date",
+            "type": "string"
+          },
+          "journal_type": {
+            "$ref": "#/components/schemas/ManualType",
+            "default": "manual"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/DraftLine"
+            },
+            "maxItems": 2000,
+            "title": "Lines",
+            "type": "array"
+          }
+        },
+        "required": [
+          "journal_date",
+          "company_id"
+        ],
+        "title": "DraftCreate",
+        "type": "object"
+      },
+      "DraftLine": {
+        "additionalProperties": false,
+        "description": "یک سطر پیش‌نویس. مبلغ فقط در یکی از دو طرف می‌آید؛ حساب و مبلغ تا پیش از ارسال می‌توانند خالی باشند.",
+        "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "May stay empty until the draft is submitted.",
+            "title": "Account Id"
+          },
+          "branch_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null: the branch of the voucher.",
+            "title": "Branch Id"
+          },
+          "credit": {
+            "default": "0",
+            "format": "decimal",
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,4})?$",
+            "title": "Credit",
+            "type": "string",
+            "x-hk-type": "amount"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "maxLength": 3,
+                "minLength": 3,
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null: the base currency of the fiscal year.",
+            "title": "Currency"
+          },
+          "debit": {
+            "default": "0",
+            "description": "In the currency of the line.",
+            "format": "decimal",
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,4})?$",
+            "title": "Debit",
+            "type": "string",
+            "x-hk-type": "amount"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "dimensions": {
+            "description": "Dimension type to its value. When another module owns the type (a person, a bank account), the id of that record works too.",
+            "maxProperties": 6,
+            "patternProperties": {
+              "^[a-z][a-z0-9_]{1,40}$": {
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "maxLength": 41
+            },
+            "title": "Dimensions",
+            "type": "object"
+          },
+          "exchange_rate": {
+            "anyOf": [
+              {
+                "format": "decimal",
+                "gt": 0,
+                "pattern": "^-?\\d{1,16}(\\.\\d{1,12})?$",
+                "type": "string",
+                "x-hk-type": "rate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null: the rate of the voucher date.",
+            "title": "Exchange Rate"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "format": "decimal",
+                "ge": 0,
+                "pattern": "^-?\\d{1,18}(\\.\\d{1,6})?$",
+                "type": "string",
+                "x-hk-type": "qty"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity"
+          },
+          "rate_type": {
+            "anyOf": [
+              {
+                "maxLength": 41,
+                "pattern": "^[a-z][a-z0-9_]{1,40}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null: the default rate type of the company.",
+            "title": "Rate Type"
+          }
+        },
+        "title": "DraftLine",
+        "type": "object"
+      },
+      "DraftUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "branch_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null: the voucher belongs to the whole company.",
+            "title": "Branch Id"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 1000,
+            "title": "Description",
+            "type": "string"
+          },
+          "journal_date": {
+            "format": "date",
+            "title": "Journal Date",
+            "type": "string"
+          },
+          "journal_type": {
+            "$ref": "#/components/schemas/ManualType",
+            "default": "manual"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/DraftLine"
+            },
+            "maxItems": 2000,
+            "title": "Lines",
+            "type": "array"
+          }
+        },
+        "required": [
+          "journal_date"
+        ],
+        "title": "DraftUpdate",
+        "type": "object"
+      },
+      "DraftValidation": {
+        "additionalProperties": false,
+        "properties": {
+          "problems": {
+            "description": "Empty: the voucher can be posted now.",
+            "items": {
+              "$ref": "#/components/schemas/ProblemItem"
+            },
+            "title": "Problems",
+            "type": "array"
+          }
+        },
+        "required": [
+          "problems"
+        ],
+        "title": "DraftValidation",
+        "type": "object"
+      },
       "EffectivePermissionsOut": {
         "additionalProperties": false,
         "properties": {
@@ -7077,6 +7370,39 @@
         "title": "ImpersonationSessionOut",
         "type": "object"
       },
+      "ImportDraftsIn": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_unit": {
+            "description": "What the amounts of the file are written in: rial, toman or new rial. It is never guessed.",
+            "enum": [
+              "IRR",
+              "IRT",
+              "IRR_NEW"
+            ],
+            "title": "Amount Unit",
+            "type": "string"
+          },
+          "attachment_id": {
+            "description": "An uploaded Excel or CSV file that passed the scan.",
+            "format": "uuid",
+            "title": "Attachment Id",
+            "type": "string"
+          },
+          "company_id": {
+            "format": "uuid",
+            "title": "Company Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "company_id",
+          "attachment_id",
+          "amount_unit"
+        ],
+        "title": "ImportDraftsIn",
+        "type": "object"
+      },
       "InvitationAccept": {
         "additionalProperties": false,
         "properties": {
@@ -7429,6 +7755,946 @@
         "title": "JobStatus",
         "type": "string"
       },
+      "JournalLineOut": {
+        "additionalProperties": false,
+        "properties": {
+          "account_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Code"
+          },
+          "account_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null only on an unfinished draft line.",
+            "title": "Account Id"
+          },
+          "account_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Name"
+          },
+          "branch_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null: the branch of the voucher.",
+            "title": "Branch Id"
+          },
+          "credit": {
+            "format": "decimal",
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,4})?$",
+            "title": "Credit",
+            "type": "string",
+            "x-hk-type": "amount"
+          },
+          "credit_base": {
+            "anyOf": [
+              {
+                "format": "decimal",
+                "pattern": "^-?\\d{1,20}(\\.\\d{1,4})?$",
+                "type": "string",
+                "x-hk-type": "amount"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credit Base"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null on a draft: the base currency of the fiscal year.",
+            "title": "Currency"
+          },
+          "debit": {
+            "description": "In the currency of the line.",
+            "format": "decimal",
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,4})?$",
+            "title": "Debit",
+            "type": "string",
+            "x-hk-type": "amount"
+          },
+          "debit_base": {
+            "anyOf": [
+              {
+                "format": "decimal",
+                "pattern": "^-?\\d{1,20}(\\.\\d{1,4})?$",
+                "type": "string",
+                "x-hk-type": "amount"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "In the base currency; null until the draft is posted.",
+            "title": "Debit Base"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "dimensions": {
+            "items": {
+              "$ref": "#/components/schemas/LineDimensionOut"
+            },
+            "title": "Dimensions",
+            "type": "array"
+          },
+          "exchange_rate": {
+            "anyOf": [
+              {
+                "format": "decimal",
+                "pattern": "^-?\\d{1,16}(\\.\\d{1,12})?$",
+                "type": "string",
+                "x-hk-type": "rate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null on a draft: the rate of the voucher date.",
+            "title": "Exchange Rate"
+          },
+          "is_memo": {
+            "title": "Is Memo",
+            "type": "boolean"
+          },
+          "line_kind": {
+            "enum": [
+              "normal",
+              "rounding",
+              "base_adjustment"
+            ],
+            "title": "Line Kind",
+            "type": "string"
+          },
+          "line_no": {
+            "title": "Line No",
+            "type": "integer"
+          },
+          "posting_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posting Key"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "format": "decimal",
+                "pattern": "^-?\\d{1,18}(\\.\\d{1,6})?$",
+                "type": "string",
+                "x-hk-type": "qty"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity"
+          },
+          "rate_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate Type"
+          },
+          "source_line_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Line Ref"
+          }
+        },
+        "required": [
+          "line_no",
+          "account_id",
+          "account_code",
+          "account_name",
+          "branch_id",
+          "dimensions",
+          "currency",
+          "exchange_rate",
+          "rate_type",
+          "debit",
+          "credit",
+          "debit_base",
+          "credit_base",
+          "line_kind",
+          "is_memo",
+          "quantity",
+          "description",
+          "posting_key",
+          "source_line_ref"
+        ],
+        "title": "JournalLineOut",
+        "type": "object"
+      },
+      "JournalOut": {
+        "additionalProperties": false,
+        "properties": {
+          "adjusts_journal_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adjusts Journal Id"
+          },
+          "approval_request_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Request Id"
+          },
+          "author_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who posted the voucher, or who made the draft.",
+            "title": "Author Id"
+          },
+          "base_currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Currency"
+          },
+          "branch_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch Id"
+          },
+          "company_id": {
+            "format": "uuid",
+            "title": "Company Id",
+            "type": "string"
+          },
+          "created_via": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only for a draft: who or what made it.",
+            "title": "Created Via"
+          },
+          "daily_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily No"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "edited_by": {
+            "description": "Only for a draft: who changed it afterwards.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Edited By",
+            "type": "array"
+          },
+          "fiscal_year_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fiscal Year Id"
+          },
+          "id": {
+            "description": "A draft keeps its id when it is posted.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "input_amount_unit": {
+            "anyOf": [
+              {
+                "enum": [
+                  "IRR",
+                  "IRT",
+                  "IRR_NEW"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Amount Unit"
+          },
+          "journal_date": {
+            "format": "date",
+            "title": "Journal Date",
+            "type": "string"
+          },
+          "journal_type": {
+            "title": "Journal Type",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "draft",
+              "journal"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "legacy_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Legacy Ref"
+          },
+          "line_count": {
+            "title": "Line Count",
+            "type": "integer"
+          },
+          "lines": {
+            "description": "The first 2000 lines; read the rest from `/ledger/journals/{id}/lines`.",
+            "items": {
+              "$ref": "#/components/schemas/JournalLineOut"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "period_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period Id"
+          },
+          "permanent_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Given when the period is finalized.",
+            "title": "Permanent No"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "reference_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Gapless in a fiscal year of the company; null for a draft.",
+            "title": "Reference No"
+          },
+          "reference_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Text"
+          },
+          "reversal_of_journal_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reversal Of Journal Id"
+          },
+          "reversed_by_journal_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reversed By Journal Id"
+          },
+          "reviewed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed At"
+          },
+          "reviewed_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed By"
+          },
+          "row_version": {
+            "title": "Row Version",
+            "type": "integer"
+          },
+          "soft_close_override": {
+            "default": false,
+            "title": "Soft Close Override",
+            "type": "boolean"
+          },
+          "source_doc_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Doc Id"
+          },
+          "source_doc_no": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Doc No"
+          },
+          "source_doc_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Doc Type"
+          },
+          "source_event": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Event"
+          },
+          "source_module": {
+            "title": "Source Module",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/JournalStatus"
+          },
+          "total_debit_base": {
+            "anyOf": [
+              {
+                "format": "decimal",
+                "pattern": "^-?\\d{1,20}(\\.\\d{1,4})?$",
+                "type": "string",
+                "x-hk-type": "amount"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Equal to the credit side; null for a draft.",
+            "title": "Total Debit Base"
+          },
+          "void_of_journal_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Void Of Journal Id"
+          },
+          "void_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Void Reason"
+          },
+          "voided_by_journal_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voided By Journal Id"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "company_id",
+          "branch_id",
+          "journal_date",
+          "journal_type",
+          "reference_no",
+          "reference_text",
+          "permanent_no",
+          "daily_no",
+          "description",
+          "source_module",
+          "source_doc_type",
+          "source_doc_id",
+          "source_doc_no",
+          "base_currency",
+          "total_debit_base",
+          "line_count",
+          "author_id",
+          "recorded_at",
+          "reviewed_at",
+          "legacy_ref",
+          "row_version",
+          "lines"
+        ],
+        "title": "JournalOut",
+        "type": "object"
+      },
+      "JournalReverseIn": {
+        "additionalProperties": false,
+        "properties": {
+          "date": {
+            "description": "Date of the reversing voucher; not before the original.",
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          }
+        },
+        "required": [
+          "date"
+        ],
+        "title": "JournalReverseIn",
+        "type": "object"
+      },
+      "JournalRow": {
+        "additionalProperties": false,
+        "description": "یک ردیف فهرست: سند ثبت‌شده یا پیش‌نویس.",
+        "properties": {
+          "author_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who posted the voucher, or who made the draft.",
+            "title": "Author Id"
+          },
+          "base_currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Currency"
+          },
+          "branch_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch Id"
+          },
+          "company_id": {
+            "format": "uuid",
+            "title": "Company Id",
+            "type": "string"
+          },
+          "daily_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily No"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "description": "A draft keeps its id when it is posted.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "journal_date": {
+            "format": "date",
+            "title": "Journal Date",
+            "type": "string"
+          },
+          "journal_type": {
+            "title": "Journal Type",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "draft",
+              "journal"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "legacy_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Legacy Ref"
+          },
+          "line_count": {
+            "title": "Line Count",
+            "type": "integer"
+          },
+          "permanent_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Given when the period is finalized.",
+            "title": "Permanent No"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "reference_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Gapless in a fiscal year of the company; null for a draft.",
+            "title": "Reference No"
+          },
+          "reference_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Text"
+          },
+          "reviewed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed At"
+          },
+          "source_doc_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Doc Id"
+          },
+          "source_doc_no": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Doc No"
+          },
+          "source_doc_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Doc Type"
+          },
+          "source_module": {
+            "title": "Source Module",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/JournalStatus"
+          },
+          "total_debit_base": {
+            "anyOf": [
+              {
+                "format": "decimal",
+                "pattern": "^-?\\d{1,20}(\\.\\d{1,4})?$",
+                "type": "string",
+                "x-hk-type": "amount"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Equal to the credit side; null for a draft.",
+            "title": "Total Debit Base"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "company_id",
+          "branch_id",
+          "journal_date",
+          "journal_type",
+          "reference_no",
+          "reference_text",
+          "permanent_no",
+          "daily_no",
+          "description",
+          "source_module",
+          "source_doc_type",
+          "source_doc_id",
+          "source_doc_no",
+          "base_currency",
+          "total_debit_base",
+          "line_count",
+          "author_id",
+          "recorded_at",
+          "reviewed_at",
+          "legacy_ref"
+        ],
+        "title": "JournalRow",
+        "type": "object"
+      },
+      "JournalStatus": {
+        "enum": [
+          "editing",
+          "pending_approval",
+          "approved",
+          "temporary",
+          "permanent",
+          "voided"
+        ],
+        "type": "string"
+      },
+      "JournalVoidIn": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "maxLength": 500,
+            "minLength": 5,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "JournalVoidIn",
+        "type": "object"
+      },
       "JsonValue": {},
       "KeepReason": {
         "description": "چرا داده‌ای با درخواست حذف پاک نمی‌شود.",
@@ -7691,6 +8957,36 @@
         "title": "Level",
         "type": "string"
       },
+      "LineDimensionOut": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "type_code": {
+            "title": "Type Code",
+            "type": "string"
+          },
+          "value_id": {
+            "format": "uuid",
+            "title": "Value Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type_code",
+          "value_id",
+          "code",
+          "name"
+        ],
+        "title": "LineDimensionOut",
+        "type": "object"
+      },
       "Liveness": {
         "properties": {
           "status": {
@@ -7756,6 +9052,14 @@
         ],
         "title": "LoginResult",
         "type": "object"
+      },
+      "ManualType": {
+        "enum": [
+          "manual",
+          "adjustment",
+          "prior_period_adjustment"
+        ],
+        "type": "string"
       },
       "MappingCoverageOut": {
         "additionalProperties": false,
@@ -10101,6 +11405,48 @@
         "title": "Page[JobOut]",
         "type": "object"
       },
+      "Page_JournalLineOut_": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/JournalLineOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "page": {
+            "$ref": "#/components/schemas/PageInfo"
+          }
+        },
+        "required": [
+          "data",
+          "page"
+        ],
+        "title": "Page[JournalLineOut]",
+        "type": "object"
+      },
+      "Page_JournalRow_": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/JournalRow"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "page": {
+            "$ref": "#/components/schemas/PageInfo"
+          }
+        },
+        "required": [
+          "data",
+          "page"
+        ],
+        "title": "Page[JournalRow]",
+        "type": "object"
+      },
       "Page_LegalHoldOut_": {
         "additionalProperties": false,
         "properties": {
@@ -11086,6 +12432,79 @@
         "title": "PolicyStep",
         "type": "object"
       },
+      "PostedLine": {
+        "additionalProperties": false,
+        "properties": {
+          "account_id": {
+            "format": "uuid",
+            "title": "Account Id",
+            "type": "string"
+          },
+          "credit_base": {
+            "format": "decimal",
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,4})?$",
+            "title": "Credit Base",
+            "type": "string",
+            "x-hk-type": "amount"
+          },
+          "debit_base": {
+            "format": "decimal",
+            "pattern": "^-?\\d{1,20}(\\.\\d{1,4})?$",
+            "title": "Debit Base",
+            "type": "string",
+            "x-hk-type": "amount"
+          },
+          "line_no": {
+            "title": "Line No",
+            "type": "integer"
+          },
+          "posting_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posting Key"
+          },
+          "posting_rule_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posting Rule Id"
+          },
+          "source_line_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Line Ref"
+          }
+        },
+        "required": [
+          "line_no",
+          "account_id",
+          "posting_key",
+          "posting_rule_id",
+          "source_line_ref",
+          "debit_base",
+          "credit_base"
+        ],
+        "title": "PostedLine",
+        "type": "object"
+      },
       "PostingKeyOut": {
         "additionalProperties": false,
         "properties": {
@@ -11129,6 +12548,79 @@
           "name_fa"
         ],
         "title": "PostingKeyOut",
+        "type": "object"
+      },
+      "PostingResult": {
+        "additionalProperties": false,
+        "description": "سند ثبت‌شده. `replayed` یعنی همین مبدأ با همین محتوا پیش‌تر ثبت شده بود و چیزی دوباره نوشته نشد.\n\nدر بازپخش، `status` وضعیت کنونی همان سند است و `reversed_by_journal_id` سند برگشت فعالش: سندی که برگشت خورده در دفتر\nاثری ندارد و اصلاح آن رویداد مبدأ تازه‌ای می‌خواهد.",
+        "properties": {
+          "fiscal_year_id": {
+            "format": "uuid",
+            "title": "Fiscal Year Id",
+            "type": "string"
+          },
+          "journal_id": {
+            "format": "uuid",
+            "title": "Journal Id",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/PostedLine"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "period_id": {
+            "format": "uuid",
+            "title": "Period Id",
+            "type": "string"
+          },
+          "reference_no": {
+            "title": "Reference No",
+            "type": "integer"
+          },
+          "reference_text": {
+            "title": "Reference Text",
+            "type": "string"
+          },
+          "replayed": {
+            "default": false,
+            "title": "Replayed",
+            "type": "boolean"
+          },
+          "reversed_by_journal_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reversed By Journal Id"
+          },
+          "status": {
+            "default": "temporary",
+            "enum": [
+              "temporary",
+              "permanent",
+              "voided"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "journal_id",
+          "reference_no",
+          "reference_text",
+          "fiscal_year_id",
+          "period_id",
+          "lines"
+        ],
+        "title": "PostingResult",
         "type": "object"
       },
       "PostingRuleIn": {
@@ -11586,6 +13078,33 @@
           "retryable"
         ],
         "title": "Problem",
+        "type": "object"
+      },
+      "ProblemItem": {
+        "additionalProperties": false,
+        "description": "یک ایراد سند پیش از ثبت؛ `pointer` جای آن در بدنهٔ درخواست است (`/lines/3/amount`).",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "title": "Params",
+            "type": "object"
+          },
+          "pointer": {
+            "title": "Pointer",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pointer",
+          "code"
+        ],
+        "title": "ProblemItem",
         "type": "object"
       },
       "RateImportIn": {
@@ -14870,6 +16389,51 @@
         ],
         "title": "Source",
         "type": "string"
+      },
+      "SubmitOut": {
+        "additionalProperties": false,
+        "description": "نتیجهٔ ارسال: یا سند ثبت شد، یا تأیید می‌خواهد و پس از تأیید باید دوباره فرستاده شود.",
+        "properties": {
+          "approval_request_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The open request, or the approval used for posting.",
+            "title": "Approval Request Id"
+          },
+          "outcome": {
+            "enum": [
+              "posted",
+              "pending_approval"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "posting": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PostingResult"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null while the approval is pending."
+          }
+        },
+        "required": [
+          "outcome",
+          "approval_request_id",
+          "posting"
+        ],
+        "title": "SubmitOut",
+        "type": "object"
       },
       "SupportGrantIn": {
         "additionalProperties": false,
@@ -20550,7 +22114,7 @@
     },
     "/api/v1/core/audit/verify": {
       "post": {
-        "description": "Check now that no audit entry was changed or removed. The result is a new checkpoint.",
+        "description": "Queue a check that no audit entry was changed or removed. Follow the job; its result is a new checkpoint.",
         "operationId": "core_audit_verify",
         "parameters": [
           {
@@ -26924,7 +28488,7 @@
             "description": "ETag of the value you replace: `\"<row_version>\"`. Another version: 412.",
             "in": "header",
             "name": "If-Match",
-            "required": true,
+            "required": false,
             "schema": {
               "pattern": "^\"([1-9][0-9]{0,9})\"$",
               "type": "string"
@@ -28923,7 +30487,7 @@
             "description": "ETag of the value you replace: `\"<row_version>\"`. Another version: 412.",
             "in": "header",
             "name": "If-Match",
-            "required": true,
+            "required": false,
             "schema": {
               "pattern": "^\"([1-9][0-9]{0,9})\"$",
               "type": "string"
@@ -30457,7 +32021,7 @@
             "description": "ETag of the value you replace: `\"<row_version>\"`. Another version: 412.",
             "in": "header",
             "name": "If-Match",
-            "required": true,
+            "required": false,
             "schema": {
               "pattern": "^\"([1-9][0-9]{0,9})\"$",
               "type": "string"
@@ -39741,6 +41305,1801 @@
         "x-hk-rate-class": "write"
       }
     },
+    "/api/v1/ledger/journals": {
+      "get": {
+        "description": "Vouchers and drafts of a company, newest date first. A voucher with a line outside your branches is not shown.",
+        "operationId": "ledger_journal_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Company Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A group account means every account below it.",
+            "in": "query",
+            "name": "account_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A group account means every account below it.",
+              "title": "Account Id"
+            }
+          },
+          {
+            "description": "Values merged into it are included.",
+            "in": "query",
+            "name": "dimension_value_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Values merged into it are included.",
+              "title": "Dimension Value Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 8192,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Comma separated keys, `-` for descending: journal_date, recorded_at.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma separated keys, `-` for descending: journal_date, recorded_at.",
+              "title": "Sort"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_total",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Total",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "journal_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Journal Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "journal_date__gt",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Journal Date  Gt"
+            }
+          },
+          {
+            "in": "query",
+            "name": "journal_date__gte",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Journal Date  Gte"
+            }
+          },
+          {
+            "in": "query",
+            "name": "journal_date__lt",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Journal Date  Lt"
+            }
+          },
+          {
+            "in": "query",
+            "name": "journal_date__lte",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Journal Date  Lte"
+            }
+          },
+          {
+            "in": "query",
+            "name": "journal_date__between",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "description": "Two comma separated values, both ends included.",
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Journal Date  Between"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/JournalStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status__ne",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/JournalStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status  Ne"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status__in",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "description": "Comma separated values, at most 100.",
+                  "maxLength": 4000,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status  In"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status__nin",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "description": "Comma separated values, at most 100.",
+                  "maxLength": 4000,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status  Nin"
+            }
+          },
+          {
+            "in": "query",
+            "name": "journal_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Journal Type"
+            }
+          },
+          {
+            "in": "query",
+            "name": "journal_type__ne",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Journal Type  Ne"
+            }
+          },
+          {
+            "in": "query",
+            "name": "journal_type__in",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "description": "Comma separated values, at most 100.",
+                  "maxLength": 4000,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Journal Type  In"
+            }
+          },
+          {
+            "in": "query",
+            "name": "journal_type__nin",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "description": "Comma separated values, at most 100.",
+                  "maxLength": 4000,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Journal Type  Nin"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reference_no",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Reference No"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reference_no__gt",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Reference No  Gt"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reference_no__gte",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Reference No  Gte"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reference_no__lt",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Reference No  Lt"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reference_no__lte",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Reference No  Lte"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reference_no__between",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "description": "Two comma separated values, both ends included.",
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Reference No  Between"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reference_no__isnull",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Reference No  Isnull"
+            }
+          },
+          {
+            "in": "query",
+            "name": "permanent_no",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Permanent No"
+            }
+          },
+          {
+            "in": "query",
+            "name": "permanent_no__gt",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Permanent No  Gt"
+            }
+          },
+          {
+            "in": "query",
+            "name": "permanent_no__gte",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Permanent No  Gte"
+            }
+          },
+          {
+            "in": "query",
+            "name": "permanent_no__lt",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Permanent No  Lt"
+            }
+          },
+          {
+            "in": "query",
+            "name": "permanent_no__lte",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Permanent No  Lte"
+            }
+          },
+          {
+            "in": "query",
+            "name": "permanent_no__between",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "description": "Two comma separated values, both ends included.",
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Permanent No  Between"
+            }
+          },
+          {
+            "in": "query",
+            "name": "permanent_no__isnull",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Permanent No  Isnull"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_module",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Module"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_module__ne",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Module  Ne"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_module__in",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "description": "Comma separated values, at most 100.",
+                  "maxLength": 4000,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Module  In"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_module__nin",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "description": "Comma separated values, at most 100.",
+                  "maxLength": 4000,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Module  Nin"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_doc_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Doc Type"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_doc_type__ne",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Doc Type  Ne"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_doc_type__in",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "description": "Comma separated values, at most 100.",
+                  "maxLength": 4000,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Doc Type  In"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_doc_type__nin",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "description": "Comma separated values, at most 100.",
+                  "maxLength": 4000,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Doc Type  Nin"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_doc_type__isnull",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Doc Type  Isnull"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_doc_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Doc Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_doc_id__ne",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Doc Id  Ne"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_doc_id__in",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "description": "Comma separated values, at most 100.",
+                  "maxLength": 4000,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Doc Id  In"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_doc_id__nin",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "description": "Comma separated values, at most 100.",
+                  "maxLength": 4000,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Doc Id  Nin"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_doc_id__isnull",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Doc Id  Isnull"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_JournalRow_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "List Journals",
+        "tags": [
+          "ledger"
+        ],
+        "x-hk-idempotency": "none",
+        "x-hk-money-moving": false,
+        "x-hk-permission": "ledger.journal.read",
+        "x-hk-rate-class": "read"
+      },
+      "post": {
+        "description": "Make a draft. It may be unbalanced or unfinished; nothing is in the ledger until it is submitted.",
+        "operationId": "ledger_journal_create",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._:-]{16,255}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JournalOut"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "Idempotent-Replayed": {
+                "description": "Present when the stored response of an earlier identical request is replayed.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Create Draft",
+        "tags": [
+          "ledger"
+        ],
+        "x-hk-idempotency": "required",
+        "x-hk-money-moving": false,
+        "x-hk-permission": "ledger.journal.create",
+        "x-hk-rate-class": "write"
+      }
+    },
+    "/api/v1/ledger/journals/import": {
+      "post": {
+        "description": "Make drafts from an Excel or CSV file: all of them or, when a row is wrong, none.\n\nThe `result` of the job has `outcome` (`imported` or `rejected`), `drafts`, `lines`, `problem_count` and `problems`\nwith `row`, `column` and `code`.",
+        "operationId": "ledger_journal_import",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._:-]{16,255}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportDraftsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobOut"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "Idempotent-Replayed": {
+                "description": "Present when the stored response of an earlier identical request is replayed.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Import Journals",
+        "tags": [
+          "ledger"
+        ],
+        "x-hk-idempotency": "required",
+        "x-hk-money-moving": false,
+        "x-hk-permission": "ledger.journal.create",
+        "x-hk-rate-class": "bulk"
+      }
+    },
+    "/api/v1/ledger/journals/validate": {
+      "post": {
+        "description": "Every problem that submitting this voucher would meet, with its place in the body. Nothing is written.",
+        "operationId": "ledger_journal_validate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftValidation"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Validate Draft",
+        "tags": [
+          "ledger"
+        ],
+        "x-hk-idempotency": "none",
+        "x-hk-money-moving": false,
+        "x-hk-permission": "ledger.journal.create",
+        "x-hk-rate-class": "read"
+      }
+    },
+    "/api/v1/ledger/journals/{id}": {
+      "delete": {
+        "description": "Discard a draft. A posted voucher is never deleted: void or reverse it.",
+        "operationId": "ledger_journal_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "ETag of the version you read: `\"<row_version>\"`. Missing: 428, other version: 412.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "pattern": "^\"([1-9][0-9]{0,9})\"$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._:-]{16,255}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response",
+            "headers": {
+              "Idempotent-Replayed": {
+                "description": "Present when the stored response of an earlier identical request is replayed.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Delete Draft",
+        "tags": [
+          "ledger"
+        ],
+        "x-hk-idempotency": "optional",
+        "x-hk-money-moving": false,
+        "x-hk-permission": "ledger.journal.create",
+        "x-hk-rate-class": "write"
+      },
+      "get": {
+        "description": "A draft or a voucher with its lines. A posted draft keeps its id.",
+        "operationId": "ledger_journal_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JournalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Get Journal",
+        "tags": [
+          "ledger"
+        ],
+        "x-hk-idempotency": "none",
+        "x-hk-money-moving": false,
+        "x-hk-permission": "ledger.journal.read",
+        "x-hk-rate-class": "read"
+      },
+      "put": {
+        "description": "Replace a draft. An open approval request is withdrawn and an earlier approval no longer counts.",
+        "operationId": "ledger_journal_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "ETag of the version you read: `\"<row_version>\"`. Missing: 428, other version: 412.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "pattern": "^\"([1-9][0-9]{0,9})\"$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._:-]{16,255}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JournalOut"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "Idempotent-Replayed": {
+                "description": "Present when the stored response of an earlier identical request is replayed.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Update Draft",
+        "tags": [
+          "ledger"
+        ],
+        "x-hk-idempotency": "optional",
+        "x-hk-money-moving": false,
+        "x-hk-permission": "ledger.journal.create",
+        "x-hk-rate-class": "write"
+      }
+    },
+    "/api/v1/ledger/journals/{id}/copy": {
+      "post": {
+        "description": "A new draft with the lines of a voucher, as they are or with the sides exchanged.",
+        "operationId": "ledger_journal_copy",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._:-]{16,255}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftCopy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JournalOut"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "Idempotent-Replayed": {
+                "description": "Present when the stored response of an earlier identical request is replayed.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Copy Journal",
+        "tags": [
+          "ledger"
+        ],
+        "x-hk-idempotency": "optional",
+        "x-hk-money-moving": false,
+        "x-hk-permission": "ledger.journal.create",
+        "x-hk-rate-class": "write"
+      }
+    },
+    "/api/v1/ledger/journals/{id}/lines": {
+      "get": {
+        "description": "Lines of a posted voucher, page by page, for vouchers longer than one answer.",
+        "operationId": "ledger_journal_line_list",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 8192,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Comma separated keys, `-` for descending: line_no.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma separated keys, `-` for descending: line_no.",
+              "title": "Sort"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_total",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Total",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_JournalLineOut_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "List Lines",
+        "tags": [
+          "ledger"
+        ],
+        "x-hk-idempotency": "none",
+        "x-hk-money-moving": false,
+        "x-hk-permission": "ledger.journal.read",
+        "x-hk-rate-class": "read"
+      }
+    },
+    "/api/v1/ledger/journals/{id}/reverse": {
+      "post": {
+        "description": "Reverse a manual voucher on a date. The answer is the reversing voucher; the original stays as it is.",
+        "operationId": "ledger_journal_reverse",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._:-]{16,255}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JournalReverseIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostingResult"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "Idempotent-Replayed": {
+                "description": "Present when the stored response of an earlier identical request is replayed.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Reverse Journal",
+        "tags": [
+          "ledger"
+        ],
+        "x-hk-idempotency": "required",
+        "x-hk-money-moving": true,
+        "x-hk-permission": "ledger.journal.reverse",
+        "x-hk-rate-class": "write"
+      }
+    },
+    "/api/v1/ledger/journals/{id}/review": {
+      "post": {
+        "description": "Mark a temporary voucher as reviewed, once. The person who posted it cannot review it.",
+        "operationId": "ledger_journal_review",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._:-]{16,255}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JournalOut"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "Idempotent-Replayed": {
+                "description": "Present when the stored response of an earlier identical request is replayed.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Review Journal",
+        "tags": [
+          "ledger"
+        ],
+        "x-hk-idempotency": "optional",
+        "x-hk-money-moving": false,
+        "x-hk-permission": "ledger.journal.review",
+        "x-hk-rate-class": "write"
+      }
+    },
+    "/api/v1/ledger/journals/{id}/submit": {
+      "post": {
+        "description": "Post a draft as a temporary voucher, or ask for its approval. After the approval, submit it once more.",
+        "operationId": "ledger_journal_submit",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "ETag of the version you read: `\"<row_version>\"`. Missing: 428, other version: 412.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "pattern": "^\"([1-9][0-9]{0,9})\"$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._:-]{16,255}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmitOut"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "Idempotent-Replayed": {
+                "description": "Present when the stored response of an earlier identical request is replayed.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Submit Draft",
+        "tags": [
+          "ledger"
+        ],
+        "x-hk-idempotency": "required",
+        "x-hk-money-moving": true,
+        "x-hk-permission": "ledger.journal.post",
+        "x-hk-rate-class": "write"
+      }
+    },
+    "/api/v1/ledger/journals/{id}/void": {
+      "post": {
+        "description": "Void a temporary manual voucher with a mirror voucher of the same date. The answer is the mirror.",
+        "operationId": "ledger_journal_void",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._:-]{16,255}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JournalVoidIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostingResult"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "Idempotent-Replayed": {
+                "description": "Present when the stored response of an earlier identical request is replayed.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Problem (RFC 9457)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Void Journal",
+        "tags": [
+          "ledger"
+        ],
+        "x-hk-idempotency": "required",
+        "x-hk-money-moving": true,
+        "x-hk-permission": "ledger.journal.void",
+        "x-hk-rate-class": "write"
+      }
+    },
     "/api/v1/ledger/posting-keys": {
       "get": {
         "description": "Every purpose for which some module needs an account. The catalogue comes with the product.",
@@ -41833,7 +45192,7 @@
             "description": "ETag of the value you replace: `\"<row_version>\"`. Another version: 412.",
             "in": "header",
             "name": "If-Match",
-            "required": true,
+            "required": false,
             "schema": {
               "pattern": "^\"([1-9][0-9]{0,9})\"$",
               "type": "string"

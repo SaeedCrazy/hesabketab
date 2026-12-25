@@ -585,7 +585,7 @@ erDiagram
 
 | جدول | توضیح |
 |---|---|
-| `ledger.journal_draft` و `journal_draft_line` | پیش‌نویس تغییرپذیر. وضعیت: editing، pending_approval یا approved. پیوند به `approval_request_id`، `recurring_journal_id` و `recurring_occurrence` (یکتا). `created_via` منشأ را نشان می‌دهد: user، api، recurring، copy، import یا assistant (پیشنهاد دستیار هوشمند؛ §۵-۱۸). سرویس آن را از principal تعیین می‌کند و کلاینت نمی‌فرستد. سطر پیش‌نویس می‌تواند ناقص باشد |
+| `ledger.journal_draft` و `journal_draft_line` | پیش‌نویس تغییرپذیر. وضعیت: editing، pending_approval یا approved. پیوند به `approval_request_id`، `recurring_journal_id` و `recurring_occurrence` (یکتا). `created_via` منشأ را نشان می‌دهد: user، api، recurring، copy، import یا assistant (پیشنهاد دستیار هوشمند؛ §۵-۱۸). سرویس آن را از principal تعیین می‌کند و کلاینت نمی‌فرستد. `edited_by` همهٔ کسانی را نگه می‌دارد که پس از ساخت، محتوا را عوض کرده‌اند؛ سازنده و هیچ‌یک از آنان تأییدکنندهٔ همان سند نمی‌شود. سطر پیش‌نویس می‌تواند ناقص باشد |
 | `ledger.journal` | سرسند. ستون‌ها:<br>• **هویت و جایگاه:** شرکت، سال و دوره (FKهای ترکیبی سه‌ستونی)، `branch_id` (دامنهٔ دسترسی)، `journal_date`<br>• **نوع:** `journal_type`، `entry_class` و `class_rank` (تریگر از نوع پر می‌کند)<br>• **وضعیت و شماره:** `status`، `reference_no` و `reference_text` (عطف)، `number_issued_id`، `permanent_no` و `daily_no`<br>• **مبدأ:** `source_module`، `source_doc_type`، `source_doc_id`، `source_doc_no`، `source_event` و `request_hash`<br>• **مقادیر کنترلی:** `base_currency`، `line_count`، `total_*_base` و `memo_*_base`<br>• **سایر:** `input_amount_unit`، `soft_close_override`، `reversal_of_journal_id`، `void_of_journal_id`، `adjusts_journal_id`، `recurring_journal_id`، `approval_request_id`، `legacy_ref`، `legacy_permanent_no`، `void_reason`، کنشگر و زمان ثبت، بررسی و قطعی شدن، و `chain_prev_hash` و `chain_hash`<br><br>ایندکس‌های یکتای جزئی: کلید مبدأ (باطل‌نشده)، یک برگشت فعال، یک ابطال. ایندکس جزئی اسناد موقت برای قطعی کردن |
 | `ledger.journal_line` | **تنها منبع حقیقت.** ستون‌ها:<br>• `line_no`<br>• **رونوشت سرسند** (تریگر پر می‌کند): `company_id`، `fiscal_year_id`، `period_id`، `journal_date` و `entry_class`<br>• `is_memo`<br>• **حساب و ابعاد:** `account_id`، `branch_id` و `dim1..6`<br>• **مبلغ:** `currency`، `exchange_rate`، `rate_type_id`، `debit_txn`، `credit_txn`، `debit_base`، `credit_base` و `line_kind`<br>• **سایر:** `quantity`، `description`، `posting_key`، `posting_rule_id` و `source_line_ref`<br><br>ایندکس‌ها:<br>• پوششی کارت حساب: `(tenant, company, account, date, journal, line) INCLUDE (amounts)`<br>• دوره و حساب<br>• یک ایندکس جزئی برای هر جایگاه بُعد<br>• جزئی انتظامی `journal_line_memo_idx (tenant, company, fiscal_year) INCLUDE (debit_base, credit_base) WHERE is_memo` برای شاخهٔ انتظامی `check_trial_balance` (RV-X4-07)<br><br>تریگر `"0_actor_via_guard"` (D-L29) |
 | `ledger.balance_bucket` | سطل مانده (مشتق). کلید = (دوره، حساب، کلاس، شعبه، ۶ بُعد، ارز). ستون‌ها: جمع چهار مبلغ، `line_count` و `is_compacted`. فقط توابع definer می‌نویسند |
@@ -612,7 +612,7 @@ erDiagram
 | `ledger.v_account_lineage` | نیاکان هر حساب، برای تجمیع سطحی |
 | `ledger.v_dimension_effective` | مقدار مؤثر بُعد پس از ادغام |
 | `ledger.trial_balance`، `trial_balance_rollup`، `evaluate_statement`، `report_row_accounts` و `report_coverage` | گزارش (فراخوان) |
-| `ledger.void_journal` و `reverse_journal` (با `p_number_issued_id`)، `finalize_through`، `resolve_account`، `rate_on`، `provision_tenant`، `apply_coa_template` (با `p_modules`)، `apply_coa_extension` و `claim_source` | عملیات (فراخوان) |
+| `ledger.insert_voucher` (درج سرسند و همهٔ سطرها از دو سند JSON با یک رفت‌وبرگشت؛ قاعده‌ای ندارد و تریگرها همان‌اند)، `ledger.void_journal` و `reverse_journal` (با `p_number_issued_id`)، `finalize_through`، `resolve_account`، `rate_on`، `provision_tenant`، `apply_coa_template` (با `p_modules`)، `apply_coa_extension` و `claim_source` | عملیات (فراخوان) |
 | `ledger.posting_key_coverage` | کلیدهای بی‌قاعدهٔ بی‌شرط یک قالب (با زنجیرهٔ `extends`) برای ماژول‌های داده‌شده |
 | `ledger.mapping_gaps` و تریگر `mapping_required_verify` (deferred روی `posting_rule`، `account` و `company_config`) | آمادگی نگاشت شرکت («کار راه‌اندازی») و نگهبان سرفصل کامل (D3-7، D-L30) |
 | `ledger.fx_revaluation_preview` و تریگر `fx_revaluation_verify` (deferred روی `fx_revaluation_run`) | پیش‌نمایش قطعی و سنجش تسعیر پایان دوره (D3-4، D-L17) |
@@ -620,6 +620,7 @@ erDiagram
 | `ledger.company_base_currency_guard` (تریگر روی `core.company`)، `assert_period_partition`، `verify_number_link` | نگهبان‌های دور یکپارچه‌سازی (D-L05، D-L10) |
 | `ledger.compact_balance_buckets` و `rebuild_balance_buckets` | نگهداری سطل (definer) |
 | `ledger.round_amount` | گرد کردن مرجع، همتای `Decimal.quantize` |
+| `ledger.currency_minor_unit`، `company_base_currency`، `branches_of_company` و `branches_by_code` | خواندن ارز، شرکت و شعبهٔ ماژول‌های دیگر برای سرویس‌های دفتر کل (با حق خود کاربر). آخری شعبه را از روی کد می‌یابد، برای فایل ورودی |
 
 ## ۵. منطق دامنه و سرویس‌ها
 
@@ -702,7 +703,7 @@ class PostingRequest(BaseModel, frozen=True):
     journal_date: date
     branch_id: UUID | None = None
     description: str = Field(default="", max_length=1000)
-    lines: tuple[PostingLine, ...] = Field(min_length=2, max_length=100_000)
+    lines: tuple[PostingLine, ...] = Field(min_length=2, max_length=20_000)       # سند بلندتر در چند سند هم‌خانواده
     attributes: dict[str, str] = Field(default_factory=dict)   # ویژگی‌های مشترک همهٔ سطرها: 'branch','currency','attr:party_role','dim:cost_center'
     input_amount_unit: AmountUnit | None = None                # اجباری برای *_import
     rounding: Literal["strict", "to_rounding_account"] = "to_rounding_account"
@@ -726,8 +727,9 @@ class PostingResult(BaseModel, frozen=True):
     reference_text: str
     fiscal_year_id: UUID
     period_id: UUID
-    status: Literal["temporary"]
+    status: Literal["temporary", "permanent", "voided"]        # در بازپخش: وضعیت امروز همان سند
     replayed: bool
+    reversed_by_journal_id: UUID | None = None                 # سند برگشت فعال؛ یعنی این مبدأ امروز اثری در دفتر ندارد
     lines: tuple[PostedLine, ...]
 ```
 
@@ -738,22 +740,23 @@ class LedgerPostingService:
     async def post(self, uow: UnitOfWork, req: PostingRequest) -> PostingResult: ...
     async def validate(self, uow: UnitOfWork, req: PostingRequest) -> list[ProblemItem]: ...      # dry-run، بدون نوشتن
     async def reverse(self, uow: UnitOfWork, journal_id: UUID, *, on: date, caller_module: str,
-                      source_event: str = "reverse", description: str | None = None,
+                      source_event: str | None = None, description: str | None = None,
                       soft_close_override: bool = False) -> PostingResult: ...
+    #   بی source_event: 'reverse' برای رویداد post و 'reverse:<رویداد>' برای بقیه. سند برگشت خودش برگشت نمی‌خورد
     async def reverse_by_source(self, uow: UnitOfWork, *, company_id: UUID, source_module: str, source_doc_type: str,
                                 source_doc_id: UUID, original_event: str = "post", on: date,
-                                cancel_event: str = "cancel") -> PostingResult: ...
+                                cancel_event: str | None = None) -> PostingResult: ...   # 'cancel' یا 'cancel:<رویداد>'
     async def void(self, uow: UnitOfWork, journal_id: UUID, *, reason: str, caller_module: str) -> PostingResult: ...
 
 class ManualJournalService:     # سند دستی (پیش‌نویس → ارسال)
     async def validate(self, uow, cmd: DraftCreate) -> list[ProblemItem]: ...  # POST /journals/validate؛ پیش‌نویس را به PostingRequest تبدیل و LedgerPostingService.validate را صدا می‌زند؛ بدون نوشتن
-    async def import_drafts(self, uow, company_id: UUID, attachment_id: UUID, *, amount_unit: AmountUnit) -> JobRef: ...  # POST /journals/import (job ناهمگام؛ خروجی پیش‌نویس)
-    async def create_draft(self, uow, cmd: DraftCreate) -> DraftOut: ...   # created_via از principal: user | api (کلید API/سرویس) | assistant (principal.delegation و is_ai_assistant)
-    async def update_draft(self, uow, draft_id: UUID, cmd: DraftUpdate, row_version: int) -> DraftOut: ...
+    # ورود از اکسل و CSV متد این سرویس نیست: ledger/jobs/journal_import.py تابع import_drafts و کار ledger.journal.import_drafts؛ POST /journals/import (ADR 0020 §۶)
+    async def create_draft(self, uow, cmd: DraftCreate) -> JournalOut: ...   # created_via از principal: user | api (کلید API/سرویس) | assistant (principal.delegation و is_ai_assistant)
+    async def update_draft(self, uow, draft_id: UUID, cmd: DraftUpdate, row_version: int) -> JournalOut: ...
     async def discard_draft(self, uow, draft_id: UUID, row_version: int) -> None: ...
-    async def submit(self, uow, draft_id: UUID, row_version: int) -> PostingResult: ...   # نیاز به تأیید → pending_approval؛ principal نیابتی دستیار → 403 assistant.principal.write_forbidden
+    async def submit(self, uow, draft_id: UUID, row_version: int) -> SubmitOut: ...   # outcome: posted (با posting) یا pending_approval (با approval_request_id)؛ principal نیابتی دستیار → 403 assistant.principal.write_forbidden
     async def mark_reviewed(self, uow, journal_id: UUID) -> None: ...                      # تفکیک وظایف: بررسی‌کننده ≠ ثبت‌کننده
-    async def copy_to_draft(self, uow, journal_id: UUID, *, reversed_sides: bool = False) -> DraftOut: ...
+    async def copy_to_draft(self, uow, journal_id: UUID, copy: DraftCopy | None = None, *, reversed_sides: bool = False) -> JournalOut: ...
 
 class AccountService:
     async def create(self, uow, cmd: AccountCreate) -> AccountOut: ...
@@ -885,23 +888,26 @@ post(req):
             (نبود نرخ یا کهنگی > max_staleness_days → ledger.fx.rate_missing)
        d. base ← line.amount_base ?? round_mode(amount × rate, minor, company.fx_rounding_mode)
           اگر amount_base داده شده و |amount_base − round(amount×rate)| ≥ 1 واحد → خطا
-  5  اگر req.aggregate_identical_lines: ادغام سطرهای هم‌کلید (حساب، ابعاد، شعبه، ارز، نرخ، طرف، شرح)
-  6  تراز پایه: d = Σdebit_base − Σcredit_base
+  5  تراز پایه: d = Σdebit_base − Σcredit_base
      اگر d ≠ 0:
        اگر rounding='to_rounding_account' و |d| ≤ (#سطرهای ارزی) × 10^-minor:
          سطر 'rounding' روی کلید ledger.rounding در طرف مقابل افزوده می‌شود
        وگرنه ledger.journal.unbalanced (422)
      اگر همهٔ سطرها یک ارز غیرپایه دارند: Σdebit_txn = Σcredit_txn وگرنه ledger.journal.txn_unbalanced
+  6  اگر req.aggregate_identical_lines: ادغام سطرهای هم‌کلید (حساب، ابعاد، شعبه، ارز، نرخ، طرف، شرح)
+     — پس از تراز و گرد کردن، و فقط وقتی مبلغ پایهٔ سطر ادغام‌شده همان جمع سطرهاست؛ ادغام هیچ ریالی جابه‌جا نمی‌کند
   7  پیش‌بررسی قواعد سطر (همان تریگر): برگ، فعال، سیاست ثبت، ارز، شعبه، ابعاد. خطاها با pointer /lines/i
   8  ref ← core.number_next(series('ledger.journal', company), 'fy:'+fy.id, template, 'ledger.journal', journal_id)
   9  INSERT journal (status 'temporary', reference_no = ref.value, number_issued_id = ref.number_id,
                      مقادیر کنترلی، request_hash, input_amount_unit, ...)   — پیوند در commit سنجیده می‌شود (D-L05)
- 10  INSERT journal_line ... در «یک» دستور چندسطری (یا COPY)؛ تریگر سطل یک بار اجرا می‌شود
+ 10  INSERT journal_line ... در «یک» دستور چندسطری؛ تریگر سطل یک بار اجرا می‌شود
+         (گام ۹ و ۱۰ با هم یک فراخوانی ledger.insert_voucher است)
  11  OutboxWriter.add(LedgerJournalPosted(...)) ؛ AuditWriter (core)
  12  return PostingResult   — قید deferred در commit فراخوان اجرا می‌شود
 ```
 
 - خطاهای پایگاه داده (`P0001` با پیشوند `HK_LEDGER_*`) طبق جدول §۵-۱۶ به problem+json نگاشت می‌شوند. پیش‌بررسی پایتون همان قواعد را با پیام خوانا اجرا می‌کند، ولی سد نهایی تریگر است.
+- `void` و `reverse` اول سال مالی را قفل می‌کنند و بعد سند را، به همان ترتیب قطعی کردن؛ ترتیب دیگر با آن بن‌بست می‌ساخت.
 - `void` و `reverse` شمارهٔ عطف جدید می‌گیرند (`core.number_next` با `doc_id` = شناسهٔ سند ابطال یا برگشت) و توابع SQL `ledger.void_journal` و `ledger.reverse_journal` را با `p_number_issued_id` صدا می‌زنند (RV-IT2-13).
 - اگر با وجود گام ۲، `23505` روی `journal_source_uq` برسد (مسیری که `claim_source` را دور زده)، سرویس در savepoint دوباره جست‌وجو می‌کند: با hash یکسان بازپخش، وگرنه `ledger.posting.source_conflict` (۴۰۹).
 - قاعدهٔ مالکیت: سند ماژولی (`source_module ≠ 'ledger'`) فقط با درخواست همان ماژول برگشت یا باطل می‌شود. مسیر HTTP دفتر کل برای آن خطای `ledger.journal.reverse_via_source` می‌دهد.

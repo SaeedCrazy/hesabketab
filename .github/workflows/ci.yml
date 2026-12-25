@@ -150,7 +150,7 @@ jobs:
       - run: tools/ci/run-local.sh --ci backend
 
   frontend:
-    # lint-fe، type-fe، unit-fe (با برابری SQL)، build-fe (size-limit) و e2e (Playwright + axe)
+    # lint-fe، type-fe، unit-fe (با برابری SQL)، build-fe (size-limit) و e2e (Playwright + axe روی نصب زنده: PostgreSQL، API، worker)
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     services:
@@ -175,6 +175,33 @@ jobs:
         with:
           name: e2e-results
           path: frontend/e2e/test-results
+          retention-days: 14
+
+  lighthouse:
+    # بودجهٔ سرعت وب روی نصب زنده (LCP، CLS و INP)؛ ماشین خودش را می‌خواهد تا آزمون دیگری عددها را کند نکند
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: docker.io/library/postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: ./.github/actions/toolchain
+        with:
+          postgres-client: "true"
+          playwright: "true"
+      - run: tools/ci/run-local.sh --ci lighthouse
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: lighthouse-reports
+          path: frontend/e2e/test-results/lighthouse
+          include-hidden-files: true # گزارش‌ها در .lighthouseci هستند
           retention-days: 14
 
   license:

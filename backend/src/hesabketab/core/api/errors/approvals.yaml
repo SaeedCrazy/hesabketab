@@ -142,3 +142,12 @@ errors:
       fa: "شما سیاست تأیید یک شرکت را می‌گردانید. سیاستی که جای سیاست همهٔ کسب‌وکار را بگیرد، یا به درخواست‌دهنده اجازهٔ تأیید بدهد، فقط با کسی است که سیاست همهٔ کسب‌وکار را می‌گرداند."
       en: "You manage the approval policies of one company. Only someone who manages them for the whole workspace may set a policy that takes the place of the workspace policy or lets the requester approve."
     since: "2026.12.0"
+  - code: core.approval.cannot_decide
+    status: 422
+    category: validation
+    retryable: false
+    title: {fa: "این شخص یا نقش تأیید نمی‌کند", en: "Cannot approve"}
+    detail:
+      fa: "مجوز «تأیید یا رد درخواست‌ها» را ندارد. اول آن را در صفحهٔ نقش‌ها بدهید یا تأییدکنندهٔ دیگری انتخاب کنید."
+      en: "It lacks the permission to approve or reject requests. Grant that on the roles page first, or choose another approver."
+    since: "2026.12.0"

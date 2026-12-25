@@ -63,7 +63,7 @@ def scan(root: Path) -> Report:
         for path in folder.rglob("test_*.py"):
             tested.update(_python_ids(path.read_text(encoding="utf-8")))
     frontend = root / "frontend"
-    for folder in (*frontend.glob("packages/*/test"), *frontend.glob("apps/*/src"), frontend / "e2e" / "specs"):
+    for folder in (*frontend.glob("*/*/test"), *frontend.glob("apps/*/src"), frontend / "e2e" / "specs"):
         for path in folder.rglob("*.spec.ts"):
             tested.update(ID_RE.findall(path.read_text(encoding="utf-8")))
     return Report(defined=frozenset(defined), due=frozenset(due) & frozenset(defined), tested=frozenset(tested))

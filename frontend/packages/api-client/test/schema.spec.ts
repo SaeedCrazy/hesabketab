@@ -3,7 +3,16 @@ import { describe, expect, expectTypeOf, it } from 'vitest'
 import type { Amount as MoneyAmount } from '../../money/src/amount.ts'
 import type { IsoDate as JalaliDate } from '../../jalali/src/index.ts'
 import { DOCUMENT, TARGET, currentSchema, renderSchema } from '../scripts/schema.ts'
-import { OPERATIONS, createHkClient, uuid7, type Amount, type IsoDate, type components } from '../src/index.ts'
+import {
+  OPERATIONS,
+  createHkClient,
+  uuid7,
+  type Amount,
+  type HkClient,
+  type IsoDate,
+  type Uuid,
+  type components,
+} from '../src/index.ts'
 
 interface Operation {
   readonly operationId: string
@@ -65,7 +74,31 @@ describe('branded types', () => {
     })
     const { data } = await client.GET('/api/v1/meta/errors/{code}', { params: { path: { code: 'core.x' } } })
     expect(data).toEqual({ url: 'https://acme.example/api/v1/meta/errors/core.x' })
-    expectTypeOf(data).toEqualTypeOf<components['schemas']['ErrorEntry'] | undefined>()
+    expectTypeOf(data).toEqualTypeOf<components['schemas']['ErrorEntry']>()
+  })
+  it('keep their brand in an answer and are asked for in a request', () => {
+    const client = {} as HkClient
+    const read = () => client.GET('/api/v1/me/companies')
+    expectTypeOf(read)
+      .returns.resolves.toHaveProperty('data')
+      .toHaveProperty('data')
+      .items.toHaveProperty('id')
+      .toEqualTypeOf<Uuid>()
+    const leave = () => client.POST('/api/v1/auth/logout')
+    expectTypeOf(leave).returns.resolves.toHaveProperty('data').toEqualTypeOf<undefined>()
+    const file = (id: Uuid) =>
+      client.GET('/api/v1/core/exports/{id}/download', { params: { path: { id } }, parseAs: 'blob' })
+    expectTypeOf(file).returns.resolves.toHaveProperty('data').toEqualTypeOf<Blob>()
+    const first = (key: Uuid, body: components['schemas']['SettingIn']) =>
+      client.PUT('/api/v1/core/settings/{key}', {
+        params: { path: { key }, header: { 'If-None-Match': '*' } },
+        body,
+      })
+    // @ts-expect-error نسخهٔ ردیف در If-Match لازم است
+    const stale = () => client.PATCH('/api/v1/me', { body: {} })
+    // @ts-expect-error شناسه رشتهٔ دلخواه نیست
+    const plain = () => client.GET('/api/v1/core/roles/{id}', { params: { path: { id: 'x' } } })
+    expect([read, leave, file, first, stale, plain]).toHaveLength(6)
   })
 })
 

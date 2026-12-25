@@ -1,0 +1,38 @@
+{
+  "ntf": {
+    "core": {
+      "security": "Account security",
+      "approval": "Approval requests",
+      "support": "Support",
+      "system": "System news",
+      "billing": "Subscription and payments"
+    },
+    "treasury": {
+      "cheque": "Cheques due",
+      "bank": "Bank",
+      "gateway": "Online payments"
+    },
+    "pos": {
+      "sync": "Point-of-sale sync",
+      "tax_deadline": "Deadline to send point-of-sale invoices"
+    },
+    "tax": {
+      "moadian_deadline": "Tax system deadlines",
+      "moadian_rejected": "Invoices rejected by the tax system",
+      "threshold": "Getting close to the sales threshold",
+      "key_expiry": "Tax signing key expiry"
+    },
+    "rules": {
+      "package_activated": "Changed legal rates",
+      "compliance_due": "Legal deadlines",
+      "package_expiring": "Legal rates about to expire",
+      "golden_failed": "Failed check of legal rates"
+    },
+    "payroll": {
+      "run_approval": "Payroll approval"
+    },
+    "assistant": {
+      "system": "Assistant"
+    }
+  }
+}

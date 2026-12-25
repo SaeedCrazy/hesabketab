@@ -26,7 +26,7 @@ const addDays = (iso: string, n: number): string => {
   return d.toISOString().slice(0, 10)
 }
 
-describe(`@hk/jalali == ${golden.source} for every day of 1300..1500 (D-30, INV-FE-03)`, () => {
+describe(`@hk/jalali == ${golden.source} for every day of 1300..1500 (D-30, INV-FE-04)`, () => {
   it('covers 201 years', () => {
     expect(golden.years).toHaveLength(201)
   })
@@ -60,7 +60,7 @@ describe(`@hk/jalali == ${golden.source} for every day of 1300..1500 (D-30, INV-
   })
 })
 
-describe('today in Tehran is the same day as in Python (INV-FE-03)', () => {
+describe('today in Tehran is the same day as in Python (INV-FE-04)', () => {
   it.each(golden.tehran_days)('$utc is $jalali', ({ utc, date, jalali }) => {
     const today = todayIso(new Date(utc))
     expect(today).toBe(date)

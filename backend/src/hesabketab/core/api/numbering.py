@@ -36,7 +36,7 @@ from hesabketab.core.domain.numbering import (
     render_template,
     tokens_of,
 )
-from hesabketab.core.infra.numbering import GapRow, NumberingRepository, ReservationRow, SeriesRow
+from hesabketab.core.infra.numbering import GapRow, NumberedWrite, NumberingRepository, ReservationRow, SeriesRow
 from hesabketab.core.infra.tables_numbering import NUMBER_SERIES
 from hesabketab.kernel.db.uow import AuditEntry, UnitOfWork
 from hesabketab.kernel.http.authorizer import ScopeRef, current_authorizer
@@ -49,6 +49,7 @@ __all__ = [
     "Allocation",
     "GapRow",
     "NumberGapsOut",
+    "NumberedWrite",
     "NumberingService",
     "Reservation",
     "ReservationCloseIn",
@@ -129,8 +130,11 @@ class NumberingService:
         branch_id: UUID | None = None,
         device_id: UUID | None = None,
         series_id: UUID | None = None,
+        write: NumberedWrite | None = None,
     ) -> AllocatedNumber:
         """شمارهٔ بعدی سری در همین تراکنش. `doc_date` تاریخ کاری سند (تقویم تهران) است، نه ساعت سرور.
+
+        `write` تابع SQL خود سند است: شماره و سند با یک رفت‌وبرگشت نوشته می‌شوند و قفل شمارنده کوتاه‌تر می‌ماند.
 
         درست پیش از پایان فرمان صدا زده شود: ردیف شمارنده تا commit قفل می‌ماند و سندهای هم‌زمان همین سری صف می‌کشند.
         تراکنشی که برگردد شماره‌ای مصرف نکرده است.
@@ -149,7 +153,7 @@ class NumberingService:
         if series.allocation is not Allocation.SERVER:
             raise ProblemError(ErrorCode.NUMBERING_ALLOCATION_MODE)
         key, template = await self._period(uow, series, doc_date)
-        issued = await self._numbers.next(uow, series.id, key, template, doc_type, doc_id)
+        issued = await self._numbers.next(uow, series.id, key, template, doc_type, doc_id, write)
         return AllocatedNumber(issued.number_id, series.id, key, issued.value, issued.formatted)
 
     async def preview(self, uow: UnitOfWork, series_id: UUID, doc_date: date) -> str:

@@ -27,7 +27,7 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
-describe('web JS budget from the build output', () => {
+describe('web JS budget from the build output (INV-FE-06)', () => {
   it('measures the entry with its static imports and the first route', () => {
     expect(files(/entry JS/u)).toEqual([
       'HomePage-CCCCCCCC.js',

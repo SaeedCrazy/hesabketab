@@ -4,6 +4,7 @@ import {
   addDays,
   formatJalali,
   fromJalali,
+  jalaliInputProblem,
   jalaliMonthLength,
   parseJalaliInput,
   toJalali,
@@ -13,7 +14,7 @@ import {
 } from '@hk/jalali'
 import { toPersianDigits } from '@hk/text'
 import { CalendarDays, ChevronLeft, ChevronRight } from '@lucide/vue'
-import { computed, inject, nextTick, ref, useId, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { FORM_FIELD_KEY } from '../composables/form-field.ts'
 
@@ -22,7 +23,7 @@ defineOptions({ inheritAttrs: false })
 /**
  * ورود تاریخ جلالی (۰۱ §۵-۲۳-۶): تایپ آزاد (`۱۴۰۵/۸/۲۶`، `1405-08-26`، هر سه نوع رقم) و تقویم ماهانه با صفحه‌کلید
  * (پیکان‌ها، PageUp/PageDown برای ماه، Enter، Esc). خروجی ISO میلادی؛ تاریخ نامعتبر رد می‌شود و `v-model:error`
- * پیام را به HkFormField می‌دهد. هفته از شنبه است.
+ * پیام را به HkFormField می‌دهد. هفته از شنبه است. Enter در فیلد تاریخ را می‌گیرد و فرم را می‌فرستد.
  */
 const model = defineModel<IsoDate | null>({ default: null })
 const error = defineModel<string | null>('error', { default: null })
@@ -33,6 +34,10 @@ const id = useId()
 const text = ref('')
 const open = ref(false)
 const cursor = ref<IsoDate>(todayIso())
+const root = ref<HTMLElement | null>(null)
+const input = ref<HTMLInputElement | null>(null)
+const calendar = ref<HTMLElement | null>(null)
+const place = ref({ top: 0, left: 0 })
 const grid = ref<HTMLElement | null>(null)
 const toggle = ref<HTMLButtonElement | null>(null)
 const invalid = computed(() => Boolean(error.value) || (field?.invalid.value ?? false))
@@ -46,21 +51,34 @@ watch(
   { immediate: true },
 )
 
-function commit(): void {
+/** نتیجه: آیا متن فیلد پذیرفته شد */
+function commit(): boolean {
   if (text.value.trim() === '') {
     model.value = null
     error.value = null
-    return
+    return true
   }
   const iso = parseJalaliInput(text.value)
   if (iso) {
     model.value = iso
     error.value = null
     text.value = formatJalali(iso)
-  } else {
-    model.value = null
-    error.value = t('ui.date.invalid')
+    return true
   }
+  model.value = null
+  error.value = whyNot()
+  return false
+}
+
+function whyNot(): string {
+  const problem = jalaliInputProblem(text.value)
+  if (problem.reason === 'date') return t('ui.date.invalid')
+  if (problem.gregorian === null) return t('ui.date.year')
+  return t('ui.date.gregorian', { date: formatJalali(problem.gregorian) })
+}
+
+function onEnter(event: KeyboardEvent): void {
+  if (!commit()) event.preventDefault()
 }
 
 const month = computed(() => {
@@ -74,14 +92,57 @@ const month = computed(() => {
   return { label: `${JALALI_MONTHS_FA[jm - 1] ?? ''} ${toPersianDigits(String(jy))}`, weeks }
 })
 
+watch(month, put, { flush: 'post' }) // ماه شش‌هفته‌ای بلندتر است
+
 const WEEKDAY_SHORT = ['ش', 'ی', 'د', 'س', 'چ', 'پ', 'ج'] as const
 
 async function openCalendar(): Promise<void> {
   cursor.value = model.value ?? todayIso()
   open.value = true
   await nextTick()
+  put()
   focusCursor()
 }
+
+/**
+ * تقویم `position: fixed` است تا بدنهٔ پیمایش‌پذیر پنجره آن را نبُرد: زیر فیلد، و اگر آن‌جا جا نباشد بالای آن؛ همیشه درون صفحه.
+ * مبدأ `fixed` شاید نیای transformدار باشد، پس از جای کنونی خودش حساب می‌شود.
+ */
+function put(): void {
+  const field = root.value?.getBoundingClientRect()
+  const own = calendar.value?.getBoundingClientRect()
+  if (field === undefined || own === undefined) return
+  const gap = 8
+  const rtl = getComputedStyle(root.value ?? document.body).direction === 'rtl'
+  const below = field.bottom + gap
+  const fits = below + own.height + gap <= window.innerHeight || field.top < window.innerHeight - field.bottom
+  const top = fits ? below : field.top - gap - own.height
+  const left = rtl ? field.left : field.right - own.width
+  const inside = (at: number, size: number, limit: number): number => Math.max(gap, Math.min(at, limit - size - gap))
+  place.value = {
+    top: inside(top, own.height, window.innerHeight) - (own.top - place.value.top),
+    left: inside(left, own.width, window.innerWidth) - (own.left - place.value.left),
+  }
+}
+
+function onPointerDown(event: Event): void {
+  if (!(event.target instanceof Node && root.value?.contains(event.target))) close(false)
+}
+/** relatedTarget خالی یعنی کلیک روی جای بی‌فوکوسِ خود تقویم یا رفتن به پنجرهٔ دیگر؛ بیرون را pointerdown می‌بیند. */
+function onFocusOut(event: FocusEvent): void {
+  if (open.value && event.relatedTarget instanceof Node && !root.value?.contains(event.relatedTarget)) close(false)
+}
+function listen(on: boolean): void {
+  const change = on ? 'addEventListener' : 'removeEventListener'
+  document[change]('pointerdown', onPointerDown, true)
+  document[change]('scroll', put, true)
+  document[change]('animationend', put, true) // پنجره‌ای که هنوز در حال باز شدن بود حالا سر جایش است
+  window[change]('resize', put)
+}
+watch(open, listen)
+onBeforeUnmount(() => {
+  listen(false)
+})
 
 function focusCursor(): void {
   grid.value?.querySelector<HTMLElement>(`[data-date="${cursor.value}"]`)?.focus()
@@ -96,6 +157,7 @@ function pick(iso: IsoDate): void {
   model.value = iso
   text.value = formatJalali(iso)
   error.value = null
+  input.value?.dispatchEvent(new Event('change', { bubbles: true })) // پنجرهٔ دربرگیرنده می‌فهمد فرم دست خورده است
   close()
 }
 
@@ -129,11 +191,12 @@ function onGridKey(event: KeyboardEvent): void {
 </script>
 
 <template>
-  <div class="relative">
+  <div ref="root" @focusout="onFocusOut">
     <div class="flex gap-2">
       <input
         v-bind="$attrs"
         :id="field?.id"
+        ref="input"
         v-model="text"
         type="text"
         inputmode="numeric"
@@ -146,7 +209,7 @@ function onGridKey(event: KeyboardEvent): void {
         :aria-describedby="field?.describedBy.value"
         :aria-required="field?.required.value || undefined"
         @blur="commit"
-        @keydown.enter.prevent="commit"
+        @keydown.enter="onEnter"
       />
       <button
         ref="toggle"
@@ -163,9 +226,11 @@ function onGridKey(event: KeyboardEvent): void {
     <div
       v-if="open"
       :id="`${id}-cal`"
+      ref="calendar"
       role="dialog"
       :aria-label="t('ui.date.calendar')"
-      class="card absolute end-0 z-40 mt-2 w-72 bg-overlay p-3"
+      class="card fixed z-40 w-72 bg-overlay p-3"
+      :style="{ top: `${place.top}px`, left: `${place.left}px` }"
       @keydown.esc.prevent="close()"
     >
       <div class="mb-2 flex items-center justify-between">

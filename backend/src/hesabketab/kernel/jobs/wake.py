@@ -12,7 +12,7 @@ from weakref import WeakSet
 import psycopg
 import structlog
 
-from hesabketab.kernel.db.uow import WAKE_CHANNEL
+from hesabketab.kernel.db.outbox import WAKE_CHANNEL
 
 __all__ = ["Wake", "listen"]
 

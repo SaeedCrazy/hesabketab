@@ -65,7 +65,8 @@ uv 0.11.x، Node ≥ 22.12 و pnpm 10 لازم‌اند (نسخه‌ها: `deplo
 | `uplink-catalog` | اشتراک‌های `uplink` پایگاه صفحهٔ داده در برابر کاتالوگ `platform.uplink_event_type` پایگاه صفحهٔ کنترل، هر دو پس از migration (INV-OPS-17) | رویداد تازهٔ uplink بی ردیف کاتالوگ در `70_platform.sql`، یا ردیف کاتالوگی که هیچ اشتراکی ندارد؛ صفحهٔ کنترل چنین رویدادی را بی‌صدا نادیده می‌گیرد |
 | `lint-fe` `type-fe` `unit-fe` | eslint و prettier، vue-tsc، vitest با پوشش و برابری SQL | — |
 | `build-fe` | build سه خروجی با اسکنر Chromium 88 و `size-limit` (بودجهٔ ۰۱ §۵-۲۳-۹؛ همهٔ chunkها، `frontend/.size-limit.ts`) | بودجه؛ قابلیت پس از Chromium 88 در صندوق |
-| `e2e` | Playwright با axe | تخلف جدی axe، درخواست بیرونی، نقض CSP |
+| `e2e` | Playwright با axe؛ وب روی نصب زنده (PostgreSQL، `hk migrate`، API، worker؛ ADR 0019 §۴) | تخلف جدی axe، درخواست بیرونی، نقض CSP؛ `backend` ناسازگار با صفحه‌ها. نبود PostgreSQL شکست است، نه SKIP |
+| `lighthouse` | LCP، CLS و INP وب روی همان نصب زنده با شبکه و CPU گوشی میان‌رده (ADR 0019 §۵) | زنجیرهٔ درخواست تازه پیش از دیده شدن صفحه، پرش چیدمان، کار سنگین با هر حرف جست‌وجو |
 | `license` | SBOM و دروازهٔ مجوز (`out/ci/license-summary.md`) | مجوز ناشناخته یا ممنوع (بند ۴) |
 | `vuln-scan` | osv-scanner و `vuln-waivers.toml` (`out/ci/vuln-summary.md`) | High، Critical یا شدت نامعلوم با اصلاح؛ بستهٔ مخرب (`MAL-*`)؛ waiver منقضی |
 
@@ -100,7 +101,8 @@ uv 0.11.x، Node ≥ 22.12 و pnpm 10 لازم‌اند (نسخه‌ها: `deplo
   ([supply-chain-mirrors.md](supply-chain-mirrors.md) §۵). متغیرهای سازمان: `HK_HARBOR`، `HK_DEVPI_URL`،
   `HK_VERDACCIO_URL`، `HK_TOOL_VAULT`، `HK_OSV_DB_DIR`.
 - **افزودن job:** تابع `job_<name>` و ردیف `DESC` در `run-local.sh`، سپس یک job در هر سه workflow که همان را صدا بزند؛
-  `actionlint` و `lock_check.py` در `ci-self` و `lock-check` بقیه را می‌سنجند.
+  `actionlint` و `lock_check.py` در `ci-self` و `lock-check` بقیه را می‌سنجند. آزمون `ci-self` شکست می‌خورد اگر jobی در یکی از دو
+  `ci.yml` نباشد یا دو بار اجرا شود.
 
 ## ۷. اثبات‌ها (ثبت‌شده در ADR 0008 و 0009)
 

@@ -133,7 +133,7 @@ async def client_compat(request: Request) -> ClientCompatOut:
 
 
 @router.get("/system/version", operation_id="system_version_get")
-@hk_route(permission=None, tx=TxMode.READ)
+@hk_route(permission=None, tx=TxMode.READ, personal=True)
 async def version(request: Request) -> VersionOut:
     runtime, state = http_runtime(request.scope), request.app.state
     return VersionOut(
@@ -147,7 +147,7 @@ async def version(request: Request) -> VersionOut:
 
 
 @data_router.get("/meta/client-config", operation_id="meta_client_config")
-@hk_route(permission=None, tx=TxMode.READ)
+@hk_route(permission=None, tx=TxMode.READ, personal=True)
 async def client_config(request: Request, uow: Uow) -> ClientConfigOut:
     user_id = request_context(request).principal.user_id
     unit = await uow.session.scalar(_SETTING, {"key": "core.amount_display_unit", "user_id": user_id})

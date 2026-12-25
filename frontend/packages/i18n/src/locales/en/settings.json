@@ -1,0 +1,320 @@
+{
+  "settings": {
+    "members": {
+      "title": "Members",
+      "text": "The people who work with this business. Each person only sees what their role allows.",
+      "invite": "Invite a member",
+      "filter": "Show",
+      "name": "Name",
+      "noName": "No name yet",
+      "phone": "Mobile number",
+      "state": "Status",
+      "joined": "Member since",
+      "service": "Automatic member",
+      "again": "Send the invitation again",
+      "empty": "Nobody here",
+      "emptyText": "When you invite someone, they get a text message with a link.",
+      "status": {
+        "active": "Active",
+        "invited": "Invited",
+        "suspended": "Suspended",
+        "removed": "Removed"
+      }
+    },
+    "member": {
+      "title": "Member",
+      "missing": "This member was not found. They may have been removed.",
+      "roles": "Roles",
+      "rolesText": "A role says what this person can do, and in which company or branch.",
+      "ownerRoles": "The owner can do everything and needs no role.",
+      "addRole": "Give a role",
+      "noRoles": "This member has no role yet, so they see nothing.",
+      "notInForce": "Not in force",
+      "until": "Until {time}",
+      "everywhere": "Everywhere",
+      "otherCompany": "A company you cannot see",
+      "otherBranch": "A branch you cannot see",
+      "otherLimits": "With more limits",
+      "permissions": "Everything they can do",
+      "permissionsText": "All roles of this member taken together.",
+      "suspend": {
+        "action": "Suspend member",
+        "text": "This member is signed out now and cannot come back until you activate them. Their roles stay."
+      },
+      "activate": {
+        "action": "Activate member",
+        "text": "This member can sign in again with the same roles."
+      },
+      "remove": {
+        "action": "Remove member",
+        "text": "This member is signed out now and loses their roles. The work they did stays in the reports."
+      },
+      "grant": {
+        "action": "Make owner",
+        "text": "An owner has every power, including removing other members and changing owners. Only do this for someone you fully trust."
+      },
+      "revoke": {
+        "action": "Take ownership away",
+        "text": "This person is no longer an owner and can only do what their roles allow."
+      },
+      "transfer": {
+        "action": "Hand over ownership",
+        "text": "This member becomes the owner and you stop being one. You cannot undo this yourself."
+      },
+      "takeRole": {
+        "action": "Take the role away",
+        "text": "From now on this member cannot do the work of this role."
+      },
+      "untilDay": "until the end of {day}"
+    },
+    "sod": {
+      "title": "These two jobs are better kept apart",
+      "pair": "\"{a}\" and \"{b}\""
+    },
+    "invite": {
+      "title": "Invite a member",
+      "text": "A text message with a link goes to this number. The link only works with this number.",
+      "name": "Name",
+      "phone": "Mobile number",
+      "roles": "Roles",
+      "send": "Send invitation",
+      "sent": "The invitation for {name} was sent.",
+      "againText": "This invitation replaces the earlier one, with the roles you choose here. The roles of the earlier one are not kept.",
+      "chooseRole": "Choose at least one role."
+    },
+    "assign": {
+      "choose": "Choose a role",
+      "role": "Role",
+      "where": "Where?",
+      "everywhere": "All companies and branches",
+      "somewhere": "Only these",
+      "places": "Companies and branches",
+      "branchHint": "If you choose a branch, they only see that branch.",
+      "nowhere": "Choose at least one company or branch.",
+      "until": "Until which day?",
+      "save": "Give the role",
+      "done": "The role was given."
+    },
+    "roles": {
+      "title": "Roles",
+      "intro": "A role is a set of permissions. The ready-made roles are enough for most work; make your own if you need to.",
+      "create": "Create a role",
+      "name": "Role name",
+      "text": "Description",
+      "count": "Permissions",
+      "all": "All",
+      "system": "Ready-made"
+    },
+    "newRole": {
+      "nameHint": "For example \"Shift lead\".",
+      "empty": "From nothing",
+      "from": "Start from",
+      "fromHint": "The permissions of this role are copied; you can change them on the next page.",
+      "save": "Create role"
+    },
+    "role": {
+      "title": "Role",
+      "search": "Search permissions",
+      "nothing": "No permission with this name.",
+      "chosen": "{count} of {total}",
+      "critical": "Sensitive",
+      "systemText": "A ready-made role cannot be changed. To change it, create a new role from it.",
+      "grantsAll": "This role has every permission, even ones added to the program later.",
+      "permissions": "Permissions",
+      "permissionsText": "What you choose here applies to everyone who has this role.",
+      "savePermissions": "Save permissions",
+      "on": {
+        "action": "Activate role",
+        "text": "People with this role get its permissions back."
+      },
+      "off": {
+        "action": "Deactivate role",
+        "text": "People with this role lose its permissions now."
+      },
+      "delete": {
+        "action": "Delete role",
+        "text": "Only a role that nobody has can be deleted."
+      }
+    },
+    "companies": {
+      "title": "Companies and branches",
+      "text": "Each company has its own books and fiscal years. Create shops and warehouses as branches.",
+      "create": "Create a company",
+      "codeIs": "Code {code}",
+      "rehearsal": "Practice",
+      "branches": "Branches",
+      "noBranch": "This company has no branch yet."
+    },
+    "company": {
+      "edit": "Edit details",
+      "name": "Company name",
+      "nameHint": "The name you see every day.",
+      "code": "Short code",
+      "codeHint": "Latin letters and digits, such as 2 or shop-1; it cannot be changed later.",
+      "kind": "Type",
+      "legal": "Registered company",
+      "natural": "Person",
+      "legalName": "Registered name",
+      "nationalId": "National ID of the company",
+      "nationalCode": "National code",
+      "economicCode": "Economic code",
+      "unknown": "Not written yet",
+      "firstYear": "First fiscal year",
+      "yearStart": "First day",
+      "yearEnd": "Last day",
+      "firstYearText": "A fiscal year can never be deleted or shortened. Check the dates before you save.",
+      "on": {
+        "action": "Activate company",
+        "text": "Everyone sees this company in their list again."
+      },
+      "off": {
+        "action": "Deactivate company",
+        "text": "This company leaves everyone's list. Its books and reports stay, and you can activate it again any time."
+      },
+      "nationalIdHint": "11 digits; it is in the registration notice of the company.",
+      "nationalCodeHint": "10 digits on the national card.",
+      "economicCodeHint": "11 or 14 digits; it is in the tax portal."
+    },
+    "branch": {
+      "create": "Add a branch",
+      "createIn": "New branch for {company}",
+      "edit": "Edit branch",
+      "editNamed": "Edit \"{name}\"",
+      "onNamed": "Activate \"{name}\"",
+      "offNamed": "Deactivate \"{name}\"",
+      "name": "Branch name",
+      "on": {
+        "action": "Activate branch",
+        "text": "This branch is shown in the lists again."
+      },
+      "off": {
+        "action": "Deactivate branch",
+        "text": "This branch leaves the lists; its history stays."
+      }
+    },
+    "hours": {
+      "start": "Opens at",
+      "end": "Closes at",
+      "weekend": "Days off",
+      "day": {
+        "d1": "Monday",
+        "d2": "Tuesday",
+        "d3": "Wednesday",
+        "d4": "Thursday",
+        "d5": "Friday",
+        "d6": "Saturday",
+        "d7": "Sunday"
+      }
+    },
+    "general": {
+      "title": "General settings",
+      "text": "Every setting has a default. Only change what you need.",
+      "where": "Where do these settings apply?",
+      "whereHint": "A branch setting wins over the company, and the company over the whole business.",
+      "place": {
+        "tenant": "The whole business",
+        "company": "Company {name}",
+        "branch": "{name} (branch)"
+      },
+      "group": {
+        "daily": "Daily work",
+        "security": "Security and sign-in"
+      },
+      "source": {
+        "default": "Default",
+        "platform": "System limit",
+        "tenant": "Set for the business",
+        "company": "Set for the company",
+        "branch": "Set for the branch",
+        "user": "Personal setting"
+      },
+      "number": "Write a number.",
+      "range": "From {min} to {max}",
+      "inUnit": "In {unit}",
+      "cap": "The system does not allow more than {value}, so this value is used.",
+      "reset": "Back to default"
+    },
+    "unit": {
+      "mb": "megabytes",
+      "kb": "kilobytes",
+      "byte": "bytes",
+      "day": "days",
+      "hour": "hours",
+      "minute": "minutes",
+      "second": "seconds",
+      "percent": "percent"
+    },
+    "approvals": {
+      "title": "Approval of important work",
+      "text": "Some work needs the approval of another person first. Here you say who approves it.",
+      "create": "Create an approval rule",
+      "empty": "No approval rule yet",
+      "emptyText": "Without this rule, a locked fiscal period can never be opened again.",
+      "summary": "Steps: {steps}",
+      "byOthers": "The person who asks cannot approve",
+      "on": {
+        "action": "Activate rule",
+        "text": "New requests follow this rule."
+      },
+      "off": {
+        "action": "Deactivate rule",
+        "text": "No new request uses this rule. If there is no other rule, a locked period cannot be opened."
+      },
+      "from": "From this amount up:",
+      "stuck": "With the roles of today, nobody could fully approve a request of yours. Give another person a role that may approve."
+    },
+    "policy": {
+      "edit": "Edit approval rule",
+      "choose": "Choose",
+      "role": "Anyone with the role {name}",
+      "user": "{name}",
+      "what": "For which work?",
+      "name": "Rule name",
+      "where": "Where?",
+      "everywhere": "All companies",
+      "steps": "Who approves?",
+      "step": "Step {number}",
+      "count": "How many people must approve?",
+      "removeStep": "Remove step {number}",
+      "addStep": "Add a step",
+      "others": "The person who asks cannot approve",
+      "othersHint": "Better leave it on: two people, not one.",
+      "distinct": "A different person for each step",
+      "hours": "Time to answer (hours)",
+      "hoursHint": "If nobody answers in this time, the request expires.",
+      "subject": {
+        "ledger": {
+          "fiscal_period": "Opening a locked fiscal period",
+          "journal": "Posting a voucher"
+        }
+      },
+      "from": "From which amount up?",
+      "fromHint": "If left empty, every voucher needs approval.",
+      "gone": "Somebody you cannot see here",
+      "roleCannot": "This role does not have \"Approve or reject requests\", so nobody could answer. Choose another role.",
+      "userCannot": "This person does not have \"Approve or reject requests\", so nobody could answer. Give them a role with it first.",
+      "fromNegative": "The amount cannot be negative."
+    },
+    "export": {
+      "title": "Export your data",
+      "text": "One file with all the data of this business, to keep for yourself.",
+      "create": "Create an export",
+      "care": "This file holds the names and numbers of your customers and all your figures. Keep it somewhere safe.",
+      "latest": "Latest export",
+      "wait": "It is being made. You can do other work; we will tell you here.",
+      "ready": "It is ready ({size}).",
+      "until": "You can download it until {time}.",
+      "download": "Download the file",
+      "expired": "The time to download this file is over. Create another one.",
+      "failed": "The export failed. Try again, and tell support if it fails again.",
+      "status": {
+        "queued": "Waiting",
+        "running": "Being made",
+        "completed": "Ready",
+        "failed": "Failed",
+        "expired": "Expired"
+      },
+      "asked": "Your request was recorded. When the file is ready, somebody who may download exports takes it from this page."
+    }
+  }
+}

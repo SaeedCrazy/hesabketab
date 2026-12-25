@@ -81,7 +81,7 @@ async def get_audit_entry(uow: Uow, id: UUID) -> AuditEntryDetail:
 @router.post("/core/audit/verify", operation_id="core_audit_verify", status_code=status.HTTP_202_ACCEPTED)
 @hk_route(permission="core.audit.verify", tx=TxMode.WRITE)
 async def verify_audit(uow: Uow, body: AuditVerifyIn, response: Response) -> JobOut:
-    """Check now that no audit entry was changed or removed. The result is a new checkpoint."""
+    """Queue a check that no audit entry was changed or removed. Follow the job; its result is a new checkpoint."""
     job = await _jobs.get(uow, await request_verification(uow, body))
     response.headers["Location"] = f"/api/v1/core/jobs/{job.id}"
     return job

@@ -7,6 +7,7 @@ import {
   isIsoDate,
   isJalaliLeapYear,
   isValidJalali,
+  jalaliInputProblem,
   jalaliMonthLength,
   parseJalaliInput,
   toJalali,
@@ -22,15 +23,35 @@ describe('parseJalaliInput (۰۱ §۵-۲۳-۲)', () => {
     ['١٤٠٥.٠٨.٢٦', '2026-11-17'],
     [' 1405/9/7 ', '2026-11-28'],
     ['1403/12/30', '2025-03-20'],
+    ['14060101', '2027-03-21'],
+    ['۱۴۰۶۰۱۰۱', '2027-03-21'],
+    ['1300/01/01', '1921-03-21'],
+    ['1499/12/29', '2121-03-20'],
   ])('%s → %s', (input, iso) => {
     expect(parseJalaliInput(input)).toBe(iso)
   })
-  it.each(['1405/13/01', '1405/07/31', '1404/12/30', '1405/8', '۱۴۰۵/۸/۲۶/۱', 'abcd/1/1', ''])(
+  it.each(['1405/13/01', '1405/07/31', '1404/12/30', '1405/8', '۱۴۰۵/۸/۲۶/۱', 'abcd/1/1', '', '1406010', '140601011'])(
     'rejects %s',
     (input) => {
       expect(parseJalaliInput(input)).toBeNull()
+      expect(jalaliInputProblem(input)).toEqual({ reason: 'date' })
     },
   )
+  // «2027/03/21» جلالی خوانده می‌شد و نقش تا سال ۲۶۴۸ میلادی اعتبار می‌گرفت
+  it.each([
+    ['2027/03/21', '2027-03-21'],
+    ['۲۰۲۷-۳-۲۱', '2027-03-21'],
+    ['20270321', '2027-03-21'],
+    ['2027/02/29', null],
+    ['1899/01/01', null],
+    ['2101/01/01', null],
+    ['1299/12/29', null],
+    ['1500/01/01', null],
+    ['0140/01/01', null],
+  ])('a year that nobody means in Jalali is not read as one: %s', (input, gregorian) => {
+    expect(parseJalaliInput(input)).toBeNull()
+    expect(jalaliInputProblem(input)).toEqual({ reason: 'year', gregorian })
+  })
 })
 
 describe('formatting and helpers', () => {

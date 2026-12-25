@@ -1,12 +1,30 @@
 {
   "home": {
     "dashboard": {
-      "title": "Dashboard",
-      "welcome": "Welcome",
-      "cash": "Cash and bank",
-      "receivable": "Receivables",
-      "payable": "Payables",
-      "openJournal": "Open the journal"
+      "title": "Home",
+      "welcome": "Hello {name}",
+      "nothing": "There is nothing for you here yet. Your work is in the menu."
+    },
+    "noCompany": {
+      "title": "There is no company yet",
+      "text": "Accounts and vouchers belong to a company. Create one first.",
+      "create": "Create a company"
+    },
+    "tasks": {
+      "title": "Before the first voucher",
+      "subtitle": "You need to do these only once.",
+      "none": "Everything is ready for recording vouchers."
+    },
+    "steps": {
+      "title": "Setting up the business",
+      "subtitle": "Complete each step whenever you like.",
+      "completed": "Everything is set up.",
+      "open": "Go to: {step}",
+      "state": {
+        "done": "Done",
+        "pending": "To do",
+        "not_needed": "Not needed"
+      }
     }
   }
 }

@@ -1,0 +1,86 @@
+{
+  "setting": {
+    "core": {
+      "amount_display_unit": {
+        "title": "Unit of amounts",
+        "hint": "Only the display changes; amounts are always kept in rials.",
+        "value": {
+          "IRR": "Rial",
+          "IRT": "Toman"
+        }
+      },
+      "attachment": {
+        "allow_unscanned": {
+          "title": "Download attachments before the virus scan",
+          "hint": "When on, members can open an attachment before its scan has finished."
+        },
+        "max_size_bytes": {
+          "title": "Largest attachment",
+          "hint": "Larger files are refused."
+        }
+      },
+      "audit": {
+        "business_hours": {
+          "title": "Business hours",
+          "hint": "Work done outside these hours is marked in the history."
+        }
+      },
+      "idempotency": {
+        "retention_s": {
+          "title": "How long repeated requests are recognised",
+          "hint": "A request that arrives again within this time is not recorded twice."
+        }
+      },
+      "locale": {
+        "title": "Language of messages",
+        "hint": "Language of text messages and e-mails, unless a member has chosen another.",
+        "value": {
+          "fa-IR": "Persian",
+          "en-US": "English"
+        }
+      },
+      "notification": {
+        "sms_credit_warn_percent": {
+          "title": "Text message usage warning",
+          "hint": "We tell you when this share of the monthly messages is used."
+        },
+        "sms_enabled": {
+          "title": "Send text messages",
+          "hint": "Sign-in codes and security messages are always sent."
+        }
+      },
+      "numbering": {
+        "device_window": {
+          "title": "Numbers kept ready for each terminal",
+          "hint": "A terminal without internet uses these numbers."
+        }
+      },
+      "security": {
+        "mfa_required": {
+          "title": "Two-step sign-in for all members",
+          "hint": "Every member enters a second code besides the password."
+        },
+        "password_min_length": {
+          "title": "Shortest password",
+          "hint": "Shorter passwords are refused."
+        },
+        "pin_max_failures": {
+          "title": "Allowed wrong PIN attempts",
+          "hint": "After this many mistakes the PIN is locked."
+        },
+        "session_absolute_s": {
+          "title": "Sign in again after",
+          "hint": "Even a busy user signs in again after this time."
+        },
+        "session_idle_s": {
+          "title": "Sign out when idle",
+          "hint": "A user who does nothing for this long must sign in again."
+        },
+        "support_grant_max_h": {
+          "title": "Longest support access",
+          "hint": "Support access ends by itself after this time."
+        }
+      }
+    }
+  }
+}

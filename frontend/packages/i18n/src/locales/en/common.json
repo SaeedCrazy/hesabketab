@@ -11,14 +11,48 @@
       "remove": "Remove",
       "search": "Search",
       "increase": "Increase",
-      "decrease": "Decrease"
+      "decrease": "Decrease",
+      "edit": "Edit",
+      "back": "Back",
+      "activate": "Activate",
+      "deactivate": "Deactivate"
     },
     "units": {
       "IRR": "rial",
       "IRT": "toman"
     },
     "loading": "Loading…",
+    "starting": "Getting ready…",
     "required": "This field is required.",
-    "phase0Notice": "Phase 0 preview: sample data, nothing is sent to a server."
+    "saved": "Saved.",
+    "slow": "This is taking longer than usual; keep the page open.",
+    "late": {
+      "running": "The work you left is still running; its result will be shown here.",
+      "done": "The work you left was done.",
+      "failed": "The work you left was not done."
+    },
+    "on": "On",
+    "off": "Off",
+    "yes": "Yes",
+    "no": "No",
+    "optional": "Optional",
+    "active": "Active",
+    "inactive": "Inactive",
+    "setup": {
+      "first": "Complete these first:"
+    },
+    "problem": {
+      "offline": "Could not reach the server",
+      "offlineText": "Check your internet and press the same button again; nothing is recorded twice.",
+      "server": "The server did not answer",
+      "serverText": "Try again in a moment; nothing is recorded twice.",
+      "stale": "Someone else changed this",
+      "staleText": "Load the new version and make your change again. Nothing of the other change was lost.",
+      "reload": "Load the new version",
+      "reference": "Reference for support:",
+      "outdated": "What you see may be slightly out of date",
+      "earlier": "Your earlier attempt was already recorded",
+      "earlierText": "Its answer never reached this page. What you sent now was not recorded; look at the earlier record and edit that one if needed."
+    }
   }
 }

@@ -1,0 +1,5 @@
+{
+  "extends": "../config-ts/node.json",
+  "compilerOptions": { "lib": ["ES2023", "DOM", "DOM.Iterable"] },
+  "include": ["src/**/*.ts", "test/**/*.ts", "vitest.config.ts"]
+}

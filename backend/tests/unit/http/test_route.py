@@ -11,6 +11,7 @@ from fastapi.routing import APIRoute
 from tests.support.http_probe import RAW_LIMIT, Probe, probe_router
 from tests.support.http_sample import Sample, sample_router
 
+from hesabketab.core.http.settings import router as settings_router
 from hesabketab.kernel.context import Isolation, TxMode
 from hesabketab.kernel.http.openapi import api_routes, install_openapi
 from hesabketab.kernel.http.route import (
@@ -76,10 +77,13 @@ def test_money_moving_makes_the_key_mandatory() -> None:
         {"permission": "p", "tx": TxMode.WRITE, "raw_body": 0},
         {"permission": "p", "tx": TxMode.READ, "raw_body": 10},
         {"permission": None, "tx": TxMode.WRITE, "public": True, "raw_body": 10},
+        {"permission": "p", "tx": TxMode.READ, "personal": True},
+        {"permission": None, "tx": TxMode.READ, "personal": True, "public": True},
+        {"permission": None, "tx": TxMode.WRITE, "personal": True},
     ],
 )
 def test_a_contradictory_policy_fails_at_import(arguments: dict[str, Any]) -> None:
-    with pytest.raises(ValueError, match=r"public route|WRITE route|money moving|replay_fields"):
+    with pytest.raises(ValueError, match=r"public route|personal route|WRITE route|money moving|replay_fields"):
         hk_route(**arguments)
 
 
@@ -153,6 +157,20 @@ def test_the_document_says_which_operations_need_a_key() -> None:
     assert paths["/api/v1/core/rows"]["get"]["x-hk-idempotency"] == "none"
     report = paths["/api/v1/core/totals"]["get"]
     assert (report["x-hk-rate-class"], list(report["responses"]["200"]["headers"])) == ("report", ["X-HK-Data-As-Of"])
+
+
+def test_the_document_says_which_version_header_a_write_needs() -> None:
+    """نخستین مقدار نسخه‌ای ندارد، پس کلاینت تولیدشده نباید برایش `If-Match` بخواهد."""
+    app = FastAPI()
+    app.include_router(settings_router, prefix="/api/v1")
+    install_openapi(app)
+    item = app.openapi()["paths"]["/api/v1/core/settings/{key}"]
+
+    def versions(operation: dict[str, Any]) -> dict[str, bool]:
+        return {p["name"]: p["required"] for p in operation["parameters"] if p["name"].startswith("If-")}
+
+    assert versions(item["put"]) == {"If-Match": False, "If-None-Match": False}
+    assert versions(item["delete"]) == {"If-Match": True}
 
 
 def test_every_error_of_the_document_is_a_problem() -> None:

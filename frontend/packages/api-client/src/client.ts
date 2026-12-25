@@ -1,8 +1,9 @@
-import createClient, { type Client, type Middleware } from 'openapi-fetch'
+import createClient, { type Middleware } from 'openapi-fetch'
 import { OPERATIONS } from './generated/operations.ts'
 import type { paths } from './generated/schema.d.ts'
 import { HkProblem } from './problem.ts'
 import { DEFAULT_RETRY, withRetry, type HkFetch, type RetryPolicy } from './retry.ts'
+import type { HkClient } from './typed.ts'
 import { uuid7 } from './uuid.ts'
 
 /** `X-HK-Client: <app>/<version> (<platform>; <flavor>)`؛ سرور با آن کمینهٔ نسخه را می‌سنجد (426). */
@@ -34,7 +35,8 @@ export interface HkClientOptions {
 const CSRF_COOKIE = '__Host-hk_csrf'
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 
-function csrfFromCookie(): string | undefined {
+/** توکن CSRF این مرورگر؛ کوکی آن را جاوااسکریپت می‌خواند، ولی کوکی نشست را نه. */
+export function csrfFromCookie(): string | undefined {
   if (typeof document === 'undefined') return undefined
   for (const pair of document.cookie.split('; ')) {
     const [name, ...value] = pair.split('=')
@@ -93,7 +95,7 @@ const problems: Middleware = {
 }
 
 /** کلاینت نوع‌دار API. پاسخ خطا `HkProblem` پرتاب می‌کند، پس `data` پاسخ موفق همیشه نوع خودش را دارد. */
-export function createHkClient<Paths extends object = paths>(options: HkClientOptions): Client<Paths> {
+export function createHkClient<Paths extends object = paths>(options: HkClientOptions): HkClient<Paths> {
   const send: HkFetch = options.fetch ?? ((request) => globalThis.fetch(request))
   const client = createClient<Paths>({
     baseUrl: options.baseUrl ?? '',
@@ -106,5 +108,5 @@ export function createHkClient<Paths extends object = paths>(options: HkClientOp
     idempotency(options.operations ?? OPERATIONS),
     problems,
   )
-  return client
+  return client as unknown as HkClient<Paths>
 }

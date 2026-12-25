@@ -148,6 +148,28 @@ jobs:
           name: e2e-results
           path: frontend/e2e/test-results
 
+  lighthouse: # بودجهٔ سرعت وب روی نصب زنده (LCP، CLS و INP)؛ جدا از e2e تا آزمون دیگری عددها را کند نکند
+    runs-on: hk-linux
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: ${{ vars.HK_HARBOR }}/upstream/library/postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        env:
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - run: pnpm --dir frontend install --frozen-lockfile
+      - run: pnpm --dir frontend --filter @hk/e2e exec playwright install chromium
+      - run: tools/ci/run-local.sh --ci lighthouse
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: lighthouse-reports
+          path: frontend/e2e/test-results/lighthouse
+          include-hidden-files: true
+
   license:
     runs-on: hk-linux
     timeout-minutes: 20

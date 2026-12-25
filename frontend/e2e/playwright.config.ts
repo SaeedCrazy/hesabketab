@@ -1,20 +1,14 @@
-import { existsSync } from 'node:fs'
-import { chromium, defineConfig } from '@playwright/test'
+import { defineConfig } from '@playwright/test'
+import { otherChromium } from './stack/browser.ts'
+import { PORTS } from './stack/ports.ts'
 
 /**
  * E2E (۰۱ §۹-۶): Playwright 1.60، locale `fa-IR`، منطقهٔ زمانی تهران، روی خروجی build هر برنامه (vite preview).
- * مرورگر: `HK_E2E_CHROMIUM`، وگرنه مرورگر بستهٔ همین نسخهٔ Playwright (از خزانهٔ ابزار با PLAYWRIGHT_DOWNLOAD_HOST)،
- * وگرنه Chromium پیش‌نصب محیط توسعه (`/opt/pw-browsers/chromium`).
+ * برنامهٔ وب روی یک نصب زنده آزموده می‌شود: `stack/main.ts` پایگاه دادهٔ تازه، API، worker و کسب‌وکارهای نمونه را می‌سازد.
+ * با `HK_E2E_REUSE=1` سرورهایی که خودتان بالا آورده‌اید به کار می‌روند (`pnpm --filter @hk/e2e dev` برای ساختن صفحه‌ها).
  */
-function chromiumExecutable(): string | undefined {
-  if (process.env.HK_E2E_CHROMIUM) return process.env.HK_E2E_CHROMIUM
-  if (existsSync(chromium.executablePath())) return undefined
-  return ['/opt/pw-browsers/chromium'].find((p) => existsSync(p))
-}
-
-const executablePath = chromiumExecutable()
-
-export const PORTS = { web: 41730, posCompat: 41740, posModern: 41741 } as const
+const executablePath = otherChromium()
+const reuseExistingServer = process.env.HK_E2E_REUSE === '1'
 
 export default defineConfig({
   testDir: './specs',
@@ -35,7 +29,7 @@ export default defineConfig({
   },
   projects: [
     { name: 'static', testMatch: /static\/.*\.spec\.ts/u },
-    { name: 'web', testMatch: /web\/.*\.spec\.ts/u, use: { baseURL: `http://127.0.0.1:${String(PORTS.web)}` } },
+    { name: 'web', testMatch: /web\/.*\.spec\.ts/u, use: { baseURL: `http://alborz.localhost:${String(PORTS.web)}` } },
     {
       name: 'pos-compat',
       testMatch: /pos\/.*\.spec\.ts/u,
@@ -50,24 +44,24 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: 'pnpm exec vite preview',
-      cwd: '../apps/web',
+      command: 'node stack/main.ts',
       url: `http://127.0.0.1:${String(PORTS.web)}/`,
-      reuseExistingServer: false,
-      timeout: 60_000,
+      reuseExistingServer,
+      timeout: 240_000,
+      gracefulShutdown: { signal: 'SIGTERM', timeout: 20_000 }, // پایگاه داده و فرایندهای خودش را جمع می‌کند
     },
     {
-      command: 'pnpm exec vite preview --mode compat',
+      command: `pnpm exec vite preview --mode compat --port ${String(PORTS.posCompat)}`,
       cwd: '../apps/pos',
       url: `http://127.0.0.1:${String(PORTS.posCompat)}/pos/`,
-      reuseExistingServer: false,
+      reuseExistingServer,
       timeout: 60_000,
     },
     {
-      command: 'pnpm exec vite preview --mode modern',
+      command: `pnpm exec vite preview --mode modern --port ${String(PORTS.posModern)}`,
       cwd: '../apps/pos',
       url: `http://127.0.0.1:${String(PORTS.posModern)}/pos/`,
-      reuseExistingServer: false,
+      reuseExistingServer,
       timeout: 60_000,
     },
   ],

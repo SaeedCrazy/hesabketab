@@ -48,7 +48,7 @@ const lint = async (file: string) => {
   return (result?.messages ?? []).map((m) => `${String(m.line)} ${m.ruleId ?? m.message}`)
 }
 
-describe('vue-i18n rules with the overridden glob and parse5', () => {
+describe('vue-i18n rules with the overridden glob and parse5 (INV-FE-01)', () => {
   it('finds the locale file through glob: only the missing key is reported', async () => {
     expect(await lint('src/App.vue')).toEqual(['6 @intlify/vue-i18n/no-missing-keys'])
   })

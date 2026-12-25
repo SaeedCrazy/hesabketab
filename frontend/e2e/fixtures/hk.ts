@@ -2,9 +2,11 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, test as base, type Page } from '@playwright/test'
 
 /**
- * fixture مشترک E2E:
- * - هر درخواست به origin دیگر شکست می‌خورد و ثبت می‌شود (صفر اسکریپت، فونت یا CDN خارجی؛ INV-ARCH-10)،
- * - خطای صفحه، خطای console و نقض CSP جمع می‌شوند و پایان هر آزمون باید خالی باشند،
+ * fixture مشترک E2E، برای همهٔ برگه‌های یک آزمون:
+ * - هر درخواست به origin دیگر شکست می‌خورد و ثبت می‌شود (صفر اسکریپت، فونت یا CDN خارجی؛ INV-ARCH-10)؛ زیردامنه‌های
+ *   `localhost` با همان درگاه، کسب‌وکارهای دیگر همین نصب‌اند،
+ * - خطای صفحه، خطای console، نقض CSP و پاسخ ۵۰۰ سرور جمع می‌شوند و پایان هر آزمون باید خالی باشند؛ پاسخ ۴۰۰ یک API
+ *   حرف سرور به صفحه است و خود آزمون می‌گوید صفحه با آن چه کرد،
  * - `axe()` بررسی WCAG 2.2 AA با @axe-core/playwright؛ هیچ تخلف جدی یا بحرانی مجاز نیست (۰۱ §۵-۲۳-۱۰).
  */
 export interface HkFixtures {
@@ -12,36 +14,39 @@ export interface HkFixtures {
   axe: (page: Page, label: string) => Promise<void>
 }
 
+const isApi = (url: string): boolean => /^https?:\/\/[^/]+\/api\//u.test(url)
+
 export const test = base.extend<HkFixtures>({
-  problems: async ({ page, baseURL }, use) => {
+  problems: async ({ context, baseURL }, use) => {
     const problems: string[] = []
-    const origin = new URL(baseURL ?? 'http://127.0.0.1').origin
-    await page.route('**/*', async (route) => {
+    const home = new URL(baseURL ?? 'http://127.0.0.1')
+    const isOurs = (url: URL): boolean =>
+      url.origin === home.origin ||
+      (home.hostname.endsWith('.localhost') && url.hostname.endsWith('.localhost') && url.port === home.port)
+    await context.route('**/*', async (route) => {
       const url = new URL(route.request().url())
-      if (url.origin !== origin && url.protocol !== 'data:' && url.protocol !== 'blob:') {
+      if (!isOurs(url) && url.protocol !== 'data:' && url.protocol !== 'blob:') {
         problems.push(`external request: ${url.href}`)
         await route.abort('blockedbyclient')
       } else {
         await route.continue()
       }
     })
-    await page.addInitScript(() => {
+    await context.addInitScript(() => {
       document.addEventListener('securitypolicyviolation', (e) => {
-        ;(window as unknown as { __cspViolations?: string[] }).__cspViolations ??= []
-        ;(window as unknown as { __cspViolations: string[] }).__cspViolations.push(
-          `${e.violatedDirective} ${e.blockedURI}`,
-        )
+        console.error(`csp: ${e.violatedDirective} ${e.blockedURI}`)
       })
     })
-    page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`))
-    page.on('console', (m) => {
-      if (m.type() === 'error') problems.push(`console.error: ${m.text()}`)
+    context.on('weberror', (e) => problems.push(`pageerror: ${e.error().message}`))
+    context.on('console', (m) => {
+      const refused = m.text().startsWith('Failed to load resource') && isApi(m.location().url)
+      if (m.type() === 'error' && !refused) problems.push(`console.error: ${m.text()}`)
+    })
+    context.on('response', (r) => {
+      if (isApi(r.url()) && r.status() >= 500) problems.push(`${String(r.status())}: ${r.url()}`)
     })
     await use(problems)
-    const csp = await page
-      .evaluate(() => (window as unknown as { __cspViolations?: string[] }).__cspViolations ?? [])
-      .catch(() => [])
-    expect([...problems, ...csp.map((v) => `csp: ${v}`)]).toEqual([])
+    expect(problems).toEqual([])
   },
   // eslint-disable-next-line no-empty-pattern -- Playwright فقط الگوی شیء را برای fixture بی‌وابستگی می‌پذیرد
   axe: async ({}, use) => {

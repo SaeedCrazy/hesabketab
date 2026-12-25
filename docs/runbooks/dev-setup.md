@@ -157,7 +157,7 @@ curl -s localhost:8000/readyz        # پایگاه داده و head اسکیم�
 | `hk migrations lint [--sql-dir D]` | یک head، فراداده و کارهای مجاز هر فاز؛ نوشتن SQL برای squawk |
 | `hk codegen <name>\|all [--check]` | فایل‌های تولیدی |
 | `hk config check` | اعتبارسنجی پیکربندی |
-| `hk worker [--queues Q] [--concurrency N] [--heavy-cap N] [--grace S] [--with-scheduler]` | اجرای کارها و رساندن رویدادها؛ SIGTERM کارهای در جریان را تا `--grace` ثانیه تمام می‌کند |
+| `hk worker [--queues Q] [--concurrency N] [--heavy-cap N] [--grace S] [--with-scheduler]` | اجرای کارها و رساندن رویدادها؛ SIGTERM کارهای در جریان را تا `--grace` ثانیه تمام می‌کند. ورود هر فایل اکسل تا ۵۱۲ مبی‌بایت می‌گیرد و چهار کار سنگین با هم می‌رود، پس کارگر حدود ۲ گیبی‌بایت حافظهٔ آزاد می‌خواهد؛ روی ماشین کوچک `--heavy-cap 1` |
 | `hk scheduler` | زمان‌بندی‌ها و کارهای سیستمی؛ چند نسخهٔ هم‌زمان بی‌خطر است |
 | `hk keys init-master\|verify\|rotate-tenant\|destroy-tenant` | کلید اصلی نصب On-prem و کلید مستأجرها؛ هیچ کلیدی چاپ نمی‌شود |
 | `hk verify audit --all-tenants\|--tenant T\|--file F` | راستی‌آزمایی مستقل زنجیرهٔ ممیزی، یا یک فایل خروجی بی پایگاه داده |

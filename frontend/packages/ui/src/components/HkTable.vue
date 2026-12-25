@@ -1,7 +1,7 @@
 <script setup lang="ts" generic="T">
 /**
  * جدول معنایی سبک (`<table>`، `<caption>`، `scope="col"`): ستون عددی با `text-end` و ارقام جدولی؛ حالت بارگذاری
- * با `aria-busy`. HkDataGrid (TanStack Table و Virtual، ناوبری سلولی) در فاز ۱ جای این را برای جدول‌های بزرگ می‌گیرد.
+ * با `aria-busy`. جدولی که از صفحه پهن‌تر است خودش افقی می‌پیماید و با صفحه‌کلید هم فوکوس می‌گیرد.
  */
 export interface HkColumn {
   key: string
@@ -10,6 +10,8 @@ export interface HkColumn {
   numeric?: boolean
   /** ستون سرسطر (`<th scope="row">`) */
   rowHeader?: boolean
+  /** ستون کم‌اهمیت‌تر که روی گوشی پنهان است */
+  wideOnly?: boolean
 }
 
 withDefaults(
@@ -33,8 +35,10 @@ defineSlots<
   }
 >()
 
-const alignClass = (c: HkColumn) =>
-  c.numeric || c.align === 'end' ? 'text-end' : c.align === 'center' ? 'text-center' : 'text-start'
+const alignClass = (c: HkColumn) => [
+  c.numeric || c.align === 'end' ? 'text-end' : c.align === 'center' ? 'text-center' : 'text-start',
+  c.wideOnly ? 'hidden md:table-cell' : '',
+]
 const cellText = (row: T, key: string): string => {
   const value = (row as Record<string, unknown>)[key]
   return typeof value === 'string' || typeof value === 'number' ? String(value) : ''
@@ -42,7 +46,13 @@ const cellText = (row: T, key: string): string => {
 </script>
 
 <template>
-  <div class="overflow-x-auto rounded-xl border border-subtle" :aria-busy="loading || undefined">
+  <div
+    class="relative overflow-x-auto rounded-xl border border-subtle"
+    :aria-busy="loading || undefined"
+    role="region"
+    :aria-label="caption"
+    tabindex="0"
+  >
     <table class="w-full border-collapse text-sm">
       <caption :class="captionHidden ? 'sr-only' : 'px-4 py-3 text-start text-sm text-secondary'">
         {{

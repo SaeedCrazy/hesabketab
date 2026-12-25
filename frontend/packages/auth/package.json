@@ -1,0 +1,36 @@
+{
+  "name": "@hk/auth",
+  "version": "2026.11.0",
+  "private": true,
+  "description": "نشست، مجوز و شرکت جاری در مرورگر و کلاینت API با عامل دوم و ورود دوباره (۰۱ §۵-۲۳-۳)",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "lint": "eslint . && prettier --check --ignore-path ../../.prettierignore --ignore-path ../../.gitignore .",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@hk/api-client": "workspace:*"
+  },
+  "peerDependencies": {
+    "pinia": "catalog:",
+    "vue": "catalog:"
+  },
+  "devDependencies": {
+    "@hk/test-utils": "workspace:*",
+    "@types/node": "catalog:",
+    "@vitest/coverage-v8": "catalog:",
+    "eslint": "catalog:",
+    "happy-dom": "catalog:",
+    "pinia": "catalog:",
+    "prettier": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:",
+    "vue": "catalog:"
+  }
+}

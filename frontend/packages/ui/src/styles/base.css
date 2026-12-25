@@ -56,14 +56,18 @@
     display: none !important;
   }
 
-  /* حرکت: reduced-motion و liteMode همهٔ انیمیشن‌های تزئینی را خاموش می‌کنند (۰۱ §۵-۲۳-۱۰) */
+  /*
+   * حرکت: reduced-motion و liteMode همهٔ انیمیشن‌های تزئینی را خاموش می‌کنند (۰۱ §۵-۲۳-۱۰). گذار هیچ مدتی ندارد، نه مدتی کوتاه:
+   * با `transition-duration` روی `*` هر ویژگی هر عنصر گذار می‌گرفت و جایی که همان لحظه خوانده شود جای پیشین بود (تقویم درون پنجره
+   * بیرون صفحه می‌رفت).
+   */
   @media (prefers-reduced-motion: reduce) {
     *,
     ::before,
     ::after {
       animation-duration: 0.01ms !important;
       animation-iteration-count: 1 !important;
-      transition-duration: 0.01ms !important;
+      transition: none !important;
       scroll-behavior: auto !important;
     }
   }
@@ -72,6 +76,6 @@
   :root[data-fx='lite'] ::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    transition: none !important;
   }
 }

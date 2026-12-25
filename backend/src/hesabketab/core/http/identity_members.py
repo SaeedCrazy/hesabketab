@@ -68,7 +68,7 @@ async def invite_member(uow: Uow, body: InviteMember, charges: Annotated[Charges
 
 
 @router.post("/core/members/invitations/{id}/accept", operation_id="core_member_invitation_accept")
-@hk_route(permission=None, tx=TxMode.READ)
+@hk_route(permission=None, tx=TxMode.READ, personal=True)
 async def accept_invitation(call: Call, id: UUID, body: InvitationAccept, response: Response) -> InvitationAccepted:
     """Join the workspace. First prove the invited number: `/auth/otp/request` with purpose `invitation`, then
     `/auth/otp/verify`. An account that an invitation created also gives its own name here. Your earlier sessions in

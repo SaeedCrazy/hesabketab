@@ -3,21 +3,56 @@
     "nav": {
       "sections": {
         "daily": "Every day",
-        "accounting": "Accounting"
+        "accounting": "Accounting",
+        "settings": "Settings"
       },
-      "home": "Dashboard",
-      "journal": "Journal"
+      "home": "Home",
+      "chart": "Chart of accounts",
+      "dimensions": "Dimensions",
+      "fiscalYears": "Fiscal years",
+      "mapping": "Default accounts",
+      "members": "Members",
+      "roles": "Roles",
+      "companies": "Companies and branches",
+      "general": "General settings",
+      "approvals": "Approvals",
+      "export": "Data export"
     },
     "user": {
-      "role": "Finance manager",
-      "logout": "Sign out"
+      "logout": "Sign out",
+      "profile": "My account"
     },
-    "company": "Sample company",
-    "fiscalYear": "Fiscal year {year}",
     "notFound": {
       "title": "Page not found",
       "text": "The address you opened does not exist or has moved.",
       "home": "Back to dashboard"
+    },
+    "company": {
+      "label": "Company"
+    },
+    "bell": {
+      "none": "Notifications",
+      "unread": "{count} unread notifications"
+    },
+    "support": {
+      "title": "Support session.",
+      "text": "Support is signed in to this business with your permission, and every action is kept in the history."
+    },
+    "readOnly": {
+      "title": "View only.",
+      "text": "This business cannot be changed for now. Your data is safe and nothing has been deleted."
+    },
+    "forbidden": {
+      "title": "You do not have access",
+      "text": "Your role cannot open this page. If you need it, ask the manager of the business."
+    },
+    "unreachable": {
+      "title": "The server is not reachable",
+      "text": "Check your internet and try again. You have not been signed out."
+    },
+    "navigation": {
+      "opening": "Opening the page",
+      "slow": "The page is taking long. The network may be slow; please wait a little longer."
     }
   }
 }

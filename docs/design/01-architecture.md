@@ -1296,10 +1296,9 @@ async def unit_of_work(ctx: RequestContext, mode: TxMode, *,
                 "worker_id": write_scope.worker_id if write_scope and write_scope.worker_id else ""})   # lease تحویل outbox
             uow = UnitOfWorkImpl(session, ctx)
             yield uow
-            written = await uow.events.flush()                 # فقط outbox_event (تحویل‌ها با تریگر outbox_fanout)؛ تعداد رویداد
+            await uow.events.flush()                           # outbox_event و pg_notify('hk_wake', cell) در یک دستور؛ تحویل‌ها با
+                                                               # تریگر outbox_fanout، و NOTIFY فقط پس از COMMIT می‌رسد
             await uow.audit.flush()                            # بخش هسته
-            if written:                                        # NOTIFY تراکنشی است و فقط پس از COMMIT تحویل می‌شود
-                await session.execute(text("SELECT pg_notify('hk_wake', :c)"), {"c": ctx.tenant.cell_id})
         # COMMIT اینجاست؛ هر استثنا یعنی ROLLBACK
     await uow.run_after_commit()                               # invalidation در Valkey، SSE (بهترین تلاش)
 

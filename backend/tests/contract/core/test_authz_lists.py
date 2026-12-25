@@ -43,6 +43,7 @@ NOTHING_OF_A_COMPANY = {
     "ledger_dimension_type_list": "نوع تفصیلی مشترک همهٔ شرکت‌های کسب‌وکار است و ستون شرکت ندارد",
     "ledger_exchange_rate_list": "نرخ روز ارز مشترک همهٔ شرکت‌های کسب‌وکار است و ستون شرکت ندارد",
     "ledger_fiscal_period_history": "تاریخچهٔ یک دوره که درخواست نامش را می‌برد؛ مجوز روی شرکت همان دوره سنجیده می‌شود",
+    "ledger_journal_line_list": "سطرهای یک سند که درخواست نامش را می‌برد؛ مجوز روی شعبهٔ سرسند و همهٔ سطرها سنجیده می‌شود",
     "ledger_posting_key_list": "کاتالوگ کلیدهای نگاشت محصول؛ همان برای همهٔ کسب‌وکارها",
     "ledger_rate_type_list": "نوع نرخ ارز مشترک همهٔ شرکت‌های کسب‌وکار است و ستون شرکت ندارد",
     "rules_package_list": "بسته‌های قانونی نصب‌شده؛ همان برای همهٔ کسب‌وکارها",
@@ -57,6 +58,7 @@ OWN_DATA = {
 }  # fmt: skip
 _NOBODY = "00000000-0000-7000-8000-000000000001"
 SAMPLE = {"key": "core.locale", "id": _NOBODY, "type_id": _NOBODY, "code": "ir.general", "version": "1"}
+QUERY = {"company_id": _NOBODY}  # پارامتر اجباری فهرستی که مال یک شرکت است؛ بی آن، پاسخ ۴۲۲ چیزی را نمی‌سنجید
 
 
 def lists(app: FastAPI) -> dict[str, tuple[APIRoute, RoutePolicy]]:
@@ -108,7 +110,8 @@ async def test_inv_authz_05_every_list_uses_scoped_query(
             continue
         applied.clear()
         path = re.sub(r"\{(\w+)[^}]*\}", lambda m: SAMPLE[m[1]], route.path)
-        response = await owner.get(path)
+        needed = {p.alias: QUERY[p.alias] for p in route.dependant.query_params if p.field_info.is_required()}
+        response = await owner.get(path, params=needed)
         assert response.status_code in {200, 404, 422}, f"{name}: {response.text}"  # ۴۰۴: قاعدهٔ قانونی هنوز نصب نیست
         if scoped_by[policy.permission] and policy.permission not in applied:
             without[name] = policy.permission
@@ -117,7 +120,8 @@ async def test_inv_authz_05_every_list_uses_scoped_query(
     assert set(without) == set(NOTHING_OF_A_COMPANY), without
     assert {
         "core_audit_log_list", "core_approval_policy_list", "core_approval_request_list", "core_device_list",
-        "core_number_series_list", "core_setting_history_list", "ledger_dimension_value_list", "rules_override_list",
+        "core_number_series_list", "core_setting_history_list", "ledger_dimension_value_list", "ledger_journal_list",
+        "rules_override_list",
     } <= seen  # fmt: skip
 
 
