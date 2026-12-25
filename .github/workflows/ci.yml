@@ -148,6 +148,12 @@ jobs:
           tools: squawk-cli oasdiff
       - run: command -v valkey-server || { sudo apt-get update -qq && sudo apt-get install -y -qq valkey-server; }
       - run: tools/ci/run-local.sh --ci backend
+      - if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: backend-logs
+          path: out/ci/logs
+          retention-days: 14
 
   frontend:
     # lint-fe، type-fe، unit-fe (با برابری SQL)، build-fe (size-limit) و e2e (Playwright + axe)
